@@ -195,6 +195,7 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         for sample, source in (("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
+                               ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
                                ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json")):
             if json.loads((out/source).read_bytes()) != json.loads(

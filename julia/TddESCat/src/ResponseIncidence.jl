@@ -138,13 +138,14 @@ end
 
 mutable struct ProjectionWork
     scopes::Dict{BoundRole,MemberProjection}
+    translations::Dict{BoundRole,Vector{RoleExample}}
     expected::Union{Nothing,BoundRole}
     queries::Int
     executed::Int
     prior_tests::Int
     tested::Int
 end
-ProjectionWork()=ProjectionWork(Dict(),nothing,0,0,0,0)
+ProjectionWork()=ProjectionWork(Dict(),Dict(),nothing,0,0,0,0)
 
 mutable struct ResponseIndex
     records::Vector{ResponseReceipt}

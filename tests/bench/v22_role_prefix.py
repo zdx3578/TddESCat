@@ -13,7 +13,8 @@ from v22_response_audit import EXPERIMENT, records, require
 
 COUNTERS = ("definitions", "origins", "anchors", "members", "examples", "fits", "preimages",
             "ambiguous", "no_contrast", "incompatible", "projection_queries", "projection_executed",
-            "projection_coordinates", "projection_needed", "predicted", "avoided", "confirmed")
+            "projection_coordinates", "projection_needed", "predicted", "avoided", "confirmed",
+            "transport_digits", "translation_calls", "translation_sent", "translation_received")
 
 
 def frame_text(image):

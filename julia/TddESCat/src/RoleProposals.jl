@@ -122,8 +122,8 @@ end
 function bound_role_offers!(worker,plan,pending,index,job,table,fields,previous,frame,menu,attempts)
     n=fields[1]
     if n<=0
-        n in (-1,0) && length(fields)==1 || error("Unknown role rejection")
-        count_offer!(plan,n==-1 ? :no_contrast : :no_action_read)
+        n in (-2,-1,0) && length(fields)==1 || error("Unknown role rejection")
+        count_offer!(plan,n==-2 ? :unsupported_translation : n==-1 ? :no_contrast : :no_action_read)
         return
     end
     n+1+length(ROLE_DECISIONS)<length(fields) || error("Missing inverse")
@@ -337,6 +337,73 @@ function apply_projection_review!(worker,work,plan,jobs,pending)
     joint_role_image!(plan,worker,pending,review.blocked)
 end
 
+# A translation is a question about this site, never a new structural
+# anchor. Re-read its past public responses too. Even a perfect match at
+# the destination may have had a second possible location in an old frame.
+# Only the unique pre-action matches can answer the transferred question.
+function translated_examples!(worker,index,work,jobs,structural)
+    pending=Dict{Int,Vector{Tuple{BoundRole,RoleExample}}}()
+    anchors=Dict{BoundRole,Vector{Address}}()
+    matched=retained=covered=0
+    for (job,base) in zip(jobs,structural)
+        job.basis===:translated || continue
+        origin=only(job.locations)
+        origin in job.origins && error("Translation already has structural support")
+        key=(job.pattern,origin)
+        anchors[key]=job.origins
+        raw=projection_examples!(work,index,job.pattern,[origin])
+        previous=get(index.work.translations,key,nothing)
+        through=isnothing(previous) ? 0 : index.work.scopes[key].through
+        accepted=isnothing(previous) ? RoleExample[] : copy(previous)
+        work.translations[key]=accepted
+        matched+=length(raw)
+        # A fixed match already proves non-uniqueness. Do not send its
+        # pixels or expand another posting list to find a second site.
+        witnessed=isempty(raw) ? BitSet() : BitSet(e.id for e in base)
+        for example in raw
+            if example.id<=through
+                retained+=1
+            elseif example.id in witnessed
+                covered+=1
+            else
+                push!(get!(Vector{Tuple{BoundRole,RoleExample}},pending,example.id),(key,example))
+            end
+        end
+    end
+    isempty(work.translations) && return nothing
+    # One public image per batch, all requesting patterns on that image.
+    # The native search stops at the second match. No answer enters it.
+    for id in sort!(collect(keys(pending)))
+        rows=pending[id]
+        patterns=RolePattern[first(key) for (key,_) in rows]
+        fixed=[anchors[key] for (key,_) in rows]
+        answers=rebind_roles(worker,patterns,index.records[id].prior;fixed)
+        length(rows)==length(answers) || error("Missing historical binding")
+        for ((key,example),reply) in zip(rows,answers)
+            isempty(reply.origins) && error("Lost historical member")
+            length(reply.origins)==1 && only(reply.origins)==example.origin || continue
+            push!(work.translations[key],example)
+        end
+    end
+    accepted=sum(length,values(work.translations))
+    (;matched,retained,covered,accepted,ambiguous=matched-accepted,frames=length(pending))
+end
+
+function projected_role_rows(work,index,job,examples)
+    # The exposure is deliberately absent from the membership proof and
+    # fixed-location authority. It contributes only actual response rows.
+    exposure=nothing
+    if job.basis===:translated
+        exposure=only(job.locations)
+        extra=work.translations[(job.pattern,exposure)]
+        if !isempty(extra)
+            append!(examples,extra)
+            sort!(examples;by=e->(e.id,e.origin))
+        end
+    end
+    role_rows(job.pattern,job.origins,examples,length(index.records);exposure)
+end
+
 # This is an ordinary-menu operation. A caller considering an already
 # restricted continuation must not expand it with the result.
 function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_roles)
@@ -346,11 +413,13 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     count_offer!(plan,:scope_rows,length(index.records))
     work=ProjectionWork()
     jobs=anchored_roles(worker,index,frame,plan,bind)
+    structural=[projection_examples!(work,index,job.pattern,job.origins) for job in jobs]
+    translations=translated_examples!(worker,index,work,jobs,structural)
     if !isempty(jobs)
-        tables=map(jobs) do job
-            examples=projection_examples!(work,index,job.pattern,job.origins)
-            count_offer!(plan,:bound_examples,length(examples))
-            role_rows(job.pattern,job.origins,examples,length(index.records))
+        tables=map(jobs,structural) do job,examples
+            table=projected_role_rows(work,index,job,examples)
+            count_offer!(plan,:bound_examples,length(table.examples))
+            table
         end
         response=bound_role_request(worker,tables,jobs,frame,menu,previous)
         at=1
@@ -365,6 +434,7 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     apply_projection_review!(worker,work,plan,jobs,pending)
     plan.projection=projection_diagnosis(index.work,work)
     haskey(index.counters,:multi_window) && (plan.projection=merge(plan.projection,(version=2,)))
+    isnothing(translations) || (plan.projection=merge(plan.projection,(;translations)))
     index.work=work
     rank_role_offers!(plan,worker,pending)
     count_offer!(plan,:offered,length(plan.offers))

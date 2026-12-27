@@ -121,8 +121,8 @@ const ROLE_AXES=(:command,:radius,:generated,:offsets,:preceding,:binding)
 
 # Send each distinct pre-action point once. Rows preserve the original
 # evidence order and bind only to the supplied relative questions.
-function role_rows(pattern,origins,examples,cutoff)
-    all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern) &&
+function role_rows(pattern,origins,examples,cutoff;exposure=nothing)
+    all(x->1<=x.id<=cutoff && (x.origin in origins || x.origin==exposure) && length(x.answer)==length(pattern) &&
         0<=x.previous<=7,examples) || throw(ArgumentError("post-cutoff or unbound role example"))
     allunique((x.id,x.origin) for x in examples) || throw(ArgumentError("duplicate role evidence"))
     labels=quotient_codes([x.answer for x in examples])
@@ -355,7 +355,10 @@ function bound_role_request(worker,tables,jobs,frame,menu,previous)
         hold=isnothing(position) ? 0 : table.labels[position]
         println(request,length(table.examples),' ',length(table.unique_questions),' ',hold)
         send_role_rows(request,table)
-        send_role_group(request,[(o...,get(table.bindings,o,0)) for o in job.locations])
+        # Preserve the id for fitting. A negative tag distinguishes actual
+        # measurements at the destination from a structural source.
+        sign=job.basis===:translated ? -1 : 1
+        send_role_group(request,[(o...,sign*get(table.bindings,o,0)) for o in job.locations])
     end
     return action_exchange(worker,request,"fit_role")
 end

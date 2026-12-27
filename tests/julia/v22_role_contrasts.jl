@@ -11,6 +11,77 @@ function example!(worker,index,frame,command,effect;before=nothing)
 end
 
 with_test_kernel(only(ARGS)) do worker
+    @testset "换位后的反例进入下一次拟合，保留内部保持并隔离歧义" begin
+        index=A.ResponseIndex()
+        first_frame=UInt8[4 2 0 0 0 0]
+        other=UInt8[0 0 0 0 4 2]
+        ambiguous=UInt8[0 0 4 2 4 2]
+        partial=UInt8[0 0 0 0 7 2]
+        act=(5,-1,-1); wait=(2,-1,-1)
+        example!(worker,index,first_frame,act,UInt8[7 8 0 0 0 0])
+        example!(worker,index,first_frame,wait,first_frame)
+        example!(worker,index,ambiguous,act,ambiguous)
+        predict(index)=A.propose_roles(worker,index,other,[2,5],Dict())
+        first_plan=predict(index)
+        old=only(first_plan.offers)
+        @test old.basis===:translated && old.role.origins==[(0,0)]
+        @test old.targets==[(4,0,4,7),(5,0,2,8)]
+        @test first_plan.projection.translations==(matched=1,retained=0,covered=0,accepted=0,ambiguous=1,frames=1)
+        example!(worker,index,other,act,partial)
+        revised=predict(index)
+        @test revised.projection.translations==(matched=2,retained=1,covered=0,accepted=1,ambiguous=1,frames=1)
+        @test all(o->o.targets!=old.targets,revised.offers)
+        example!(worker,index,other,wait,other)
+        plan=predict(index)
+        offer=only(plan.offers)
+        @test offer.basis===:translated && offer.role.origins==old.role.origins
+        @test offer.targets==[(4,0,4,7),(5,0,2,2)]
+        @test offer.command==act && :binding in offer.role.axes
+        @test [e.id for e in offer.role.examples]==[1,2,4,5]
+        @test [offer.role.examples[i].id for i in offer.positive]==[4]
+        @test "4" in A.role_dependencies(index,offer)
+        @test !("3" in A.role_dependencies(index,offer))
+        @test plan.projection.translations==(matched=3,retained=2,covered=0,accepted=2,ambiguous=1,frames=1)
+        @test length(plan.joint.proofs)==1 && !isempty(plan.joint.retained)
+        repeated=predict(index)
+        @test repeated.projection.translations.frames==0
+        @test repeated.projection.translations.retained==3 && repeated.projection.summary.executed==0
+        @test only(repeated.offers).targets==offer.targets
+        # Losing one observation cannot leave the exposed binding behind.
+        revoked=A.withdraw_response_roots(worker,index,["4"])
+        @test isempty(revoked.work.translations)
+        @test all(o->o.targets!=offer.targets,predict(revoked).offers)
+        @test all(o->o.targets!=offer.targets,A.propose_roles(worker,index,ambiguous,[2,5],Dict()).offers)
+    end
+    @testset "换位回执不能独立授权新命令或替代来源对照" begin
+        index=A.ResponseIndex()
+        base=UInt8[4 2 0 0 0 0]
+        dest=UInt8[0 0 0 0 4 2]
+        effect=UInt8[0 0 0 0 7 2]
+        issue(a)=(a,-1,-1)
+        review()=A.propose_roles(worker,index,dest,[1,2,5],Dict())
+        example!(worker,index,base,issue(5),UInt8[7 8 0 0 0 0])
+        example!(worker,index,dest,issue(1),effect)
+        example!(worker,index,dest,issue(2),dest)
+        unsupported=review()
+        @test isempty(unsupported.offers)
+        @test unsupported.projection.translations.accepted==2
+        @test get(unsupported.counts,:unsupported_translation,0)==1
+        # The destination has positive and negative observations. A new
+        # source contrast now permits action 5, still never action 1.
+        example!(worker,index,base,issue(2),base)
+        supported=review()
+        @test only(supported.offers).command==issue(5)
+        @test [e.id for e in only(supported.offers).role.examples]==[1,2,3,4]
+        @test supported.projection.translations.retained==2
+        @test supported.projection.translations.frames==0
+        # The destination alone cannot revive a source class that has
+        # supplied contradictory effects on identical inputs.
+        example!(worker,index,dest,issue(5),effect)
+        @test only(review().offers).targets==[(4,0,4,7),(5,0,2,2)]
+        example!(worker,index,base,issue(5),base)
+        @test isempty(review().offers)
+    end
     @testset "oriented roles, holes, ties and lost bindings" begin
         sites=[(0,0),(0,2),(1,1)]
         word=A.role_offsets(worker,[sites],[(1,6,0,1),(1,6,-1,0),(1,5,-1,-1)])

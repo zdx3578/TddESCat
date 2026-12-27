@@ -37,6 +37,36 @@ class ProjectionProof(unittest.TestCase):
         ambiguous = [[5, 2, 0, 3, 2, 0, 3]]
         self.assertEqual(s.verify(subject("b"), [new[1]], ambiguous, invisible), "out_of_scope")
 
+    def test_translated_visibility_and_retained_ambiguity(self):
+        first = [[2, 0, 3, 8, 8, 8]]
+        ambiguous = [[2, 0, 3, 2, 0, 3]]
+        target = [[8, 8, 8, 2, 0, 3]]
+        rows = [dict(event="a", prior=first, after=[[4, 0, 2, 8, 8, 8]]),
+                dict(event="b", prior=ambiguous, after=ambiguous),
+                dict(event="c", prior=target, after=[[8, 8, 8, 4, 0, 3]])]
+        report = dict(subject("abc"), translation_review=1)
+        sample = dict(version=1, retained=0, retired=0, outcome=None,
+                      summary=dict(queries=6, executed=6, prior_tests=10, tested=10, bindings=2),
+                      next=dict(pattern=[[0, 0, 2], [2, 0, 3]], origin=[0, 0], through=3, matched=2),
+                      translations=dict(matched=2, retained=0, covered=1, accepted=1, ambiguous=1, frames=1))
+        checker = Projections()
+        self.assertEqual(checker.verify(report, rows, target, sample), "not_forecast")
+        reuse = deepcopy(sample)
+        reuse.update(retained=2, outcome=dict(status="reused", avoided=3))
+        reuse["summary"].update(executed=0, tested=0)
+        reuse["translations"].update(retained=2, covered=0, frames=0)
+        self.assertEqual(checker.verify(report, rows, target, reuse), "reused")
+        for key in sample["translations"]:
+            with self.subTest(key=key):
+                forged = deepcopy(sample)
+                forged["translations"][key] += 1
+                with self.assertRaises(ValueError):
+                    Projections().verify(report, rows, target, forged)
+        with self.assertRaises(ValueError):
+            Projections().verify(subject("abc"), rows, target, sample)
+        with self.assertRaises(ValueError):
+            Projections().verify(report, rows, ambiguous, sample)
+
     def test_changed_query_invalidation(self):
         for field, key, value in (("summary", "executed", 0), ("summary", "prior_tests", 9),
                                   ("next", "pattern", []), ("next", "matched", 0),

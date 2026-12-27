@@ -117,6 +117,47 @@ N.with_backend(N.contract()) do
         @test isempty(new.points) && new.stamp.settled==1
         @test_throws ErrorException T.verify_response_prefix(prefix,m,k,shifted,false)
     end
+    @testset "换位的实测响应进入目标原像，撤回后从真实前缀重建" begin
+        k=T.OnlineKnowledge()
+        m=A.Memory(solve=N.solve)
+        source=fill(UInt8(9),4,8)
+        source[2,1:2]=[4,2]
+        dest=circshift(source,(0,4))
+        both=copy(source); both[2,5:6]=[4,2]
+        changed=copy(source); changed[2,1:2]=[7,8]
+        partial=copy(dest); partial[2,5]=7
+        for (i,(before,act,after)) in enumerate(((source,5,changed),(source,2,source),
+                                                (both,2,both),(dest,5,partial),(dest,2,dest)))
+            start=observation("p$i",nothing,before,Dict("id"=>0),2i-1)
+            result=observation("e$i","p$i",after,Dict("id"=>act),2i)
+            record!(k,start,result)
+        end
+        shifted=observation("u",nothing,dest,Dict("id"=>0),11)
+        prefix=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        actions=T.public_action_candidates(shifted.observation,1;role_points=prefix.points)
+        decision=(;ranked=[(;action) for action in actions.actions],actions.click_domain)
+        accepted=T.admit_response_roles(prefix,m,k,shifted,decision,1)
+        report=T.freeze_response_domain(accepted,decision.ranked)
+        @test report.translation_review==1
+        @test prefix.plan.projection.translations==(matched=3,retained=0,covered=1,accepted=2,ambiguous=1,frames=2)
+        @test only(report.programs).origins==[(0,1)]
+        @test only(report.programs).exposure==(4,1)
+        @test only(report.programs).atoms==[("e1",(0,1)),("e2",(0,1)),("e3",(0,1)),
+                                           ("e4",(4,1)),("e5",(4,1))]
+        @test only(report.offers).basis===:translated
+        @test only(accepted.allowed).offer.targets==[(4,1,4,7),(5,1,2,2)]
+        if !isempty(ARGS)
+            history=[(;before=t.sample.before_id,event=t.sample.event_id,command=T.action_key(t.action),
+                      prior=collect.(eachrow(t.sample.before)),after=collect.(eachrow(t.sample.after))) for t in k.trials]
+            T.atomic_json(only(ARGS)*".translated",(;report,history,frame=collect.(eachrow(dest)),
+                                                  candidates=decision.ranked,projection=prefix.plan.projection))
+        end
+        push!(k.dependencies.invalid,"read-e4")
+        replay=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        @test replay.stamp.settled==4
+        @test replay.plan.projection.translations.accepted==1
+        @test !any(x->x.targets==only(accepted.allowed).offer.targets,replay.plan.offers)
+    end
     @testset "intermediate frames survive the public prefix and supplier binding" begin
         k=T.OnlineKnowledge()
         m=A.Memory(solve=N.solve)

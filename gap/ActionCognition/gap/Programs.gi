@@ -961,13 +961,15 @@ end;
 # Invert distinct measured effects once per geometry. An observed word
 # is sufficient for every non-context coordinate. A generated reading
 # may distinguish two otherwise identical offsets, so keep its point.
-ACRoleInverse := function(sites,questions,rows,fit,legal,hold)
+ACRoleInverse := function(sites,questions,rows,fit,legal,hold,exposure)
     local generated,ordinary,points,classes,words,i,q,ref,word,result,inverse,at,n,j;
     generated:=ForAny(fit.keys,k->3 in k);
     ordinary:=[]; points:=[]; classes:=[]; words:=[];
     for i in [1..Length(rows)] do
         ref:=rows[i][1]; q:=questions[ref];
-        if legal[q[2]]=0 or rows[i][4]=hold or i in fit.failed then continue; fi;
+        # A receipt at the destination may correct the answer or veto it.
+        # Only an anchored effect can originate a transported command.
+        if rows[i][3]=exposure or legal[q[2]]=0 or rows[i][4]=hold or i in fit.failed then continue; fi;
         if q[2]<>6 then
             if not IsBound(ordinary[q[2]]) then ordinary[q[2]]:=[i,-1,-1]; fi;
         elif generated then
@@ -999,23 +1001,38 @@ end;
 ACBoundRole := function(sites,questions,rows,scope,locations,hold)
     local legal,previous,i,j,r,q,contrast,fit,sections,classes,inverse,
           answer,totals,wire,origin,opponents,positive,bucket,
-          key,point,a,x,y,group,verdict,pools,located,n,neg,known,project;
+          key,point,a,x,y,group,verdict,pools,located,n,neg,known,project,exposure;
     legal:=scope{[4..9]}; previous:=scope[3]; n:=Length(rows);
     if Minimum(scope{[1,2]})<1 or Maximum(scope{[1,2]})>64 or not previous in [0..7]
        or not ForAll(legal,k->k in [0,1]) or hold<0 or hold>n
        or not ForAll(questions,t->t[2] in [1..6]) or not ForAll(rows,t->t[1] in [1..Length(questions)])
-       or not ForAll(locations,t->t[1] in [0..scope[1]-1] and t[2] in [0..scope[2]-1] and t[3] in [0..n])
+       or not ForAll(locations,t->t[1] in [0..scope[1]-1] and t[2] in [0..scope[2]-1] and AbsInt(t[3]) in [0..n])
        or Length(Set(List(locations,t->t{[1,2]})))<>Length(locations) then Error("invalid role scope"); fi;
+    # Negative site ids tag a non-structural location with real responses.
+    # The label is positive inside the relation. It can refine a transfer,
+    # but it cannot create its own source contrast or inverse image.
+    exposure:=0;
+    if ForAny(locations,t->t[3]<0) then
+        exposure:=-locations[1][3];
+        if Length(locations)<>1 or not ForAny(rows,r->r[3]=exposure) then
+            Error("unbound transfer site");
+        fi;
+    fi;
     contrast:=[false,false];
     for r in rows do
-        if legal[questions[r[1]][2]]=1 then contrast[1+ACDecisionBit(r[4]<>hold)]:=true; fi;
+        if r[3]<>exposure and legal[questions[r[1]][2]]=1 then
+            contrast[1+ACDecisionBit(r[4]<>hold)]:=true;
+        fi;
     od;
-    if contrast<>[true,true] then return [-1]; fi;
+    if contrast<>[true,true] then
+        if exposure>0 then return [-2]; fi;
+        return [-1];
+    fi;
     fit:=ACFitRole(sites,questions,rows,1);
     if fit.wire=[0] or IsEmpty(Intersection(fit.keys[1],[1..4])) then return [0]; fi;
     sections:=ACRoleSections(fit,rows);
     classes:=sections[1].classes;
-    inverse:=ACRoleInverse(sites,questions,rows,fit,legal,hold);
+    inverse:=ACRoleInverse(sites,questions,rows,fit,legal,hold,exposure);
     positive:=[]; pools:=[]; opponents:=[];
     for i in [1..n] do
         r:=rows[i]; q:=questions[r[1]]; a:=q[2];
@@ -1041,7 +1058,7 @@ ACBoundRole := function(sites,questions,rows,scope,locations,hold)
             local ref;
             ref:=rows[i][1];
             if not IsBound(known[ref]) then
-                known[ref]:=ACRoleAnswer(fit,sections,i,previous,origin[3],hold);
+                known[ref]:=ACRoleAnswer(fit,sections,i,previous,AbsInt(origin[3]),hold);
             fi;
             return known[ref];
         end;

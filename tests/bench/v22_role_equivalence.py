@@ -7,6 +7,22 @@ import gzip
 import json
 
 
+def ordinary(row):
+    """Subtract only the measured additional protocol work and variable id digits."""
+    work = row["work"]
+    calls = work.get("translation_calls", 0)
+    wire = {}
+    digits = work.get("transport_digits", 0)
+    if type(calls) is not int or calls < 0 or calls > row["calls"] or type(digits) is not int or digits < 0:
+        raise ValueError("invalid translated calls")
+    for field in ("sent", "received"):
+        extra = work.get("translation_"+field, 0)
+        if type(extra) is not int or not calls <= extra <= row[field]-digits or not calls and extra:
+            raise ValueError("invalid translated traffic")
+        wire[field] = row[field]-extra-digits
+    return dict(calls=row["calls"]-calls, **wire)
+
+
 def compare(directory1, directory2):
     files = [directory1/"ledger.jsonl.gz", directory2/"ledger.jsonl.gz"]
     names = ("fresh" if directory1.name == "fresh" else "dense", "restricted")
@@ -22,6 +38,12 @@ def compare(directory1, directory2):
             for field in ("game", "step", "action", "comparable", "matched_hits", "offers"):
                 if x[field] != y[field]:
                     raise ValueError(f"{field} differs at {key}")
+            if names[0] == "fresh":
+                if ordinary(x) != ordinary(y):
+                    raise ValueError(f"ordinary service traffic differs at {key}")
+                for k in ("calls", "sent", "received"):
+                    if x["work"].get("translation_"+k, 0) < y["work"].get("translation_"+k, 0):
+                        raise ValueError(f"extra translated work at {key}")
             for cost, row in zip(costs, (x, y), strict=True):
                 for k in ("elapsed_ns", "calls", "sent", "received"):
                     cost[k] += row[k]
@@ -41,8 +63,10 @@ def compare(directory1, directory2):
         cost.update(compressed=path.stat().st_size)
     if names[0] == "fresh":
         full, delta = costs
-        for key in ("calls", "sent", "received", "projection_queries", "projection_coordinates",
-                    "fits", "preimages", "examples"):
+        for key in ("calls", "sent", "received"):
+            if delta[key] > full[key]:
+                raise ValueError(f"more service traffic {key}")
+        for key in ("projection_queries", "projection_coordinates", "fits", "preimages", "examples"):
             if full[key] != delta[key]:
                 raise ValueError(f"changed response task {key}")
         for total, measured in (("projection_queries", "projection_executed"),

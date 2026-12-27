@@ -7,13 +7,38 @@ include(joinpath(@__DIR__,"v22_test_kernel.jl"))
 const A=Effects
 read_image()=permutedims(reshape(hex2bytes(readline()),64,64))
 enumerate_roles(worker,patterns,frame;fixed)=A.rebind_roles(worker,patterns,frame)
+# Isolate the charge for prior-image uniqueness. A skipped question also
+# changes the decimal sequence of subsequent messages. Count those digits
+# apart from the ordinary request and response payloads.
+function charge_translations!(work,worker,seq,current)
+    calls,sent,received,_=worker.traffic[A.action_number("restrict")].-current.wire
+    count=isnothing(work.projection) ? 0 : get(work.projection,:translations,(frames=0,)).frames
+    calls==count || error("Unrelated historical binding transaction")
+    first=current.seq
+    seq<=first<=first+calls<=worker.sequence || error("Invalid binding interval")
+    digits=sum(i->ndigits(worker.session)+ndigits(i),seq+1:first;init=0)+
+        sum(i->ndigits(worker.session)+ndigits(i),first+calls+1:worker.sequence;init=0)
+    work.counts[:transport_digits]=digits
+    work.counts[:translation_calls]=calls
+    work.counts[:translation_sent]=sent
+    work.counts[:translation_received]=received
+end
+
 function drive(worker)
-    bind=if ARGS[2]=="dense"
+    lookup=if ARGS[2]=="dense"
         enumerate_roles
     elseif ARGS[2] in ("restricted","fresh")
         A.rebind_roles
     else
         error("invalid visibility comparison")
+    end
+    restrict=A.action_number("restrict")
+    snapshot()=(;seq=worker.sequence,wire=worker.traffic[restrict])
+    cut=Ref(snapshot())
+    function bind(w,patterns,frame;fixed)
+        found=lookup(w,patterns,frame;fixed)
+        cut[]=snapshot()
+        found
     end
     history=A.ResponseIndex()
     previous=0
@@ -39,8 +64,10 @@ function drive(worker)
         ARGS[2]=="restricted" || (history.work=A.ProjectionWork())
         start=time_ns()
         seq=worker.sequence; sent=worker.sent; received=worker.received
+        cut[]=snapshot()
         plan=A.propose_roles(worker,history,image,menu,trials;previous,bind)
         elapsed=time_ns()-start
+        charge_translations!(plan,worker,seq,cut[])
         work=history.work
         if !isnothing(plan.projection)
             sample=plan.projection
@@ -54,7 +81,8 @@ function drive(worker)
         end
         fields=(:definitions,:possible_origins,:anchor_postings,:tested_members,
                 :bound_examples,:fits,:preimages,:ambiguous,:no_contrast,:incompatible,:projection_queries,:projection_executed,
-                :projection_coordinates,:projection_needed,:predicted,:avoided,:confirmed)
+                :projection_coordinates,:projection_needed,:predicted,:avoided,:confirmed,
+                :transport_digits,:translation_calls,:translation_sent,:translation_received)
         println(join((step,length(plan.offers),elapsed,worker.sequence-seq,worker.sent-sent,
             worker.received-received,(get(plan.counts,k,0) for k in fields)...),' '))
         for offer in plan.offers

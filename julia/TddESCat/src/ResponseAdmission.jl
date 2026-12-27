@@ -48,6 +48,8 @@ function role_supplier_record(index,role)
     # original rows suffice to rebuild the answers after an interruption.
     atoms=[(index.records[e.id].change.event,e.origin) for e in role.examples]
     program=(;role.pattern,role.origins,alternatives=[string.(k) for k in role.alternatives],axes=string.(role.axes))
+    exposures=unique(e.origin for e in role.examples if e.origin ∉ role.origins)
+    isempty(exposures) || (program=merge(program,(exposure=only(exposures),)))
     isnothing(role.reader) || (program=merge(program,(reader=role.reader.proof,)))
     length(role.alternatives)>1 && (program=merge(program,(axis_agreement=1,)))
     haskey(index.counters,:multi_window) && (program=merge(program,(membership=AdjacentEffects.role_membership(index,role),)))
@@ -123,6 +125,9 @@ function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)
     # candidate deletion different from an ablation of the ranking signal.
     events=isnothing(index) ? String[] : String[r.change.event for r in index.records]
     report=(;version=1,stamp,capacity,domain,programs,offers,probes,counts,census,events)
+    if !isnothing(prefix.plan.projection) && hasproperty(prefix.plan.projection,:translations)
+        report=merge(report,(translation_review=1,))
+    end
     joint=prefix.plan.joint
     isnothing(joint) || (report=merge(report,(joint=joint_admission(joint,index,slots,length(offers)),)))
     !isnothing(index) && haskey(index.counters,:multi_window) && (report=merge(report,(member_version=2,)))

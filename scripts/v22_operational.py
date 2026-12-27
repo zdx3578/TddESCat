@@ -106,6 +106,27 @@ def match(frame, pattern, origin):
                for x, y, c in pattern)
 
 
+def unique_site(frame, pattern):
+    """Independent exhaustive binding, with no fixed-site permission."""
+    dx, dy, color = pattern[0]
+    ys, xs = np.nonzero(frame == color)
+    first = None
+    for x, y in zip(xs.tolist(), ys.tolist()):
+        site = x-dx, y-dy
+        if match(frame, pattern, site):
+            if first is not None:
+                return None
+            first = site
+    return first
+
+
+def exposure_rows(history, pattern, site):
+    if site is None:
+        return set()
+    return {r["event"] for r in history if match(r["prior"], pattern, site)
+            and unique_site(r["prior"], pattern) == site}
+
+
 def features(pattern, origin, command, previous, reader=None):
     a, x, y = command
     radius, word = -1, ()
@@ -134,11 +155,23 @@ def conflict(inputs, answers, names):
     return [0, 0]
 
 
-def check_program(p, history, patterns, by_event):
+def check_program(p, history, patterns, by_event, *, translated_frame=None):
     pattern = tuple(map(tuple, p["pattern"]))
     origins = list(map(tuple, p["origins"]))
     require(pattern in patterns and sorted(patterns[pattern]) == origins, "invented member correspondence")
     program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes")}
+    site = tuple(p["exposure"]) if "exposure" in p else None
+    if translated_frame is not None:
+        candidate = None if any(match(translated_frame, pattern, loc) for loc in origins) else unique_site(
+            translated_frame, pattern)
+        exposed = exposure_rows(history, pattern, candidate)
+        require(site == (candidate if exposed else None), "missing or borrowed translation evidence")
+    else:
+        exposed = exposure_rows(history, pattern, site)
+    if site is not None:
+        require(site not in origins and exposed and len(site) == 2 and all(type(x) is int for x in site),
+                "unobserved or fixed translation")
+        program["exposure"] = p["exposure"]
     if "reader" in p:
         program["reader"] = p["reader"]
     if "axis_agreement" in p:
@@ -150,7 +183,7 @@ def check_program(p, history, patterns, by_event):
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
     rows, inputs, outputs = [], [], []
     for r in history:
-        for origin in origins:
+        for origin in (sorted([*origins, site]) if r["event"] in exposed else origins):
             if match(r["prior"], pattern, origin):
                 rows.append((r, origin))
                 previous = by_event.get(r["before"])
@@ -213,7 +246,8 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
     require(1 <= cmd[0] <= 6 and legal(cmd, frame, menu) and match(frame, pattern, origin),
             "invisible or unauthorized binding")
     basis = "fixed" if origin in origins else "translated"
-    require(offer["basis"] == basis, "misreported binding")
+    require(offer["basis"] == basis and ("exposure" not in p or tuple(p["exposure"]) == origin),
+            "misreported binding")
     if basis == "translated":
         y, x = np.where(frame == pattern[0][2])
         require(not any((i, j) != origin and match(frame, pattern, (int(i), int(j))) for i, j in zip(x, y)),
@@ -240,6 +274,12 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
     require(agreement(f, values[cls.index(group)]), "incompatible sufficient readings")
     positive, negative = [], []
     ref = tuple(c for _, _, c in pattern)
+    if "exposure" in p:
+        # No ground truth from the destination can establish that a
+        # source contrast or a transferable command existed.
+        contrast = {tuple(int(r["after"][y+site[1], x+site[0]]) for x, y, _ in pattern) == ref
+                    for r, site in rows if site in origins and r["command"][0] in menu}
+        require(contrast == {True, False}, "missing structural transfer contrast")
     inverse = False
     for i, (r, site) in enumerate(rows):
         a, x, y = r["command"]
@@ -248,7 +288,8 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
         same = ((x-site[0], y-site[1]) == (cmd[1]-origin[0], cmd[2]-origin[1])
                 if "generated" in axes or ("axis_agreement" in p and any("generated" in k for k in p["alternatives"]))
                 else inputs[i]["offsets"] == f["offsets"])
-        if a == cmd[0] and same and values[i] != ref:
+        if (a == cmd[0] and same and values[i] is not None and values[i] != ref
+                and site in origins):
             inverse = True
         if values[i] != ref:
             continue
@@ -333,7 +374,9 @@ def joint_images(report, accepted, programs, proofs, source, patterns, events, f
                 and ("reader" not in p or p["reader"].get("agreement") == 1),
                 "joint evidence downgraded")
     rejected = []
-    local_checks = [check_program(p, source, patterns, events) for p in local]
+    target = frame if report.get("translation_review") else None
+    require(target is not None or not any("exposure" in p for p in local), "unaccounted rejected exposure")
+    local_checks = [check_program(p, source, patterns, events, translated_frame=target) for p in local]
     used = set()
     for r in joint["rejected"]:
         index = r["program"]
@@ -410,6 +453,9 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
     frame = np.asarray(frame, dtype=np.uint8)
     stamp = report["stamp"]
     ids = report["events"]
+    if "translation_review" in report:
+        require(type(report["translation_review"]) is int and report["translation_review"] == 1
+                and ids and not stamp["locked"], "invalid translated scope")
     require(report["version"] == 1 and stamp["before"] == before and stamp["menu"] == menu
             and stamp["extent"] == list(frame.shape) and stamp["frame"] == sha256(frame.tobytes(order="F")).hexdigest(),
             "wrong prefix")
@@ -466,7 +512,9 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
                 "invalid response domain")
     patterns = members(source, member_version)
     programs = report["programs"]
-    proofs = [check_program(p, source, patterns, by_event) for p in programs]
+    target = frame if report.get("translation_review") else None
+    require(target is not None or not any("exposure" in p for p in programs), "unaccounted exposure")
+    proofs = [check_program(p, source, patterns, by_event, translated_frame=target) for p in programs]
     offers = {}
     ordered = []
     writes = {}

@@ -19,6 +19,80 @@ class TestOperational(unittest.TestCase):
     def setUp(self):
         self.sample = json.loads(FIXTURE.read_text())
 
+    def test_translation_needs_its_own_unambiguous_preimage(self):
+        from scripts.v22_projection import Projections
+        stored = json.loads(FIXTURE.with_name("v22_admission_translated.json").read_bytes())
+        projection = stored.pop("projection")
+        sample = deepcopy(stored)
+        payments = verify(sample)
+        paid, = payments.values()
+        self.assertEqual(paid["targets"], [(4, 1, 4, 7), (5, 1, 2, 2)])
+        self.assertEqual(paid["events"], ["e1", "e2", "e3", "e4", "e5"])
+        self.assertEqual(Projections().verify(sample["report"], sample["history"], sample["frame"], projection),
+                         "not_forecast")
+        for damage in ("ambiguous", "withdrawn", "wrong_origin", "missing", "fixed", "downgrade", "dropped_atom"):
+            with self.subTest(damage=damage):
+                altered = deepcopy(stored)
+                report = altered["report"]
+                program, = report["programs"]
+                if damage == "ambiguous":
+                    # Keep the response at the tested site and add a second
+                    # visible binding elsewhere on the prior image only.
+                    altered["history"][3]["prior"][1][0:2] = [4, 2]
+                elif damage == "withdrawn":
+                    altered["history"].pop(3)
+                elif damage == "wrong_origin":
+                    program["exposure"] = [0, 1]
+                elif damage == "missing":
+                    program.pop("exposure")
+                elif damage == "fixed":
+                    report["offers"][0]["basis"] = "fixed"
+                elif damage == "downgrade":
+                    report.pop("translation_review")
+                else:
+                    # Re-sign the smaller set. The independent raw frame
+                    # check must still find the missing destination row.
+                    program["atoms"].pop(3)
+                    definition = {k: v for k, v in program.items() if k in
+                                  ("pattern", "origins", "alternatives", "axes", "reader",
+                                   "axis_agreement", "membership", "exposure")}
+                    program["version"] = digest(dict(program=definition, atoms=program["atoms"]))
+                with self.assertRaises(ValueError):
+                    verify(altered)
+
+    def test_conflicting_origin_cannot_delegate_to_the_destination(self):
+        sample = json.loads(FIXTURE.with_name("v22_admission_conflicting_origin.json").read_bytes())
+        sample.pop("projection")
+        self.assertEqual(sample["report"]["programs"][0]["unresolved"], 2)
+        with self.assertRaisesRegex(ValueError, "missing preimage"):
+            verify(sample)
+
+    def test_destination_cannot_originate_a_transferred_action(self):
+        from scripts.v22_operational import check_offer, check_program
+        sample = json.loads(FIXTURE.with_name("v22_admission_translated.json").read_bytes())
+        source = sample["history"]
+        for row in source:
+            for key in ("prior", "after"):
+                row[key] = np.asarray(row[key], dtype=np.uint8)
+        program, = sample["report"]["programs"]
+        offer, = sample["report"]["offers"]
+        frame = np.asarray(sample["frame"], dtype=np.uint8)
+        proof = check_program(program, source, members(source), {r["event"]: r for r in source},
+                              translated_frame=frame)
+
+        def audit():
+            return check_offer(offer, program, proof, frame, [1, 2, 5, 6, 7], None, {}, rejected=True)
+
+        self.assertEqual(audit()["targets"][-1], (5, 1, 2, 2))
+        # Mutate only the input to the inverse verifier. The destination
+        # still has a legal witness of each sign throughout.
+        source[0]["command"][0] = 1
+        with self.assertRaisesRegex(ValueError, "missing preimage"):
+            audit()
+        source[0]["after"] = source[0]["prior"]
+        with self.assertRaisesRegex(ValueError, "missing structural"):
+            audit()
+
     def test_raw_members(self):
         proof = verify(self.sample)
         self.assertEqual(len(proof), 2)
