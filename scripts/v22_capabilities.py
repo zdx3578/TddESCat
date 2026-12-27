@@ -1,5 +1,6 @@
 """Read-only, build-specific evidence index for the 78 fixed V22 obligations."""
 import argparse
+import ast
 from collections import Counter
 from hashlib import sha256
 import json
@@ -325,7 +326,72 @@ def add_evidence(report, evidence, tasks, facets, **details):
                 row["observed"][facet] += 1
 
 
+PYTHON_PROBES = {
+    "test_v21_review_delivery.": (77,), "test_v21_review_cadence.": (77,),
+    "test_v22_producer_nodes.": (64,), "test_v22_native_traffic.": (64, 75),
+    "test_v22_object_history.": (20, 23, 76), "test_v22_receipts.": (76,),
+    "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
+    "test_v22_circuit_audit.": (52, 76), "test_v22_notebook.": (75,),
+    "test_v22_transfer_sequences.": (62, 63),
+}
+
+
+def python_probes(root, status, record):
+    totals = status["summary"].get("python")
+    if totals is None:
+        return
+    # Read the command as data from the sealed build, never import a
+    # verifier from another snapshot or execute a recorded command.
+    commit = json.loads(evidence_file(root, "manifest.json")[1])["verifier"]["commit"]
+    source = snapshot(commit, ["scripts/v22_regression.py"])["scripts/v22_regression.py"]
+    strings = {stmt.targets[0].id: stmt.value.value for stmt in ast.parse(source).body
+               if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)
+               and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)}
+    required, = (ast.literal_eval(stmt.value) for stmt in ast.parse(strings["PYTHON"]).body
+                 if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)
+                 and stmt.targets[0].id == "required")
+    require(set(required) == totals["required"].keys(), "Incomplete named Python test groups")
+    address, raw = evidence_file(root, "unittest.command.json")
+    item = json.loads(raw)
+    command = item["command"]
+    require(status["started_ns"] <= item["start_ns"] < item["end_ns"] <= status["ended_ns"]
+            and item["code"] == 0 and item["log"] == "unittest.log" and
+            command[1:4] == ["-B", "-c", strings["IMPORTS"]+strings["PYTHON"]] and len(command) == 5
+            and Path(command[-1]).name == "tests.json", "Different Python test discovery")
+    log, stream = evidence_file(root, "unittest.log", item["log_sha256"])
+    summary, data = evidence_file(root, "tests.json")
+    inventory = json.loads(data)
+    names, skipped = inventory["tests"], inventory["skipped"]
+    require(len(names) == len(set(names)) == totals["discovered"] and len(skipped) == totals["skipped"]
+            and set(skipped) <= set(names) and inventory["required"] == totals["required"]
+            and re.search(rb"^Ran "+str(len(names)).encode()+rb" tests in [0-9.]+s$", stream, re.M)
+            and stream.rstrip().splitlines()[-1] ==
+            (f"OK (skipped={len(skipped)})" if skipped else "OK").encode(), "Changed Python test inventory")
+    successes = Counter()
+    current = None
+    for line in stream.decode().splitlines():
+        match = re.match(r"^(test_\w+) \(([\w.]+)\) \.\.\. (.*)$", line)
+        if match:
+            label, name, line = match.groups()
+            current = name if name.endswith("."+label) else None
+        # Some notebook checks print their own multi-line progress between
+        # the runner's case label and the final status.
+        if current and line == "ok":
+            successes[current] += 1
+            current = None
+        elif line.startswith(("skipped ", "ERROR", "FAIL")):
+            current = None
+    for group, tasks in PYTHON_PROBES.items():
+        if group not in totals["required"]:
+            continue
+        ids = [test for test in names if test.startswith(group)]
+        require(ids and ids == totals["required"][group] and not set(ids).intersection(skipped)
+                and all(successes[name] == 1 for name in ids), "Missing or repeated Python cases in "+group)
+        record(tasks, ["specialist"], command="unittest", seal=address, log=log, inventory=summary, checked=ids)
+
+
 def regression(root, status, record):
+    python_probes(root, status, record)
     for name, tasks in SPECIALIST.items():
         if not (root/(name+".command.json")).exists():
             require(name not in status["summary"].get("julia", {}) and

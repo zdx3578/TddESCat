@@ -73,6 +73,33 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertEqual(row["observed"]["specialist"], 1)
         self.assertIn("dispatch", row["unknown"])
 
+    def test_only_present_required_python_groups_are_evidence(self):
+        from unittest.mock import patch
+        group = "test_v21_review_delivery."
+        test = group + "Delivery.test_order"
+        status = self.suite(self.older)
+        progress = dict(discovered=1, skipped=0, required={group: [test]})
+        status["summary"]["python"] = progress
+        intro = "required=('test_v21_review_delivery.',)"
+        source = f'IMPORTS=""\nPYTHON={intro!r}\n'.encode()
+        self.save("tests.json", dict(tests=[test], skipped={}, required=progress["required"]))
+        observed = []
+        def examine(body, script=intro):
+            raw = (body + "\nRan 1 tests in 1.3s\nOK\n").encode()
+            (self.root/"unittest.log").write_bytes(raw)
+            self.save("unittest.command.json", dict(command=["python", "-B", "-c", script, "tests.json"],
+                      log="unittest.log", code=0, start_ns=2, end_ns=3, log_sha256=sha256(raw).hexdigest()))
+            with patch.object(C, "snapshot", return_value={"scripts/v22_regression.py": source}):
+                C.python_probes(self.root, status, lambda ts, fs, **s: observed.append((ts, fs)))
+        row = "test_order (" + test + ") ... details\nok"
+        examine(row)
+        self.assertEqual(observed, [((77,), ["specialist"])])
+        self.assertRaises(ValueError, examine, row+"\n"+row)
+        self.assertRaises(ValueError, examine, row, "pass")
+        self.assertRaises(ValueError, examine, row.replace("ok", "skipped 'missing'"))
+        progress["required"] = {}
+        self.assertRaises(ValueError, examine, row)
+
     def test_cross_level_is_not_cross_game_credit(self):
         sealed = dict(trials=200, compared=100, exact=80, failed=20)
 
