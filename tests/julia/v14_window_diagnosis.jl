@@ -324,3 +324,22 @@ end
     @test T.window_construction_slice(bank,reader(),feedback)=="z"
     @test feedback[].status=="construction_slice_reordered"
 end
+
+@testset "构造发布只属于实际执行的首个请求" begin
+    receipt=(;id="request",question="q",selected="q",program="body",catalog="c",status="construction_slice_reordered")
+    image=(;program="body")
+    output=(;definition="definition",question="q",proof="receipt")
+    for kind in ("construction_slice_reordered","ordinary_slice_already_due")
+        result=T.construction_slice_publication(merge(receipt,(status=kind,)),output,image,"c")
+        @test result.publication==(;question="q",definition="definition",proof="receipt",catalog="c")
+        @test result.program==image.program
+    end
+    for status in ("public_scope_changed","no_construction_work","stale_construction_scope")
+        blocked=merge(receipt,(;status))
+        @test T.construction_slice_publication(blocked,output,image,"c")==blocked
+    end
+    for swap in ((program="other",),(question="other",),(selected="other",),(catalog="other",))
+        @test_throws ErrorException T.construction_slice_publication(merge(receipt,swap),output,image,"c")
+    end
+    @test_throws ErrorException T.construction_slice_publication(receipt,merge(output,(question="other",)),image,"c")
+end

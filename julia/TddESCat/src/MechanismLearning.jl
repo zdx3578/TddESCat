@@ -1874,7 +1874,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         push!(knowledge.active,active)
     end
     push!(task.accepted,id)
-    return (;definition=id,model=rid,question=task.base_question,evidence,model_added,
+    return (;definition=id,model=rid,question=task.base_question,evidence,proof=evidence_ref,model_added,
         definition_added=id in get(publication,:new_definitions,()),new_evidence=added)
 end
 
@@ -2017,6 +2017,16 @@ function extend_joint_output_construction!(knowledge,rule,probe,observations,dir
     return key
 end
 
+# Only the requested slice can produce its publication witness. Other
+# outputs accepted during the same intervention keep separate provenance.
+function construction_slice_publication(feedback,adopted,image,catalog)
+    feedback.status in ("ordinary_slice_already_due","construction_slice_reordered") || return feedback
+    feedback.selected==feedback.question==adopted.question && feedback.catalog==catalog &&
+        feedback.program==image.program || error("Detached construction slice publication")
+    witness=(;adopted.question,adopted.definition,adopted.proof,catalog)
+    return merge(feedback,(publication=witness,))
+end
+
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64,diagnosis=nothing,feedback=nothing,
                                        path_changes=nothing)
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
@@ -2128,7 +2138,12 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         end
         record_partition_conflicts!(knowledge,task,diagnostics)
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
-        isnothing(adopted) || push!(activated,adopted)
+        if !isnothing(adopted)
+            push!(activated,adopted)
+            if slice==1 && !isnothing(feedback) && !isnothing(feedback[]) && key==task.base_question
+                feedback[]=construction_slice_publication(feedback[],adopted,image,task.front.catalog)
+            end
+        end
     end
     advance_typed_joint_sources!(knowledge,directory,limits,work;published=!isempty(activated))
     return activated

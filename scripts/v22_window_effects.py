@@ -52,6 +52,88 @@ def change(request, result, row, check, decision):
                 effect="computation" if moved else "unchanged")
 
 
+def publication_key(record):
+    return tuple(record[field] for field in ("question", "definition", "proof"))
+
+
+def publication_at(public, event, phase, sequence):
+    """Read a committed library at its original cutoff, including a missing release."""
+    import re
+
+    path = Path("learning/cognitive-journal") / f"{event}-{phase}.json"
+    pointer = json.loads(read_public_file(public, path)[0])
+    body = json.loads(public_blob(public, pointer["manifest"]))
+    require(body["event"] == event and body["changes"]["phase"] == phase and
+            (body["sequence"] < sequence if phase == "dispatch" else body["sequence"] == sequence),
+            "Construction publication has a different cutoff")
+    ref = ((body.get("knowledge_release") or {}).get("library") or {}).get("construction")
+    if ref is None:
+        return None, []
+    require(isinstance(ref, str) and re.fullmatch("[0-9a-f]{64}", ref), "Invalid construction release reference")
+    raw = read_public_file(public, Path("publication") / f"construction-{ref}.json")[0]
+    require(sha256(raw).hexdigest() == ref, "Changed construction release")
+    return ref, json.loads(raw)["evidence"]
+
+
+def contains_witness(rows, published, program):
+    from scripts.v14_public_validation import semantic_digest
+
+    for row in rows:
+        proof = row.get("typed_evidence")
+        if (proof is None or (proof["question"], row["stable_id"], proof["evidence_ref"]) != publication_key(published)
+                or proof.get("catalog") != published["catalog"] or proof["structure"]["row_program"] != program):
+            continue
+        samples = proof["samples"]
+        require(samples and semantic_digest(samples) == proof["evidence_ref"]
+                and proof["structure"]["definition"]["stable_id"] == row["stable_id"]
+                and [s["event"] for s in samples] == row["events"], "Unbound construction training evidence")
+        return True
+    return False
+
+
+def publication_change(public, request, row, reply):
+    witness = reply["publication"]
+    require(reply["status"] in {"ordinary_slice_already_due", "construction_slice_reordered"}
+            and reply["selected"] == witness["question"] == request["question"]
+            and request["catalog"] == witness["catalog"] == reply["catalog"]
+            and reply.get("program") is not None and reply["constructed_in_intervention"] >= 1,
+            "Construction publication does not belong to the addressed slice")
+    before, old = publication_at(public, row["before"], "dispatch", row["sequence"])
+    after, new = publication_at(public, row["event"], "event_fit", row["sequence"])
+    present = contains_witness(new, witness, reply["program"])
+    prior = contains_witness(old, witness, reply["program"])
+    return dict(**witness, program=reply["program"], before=before, after=after,
+                status="not_visible" if not present else "existing" if prior else "first_publication",
+                first_use=None, command_increment=None)
+
+
+def first_publication_use(public, row, use, publication):
+    event = json.loads(read_public_file(public, Path("events")/(row["event"]+".json"))[0])
+    data = read_public_file(public, Path("decisions")/(row["command"]+".json"))[0]
+    checks = read_public_file(public, Path("checks")/(row["command"]+".json"))[0]
+    require(event["event_id"] == use["event"] == row["event"] and event["completion"] == "confirmed"
+            and event["command_ref"] == row["command"] and event["before_ref"] == use["before"] == row["before"]
+            and event["sequence"] == use["cutoff"] == row["sequence"]
+            and event["action"] == use["action"] == row["action"] and event["response_blob"] == use["response"] == row["response"]
+            and sha256(data).hexdigest() == event["dispatch"]["decision_sha256"]
+            and sha256(checks).hexdigest() == row["check"] and publication_key(use) == publication_key(publication),
+            "Detached first construction use")
+    decision, proof = json.loads(data), json.loads(checks)
+    readings = [u for u in proof["public_relation_feedback"]["construction_uses"]
+                if publication_key(u) == publication_key(publication)]
+    require(proof["event_ref"] == row["event"] and decision["action"] == use["action"] and use in readings,
+            "Missing original construction consumer")
+    for reading in readings:
+        links = [entry for entry in decision.get("construction_use_lineage", ())
+                 if all(entry[k] == reading[k] for k in ("query", "problem", "question", "definition", "proof"))]
+        require(len(links) == 1 and all(reading[k] == use[k] for k in
+                ("event", "before", "response", "action", "cutoff")), "Detached first construction read")
+    ref, evidence = publication_at(public, row["before"], "dispatch", row["sequence"])
+    require(contains_witness(evidence, publication, publication["program"]), "Consumption after a lost publication")
+    return dict(event=row["event"], before=row["before"], sequence=row["sequence"], library=ref,
+                reads=[{k: u[k] for k in ("problem", "query", "purpose", "status", "independent")} for u in readings])
+
+
 def confirmed(public, request, result, row):
     event = json.loads(read_public_file(public, Path("events")/(row["event"]+".json"))[0])
     name = row["command"]+".json"
@@ -65,7 +147,13 @@ def confirmed(public, request, result, row):
             and sha256(checks).hexdigest() == row["check"] == proof["check"]
             and sha256(data).hexdigest() == event["dispatch"]["decision_sha256"],
             "Detached window feedback")
-    return change(request, result, row, json.loads(checks), json.loads(data))
+    check = json.loads(checks)
+    item = change(request, result, row, check, json.loads(data))
+    if request["owner"] == "construction":
+        reply = check["window_construction_feedback"]
+        if "publication" in reply:
+            item["publication"] = publication_change(public, request, row, reply)
+    return item
 
 
 def routes(public, windows):
@@ -75,6 +163,7 @@ def routes(public, windows):
     next_step = 1
     waiting = defaultdict(list)
     counts, changes = Counter(), []
+    pending, inactive, blocked = {}, set(), {}
     for window in windows:
         body = json.loads(public_blob(public, window["record"]))
         require(body["start_step"] == window["start"] == next_step and body["end_step"] == window["end"]
@@ -117,8 +206,42 @@ def routes(public, windows):
             counts["first_followup_changes"] += int(item["first_followup"] and item["effect"] != "unchanged")
             counts[item["effect"]] += 1
             counts["resumed"] += int(bool(item["waits"]) and item["effect"] == "command")
+            if request["owner"] == "construction":
+                if response["status"] in {"no_construction_work", "stale_construction_scope", "public_scope_changed"}:
+                    blocked[key] = response
+                    counts["blocked_attempts"] += 1
+                if "continuation" in request:
+                    item["continuation"] = request["continuation"]
+                    counts["retried_slices"] += int(response["status"] in {
+                        "ordinary_slice_already_due", "construction_slice_reordered"})
+                if publication := item.get("publication"):
+                    counts["slice_" + publication["status"]] += 1
+                    if publication["status"] == "first_publication":
+                        pk = publication_key(publication)
+                        require(pk not in pending, "Overlapping unsatisfied publications")
+                        pending[pk] = row["sequence"], publication
             changes.append(item)
             consumed.add(key)
+        # Resolve only the first later receipt for an exact new publication.
+        # Observations issued before its construction or on the same event
+        # cannot be credited. A queue change supplies no command comparison.
+        for row in sorted(items.values(), key=lambda r: r.get("sequence", 0)):
+            if not pending:
+                break
+            for use in row.get("construction_uses") or ():
+                key = publication_key(use)
+                if key not in pending or row["sequence"] <= pending[key][0]:
+                    continue
+                _, publication = pending.pop(key)
+                publication["first_use"] = first_publication_use(public, row, use, publication)
+                counts["first_publication_uses"] += 1
+        for retired in body.get("construction_superseded", ()):
+            prior = retired["prior"]
+            require(prior in asked and asked[prior]["owner"] == "construction", "Unknown superseded construction")
+            blocked.pop(prior, None)
+            if prior not in consumed:
+                inactive.add(prior)
+            counts["superseded"] += 1
         source[body["id"]] = window["end"]
         for request in body["pending_requests"]:
             if request["owner"] not in ("history", "construction"):
@@ -126,8 +249,18 @@ def routes(public, windows):
             key = request["id"]
             require(key not in consumed and (request["window"] == body["id"] if key not in asked
                                              else asked[key] == request), "Window request changed its origin")
+            require(key not in inactive, "Superseded request returned")
+            if "continuation" in request and key not in asked:
+                retry = request["continuation"]
+                earlier = blocked.pop(retry["parent"], None)
+                require(earlier is not None and all(earlier[f] == retry[f] for f in ("event", "proof", "status"))
+                        and request["question"] == asked[retry["parent"]]["question"],
+                        "Construction retry borrowed a different attempt")
+                counts["reopened"] += 1
             asked[key] = request
     counts["requests"] = len(asked)
-    counts["unconfirmed"] = len(asked.keys()-consumed)
+    counts["unconfirmed"] = len(asked.keys()-consumed-inactive)
+    if pending:
+        counts["awaiting_first_use"] = len(pending)
     return dict(counts=dict(counts), changes=changes, waiting=dict(waiting),
-                unconfirmed=sorted(asked.keys()-consumed))
+                unconfirmed=sorted(asked.keys()-consumed-inactive))
