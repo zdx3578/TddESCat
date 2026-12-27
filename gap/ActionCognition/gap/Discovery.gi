@@ -162,6 +162,126 @@ ACMinima := function(columns,answers,seeds)
                seeds:=List(solutions,First));
 end;
 
+# A coordinate has a family of programs [root, reading, ...]. Each entry
+# names an observed partition, not a licence to substitute that reading.
+# Minima use partition ids. Never multiply the program aliases to decide
+# whether a joint reading is sufficient.
+ACQuotientFrontier := function(columns,answers,families,minima)
+    local n,graph,checked,split,steps,proper,admitted,branching,
+          origins,rank,r,root,row,k,ordered,visit,by_image,allowed,tries,
+          sufficient,blocks,solve,seed,result,piece,choices,tests;
+    n:=Length(answers);
+    if n<1 or IsEmpty(columns) or not ForAll(columns,c->Length(c)=n and
+        Minimum(c)>=1 and Maximum(c)<=n) or Length(Set(columns))<>Length(columns)
+        or not ForAll(families,f->not IsEmpty(f) and ForAll(f,j->j in [1..Length(columns)])) then
+        Error("invalid quotient families");
+    fi;
+    checked:=0; split:=0; steps:=List(columns,x->[]);
+    proper:=function(p,q)
+        local pair;
+        if p=q then return false; fi;
+        if not IsBound(steps[p][q]) then
+            checked:=checked+1;
+            # Every current block must have a unique image. Conversely
+            # a split in the reverse direction witnesses an actual merge.
+            pair:=ACCollision(columns[p],columns[q]);
+            if not IsEmpty(pair) then split:=split+1; fi;
+            steps[p][q]:=IsEmpty(pair) and not IsEmpty(ACCollision(columns[q],columns[p]));
+        fi;
+        return steps[p][q];
+    end;
+    admitted:=0; branching:=0;
+    origins:=List(columns,x->[]); by_image:=[]; allowed:=[]; rank:=[];
+    for r in [1..Length(families)] do
+        row:=families[r]; root:=row[1]; Add(origins[root],r);
+        by_image[r]:=[]; allowed[r]:=[];
+        for k in [1..Length(row)] do
+            if k>1 and not proper(root,row[k]) then continue; fi;
+            if not IsBound(by_image[r][row[k]]) then
+                by_image[r][row[k]]:=[];
+                if k>1 then Add(allowed[r],row[k]); fi;
+            fi;
+            Add(by_image[r][row[k]],k);
+            if k>1 then admitted:=admitted+1; fi;
+        od;
+        if Length(allowed[r])>1 then branching:=branching+1; fi;
+        # Preserve the former depth-first presentation order. If an
+        # answer is sufficient, every refinement on a path to it is too.
+        rank[r]:=[]; ordered:=0;
+        visit:=function(j)
+            local i;
+            if IsBound(rank[r][j]) then return; fi;
+            for i in [2..Length(row)] do
+                if IsBound(by_image[r][row[i]]) and proper(row[j],row[i]) then visit(i); fi;
+            od;
+            ordered:=ordered+1; rank[r][j]:=ordered;
+        end;
+        visit(1);
+    od;
+
+    graph:=ACGraph(n,columns); tries:=[]; tests:=0;
+    sufficient:=function(key)
+        local id,j;
+        id:=1;
+        for j in key do id:=graph.split(id,j); od;
+        if not IsBound(tries[id]) then
+            tests:=tests+1;
+            tries[id]:=IsEmpty(ACCollision(graph.nodes[id],answers));
+        fi;
+        return tries[id];
+    end;
+    blocks:=[];
+    # At each state the possible program origins form a product. Whether
+    # one CAN descend depends on its own family, not on its aliases.
+    # A reachable image can also be reached directly from its root, by
+    # transitivity. Emit a product only for coordinate-wise terminal choices.
+    solve:=function(base)
+        local seen,walk;
+        seen:=[];
+        walk:=function(key)
+            local group,i,p,q,j,next,permitted,terminal,axis,expand;
+            if key in seen then return; fi;
+            AddSet(seen,key);
+            terminal:=[];
+            for i in [1..Length(key)] do
+                p:=key[i]; axis:=[]; permitted:=[];
+                for group in origins[base[i]] do
+                    if not IsBound(by_image[group][p]) then continue; fi;
+                    expand:=false;
+                    for q in allowed[group] do
+                        if not proper(p,q) then continue; fi;
+                        if not IsBound(permitted[q]) then
+                            next:=ShallowCopy(key); next[i]:=q;
+                            permitted[q]:=sufficient(next);
+                            if permitted[q] then walk(next); fi;
+                        fi;
+                        if permitted[q] then expand:=true; fi;
+                    od;
+                    if not expand then
+                        for j in by_image[group][p] do Add(axis,[group,j,rank[group][j]]); od;
+                    fi;
+                od;
+                Add(terminal,axis);
+            od;
+            if ForAll(terminal,a->not IsEmpty(a)) then Add(blocks,terminal); fi;
+        end;
+        if Length(Set(base))<>Length(base) or
+           not ForAll(base,j->IsBound(origins[j]) and not IsEmpty(origins[j])) or
+           not sufficient(base) then Error("invalid minimum for recursion"); fi;
+        walk(base);
+    end;
+    for seed in minima do solve(seed); od;
+    result:=[checked,split,admitted,branching,tests,Length(blocks)];
+    for piece in blocks do
+        Add(result,Length(piece));
+        for choices in piece do
+            Add(result,Length(choices));
+            for row in choices do Append(result,row); od;
+        od;
+    od;
+    return result;
+end;
+
 # Full audit of *all* projections. Factorized include/exclude edges let
 # the verifier recover redundant programs too, without expanding them here.
 ACPartitions := function(n,columns)

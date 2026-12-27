@@ -68,6 +68,15 @@ ACRequest := function(stream,op,n,state,initial)
         return CallFuncList(ACFiniteAction,List([1..4],i->ACRead(stream,initial)));
     elif op in ["minima","partitions"] then
         m:=ACRead(stream,initial)[1];
+        if op="partitions" and m=-1 then
+            parameters:=ACRead(stream,3);
+            if Minimum(parameters)<0 then Error("negative quotient dimensions"); fi;
+            answers:=ACRead(stream,n);
+            legs:=List([1..parameters[1]],i->ACRead(stream,n));
+            rows:=List([1..parameters[2]],i->ACRead(stream,ACRead(stream,1)[1]));
+            a:=List([1..parameters[3]],i->ACRead(stream,ACRead(stream,1)[1]));
+            return ACQuotientFrontier(legs,answers,rows,a);
+        fi;
         if m<0 then Error("negative column count"); fi;
         if op="minima" then revision:=ACRead(stream,3); answers:=ACRead(stream,n); fi;
         legs:=List([1..m],i->ACRead(stream,n));
