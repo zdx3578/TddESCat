@@ -4903,7 +4903,51 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     return rows,changes
 
 
-def revision_witnesses(events):
+_MEANINGS = ("parent_meaning", "replacement_meaning")
+
+
+def revision_ledger(rows, source_hash, endpoints=()):
+    """Link both full numeric meanings to the checked command and row order."""
+    if source_hash is None:
+        return {"revisions": [*rows, *endpoints]}
+    if not rows or not isinstance(source_hash, str) or not re.fullmatch("[a-f0-9]{64}", source_hash):
+        raise ValueError("Unbound revision source")
+    entries = []
+    for row in rows:
+        if not all(k in row for k in _MEANINGS):
+            raise ValueError("Missing revision meanings")
+        entries.append({k: v for k, v in row.items() if k not in _MEANINGS})
+    return dict(revisions=[*entries, *endpoints],
+                revision_source=dict(format="checked-revision-rows/v1", count=len(entries),
+                                     check_sha256=source_hash))
+
+
+def materialized_revisions(public, event):
+    """Reopen exactly one receipt. Endpoint revisions remain inline and ordered."""
+    if "revision_source" not in event:
+        return event["revisions"]
+    source = event["revision_source"]
+    if (public is None or not isinstance(source, dict) or type(source.get("count")) is not int
+            or not 0 < source["count"] <= len(event["revisions"])):
+        raise ValueError("Missing revision source")
+    receipt = json.loads(read_public_file(public, Path("events")/(event["event"]+".json"))[0])
+    if receipt["event_id"] != event["event"] or receipt["command_ref"] != event["command"]:
+        raise ValueError("Revision receipt changed")
+    name = event["command"] + ".json"
+    raw = read_public_file(public, Path("checks")/name)[0]
+    key = hashlib.sha256(raw).hexdigest()
+    if source.get("check_sha256") != key:
+        raise ValueError("Revision source changed")
+    rows = read_public_check(public, name, raw=raw)["revisions"]
+    inline = event["revisions"][source["count"]:]
+    recovered = revision_ledger(rows, key, inline)
+    if (any(r.get("event_ref") != event["event"] for r in rows)
+            or semantic_digest(recovered) != semantic_digest({k: event[k] for k in recovered})):
+        raise ValueError("Revision rows changed identity or order")
+    return [*rows, *inline]
+
+
+def revision_witnesses(events, *, public=None):
     sources, revisions, p24, p45, withdrawals, followups = {}, {}, [], [], [], []
     destinations = {}
     for e in events:
@@ -4920,6 +4964,7 @@ def revision_witnesses(events):
     for index, event in enumerate(events):
         by_ref = {}
         checked_meanings = set()
+        meanings = None
         for change in event["revisions"]:
             if change.get("domain_continuous"):
                 for ref in change.get("refuted_queries", ()):
@@ -4957,7 +5002,11 @@ def revision_witnesses(events):
             # Multiple rejected ports may refer to this same record. Check
             # every edge, but re-encode each *actual* pair of meanings once.
             if id(change) not in checked_meanings:
-                if any(semantic_digest(change[k+"_meaning"]) != change[k+"_semantics"]
+                if meanings is None:
+                    full = materialized_revisions(public, event)
+                    meanings = {id(row): original for row, original in zip(event["revisions"], full, strict=True)}
+                    del full
+                if any(semantic_digest(meanings[id(change)][k+"_meaning"]) != change[k+"_semantics"]
                        for k in ("parent", "replacement")):
                     raise ValueError("Invalid definition revision lineage")
                 checked_meanings.add(id(change))
@@ -13965,14 +14014,16 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             verify_endpoint_reuses = receipt_endpoint_reuse_at_dispatch(decision, closure_session)
             raw_check = read_public_file(public, Path("checks") / (command + ".json"))[0]
             decision_digest = hashlib.sha256(decision_bytes).hexdigest()
+            check_digest = hashlib.sha256(raw_check).hexdigest()
             if "paid_check_version" in closure_session or "paid_check_version" in decision:
                 checked_payment_seal(public, closure_session, decision, event, decision_digest,
-                                hashlib.sha256(raw_check).hexdigest())
+                                check_digest)
                 if closure_session.get("paid_check_version") == 1:
                     if command in paid_commands:
                         raise ValueError("Duplicate paid command")
                     paid_commands.add(command)
             check = json.loads(raw_check)
+            revision_source = check_digest if "revision_terms" in check else None
             del raw_check
             check = expand_effect_verdicts(check, decision.get("effect_declarations", ()), decision_digest)
             if (type(decision.get("control_components_version", 0)) is not int
@@ -14888,7 +14939,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 "level": prior["levels_completed"], "frames": event["frame_count"], "role_binding": relation.get("binding"),
                 "candidate_roles": evidence.get("candidate_roles"), "evidence_complete": evidence.get("complete"),
                 "unexplained_pixels": len(evidence.get("residual", ())), "declared_obligations": coverage.get("obligations"),
-                "group": relation.get("confirmation_group"), "revisions": [*check.get("revisions", []),*endpoint_changes],
+                "group": relation.get("confirmation_group"),
+                **revision_ledger(check.get("revisions", ()), revision_source, endpoint_changes),
                 "prior_level_reuse": new_uses, "causal_qualification": coverage.get("qualification", "unknown")})
             rows = check.get("effect_query_checks", [])
             if rows:
@@ -14922,7 +14974,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     win, scorecard_sha = public_scorecard_win(public, game, final)
     catalog_size = sum(sum(4096 if a == 6 else 1 for a in ctx[2]) for ctx in available)
     read_revision_sources(public,obligations,numeric_versions)
-    p24, p45, withdrawals, followups = revision_witnesses(obligations)
+    p24, p45, withdrawals, followups = revision_witnesses(obligations, public=public)
     for row in obligations:
         row.pop("prefix_frame")
     p46 = bool(obligations) and len(ledger_events) == len(obligations) and not unverified_questions

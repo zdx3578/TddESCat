@@ -454,8 +454,65 @@ end
 # An unchanged container still has mutable children. Match every scalar
 # and reference in storage order, then visit the old edges individually.
 const CheckedWireDictionary = Union{Dict{String,Any},Dict{String,NamedTuple},Dict{String,String}}
-const CheckedWireContainer = Union{CheckedWireDictionary,Vector{Any},Vector{Dict{String,Any}},
+const CheckedWireContainer = Union{CheckedWireDictionary,Dict{String,Int},Vector{Any},Vector{Dict{String,Any}},
                                    Vector{NamedTuple},Set{String},RelationConstructionFrontier}
+
+# Only the immutable wire values are shared. Each mutable dictionary still
+# has its own graph slot, owner and dirty bit. This index lasts one traversal,
+# so it cannot keep old knowledge alive. Compare ordered cells on every hit.
+const IntegerCells = Vector{Tuple{String,Int}}
+const IntegerImages = Dict{UInt,IntegerCells}
+
+function same_integer_cells(table::Dict{String,Int},cells::IntegerCells)
+    length(table)==length(cells) || return false
+    i=0
+    for (name,value) in table
+        i+=1
+        cells[i]===(name,value) || return false
+    end
+    true
+end
+
+function integer_image!(images::IntegerImages,table::Dict{String,Int})
+    key=UInt(length(table))
+    for (name,value) in table
+        key=hash(value,hash(name,key))
+    end
+    prior=get(images,key,nothing)
+    !isnothing(prior) && same_integer_cells(table,prior) && return prior
+    return images[key]=Tuple{String,Int}[(k,v) for (k,v) in table]
+end
+
+# A page may have a different iteration order from a locally rebuilt Dict.
+# Preserve the page order verbatim and build a fresh mutable owner from it.
+function restore_integer_table!(images::IntegerImages,entry)
+    rows=entry[3]
+    key=UInt(length(rows))
+    for row in rows
+        row isa Union{AbstractVector,Tuple} && length(row)==2 &&
+            row[1] isa String && row[2] isa Int || error("Invalid integer feature cell")
+        key=hash(row[2],hash(row[1],key))
+    end
+    cells=get(images,key,nothing)
+    if isnothing(cells) || length(cells)!=length(rows) ||
+            !all(i->cells[i]===(rows[i][1],rows[i][2]),eachindex(rows))
+        cells=Tuple{String,Int}[(r[1],r[2]) for r in rows]
+        images[key]=cells
+    end
+    # Match the original incremental construction. Size-hinting here
+    # could change iteration order on a subsequent incremental write.
+    table=Dict{String,Int}()
+    for (name,value) in cells
+        table[name]=value
+    end
+    length(table)==length(rows) || error("Duplicate integer feature cell")
+    entry[3]=cells
+    return table
+end
+
+function same_wire_container(x::Dict{String,Int},entry,edges,owners)
+    entry[1]=="dict" && isempty(edges) && entry[3] isa IntegerCells && same_integer_cells(x,entry[3])
+end
 
 @inline function same_wire_child(@nospecialize(v),@nospecialize(row),owners,edges,k)
     if v isa Union{Nothing,Bool,Int,String}
@@ -565,6 +622,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
     type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
     field_labels = IdDict{Any,Vector{String}}()
+    integer_images=IntegerImages()
     seen = BitSet()
     reused = BitSet()
     enclosing = Int[]
@@ -767,6 +825,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                     sort!(ordered)
                 end
                 Any["dict",typeid(typeof(x)),[[pack(k),pack(x[k])] for k in ordered]]
+            elseif x isa Dict{String,Int} && !isnothing(epoch)
+                Any["dict",typeid(typeof(x)),integer_image!(integer_images,x)]
             elseif isnothing(columns)
                 entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
                 Any["dict",typeid(typeof(x)),entries]
@@ -860,6 +920,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
     types = restore_type.(wire["types"])
     nodes = wire["nodes"]
     objects = Dict{Int,Any}()
+    integer_images=IntegerImages()
     visiting = BitSet()
     edges = isnothing(epoch) ? nothing : [Int[] for _ in nodes]
     enclosing = Ref(0)
@@ -937,6 +998,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             restore_scalar_answers(entry,unpack)
         elseif kind == "digest_pairs"
             restore_digest_pairs(entry,types,store,unpack)
+        elseif kind == "dict" && !isnothing(epoch) && types[entry[2]]===Dict{String,Int}
+            restore_integer_table!(integer_images,entry)
         elseif kind == "dict"
             dict = types[entry[2]]()
             for (k,v) in entry[3]
