@@ -1,6 +1,8 @@
 """Rebuild the visible and mandatory parts of a V22 scalar competition."""
+import re
+
 from tests.bench.v14_numeric_process import shape
-from scripts.v22_operational import action, require
+from scripts.v22_operational import action, digest, require
 
 
 def visible_centers(groups):
@@ -19,6 +21,35 @@ def visible_centers(groups):
     return order
 
 
+def program_points(candidates):
+    """A pending command port may become a binding question before it can control."""
+    points, bindings = set(), {}
+    for row in candidates:
+        command = row["action"]
+        if row["source"] == "program" and command["id"] == 6:
+            points.add(action(command)[1:])
+        scope = row.get("program_binding_scope")
+        if scope is None:
+            continue
+        subject = row.get("subject")
+        service = row.get("planning_service")
+        require(row["source"] == "public_goal" and row.get("reason") == "observe_program_binding"
+                and row.get("control") is False and row.get("contrast") is True
+                and isinstance(service, dict) and set(service) == {"linked", "binding"}
+                and service["linked"] is False and service["binding"] is True
+                and isinstance(scope, str) and re.fullmatch("[0-9a-f]{64}", scope)
+                and set(command) == {"id", "x", "y"} and command["id"] == 6
+                and all(type(i) is int for i in command.values())
+                and isinstance(subject, list) and len(subject) == 3 and isinstance(subject[0], str)
+                and re.fullmatch("[0-9a-f]{64}", subject[0])
+                and subject[1:] == ["observe_program_binding", list(action(command))]
+                and row.get("question") == digest(["public_goal", [subject, scope]])
+                and bindings.setdefault(scope, action(command)) == action(command),
+                "Unbound program role in protected coordinates")
+        points.add(action(command)[1:])
+    return points
+
+
 def verified_ranking(decision, report, groups, menu, repeat):
     """Only the caller that verified the history, roles and capacity may supply this report."""
     require(report is decision.get("operational_domain") and report["version"] == 1
@@ -29,8 +60,7 @@ def verified_ranking(decision, report, groups, menu, repeat):
     require(set(points) == order.keys() and len(points) == len(order)
             and [order[p] for p in points] == sorted(order.values()), "Changed component ranking")
     protected = [tuple(p) for p in domain["protected"]]
-    programs = {action(c["action"])[1:] for c in decision["task_arbitration"]["candidates"]
-                if c["source"] == "program" and c["action"]["id"] == 6}
+    programs = program_points(decision["task_arbitration"]["candidates"])
     if repeat is not None:
         require(protected and protected[0] == repeat[1:], "Repeat lost its compulsory position")
         programs.add(repeat[1:])
