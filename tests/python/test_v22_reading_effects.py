@@ -11,7 +11,8 @@ import numpy as np
 from scripts.v21_spatial_crossing import side_targets
 from scripts.v21_timing_effects import windows
 from scripts.v21_unclaimed import ObservationAudit
-from scripts.v22_reading_effects import MEASURES, ReadingEffects, first_difference, reading_batch
+from scripts.v22_health import identity
+from scripts.v22_reading_effects import MEASURES, ReadingEffects, first_difference, iter_readings, reading_batch
 from scripts.v22_reading_roles import read_query, review_roles
 from scripts.v22_reading_windows import numeric_readings, phase_signature
 
@@ -260,6 +261,47 @@ class Readers(unittest.TestCase):
             self.assertEqual(len(audit.revisions), int(n == 4))
         self.assertEqual(audit.revisions[0]["admission"]["event"], "e2")
         self.assertEqual(audit.revisions[0]["event"], "e4")
+
+    def test_shared_sources_restore_every_read_and_reject_rehashed_drift(self):
+        r = self.setup_audit()
+        r.row = dict(event="e1", step=1, segment=1, group="g1", readings={t: [] for t in MEASURES})
+        r.steps.append(r.row)
+        for i, supplier in enumerate(({}, {"supplier": None}, {"supplier": "s"})):
+            evidence = dict(job=1, definition="d", origin=[3, 2], command=[6, 4, 2], **supplier)
+            r.sample("direction_agree", i, True, "issued", consumed=True, version="v", evidence=evidence)
+            r.sample("families_agree", i, True, "issued", consumed=True, version="v", evidence=evidence)
+        report = r.finish(dict(game="g", last_prefix="p", actions=1))
+        self.assertEqual(len(report["sources"]["evidence"]), 1)
+        self.assertIn("s", report["sources"]["hashes"])
+        for task in ("12", "17"):
+            one, = report["tasks"][task]["events"]
+            self.assertEqual(list(iter_readings(report, one)), r.row["readings"][task])
+
+        def replay(edited):
+            edited["digest"] = identity({k: v for k, v in edited.items() if k != "digest"})
+            return reading_batch([dict(game="g", receipts=dict(last_prefix="p"),
+                                       health=dict(actions=1, reading_effects=edited))])
+        self.assertEqual(replay(report)["rates"], report["rates"])
+        for change in ("unused", "swap", "negative", "false", "shadow", "first_error", "header"):
+            edited = deepcopy(report)
+            event = edited["tasks"]["12"]["events"][0]
+            ref = event["readings"][0]["source"]
+            if change == "unused":
+                edited["sources"]["hashes"].append("unused")
+            elif change == "swap":
+                ref[0], ref[1] = ref[1], ref[0]
+            elif change == "negative":
+                ref[3] = -1
+            elif change == "false":
+                ref[3] = False
+            elif change == "shadow":
+                edited["sources"]["evidence"][0]["supplier"] = "s"
+            elif change == "header":
+                event["event"] = "other"
+            else:
+                edited["tasks"]["12"]["first_error"] = {"reason": "injected"}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replay(edited)
 
     def test_reset_does_not_inflate_metrics_or_issue_authority(self):
         r = self.setup_audit()

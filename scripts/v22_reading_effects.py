@@ -65,6 +65,60 @@ def first_difference(ticket, before, after):
     return dict(actual=len(actual), layers=dict(totals), first=first, causal_authority=False)
 
 
+class ReadingSources:
+    """Intern repeated inverse queries. Keep the exact job, members, proof and supplier recoverable."""
+
+    def __init__(self):
+        self.hashes, self.evidence = {}, {}
+        self.pool = dict(version=1, hashes=[], evidence=[])
+
+    def _id(self, key):
+        if key not in self.hashes:
+            self.hashes[key] = len(self.hashes)
+            self.pool["hashes"].append(key)
+        return self.hashes[key]
+
+    def pack(self, reading):
+        body = dict(reading)
+        evidence = dict(body.pop("evidence"))
+        version = body.pop("version")
+        definition = evidence.pop("definition")
+        refs = [self._id(body.pop("problem")), self._id(version), self._id(definition)]
+        # A supplier can be absent, explicitly null, or a distinct paid issuance.
+        supplier = self._id(evidence.pop("supplier")) if "supplier" in evidence else None
+        key = identity(evidence)
+        if key not in self.evidence:
+            self.evidence[key] = len(self.evidence)
+            self.pool["evidence"].append(evidence)
+        refs.append(self.evidence[key])
+        if supplier is not None:
+            refs.append(supplier)
+        return dict(body, source=refs)
+
+
+def iter_readings(report, event):
+    """Losslessly expand a task event. Inline records are also understood."""
+    pool = report.get("sources")
+    for row in event["readings"]:
+        if "source" not in row:
+            yield row
+            continue
+        require(pool and type(pool["version"]) is int and pool["version"] == 1
+                and set(pool) == {"version", "hashes", "evidence"}, "unregistered reading references")
+        expanded = dict(row)
+        refs = expanded.pop("source")
+        hashes = pool["hashes"]
+        require(len(refs) in (4, 5) and all(type(i) is int and 0 <= i <
+                len(pool["evidence"] if j == 3 else hashes) for j, i in enumerate(refs))
+                and not expanded.keys() & {"problem", "version", "evidence"}, "invalid reading reference")
+        detail = pool["evidence"][refs[3]]
+        require(not detail.keys() & {"definition", "supplier"}, "ambiguous reading evidence")
+        evidence = dict(detail, definition=hashes[refs[2]])
+        if len(refs) == 5:
+            evidence["supplier"] = hashes[refs[4]]
+        yield dict(expanded, problem=hashes[refs[0]], version=hashes[refs[1]], evidence=evidence)
+
+
 class ReadingEffects:
     """Keep references and unresolved obligations. Images stay in the existing public ledger."""
 
@@ -267,7 +321,7 @@ class ReadingEffects:
 
     def finish(self, summary):
         require(summary["actions"] == len(self.steps), "lost reading event")
-        tasks, counts = {}, Counter()
+        tasks, counts, sources = {}, Counter(), ReadingSources()
         for task, names in MEASURES.items():
             events, group = [], Counter()
             for row in self.steps:
@@ -293,6 +347,10 @@ class ReadingEffects:
                                          age=len(self.steps)-item["step"]))
             bad = next((dict(event=e["event"], step=e["step"], **r) for e in events for r in e["readings"]
                         if r["result"] is not None and r["result"] == (r["metric"] in NEGATIVE)), None)
+            if task in ("12", "17"):
+                for event in events:
+                    event["readings_digest"] = identity(event["readings"])
+                    event["readings"] = [sources.pack(r) for r in event["readings"]]
             tasks[task] = dict(counts=dict(group), rates=metrics(group, TASK_RATES[task]), events=events,
                                problems=problems, first_error=bad,
                                revisions=[x for x in self.revisions if x["task"] == task],
@@ -302,7 +360,7 @@ class ReadingEffects:
                       tasks=tasks, counts=dict(counts), rates=metrics(counts), role_evidence=self.protocol,
                       differences=[dict(event=r["event"], step=r["step"], **r["difference"])
                                    for r in self.steps if r.get("difference")],
-                      control_gain=None)
+                      sources=sources.pool, control_gain=None)
         result["digest"] = identity(result)
         return json.loads(json.dumps(result, allow_nan=False))
 
@@ -317,17 +375,32 @@ def reading_batch(rows):
                 "foreign reading review or unsupported control")
         require(report.get("digest") == identity({k: v for k, v in report.items() if k != "digest"}),
                 "changed reading review")
-        merged = Counter()
-        for task, item in report["tasks"].items():
+        merged, used, headers = Counter(), ReadingSources(), {}
+        for task in MEASURES:
+            item = report["tasks"][task]
             recovered = Counter()
-            seen = set()
+            seen, last, first_error = set(), 0, None
+            require(item["last_checked"] == report["actions"], "incomplete reading task")
             for event in item["events"]:
-                require(event["event"] not in seen and 0 < event["step"] <= report["actions"],
+                require(event["event"] not in seen and last < event["step"] <= report["actions"],
                         "duplicate reading event")
                 seen.add(event["event"])
-                for r in event["readings"]:
+                last = event["step"]
+                header = {k: v for k, v in event.items() if k not in ("readings", "readings_digest")}
+                require(headers.setdefault(last, header) == header, "different reading receipt")
+                expanded = list(iter_readings(report, event))
+                if task in ("12", "17") and "sources" in report:
+                    require(identity(expanded) == event["readings_digest"], "changed expanded evidence")
+                for raw, r in zip(event["readings"], expanded, strict=True):
+                    if task in ("12", "17") and "sources" in report:
+                        require(used.pack(r) == raw, "changed reading source order or binding")
+                    else:
+                        require(raw == r, "unexpected reading reference")
                     name = r["metric"]
-                    require(name in MEASURES[task], "changed task assignment")
+                    require(name in MEASURES[task] and type(r["required"]) is type(r["consumed"]) is bool
+                            and (r["result"] is None or type(r["result"]) is bool), "changed reading condition")
+                    if first_error is None and r["result"] is not None and r["result"] == (name in NEGATIVE):
+                        first_error = dict(event=event["event"], step=last, **r)
                     recovered["rd_"+task+"_opportunities"] += int(r["required"])
                     recovered["rd_"+task+"_consumed"] += int(r["consumed"])
                     if r["result"] is None:
@@ -335,9 +408,12 @@ def reading_batch(rows):
                     else:
                         recovered["rd_"+name+"_trials"] += 1
                         recovered["rd_"+name+"_hits"] += int(r["result"])
+            require(identity(first_error) == identity(item["first_error"]), "changed first reading error")
             require(dict(recovered) == item["counts"] and metrics(recovered, TASK_RATES[task]) == item["rates"],
                     "changed reading denominators")
             merged.update(recovered)
         require(dict(merged) == report["counts"] and metrics(merged) == report["rates"], "unmatched reading totals")
+        if "sources" in report:
+            require(identity(used.pool) == identity(report["sources"]), "unused or duplicated reading evidence")
         counts.update(merged)
     return dict(counts=dict(counts), rates=metrics(counts), control_gain=None)
