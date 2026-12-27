@@ -23,7 +23,13 @@ function authority_request(mode,rows)
     # A concurrent math request may be in the same channel. Hold its
     # reentrant lock until this particular sequence has been captured.
     lock(w.kernel.guard) do
+        before=w.kernel.traffic[op]
         reply=NativeActionCategory.exchange(w,request,"authority")
+        # The mode written above and this delta are in one critical section.
+        # Account for a completed refusal before interpreting the verdict.
+        amounts=w.kernel.traffic[op] .- before
+        modes=w.kernel.authority_traffic
+        modes[mode]=get(modes,mode,(0,0,0,0)) .+ amounts
         !isempty(reply) && first(reply)!=0 || error("Native authority refused mode $mode: $reply")
         (;reply,sequence=w.kernel.sequence,session=w.kernel.session)
     end

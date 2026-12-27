@@ -21,6 +21,7 @@ mutable struct ActionKernel
     search_windows::Dict{Tuple{UInt,Symbol},NamedTuple}
     # Completed protocol exchanges, without any bindings or model identity.
     traffic::Vector{NTuple{4,Int}}
+    authority_traffic::Dict{Int,NTuple{4,Int}}
     guard::ReentrantLock
 end
 
@@ -75,7 +76,7 @@ function with_action_kernel(f,gap,roots,versions)
         expected=["ready",string(ACTION_PROTOCOL),string(session),"0",versions...,join(ACTION_OPERATIONS,',')]
         ready==expected || error("Native CAP identity mismatch: expected $expected, loaded $ready")
         kernel=ActionKernel(process,copy(versions),session,0,0,0,Dict(),0,0,0,0,Dict(),
-                            fill((0,0,0,0),length(ACTION_OPERATIONS)),ReentrantLock())
+                            fill((0,0,0,0),length(ACTION_OPERATIONS)),Dict(),ReentrantLock())
         result=f(kernel)
         lock(kernel.guard) do
             write(process,"$ACTION_PROTOCOL $session $(kernel.sequence+1) 0 0\n")
@@ -89,6 +90,15 @@ function with_action_kernel(f,gap,roots,versions)
             isempty(read(process,String)) || error("Duplicate native reply")
             wait(process)
             success(process) || error("Native action session failed")
+            authority=kernel.traffic[findfirst(==("authority"),ACTION_OPERATIONS)]
+            total=(0,0,0,0)
+            for mode in sort!(collect(keys(kernel.authority_traffic)))
+                row=kernel.authority_traffic[mode]
+                total=total .+ row
+                println(stderr,"action_cap_authority session=",session," mode=",mode,
+                        " requests=",row[1]," sent=",row[2]," received=",row[3]," wall_ns=",row[4])
+            end
+            total==authority || error("Unattributed native authority traffic")
             for row in operation_traffic(kernel)
                 println(stderr,"action_cap_work session=",session," operation=",row.operation,
                         " requests=",row.requests," sent=",row.sent," received=",row.received," wall_ns=",row.wall_ns)

@@ -183,7 +183,7 @@ class CapabilityEvidence(unittest.TestCase):
         # Only test accounting and dispatch to the mandatory verifier.
         games = [f"fixture{i}" for i in range(25)]
         launch = dict(commit=self.older, budget=50)
-        accounting = patch("scripts.v22_capabilities.launch_accounting", return_value=(False, None))
+        accounting = patch("scripts.v22_capabilities.launch_accounting", return_value=(False, None, False))
         accounting.start()
         self.addCleanup(accounting.stop)
         self.save("manifest.json", dict(verifier=dict(commit=self.older), games=games, launch=launch))
@@ -201,7 +201,8 @@ class CapabilityEvidence(unittest.TestCase):
         self.save("captures/collection-end.json", dict(ending=launch, rows=rows))
         status = dict(summary=dict(games=25, planned_actions=1250, selected=25))
 
-        def inspect(public, out, *, require_native, require_projections):
+        def inspect(public, out, *, require_native, require_projections, require_modes):
+            self.assertFalse(require_modes)
             self.assertTrue(require_native and require_projections)
             out.mkdir(parents=True)
             fixture = rows[games.index(public.parent.name)]["receipts"]

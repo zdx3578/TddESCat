@@ -322,7 +322,7 @@ class Receipts:
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
-def inspect(public, directory, *, partial=False, require_projections=False, require_native=False):
+def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
@@ -337,7 +337,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
         if not partial:
             from scripts.v21_action_category import ACTION_OPERATIONS
             from scripts.v22_native_traffic import verified_traffic
-            summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS)
+            summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS, require_modes=require_modes)
     history = history_report(ledger.uses)
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))

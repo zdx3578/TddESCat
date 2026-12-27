@@ -56,3 +56,44 @@ class TrafficTests(TestCase):
         (self.p/"solver.log").write_bytes(self.log.replace(b"requests=4", b"requests=2").replace(
             b"requests=6", b"requests=4"))
         self.assertRaises(ValueError, self.verify)
+
+    def test_mode_rows_are_a_conserved_partition_not_additional_calls(self):
+        def mode(index):
+            return (f"action_cap_authority session=14 mode={index} requests=1 sent=30 "
+                    "received=21 wall_ns=32\n").encode()
+        old = self.log
+        records = b"".join(map(mode, range(1, 6)))
+        totals = old.replace(b"requests=4 sent=120 received=84 wall_ns=128",
+                             b"requests=5 sent=150 received=105 wall_ns=160").replace(
+                             b"requests=6 sent=190 received=144", b"requests=7 sent=220 received=165")
+        log = records+totals
+        (self.p/"solver.log").write_bytes(log)
+        actual = verified_traffic(self.p, self.steps, ACTION_OPERATIONS, require_modes=True)
+        self.assertEqual(set(actual["authority_modes"]), set("12345"))
+        self.assertEqual(actual["sessions"][0]["calls"], 7)
+        self.assertEqual(sum(a["requests"] for a in actual["operations"].values()), 7)
+        self.assertEqual(actual["operations"]["authority"]["requests"], 5)
+        self.assertNotIn("authority_modes", completed_sessions(old, ACTION_OPERATIONS)[14])
+        for altered in (old, records, totals, mode(1)+log, totals+records,
+                        log.replace(mode(2), b""), log.replace(mode(2), mode(32)),
+                        log.replace(b"session=14", b"session=15", 1), log.replace(b"wall_ns=32", b"wall_ns=33", 1),
+                        log.replace(b"sent=30", b"sent=28", 1), log.replace(b"received=21", b"received=23", 1)):
+            with self.assertRaises(ValueError):
+                completed_sessions(altered, ACTION_OPERATIONS, require_modes=True)
+        for key in range(1, 6):
+            (self.p/"solver.log").write_bytes(log.replace(mode(key), mode(12)))
+            with self.assertRaisesRegex(ValueError, "Missing native issue"):
+                self.verify()
+        # A restart may close a real action in a different session.
+        other = dict(slot=self.cmd, issued=14, sequence=1, session=21)
+        (self.p/"learning"/"authority"/"closed"/(self.cmd+".json")).write_text(json.dumps(other))
+        self.assertEqual(self.verify()["authority_modes"]["4"]["requests"], 1)
+
+    def test_registered_transaction_domains_are_bounded_by_the_server(self):
+        import re
+        from scripts.v22_capabilities import AUTHORITY_TASKS
+        source = Path(__file__).resolve().parents[2]/"gap/ActionCognition/gap/Transactions.gi"
+        widths = json.loads(re.search(r'BindGlobal\("ACTransactionWidths",(\[.*?\])\);', source.read_text())[1])
+        self.assertEqual(list(AUTHORITY_TASKS), list(range(1, 1+len(widths))))
+        self.assertIn(6, AUTHORITY_TASKS[6])
+        self.assertNotIn(6, AUTHORITY_TASKS[4])
