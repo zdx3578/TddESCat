@@ -8,6 +8,7 @@ from scripts.v14_public_prefix import read_public_file
 from scripts.v14_public_validation import checked_future_abstraction, phase_contract_values
 from scripts.v18_object_stability import stability_outcomes
 from scripts.v22_goal_producers import planning_goals, reconstructed_goals
+from scripts.v22_goal_projection import projected_trials
 from scripts.v22_goal_trials import frozen_group, review_interventions, score_group
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_operational import action, legal
@@ -122,12 +123,13 @@ def advance_path(future, index, prior, command, data, *, continuous, signed):
 class Distinctions:
     def __init__(self):
         self.pending = None
+        self.history = [0]
 
     def check(self, decision, event, check, prior, data, continuous):
         arb = decision["task_arbitration"]
         seen, trials = set(), []
         for p in [*arb["candidates"], arb.get("phase_companion")]:
-            if not p or p["reason"] != "test_phase_response" or not p.get("ready", p["question"] in arb["ready"]):
+            if not p or p["reason"] != "test_phase_response" or not p.get("ready", p["question"] in arb.get("ready", ())):
                 continue
             require(p["question"] not in seen, "duplicate phase opportunity")
             seen.add(p["question"])
@@ -137,12 +139,19 @@ class Distinctions:
         delayed = proof.get("delayed")
         marker = next((c["projected_distinction"] for c in decision["question_contracts"]
                        if c.get("projected_distinction")), None)
+        handled = set()
+        if self.pending:
+            handled.add((self.pending["problem"], self.pending["definition"]))
         if self.pending and (not marker or marker["digest"] != self.pending["definition"]
                              or self.pending["last"] != event["before_ref"]):
-            trials.append(dict(problem=self.pending["problem"], status="not_issued",
-                               origin=self.pending["origin"], position=self.pending["index"]+1,
-                               reachable=self.pending["index"]+1 == len(self.pending["future"]["steps"]),
-                               executed=False))
+            path = self.pending
+            if path["index"] < 0:
+                outcome = dict(status="not_issued", reachable=False, executed=False)
+            else:
+                outcome = advance_path(path["future"], path["index"], prior, list(action(event["action"])),
+                                       data, continuous=continuous, signed=False)
+            trials.append(dict(problem=path["problem"], origin=path["origin"],
+                               definition=path["definition"], **outcome))
             self.pending = None
         if delayed:
             future = delayed["future"]
@@ -159,6 +168,7 @@ class Distinctions:
                                 index=index, origin=event["event_id"], last=None, nodes=nodes)
         if self.pending:
             path = self.pending
+            handled.add((path["problem"], path["definition"]))
             require(marker and marker["question"] == path["problem"]
                     and (not path["last"] or marker["previous"] == path["last"]
                          and marker["origin"] == path["origin"]), "swapped delayed predecessor")
@@ -182,6 +192,23 @@ class Distinctions:
             path["last"] = event["event_id"]
             if result["status"] not in ("approach", "preparing"):
                 self.pending = None
+        projected = projected_trials(decision, event, check, prior, data, continuous, self.history, handled)
+        for projected_trial in projected:
+            identity_key = projected_trial["problem"], projected_trial["definition"]
+            if identity_key not in handled:
+                trials.append(projected_trial)
+                continue
+            delayed_trial, = (t for t in trials if (t["problem"], t.get("definition")) == identity_key)
+            delayed_trial["consumer"] = projected_trial["consumer"]
+            if projected_trial["executed"]:
+                require(delayed_trial["executed"] and (projected_trial["status"] == delayed_trial["status"]
+                        or projected_trial["status"] == "unread"), "changed delayed experiment verdict")
+                delayed_trial["status"] = projected_trial["status"]
+                delayed_trial["survivors"] = projected_trial.get("survivors", [])
+            elif projected_trial["status"].startswith("preparation_"):
+                delayed_trial["status"] = projected_trial["status"]
+                self.pending = None
+        self.history.append(event["action"]["id"])
         return trials
 
 
@@ -397,6 +424,7 @@ class GoalEffects:
                     and ledger.reset[-1]["event"] == event["event_id"], "repeated or changed goal reset")
             self.reset_count = len(ledger.reset)
             self.history = [0]
+            self.distinctions.history = [0]
             self.previous = event["event_id"]
             self.prefix = ledger.prefix
             if self.distinctions.pending:
@@ -406,6 +434,7 @@ class GoalEffects:
         if len(ledger.reset) > self.reset_count:  # Allow callers that deliver ordinary steps only.
             self.reset_count = len(ledger.reset)
             self.history = [0]
+            self.distinctions.history = [0]
             self.previous = ledger.reset[-1]["event"]
             self.prefix = None
             if self.distinctions.pending:
