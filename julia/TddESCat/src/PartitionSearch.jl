@@ -175,7 +175,7 @@ end
 
 # A slot belongs to one native connection, never a saved grant. Eviction
 # only changes the next request into a complete reconstruction.
-function gain_revision!(learning,scope,samples,groups,answers,columns,origins)
+function gain_revision!(learning,scope,samples,groups,answers,columns,origins;defer=true)
     worker=learning.worker
     events=Tuple{String,String}[(s.before,s.event) for s in samples]
     n=length(groups)
@@ -200,7 +200,7 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins)
         println(request,-length(origins))
         identity=keep>0 && all(i->links[i]==i,eachindex(links))
         alias=keep>0 && origins==previous.origins
-        flags=Int(identity)+2Int(alias)
+        flags=Int(identity)+2Int(alias)+4Int(defer)
         println(request,slot," ",revision," ",keep," ",width," ",flags)
         identity || println(request,join(links,' '))
         # Fixed widths make the edited part one line, even for pure
@@ -227,15 +227,21 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins)
         end
         added=n*(width+1)-keep*(reuse+1)
         removed=(old-keep)*(reuse+1)
-        length(fields)>=8 && fields[1:6]==[revision,keep,width,reuse,added,removed] &&
-            0<fields[7]<=n*(n-1)÷2 || error("Invalid gain revision")
-        winners=fields[8:end]
-        issorted(winners) && allunique(winners) &&
-            1<=first(winners)<=last(winners)<=length(origins) || error("Invalid gain definitions")
-        chosen=BitSet(origins[winners])
-        winnerset=BitSet(winners)
-        all((id in chosen)==(j in winnerset) for (j,id) in pairs(origins)) ||
-            error("Dropped equivalent gain definition")
+        score=defer ? 10 : 7
+        length(fields)>score && fields[1:6]==[revision,keep,width,reuse,added,removed] &&
+            0<fields[score]<=n*(n-1)÷2 || error("Invalid gain revision")
+        skipped,restored,omitted=defer ? (fields[7],fields[8],fields[9]) : (0,0,0)
+        0<=skipped<=n*width-keep*reuse && 0<=restored<=keep*reuse &&
+            0<=omitted<=(old-keep)*reuse || error("Invalid deferred gain charge")
+        positions=fields[score+1:end]
+        issorted(positions) && allunique(positions) &&
+            1<=first(positions)<=last(positions)<=(defer ? width : length(origins)) ||
+            error("Invalid gain definitions")
+        chosen=BitSet(defer ? positions : origins[positions])
+        winners=findall(in(chosen),origins)
+        isempty(winners) && error("Uncovered gain column")
+        defer || winners==positions || error("Dropped equivalent gain definition")
+        count_quotient!(learning,:gain_revision_positions,length(positions))
         windows[scope]=(;slot,revision,groups,answers,columns,events,origins)
         count_quotient!(learning,:gain_revision_aliases,alias ? length(origins) : 0)
         count_quotient!(learning,:gain_requests)
@@ -247,7 +253,10 @@ function gain_revision!(learning,scope,samples,groups,answers,columns,origins)
         count_quotient!(learning,:gain_revision_removed,removed)
         count_quotient!(learning,:gain_revision_full,n*(width+1))
         count_quotient!(learning,:gain_revision_payload,size)
-        count_quotient!(learning,:gain_row_visits,2*(added+removed))
+        count_quotient!(learning,:gain_revision_deferred,skipped)
+        count_quotient!(learning,:gain_revision_restored,restored)
+        count_quotient!(learning,:gain_revision_unmaterialized,omitted)
+        count_quotient!(learning,:gain_row_visits,2*(added+removed-skipped+restored-omitted))
         count_quotient!(learning,:gain_ties,length(winners))
         winners
     end

@@ -193,6 +193,70 @@ def check_revisions(ask, mode):
     return dict(totals)
 
 
+def check_column_replies(ask, mode, groups):
+    """Audit the new wire by independently expanding every original name.
+
+    Each frozen table starts a new slot, then changes only the alias map
+    and finally adds a separate answer to a previously uniform class.
+    There is no transfer of a previous command, result or grant.
+    """
+    totals = Counter()
+    samples = []
+    for panel in groups:
+        for game, event, n, body, _ in panel:
+            (count,), group, target, (width,), raw, names = body
+            cols = [raw[i:i+n] for i in range(0, len(raw), n)]
+            require(len(cols) == width, "incomplete raw columns")
+            # Start with all rows of the verified source. Preserve their
+            # order. Extra tail observations are test perturbations only.
+            answer_sets = {}
+            for g, a in zip(group, target, strict=True):
+                answer_sets.setdefault(g, set()).add(a)
+            silent = {g for g, values in answer_sets.items() if len(values) == 1}
+            asleep = sum(g in silent for g in group)
+            order = list(reversed(names))
+            stream = [
+                (0, group, target, cols, names, [asleep*width, 0, 0]),
+                (n, group, target, cols, order, [0, 0, 0]),
+            ]
+            if silent:
+                g = min(silent)
+                i = group.index(g)
+                newcols = [c+[c[i]] for c in cols]
+                stream.append((n, group+[g], target+[1+(target[i] == 1)], newcols,
+                               order, [0, group.count(g)*width, 0]))
+                stream.append((n, group, target, cols, order, [0, 0, 0]))
+            for rev, (keep, keys, answers, readings, aliases, charges) in enumerate(stream, 1):
+                now = len(keys)
+                fresh = [[count], keys, answers, [width], sum(readings, []), aliases]
+                reference, _ = expected(now, fresh)
+                if rev == 1:
+                    packet = [[0], [-count], [2, 1, 0, width, 4], [0]*width, keys+answers+raw+aliases]
+                else:
+                    tail = keys[keep:]+answers[keep:]+sum((c[keep:] for c in readings), [])
+                    if rev == 2:
+                        tail += aliases
+                    packet = [[0], [-count], [2, rev, keep, width, 5 if rev == 2 else 7], tail]
+                response = ask(44, now, "gain_select", packet)
+                if mode == "ancestor":
+                    require(response == [0], "deferred producer survived withdrawal of its parent")
+                    totals["unavailable"] += 1
+                    break
+                require(len(response) > 10 and all(type(x) is int for x in response), "incomplete gain table")
+                reply = response[10:]
+                best = set(aliases[i-1] for i in reference[3:])
+                require(reply == sorted(best) and response[9] == reference[2],
+                        "wrong representative or gain")
+                require([i for i, a in enumerate(aliases, 1) if a in best] == reference[3:],
+                        "lost an original tie")
+                require(response[:9] == [rev, keep, width, width if keep else 0, (now-keep)*(1+width),
+                                        (1+width) if rev == 4 else 0, *charges], "changed row or activation cost")
+                totals.update(queries=1, names=len(reference)-3, positions=len(reply),
+                              deferred=charges[0], restored=charges[1])
+                samples.append([game, event, rev, digest(fresh), digest(response)])
+    return dict(totals=totals, receipts=digest(samples))
+
+
 def run(args):
     require(subprocess.check_output(["git", "-C", args.parent, "rev-parse", "HEAD"], text=True).strip() == PARENT
             and not subprocess.check_output(["git", "-C", args.parent, "status", "--porcelain"]),
@@ -204,6 +268,7 @@ def run(args):
         roots = (args.parent, staged(directory, args.mode))
         engines = [stack.enter_context(kernel(args.settings, root=root))[0] for root in roots]
         output["revisions"] = check_revisions(engines[1], args.mode)
+        output["columns"] = check_column_replies(engines[1], args.mode, groups)
         for phase, batch in zip(STAGES, groups, strict=True):
             report = measured(engines, batch, args.mode)
             output["phases"][phase] = report

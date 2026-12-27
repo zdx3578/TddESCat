@@ -218,7 +218,7 @@ ACTestSectionsOnPoints();
 # unordered pairs, including rollback, alias splitting and reordering.
 ACTestGainWindow := function()
     local bitrows,g,c,a,columns,windows,rev,n,keep,v,aliases,order,out,
-          expected,direct,trials,answer;
+          expected,direct,trials,answer,deferred,test;
     if ACGainDifferences=fail or ACGainDifferencePlan(ACPublishedGain,fail)<>fail then
         Error("unrelated gain plan");
     fi;
@@ -237,7 +237,7 @@ ACTestGainWindow := function()
     trials:=0;
     bitrows:=Tuples([1,2],4);
     for g in bitrows do for c in bitrows do for a in bitrows do
-        windows:=[]; rev:=0; keep:=0;
+        windows:=[]; deferred:=[]; rev:=0; keep:=0;
         columns:=[c,[1,1,2,1]];
         for n in [2,3,4,2,4] do
             rev:=rev+1;
@@ -248,10 +248,18 @@ ACTestGainWindow := function()
             v:=Concatenation(List(columns,row->row{[keep+1..n]}));
             out:=ACGainWindow(windows,n,[1,rev,keep,2],order,
                 g{[keep+1..n]},a{[keep+1..n]},v,aliases);
+            test:=ACGainWindow(deferred,n,[1,rev,keep,2,4],order,
+                g{[keep+1..n]},a{[keep+1..n]},v,aliases);
+            if out<>Concatenation(test{[1..6]},[test[10]],
+                    PositionsProperty(aliases,k->k in test{[11..Length(test)]})) or
+               not ForAll(test{[7..9]},k->k>=0) or test[7]>test[5] or test[9]>test[6] then
+                Error("forced gain or charge mismatch");
+            fi;
             answer:=a{[1..n]};
             expected:=List(columns{aliases},col->direct(g,answer,col));
             if out{[7..Length(out)]}<>Concatenation([Maximum(expected)],Positions(expected,Maximum(expected))) or
-               List(windows[1].columns,r->windows[1].base+r.weight){aliases}<>expected then
+               List(windows[1].columns,r->windows[1].base+r.weight){aliases}<>expected or
+               List(deferred[1].columns,r->deferred[1].base+r.weight){aliases}<>expected then
                 Error("incremental pair mismatch");
             fi;
             keep:=n; trials:=trials+1;
@@ -269,3 +277,33 @@ ACTestGainWindow := function()
     Print("incremental gain revisions checked ",trials," plus 3 split and withdrawal cases\n");
 end;
 ACTestGainWindow();
+
+# The test first sees one group requiring two readings and a dormant
+# group. Only an actual disagreement may force a dormant prefix. A
+# split alias is built from its full observations, even in that round.
+ACTestGainDemandRows := function()
+    local w,out;
+    if ACGainDifferences.demand=fail or ACGainDifferences.demand.active<>[2] or
+       ACGainColumnDemand([0,1,1,0,0,0,0,0])<>fail or
+       ACGainColumnDemand([0,1,0,0,0,0,0,1])<>fail or
+       ACGainColumnDemand([1,1,1,1,1,1,1,1])<>fail then
+        Error("unproved projection");
+    fi;
+    w:=[];
+    out:=ACGainWindow(w,4,[1,1,0,2,4],[0,0],[1,1,2,2],[1,2,1,1],
+        [1,2,1,2,1,1,2,2],[1,2,1]);
+    if out<>[1,0,2,0,12,0,4,0,0,1,1] then Error("cold gain projection"); fi;
+    out:=ACGainWindow(w,5,[1,2,4,2,4],[1,2],[2],[1],[3,1],[1,2,1]);
+    if out<>[2,4,2,2,3,0,2,0,0,1,1] then Error("constant answer forced"); fi;
+    out:=ACGainWindow(w,6,[1,3,5,3,4],[1,2,0],[2],[2],
+        [3,1,1,2,1,2,1,3],[2,1,3,1]);
+    if out<>[3,5,3,2,9,0,0,6,0,4,3] then Error("incomplete activation"); fi;
+    # Remove a conflicting suffix. A never-used group in the discarded
+    # suffix must not be subtracted from any active histogram.
+    out:=ACGainWindow(w,4,[1,4,3,2,4],[1,2],[3],[1],[1,1],[1,2]);
+    if out<>[4,3,2,2,3,9,2,0,0,1,1] then Error("stale activated suffix"); fi;
+    out:=ACGainWindow(w,4,[1,5,3,2,4],[1,2],[2],[2],[2,1],[1,2]);
+    if out<>[5,3,2,2,3,3,0,0,2,2,1] then Error("subtracted sleeping column"); fi;
+    Print("deferred gain groups checked 20480, restoration, split and edits checked\n");
+end;
+ACTestGainDemandRows();

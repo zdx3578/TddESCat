@@ -6,6 +6,14 @@ const Effects=AdjacentEffects
 const E=Effects
 include(abspath(ARGS[1],"tests/bench/v22_test_kernel.jl"))
 
+# Replay either the prior incremental program or its deferred projection.
+# Both use the ordinary host, wire, server and original source labels.
+const deferred=Ref(true)
+function E.gain_revision!(learning::E.QuotientLearning,scope,samples,groups,answers,columns,origins)
+    invoke(E.gain_revision!,Tuple{Any,Any,Any,Any,Any,Any,Any},
+        learning,scope,samples,groups,answers,columns,origins;defer=deferred[])
+end
+
 function questions(file)
     labels=Dict{String,UInt}()
     map(readlines(file)) do line
@@ -29,7 +37,9 @@ function questions(file)
     end
 end
 
-function measure(worker,queries,incremental)
+function measure(worker,queries,mode)
+    incremental=mode!="full"
+    deferred[]=mode=="deferred"
     empty!(worker.gain_windows)
     start=(worker.sent,worker.received,worker.traffic[E.action_number("gain_select")][4])
     counters=E.QuotientLearning(worker)
@@ -44,11 +54,13 @@ function measure(worker,queries,incremental)
     @assert incremental ? delta>0 : delta==0
     traffic=worker.traffic[E.action_number("gain_select")]
     work=counters.counts
-    println(join((incremental ? "revision" : "full",length(queries),delta,
+    println(join((mode,length(queries),delta,
         round(Int,measured.time*1e9),measured.bytes,traffic[4]-start[3],worker.sent-start[1],
         worker.received-start[2],get(work,:gain_revision_added,0),get(work,:gain_revision_removed,0),
         get(work,:gain_revision_full,0),get(work,:gain_revision_prefixes,0),work[:gain_ties],
-        get(work,:gain_row_visits,0),get(work,:gain_pair_tests,0),get(work,:gain_pair_comparisons,0)),' '))
+        get(work,:gain_row_visits,0),get(work,:gain_pair_tests,0),get(work,:gain_pair_comparisons,0),
+        get(work,:gain_revision_deferred,0),get(work,:gain_revision_restored,0),
+        get(work,:gain_revision_unmaterialized,0),get(work,:gain_revision_positions,0)),' '))
 end
 
 rows=questions(ARGS[3])
@@ -56,8 +68,9 @@ rounds=parse(Int,ARGS[4])
 @assert rounds>0 && !isempty(rows)
 with_test_kernel(ARGS[2]) do worker
     for r in 0:rounds
-        for active in (isodd(r),iseven(r))
-            measure(worker,rows,active)
+        pair=length(ARGS)>4 && ARGS[5]=="--deferred" ? ("revision","deferred") : ("full","deferred")
+        for mode in (iseven(r) ? pair : reverse(pair))
+            measure(worker,rows,mode)
         end
     end
 end
