@@ -30,5 +30,16 @@ with_test_kernel(only(ARGS)) do worker
         @test pending==[offer(1,4)]
         @test work.expected==(role.pattern,(0,0))
         @test length(plan.deferred)==3 && plan.counts[:incompatible]==3
+        @test plan.joint.rejected==[1,2,4] && plan.joint.retained==[3]
+        @test plan.joint.proofs==[(;anchor=1,selected=[3],unknown=Int[],core=Int[]),
+                                  (;anchor=4,selected=Int[],unknown=Int[],core=[1])]
+        mixed(a,v)=(;command=(a,-1,-1),origin=(0,0),role,targets=[(0,0,2,1),(1,0,2,v)])
+        votes=[mixed(1,2),mixed(1,3),mixed(2,2)]
+        plan=A.RoleOffers()
+        A.apply_projection_review!(worker,work,plan,jobs,votes)
+        @test votes==[mixed(2,2)]
+        @test plan.joint.rejected==[1,2]
+        @test plan.joint.proofs==[(;anchor=1,selected=[3],unknown=Int[],core=Int[]),
+                                  (;anchor=2,selected=Int[],unknown=Int[],core=[2])]
     end
 end

@@ -611,9 +611,8 @@ end;
 # retain observation order. Multiple incompatible values on a common
 # (command, cell) invalidate *all* writers of that cell, even early ones.
 ACProjectionReview := function(widths,n,rows)
-    local conflicts,group,values,r;
+    local group,values,r;
     if Minimum(widths)<1 then Error("empty projection"); fi;
-    conflicts:=BlistList([1..n],[]);
     group:=0; values:=[];
     for r in rows do
         if r[1]<1 or r[1]>Length(rows) or not r[2] in [1..n] or not r[3] in [0..255] then
@@ -625,10 +624,8 @@ ACProjectionReview := function(widths,n,rows)
         elif values[group]<>r[3] then values[group]:=fail;
         fi;
     od;
-    for r in rows do
-        if values[r[1]]=fail then conflicts[r[2]]:=true; fi;
-    od;
-    return Concatenation([Position(widths,Maximum(widths))],ListBlist([1..n],conflicts));
+    # Return the offending member groups, not a prefiltered proposal set.
+    return Concatenation([Position(widths,Maximum(widths))],Positions(values,fail));
 end;
 
 # Complete support for the signed offer. The last two columns encode

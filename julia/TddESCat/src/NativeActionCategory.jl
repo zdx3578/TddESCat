@@ -88,7 +88,7 @@ mutable struct Worker
 end
 
 include("NativeSections.jl")
-include("NativeGoals.jl")
+import ..AdjacentEffects: goal_block, goal_fiber
 include("NativeProjection.jl")
 
 function exchange(w,request,tag,::Type{T}=Int) where T<:Integer

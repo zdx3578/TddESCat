@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from scripts.v22_operational import audit_domain, digest, members
+from scripts.v22_operational import audit_domain, digest, members, verify_joint_images
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/v22_admission.json"
 
@@ -27,6 +27,45 @@ class TestOperational(unittest.TestCase):
             self.assertEqual(p["events"], ["a", "b"])
             self.assertEqual(p["targets"], [(3, 2, 1, 0), (3, 3, 1, 0)])
             self.assertEqual(p["negative"], [(1, (6, 5, 2))])
+
+    def test_joint_image_tampering(self):
+        for name, value in (("anchor", 2), ("anchor", True), ("selected", [1]), ("selected", [1, 2, 3]),
+                            ("selected", [True, 2]), ("unknown", [2]), ("core", [1])):
+            sample = deepcopy(self.sample)
+            sample["report"]["joint"]["proofs"][0][name] = value
+            with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                verify(sample)
+        for key in ("order", "proofs", "erased", "work", "version"):
+            sample = deepcopy(self.sample)
+            report = sample["report"]
+            if key == "erased":
+                report.pop("joint")
+            elif key == "work":
+                report["counts"]["joint_columns"] += 1
+            else:
+                report["joint"][key] = {"order": [1, 1], "proofs": [], "version": 2}[key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(sample)
+
+    def test_disagreement_about_hold_cannot_borrow_a_solution(self):
+        def row(command, end):
+            return (dict(command=[command, -1, -1]), dict(targets=[(0, 0, 0, 1), (1, 0, 0, end)], negative=[]))
+
+        rows = [row(1, 0), row(1, 2), row(2, 0)]
+        joint = dict(order=[-1, -2, 1], proofs=[
+            dict(anchor=1, selected=[3], unknown=[], core=[]),
+            dict(anchor=2, selected=[], unknown=[], core=[2])])
+        counts = dict(joint_commands=6, joint_members=4, joint_conflicts=1, joint_computations=2,
+                      joint_uses=2, joint_columns=4, incompatible=2)
+        verify_joint_images(rows, joint, counts)
+        for order in ([1, -1, 2], [1, -1, -2]):
+            with self.assertRaises(ValueError):
+                verify_joint_images(rows, dict(joint, order=order), counts)
+        for core in ([], [1], [1, 2], [2, 2]):
+            trial = deepcopy(joint)
+            trial["proofs"][1]["core"] = core
+            with self.assertRaises(ValueError):
+                verify_joint_images(rows, trial, counts)
 
     def test_ordered_classes_and_restriction(self):
         old = np.array([[1, 1, 1, 9]], dtype=np.uint8)
@@ -135,6 +174,12 @@ class TestOperational(unittest.TestCase):
                             witness=dict(source="a", obstruction="b", offset=[-1, 0], reading=1,
                                          alternate=None, opposite=256, support=2)) for y in (2, 3)]
         sample["history"][0]["prior"][1][1:3] = [1, 9]
+        # A point-only request has no role inverse image. Carrying a
+        # certificate from the original two offers must fail.
+        with self.assertRaisesRegex(ValueError, "inverse image domain"):
+            verify(deepcopy(sample))
+        r.pop("joint")
+        r["counts"] = {k: v for k, v in r["counts"].items() if not k.startswith("joint_")}
         self.assertEqual(verify(sample), {})
         r["probes"][0]["witness"]["alternate"] = 0
         with self.assertRaises(ValueError):

@@ -19,6 +19,7 @@ include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
 include("RoleBindings.jl")
 include("OperationalRoles.jl")
+include("NativeGoals.jl")
 include("RoleProposals.jl")
 
 mutable struct QuotientLearning
