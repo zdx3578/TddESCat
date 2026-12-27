@@ -178,6 +178,71 @@ class CapabilityEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay()
 
+    def test_release_requires_full_ordered_same_build_evidence(self):
+        from copy import deepcopy
+
+        build = self.older
+        stages = {}
+        kinds = ("regression", "replay", "public50", "intervention", "public300", "transfer",
+                 "methods", "readers", "derived", "refine", "constructions")
+        for n, kind in enumerate(kinds):
+            stages[kind] = dict(stage=kind, build=build, scope="p", start=2*n+1, end=2*n+2,
+                                issues=[], manifest=f"m{n}", status=f"s{n}")
+        for kind, source in (("intervention", "public50"), ("transfer", "public300")):
+            stages[kind]["parent"] = {k: stages[source][k] for k in ("manifest", "status")}
+
+        for key in ("derived", "constructions", "refine"):
+            stages[key]["derivation"] = dict(source="s8", commit=build, seal="schedule", arms="outcomes")
+
+        def assessment(items):
+            return {k: check["eligible"] for k, check in C.release(build, items).items()}
+
+        self.assertEqual(assessment(list(stages.values())[::-1]), dict(m1=True, m2=True))
+        self.assertEqual(assessment([stages["public300"]]), dict(m1=False, m2=False))
+        self.assertEqual(assessment(list(stages.values())[:4]), dict(m1=True, m2=False))
+        self.assertEqual(assessment([*stages.values(), stages["public50"]]), dict(m1=False, m2=False))
+        for key, edit in [
+            ("public50", dict(build="older")), ("intervention", dict(scope=None)),
+            ("intervention", dict(start=6)), ("replay", dict(scope="q")),
+            ("regression", dict(issues=["missing_regressions"])), ("public50", dict(issues=["short_horizon"])),
+            ("intervention", dict(parent=dict(manifest="m2", status="other"))),
+            ("transfer", dict(parent=dict(manifest="another", status="s4"))),
+            ("public300", dict(issues=["incomplete_review"])), ("methods", dict(build="earlier")),
+            ("refine", dict(derivation={"source": "other"})), ("constructions", dict(start=1)),
+        ]:
+            rows = deepcopy(stages)
+            rows[key].update(edit)
+            with self.subTest(step=key, change=edit):
+                self.assertEqual(assessment(rows.values()), dict(m1=key not in kinds[:4], m2=False))
+
+    def test_opportunities_dispatch_uses_and_missing_parameters_are_distinct(self):
+        counts = {1: dict(counts=dict(menus=2, legal=2, issued=1, continuous=1, object_paid=2)),
+                  7: dict(counts=dict(menus=1, issued=1, unreported_offers=1)),
+                  6: dict(counts=dict(menus=1, legal=4096, ready=3))}
+        uses = [dict(action=[1, -1, -1], next_consumption=x) for x in [None, dict(served=0)]]
+        observed = dict(event="step", law="joint", origin=[2, 3], action=[1, -1, -1],
+                        status="later", strata=["new_level"], hit=False)
+        rows = C.action_coverage([counts], uses, [dict(chains=[observed, observed], unique=1)])
+        self.assertEqual(rows[1]["counts"]["later_missed"], 1)
+        self.assertEqual(rows[1]["counts"]["new_level"], 1)
+        self.assertEqual(set(rows), set(range(1, 8)))
+        self.assertEqual(rows[1]["counts"]["consumed_not_issued"], 1)
+        self.assertEqual(rows[1]["counts"]["no_later_use"], 1)
+        self.assertIsNone(rows[1]["rates"]["object_success"])
+        self.assertEqual(rows[2]["opportunity"], "none")
+        self.assertEqual(rows[6]["outcome"], "unissued")
+        self.assertEqual(rows[7]["opportunity"], "unreported")
+        self.assertEqual(rows[7]["outcome"], "incomparable")
+        report = dict(stage="public50", by_action=rows, selected=2, charged=2, windows=1, early_wins=[])
+        trials = dict(planned=5, excluded=1, evaluations=4, unique=3, arms=6, verified_prefix=5, divergent_prefix=1)
+        details = dict(counts={}, comparable=0, interval95=None, delta=None)
+        forks = dict(stage="intervention", by_action={str(a): details for a in range(1, 8)},
+                     trials=trials, parent=dict(manifest="id", status="complete"))
+        rendered = "\\n".join(C.action_tables([report, forks]))
+        self.assertEqual(rendered.count("ACTION7"), 3)
+        self.assertIn("无可比", rendered)
+        self.assertIn("排除 1", rendered)
+
     def test_public_reader_requires_every_raw_ledger(self):
         from unittest.mock import patch
         # Only test accounting and dispatch to the mandatory verifier.
