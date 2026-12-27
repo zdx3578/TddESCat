@@ -41,8 +41,20 @@ def outcome_summary(audit, *, outcomes=True):
             seen.add(key)
             reasons[follow["reason"]] += 1
             hit = completed.get(follow["manifest"])
+            # A window without a rotating target has no recommendation to
+            # recheck. Preserve None (inapplicable), False (pending/closed)
+            # and True (physical reply) as three distinct outcomes.
+            requested = follow["selected"] is not None
+            if not requested:
+                require(follow["status"] == "not_requested" and follow["reason"] in
+                        ("unchanged_focus", "no_rotating_target") and follow["attempt"] is None
+                        and "disposition" not in follow and hit is None, "Unrequested physical recheck")
+            else:
+                require(follow["status"] != "not_requested" and follow["reason"] in ("advanced", "already_next"),
+                        "Selected recheck without a route")
             require((hit is not None) == (follow["status"] == "rechecked")
-                    and focus[key].get("subsequent_recheck", False) is (hit is not None),
+                    and "subsequent_recheck" in focus[key]
+                    and focus[key]["subsequent_recheck"] is ((hit is not None) if requested else None),
                     "Recommendation lost its physical recheck")
             if hit is not None:
                 require((hit["obligation"], hit["attempt"], hit["disposition"], hit["moved_forward"]) ==

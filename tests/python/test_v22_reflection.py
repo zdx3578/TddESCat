@@ -41,6 +41,38 @@ class ReviewSummary(unittest.TestCase):
         self.assertEqual(result["statuses"], {"inconclusive": 2})
         self.assertEqual(result["outcomes"], {"rechecked": 1, "closed_before_rotation": 1})
 
+    def test_unrequested_is_neither_unexecuted_nor_a_physical_recheck(self):
+        driver = fixture.ReviewDelivery()
+        driver.setUp()
+        for k in (driver.dispatch, driver.settle, driver.key):
+            driver.finish(driver.start(k))
+        driver.review.submit(driver.key, dict(driver.window, manifest="m2"))
+        driver.finish(driver.start(driver.key))
+        ledger = driver.followups(driver.close())
+        ledger["unread_reset_dispatches"] = []
+        audit = self.audit()
+        audit["review_delivery"] = ledger
+        w, = audit["computation_windows"]
+        w.update(selected=None, subsequent_recheck=None)
+        item = outcome_summary(audit)
+        self.assertEqual(item["reasons"], {"unchanged_focus": 1})
+        self.assertEqual(item["outcomes"], {"window_superseded": 1, "not_requested": 1})
+        self.assertEqual((item["recommendations"], item["physical_rechecks"], item["advanced_rechecks"]), (0, 0, 0))
+        ledger["followups"][-1]["reason"] = "no_rotating_target"
+        self.assertEqual(outcome_summary(audit)["reasons"], {"no_rotating_target": 1})
+        for key, value in (("reason", "advanced"), ("disposition", "effective"), ("attempt", 3),
+                           ("status", "worker_gap")):
+            altered = deepcopy(audit)
+            altered["review_delivery"]["followups"][-1][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                outcome_summary(altered)
+        for flag in (False, True, 0):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                outcome_summary(dict(audit, computation_windows=[dict(w, subsequent_recheck=flag)]))
+        del w["subsequent_recheck"]
+        with self.assertRaises(ValueError):
+            outcome_summary(audit)
+
     def test_reject_rewritten_admission_completion_or_window(self):
         audit = self.audit()
         for key, value in (("manifest", "alien"), ("window", "window/1/5"), ("status", "queued_without_completion"),
