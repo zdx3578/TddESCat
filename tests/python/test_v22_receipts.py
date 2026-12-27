@@ -1,9 +1,11 @@
 from collections import Counter
 from copy import deepcopy
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from scripts.v22_receipts import Receipts, aggregate, prediction, ratios, route_contrast, window_edges
+from scripts.v22_receipts import Receipts, aggregate, position_feedback, position_recovery, prediction, ratios, route_contrast, window_edges
 from scripts.v22_timing import ARBITRATION_PHASES, METRICS, design_cost, distribution, measure
 
 
@@ -13,6 +15,72 @@ def interval(seq, start, duration, stage="ready", command="a", generation="first
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_position_provenance(self):
+        fixture = Path(__file__).resolve().parents[1]/"fixtures/v22_position_recovery.json"
+        case = json.loads(fixture.read_bytes())
+        checked = position_recovery(**case)
+        self.assertEqual((checked["scopes"], checked["visits"], len(checked["questions"])), (1, 72, 1))
+        self.assertTrue(checked["chosen"])
+        self.assertFalse(checked["control"])
+        prior, previous, cmd = case["prior"], case["previous"], checked["selected"]["action"]
+        self.assertIsNone(position_feedback(checked, prior, previous, dict(cmd, x=0), None))
+        self.assertIsNone(position_feedback(checked, prior, previous, cmd, None)["changed"])
+        seen = deepcopy(prior["frame"][-1])
+        self.assertFalse(position_feedback(checked, prior, previous, cmd, seen)["changed"])
+        seen[3][4] = 0
+        self.assertTrue(position_feedback(checked, prior, previous, cmd, seen)["changed"])
+        self.assertEqual(checked["reused"], [])
+        # The position question was issued in another prefix, with an independently known effect.
+        active = deepcopy(case)
+        source = active["sources"]["2"]
+        source["position"] = dict(scope=checked["selected"]["scope"], offset=[-4, -2], question="old", changed=False)
+        reuse = position_recovery(**active)["reused"]
+        self.assertEqual([(i["event"], i["question"], i["changed"]) for i in reuse], [("2", "old", False)])
+        source["position"]["changed"] = True
+        with self.assertRaises(ValueError):
+            position_recovery(**active)
+        for part in ("removed", "altered", "boundary", "missing", "scope", "roots", "visits",
+                     "binding", "action", "chosen", "control", "competitor", "lock", "no_trace", "question"):
+            trial = deepcopy(case)
+            decision = trial["decision"]
+            trace = decision["position_recovery"]
+            review = trace["reviews"][0]
+            agenda = decision["task_arbitration"]
+            proposal = agenda["candidates"][0]
+            report = decision["operational_domain"]
+            if part == "removed":
+                del report["events"][2]
+            elif part == "altered":
+                trial["sources"]["2"]["prior"]["state"] = "WIN"
+            elif part == "boundary":
+                trial["sources"]["2"]["prior"]["levels_completed"] += 1
+            elif part == "missing":
+                del trial["sources"]["2"]
+            elif part == "scope":
+                review["scope"]["history"] = [7]
+            elif part == "roots":
+                review["reads"].pop()
+            elif part == "visits":
+                review["evaluated"] -= 1
+            elif part == "binding":
+                proposal["subject"][1][1] += 1
+            elif part == "action":
+                proposal["action"]["x"] -= 1
+            elif part == "chosen":
+                agenda["choice"]["question"] = "unrelated"
+            elif part == "control":
+                proposal["control"] = True
+            elif part == "competitor":
+                report["offers"].append(dict(command=[6, 1, 1], admitted=True))
+            elif part == "lock":
+                report["stamp"]["locked"] = True
+            elif part == "no_trace":
+                del decision["position_recovery"]
+            else:
+                agenda["choice"]["question"] = proposal["question"] = "other"
+            with self.subTest(part=part), self.assertRaises(ValueError):
+                position_recovery(**trial)
+
     def test_timing_distributions_and_open_tail(self):
         self.assertIsNone(distribution([]))
         times = distribution([n*10**6 for n in range(1, 21)])

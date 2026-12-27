@@ -192,6 +192,119 @@ def window_edges(prior, current):
     return truth, counts, len(touched)-len(truth)
 
 
+def position_recovery(decision, before, prior, previous, sources):
+    """Rebuild the effective suffix and the numerical question before looking at its reply."""
+    trace = decision.get("position_recovery")
+    arbitration = decision["task_arbitration"]
+    offers = [p for p in arbitration.get("candidates", ()) if p.get("reason") == "test_position_disagreement"]
+    if trace is None:
+        require(not offers, "position proposal without evidence")
+        return None
+    from scripts.v14_public_validation import semantic_digest
+    from tests.bench.v14_computation_process import frame_identity
+    from tests.bench.v21_position_prefix import check_field, domains, eligible
+
+    report = decision["operational_domain"]
+    require(trace["version"] == 1 and trace["before"] == report["stamp"]["before"] == before
+            and not report["stamp"]["locked"] and 6 in prior["available_actions"] and
+            not any(p["command"][0] == 6 and p["admitted"] for p in report["offers"]),
+            "position recovery displaced an exact binding")
+    suffix = []
+    cursor = before
+    for ref in reversed(report["events"]):
+        if ref != cursor:
+            break
+        require(ref in sources, "unconfirmed position source")
+        item = sources[ref]
+        suffix.append((ref, item))
+        cursor = item["before"]
+    require(sum(r["action"]["id"] == 6 for _, r in suffix) >= 2, "insufficient position history")
+    prefix = ""
+    tables = defaultdict(dict)
+    for ref, item in reversed(suffix):
+        obs, action = item["prior"], item["action"]
+        require(obs["game_id"] == prior["game_id"] and obs["levels_completed"] == prior["levels_completed"],
+                "position source from another task")
+        prefix = semantic_digest(dict(prefix=prefix, game=obs["game_id"].split("-")[0],
+                                      levels_completed=obs["levels_completed"], state=obs["state"],
+                                      frames=[frame_identity(f) for f in obs["frame"]],
+                                      available_actions=obs["available_actions"], action=action))
+        if action["id"] != 6:
+            continue
+        for scope, (x, y), cells in domains(obs, item["previous"]):
+            changed = any(item["after"][j][i] != scope["pigment"] for i, j in cells)
+            table = tables[semantic_digest(scope)]
+            require(prefix not in table, "repeated position source")
+            table[prefix] = ((action["x"]-x, action["y"]-y), changed, item["before"], ref)
+    require(prefix == trace["prefix"], "changed position prefix")
+    rows = {semantic_digest(r["scope"]): r for r in trace["reviews"]}
+    require(len(rows) == len(trace["reviews"]), "duplicate position prediction")
+    proposed = {}
+    reused = []
+    visits = 0
+    for scope, origin, cells in domains(prior, previous):
+        key = semantic_digest(scope)
+        table = tables.get(key)
+        if not table or not eligible(table):
+            continue
+        require(key in rows, "missing position review")
+        row = rows.pop(key)
+        # No reference to the current action or the current result enters the fit.
+        action = check_field(scope, origin, cells, table, dict(row, exact=None), {"id": 0})
+        visits += row["evaluated"]
+        for root in row["training"]["known"]:
+            point, changed, _, ref = table[root]
+            used = sources[ref].get("position")
+            if used and used["scope"] == key:
+                require(used["offset"] == list(point) and used["changed"] is changed,
+                        "changed position feedback")
+                reused.append(dict(event=ref, scope=key, question=used["question"], root=root, changed=changed))
+        if action:
+            proposed[key] = (action, dict(before=before, scope=key, origin=list(origin),
+                                          offset=row["proposal"]["point"], sources=row["training"]["known"],
+                                          query="support_changed", window="last"))
+    require(not rows, "unsupported position scope")
+    questions = []
+    for offer in offers:
+        subject = offer["subject"]
+        obligation = subject[-1]
+        domain = subject[:4]+[[["scope", obligation["scope"]]], None, None]
+        require(len(subject) == 5 and subject[:3] == [offer["reason"], list(binding(offer["action"])), []]
+                and offer["question"] == digest(["relation", domain]), "changed position identity")
+        selected = proposed.pop(obligation["scope"], None)
+        require(selected == (offer["action"], obligation) and offer["source"] == "relation" and
+                offer["control"] is False, "unbound or controlling position action")
+        questions.append(offer["question"])
+    require(not proposed, "unread position question")
+    winning = arbitration["choice"]
+    chosen = winning["reason"] == "test_position_disagreement"
+    require(not chosen or winning["question"] in questions, "position choice lost its supplier")
+    selected = None
+    if chosen:
+        offer = next(p for p in offers if p["question"] == winning["question"])
+        question = offer["subject"][-1]
+        selected = dict(question=offer["question"], action=offer["action"], scope=question["scope"],
+                        offset=question["offset"])
+    return dict(prefix=prefix, scopes=len(trace["reviews"]), visits=visits,
+                questions=questions, chosen=chosen, selected=selected, control=False, reused=reused)
+
+
+def position_feedback(result, prior, previous, action, observed):
+    """Credit only the selected question, and only upon receiving a comparable response."""
+    from tests.bench.v21_position_prefix import domains
+    from scripts.v14_public_validation import semantic_digest
+
+    asked = result["selected"]
+    if asked is None or binding(asked["action"]) != binding(action):
+        return None
+    changed = None
+    if observed is not None:
+        scope, origin, cells = next(d for d in domains(prior, previous) if semantic_digest(d[0]) == asked["scope"])
+        require(asked["offset"] == [action["x"]-origin[0], action["y"]-origin[1]], "position offset changed")
+        changed = any(observed[y][x] != scope["pigment"] for x, y in cells)
+    return dict(asked, changed=changed)
+
+
 class Receipts:
     def __init__(self, projections=None, *, native=False, authority=None):
         self.authority = authority
@@ -203,6 +316,8 @@ class Receipts:
         self.reset = []
         self.uses = []
         self.history = {}
+        self.position_events = {}
+        self.previous = None
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -214,6 +329,7 @@ class Receipts:
             self.authority.check(event, decision, prior)
         cmd = binding(event["action"])
         event_id = event["event_id"]
+        previous, self.previous = self.previous, cmd[0]
         if self.prefix is None:
             self.prefix = digest([data["game_id"]])
         prefix = self.prefix
@@ -263,6 +379,16 @@ class Receipts:
                    trials=len(offers), admitted=sum(o["admitted"] for o in offers),
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
+        recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
+        feedback = None
+        if recovered is not None:
+            feedback = position_feedback(recovered, prior, previous, event["action"],
+                                         data["frame"][-1] if valid_history else None)
+            row["position_recovery"] = dict(recovered, feedback=feedback)
+            self.by_action[6].update(position_opportunity=1, position_reviews=recovered["scopes"],
+                                     position_proposed=len(recovered["questions"]), position_visits=recovered["visits"],
+                                     position_chosen=int(recovered["chosen"]), position_issued=int(feedback is not None),
+                                     position_read_again=len(recovered["reused"]))
         if self.projections is not None:
             row["projection"] = self.projections.check(event, prior, report, data, valid_history)
         primary = proof.get("primary")
@@ -310,13 +436,15 @@ class Receipts:
             use.update(level=prior["levels_completed"], fixed_target=key,
                        pairs=[plan["id"] for plan in plans if c["supplier"] in plan["suppliers"]])
             before = event["before_ref"]
-            previous = self.history[before]["command"][0] if before in support else 0
-            use["law"] = classify_law(use, previous)
+            supported = self.history[before]["command"][0] if before in support else 0
+            use["law"] = classify_law(use, supported)
             use.update(group=offered["group"], observed=results[c["supplier"]]["observed"])
             row["payments"].append(payment_key(row, use))
             self.uses.append(use)
             self.open[event_id].append(use)
         if valid_history:
+            self.position_events[event_id] = dict(prior=prior, previous=previous, before=event["before_ref"],
+                                                  action=event["action"], position=feedback, after=data["frame"][-1])
             self.history[event_id] = dict(event=event_id, before=event["before_ref"], command=cmd,
                                           prior=image(prior["frame"][-1]), after=image(data["frame"][-1]), frames=data["frame"])
         if boundary != "continuous":

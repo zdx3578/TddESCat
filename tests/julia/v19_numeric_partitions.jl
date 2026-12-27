@@ -284,3 +284,68 @@ end
     reverse!(restore.order)
     @test T.scalar_checkpoint(f)!=T.scalar_checkpoint(restore)
 end
+
+@testset "数值单项按首个正例顺序展开，缺列、改证与角色同义保持逐原子语义" begin
+    T=TddESCat
+    function prepared(calibrated)
+        f=T.ScalarFrontier()
+        for (id,x,other) in (("e3",0,2),("e1",0,1),("e4",1,1),("e2",2,nothing))
+            features=Dict("value"=>x,"role-members"=>x,"a"=>x,"latent"=>x)
+            isnothing(other) || (features["b"]=other)
+            state=(;features,slots=Dict(k=>x for k in T.COMPONENT_COUNT_FEATURES))
+            capacity=calibrated && id=="e2" ? 3 : nothing
+            push!(f.order,id)
+            f.rows[id]=(;before=x,after=0,phase=:final,state,capacity)
+        end
+        append!(f.literals,[(name,i) for i in 0:2 for name in ("b","role-members","a","value")])
+        return f
+    end
+    function enumerate_atoms(f,answers,calibrated)
+        result=T.NumericAtom[]
+        for e in f.order
+            get(answers,e,nothing)==:positive || continue
+            for (k,v) in sort!(collect(f.rows[e].state.features);by=first)
+                (k,v) in f.literals || continue
+                !calibrated && k=="role-members" && continue
+                valid=true
+                for n in f.order
+                    get(answers,n,nothing)==:counterexample || continue
+                    row=f.rows[n].state.features
+                    if !haskey(row,k) || row[k]==v
+                        valid=false
+                        break
+                    end
+                end
+                valid && push!(result,(k,v))
+            end
+        end
+        return unique(result)
+    end
+    choices=(:positive,:counterexample,:unknown,nothing)
+    Base.ScopedValues.with(T.NUMERIC_ROLE_DEMAND=>true) do
+        for calibrated in (true,false)
+            f=prepared(calibrated)
+            seeds=T.NumericSeedBatch()
+            term=T.ScalarProgram(0)
+            for verdicts in Iterators.product(ntuple(_->choices,4)...)
+                answers=Dict{String,Symbol}(e=>v for (e,v) in zip(f.order,verdicts) if !isnothing(v))
+                expected=enumerate_atoms(f,answers,calibrated)
+                for _ in 1:2
+                    empty!(f.claims)
+                    empty!(f.work)
+                    T.seed_singletons!(f,term,(;answers),nothing,seeds)
+                    @test [only(last(k)) for k in f.work]==expected
+                    @test length(f.claims)==length(expected)
+                end
+            end
+            @test seeds.reuses==3^4
+            @test length(seeds.eligible)==4
+            # A new request gets its own effective observations and language.
+            delete!(f.rows["e3"].state.features,"a")
+            push!(f.literals,("latent",0))
+            corrected=T.eligible_numeric_atoms(f,"e3",T.NumericSeedBatch())
+            @test ("latent",0) in corrected && ("a",0) ∉ corrected
+            @test ("latent",0) ∉ seeds.eligible["e3"] && ("a",0) in seeds.eligible["e3"]
+        end
+    end
+end

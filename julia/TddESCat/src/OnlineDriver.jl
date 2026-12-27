@@ -5,6 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
+using ..TddESCat: recover_positions!, position_readout
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
@@ -351,6 +352,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
     adjacent_memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
+    position_cache=Ref{Any}(nothing)
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
@@ -901,9 +903,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
         information_order=information_routing ? Ref{Any}(nothing) : nothing
         arbitration_phase!("relation")
+        position_bank = relation_tasks && !frozen && !role_locked && isnothing(confirmation) &&
+            get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION && 6 in obs.available_actions ?
+            recover_positions!(position_cache,rec.store,entry,role_admission,adjacent_memory) : nothing
+        position_trace=isnothing(position_bank) ? nothing : NamedTuple[]
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,empty_followups,
-                uncertainty=relation_scores,
+                position_bank,position_trace,position_method=:direct,uncertainty=relation_scores,
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,information_order,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
@@ -1532,6 +1538,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
         if !isnothing(role_admission)
             decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)
+            isnothing(position_bank) || (decision_record["position_recovery"]=position_readout(position_bank,position_trace))
         end
         if !isnothing(startup_measurement) && rec.ordinary_sent==0 && entry.event["before_ref"]===nothing
             decision_record["online_startup"]=startup_measurement
