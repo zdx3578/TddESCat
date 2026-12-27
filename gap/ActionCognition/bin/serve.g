@@ -232,6 +232,14 @@ ACRequest := function(stream,op,n,state,initial)
     elif op="public_domain" then
         parameters:=ACRead(stream,initial);
         a:=ACRead(stream,n);
+        if parameters[1]=-4 then
+            if n<>1 or not a[1] in [0..7] or parameters[2]<1 or
+                not parameters[3] in [0,1] or parameters{[4..7]}<>[0,0,0,0] then
+                Error("invalid public source request");
+            fi;
+            if a[1]=0 then width:=3; else width:=8; fi;
+            return ACPublicSources(a[1],List([1..parameters[2]],i->ACRead(stream,width)),parameters[3]);
+        fi;
         if parameters[1]=-3 then
             if n<>1 or not a[1] in [1..7] or parameters[2]<1 or Minimum(parameters{[3..6]})<0 then
                 Error("invalid public effect header");

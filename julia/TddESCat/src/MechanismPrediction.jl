@@ -1391,6 +1391,95 @@ function disputed_control_channels(supports,forecasts)
     return disputed
 end
 
+# Send source identities before any local supersession, resource veto
+# or control proof expansion. Negative return codes refer to the original
+# occurrence, including identical rules with different owners.
+function public_sources(rows,id,composing)
+    isempty(rows) && return id==0 ? Int[] : [0,0]
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live public sources without GAP")
+        if iszero(id)
+            active=Set(row[3] for row in rows if iszero(row[2]))
+            return [r[2] in active ? -1 : Int(r[3] in active) for r in rows]
+        end
+        parents=Set(r[1] for r in rows if r[5]==1)
+        resources=Set(r[7] for r in rows if composing && r[6]==1 && r[5]!=0 && r[7]!=0)
+        codes=Int[any(r->r[3]==-1,rows),!isempty(resources)]
+        for r in rows
+            push!(codes,r[3]!=1 ? r[3] : r[4]==0 ? -2 :
+                r[2] in parents ? -3 : r[8] in resources ? -4 : 1)
+        end
+        return codes
+    end
+    request=IOBuffer()
+    println(request,1)
+    println(request,"-4 ",length(rows),' ',Int(composing)," 0 0 0 0")
+    println(request,id)
+    for row in rows
+        println(request,join(row,' '))
+    end
+    result=NativeActionCategory.exchange(worker,request,"public_domain")
+    if iszero(id)
+        length(result)==length(rows) && all(x->-1<=x<=1,result) || error("Incomplete public catalogue")
+    else
+        length(result)==length(rows)+2 && all(x->0<=x<=1,@view(result[1:2])) &&
+            all(x->-4<=x<=1,@view(result[3:end])) || error("Incomplete public proof demand")
+    end
+    result
+end
+
+function public_model_catalog(knowledge)
+    models=ActiveMechanism[]
+    rows=NTuple{3,Int}[]
+    conditions=Dict{String,Int}()
+    index(k)=get!(conditions,k,length(conditions)+1)
+    for model in knowledge.active
+        push!(models,model)
+        push!(rows,(model.rule.action_id,0,index(relation_condition_key(model.rule))))
+    end
+    for (key,model) in knowledge.observed_conditions
+        push!(models,model)
+        push!(rows,(model.rule.action_id,index(key),index(relation_condition_key(model.rule))))
+    end
+    eligibility=public_sources(rows,0,false)
+    by_action=Dict{Int,Vector{ActiveMechanism}}()
+    licensed=Dict{Int,BitVector}()
+    for (model,code) in zip(models,eligibility)
+        code==-1 && continue
+        id=model.rule.action_id
+        push!(get!(Vector{ActiveMechanism},by_action,id),model)
+        push!(get!(BitVector,licensed,id),code==1)
+    end
+    by_action,licensed
+end
+
+function public_proof_demand(sources,licensed,id,composing)
+    length(sources)==length(licensed) || error("Misaligned public sources")
+    ids=Dict{String,Int}()
+    scopes=Dict{Tuple,Int}()
+    identify(key)=isnothing(key) ? 0 : get!(ids,key,length(ids)+1)
+    number(key)=isnothing(key) ? 0 : get!(scopes,key,length(scopes)+1)
+    rows=NTuple{8,Int}[]
+    for (i,item) in pairs(sources)
+        (;model,selected)=item
+        rule=model.rule
+        truth=selected.truth==proven ? 1 : selected.truth==disproven ? -1 : 0
+        reason=selected.reason
+        cause=reason=="resource_precondition" ? 1 : reason=="incomplete_effect_binding" ? 2 :
+            reason=="measurement_interaction_unproved" ? 3 : 0
+        consumes=composing && any(e->e.family in (:count,:measurement) && only(e.values)<0,rule.effects)
+        anchored=consumes && cause!=0 ? resource_binding(rule,selected.fragments) : nothing
+        scope=if composing && truth==1
+            movers=filter(part->!isnothing(part) && part.family==:translation,selected.fragments)
+            isempty(movers) ? nothing : Tuple(sort!(scope_key.(movers)))
+        end
+        push!(rows,(identify(rule.id),identify(rule.parent),truth,Int(licensed[i]),cause,
+            Int(consumes),number(anchored),number(scope)))
+    end
+    public_sources(rows,id,composing)
+end
+
 # Marshal equality classes only inside the union of offered channels.
 # Preserve every offer and every forecast occurrence on this domain,
 # including known negatives and unresolved total observations.
@@ -1688,12 +1777,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         isnothing(NativeActionCategory.CHANNEL[]) || error("Mandatory command missing from GAP domain")
         push!(values.actions,required_action)
     end
-    models_by_action = Dict{Int,Vector{ActiveMechanism}}()
-    published = Set(relation_condition_key(model.rule) for model in knowledge.active)
-    for model in Iterators.flatten((knowledge.active,
-            (m for (key,m) in knowledge.observed_conditions if key ∉ published)))
-        push!(get!(Vector{ActiveMechanism},models_by_action,model.rule.action_id),model)
-    end
+    models_by_action,licenses=public_model_catalog(knowledge)
     scene = hasproperty(observation,:levels_completed) ? relation_context(observation) :
         content_hash(JSON.json([frame_key(values.frame),sort(observation.available_actions)]))
     history_key = history_read_binding(qualified_state_history)
@@ -1739,9 +1823,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         output_observations = NamedTuple[]
         meter_predictions = NamedTuple[]
         reasons = String[]
-        blocked_parents = Set{String}()
-        blocked_resources = Set{Tuple}()
-        rejected = false
+        sources=NamedTuple[]
         relation_reads = []
         key=action_key(action)
         pending_choices=isnothing(pending) ? () : get(pending,key,())
@@ -1839,14 +1921,14 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                     "model"=>version(model))))
             end
             push!(reasons,selected.reason)
-            rejected |= selected.truth == disproven
-            selected.reason == "resource_precondition" && push!(blocked_parents,model.rule.id)
-            if composing && any(effect->effect.family in (:count,:measurement) && only(effect.values) < 0,model.rule.effects) &&
-                selected.reason in ("resource_precondition","incomplete_effect_binding","measurement_interaction_unproved")
-                binding = resource_binding(model.rule,selected.fragments)
-                isnothing(binding) || push!(blocked_resources,binding)
-            end
-            selected.truth == proven && relation_condition_key(model.rule) in published || continue
+            push!(sources,(;model,selected,claims,retired,count_bases))
+        end
+        proof_codes=public_proof_demand(sources,get(licenses,action["id"],()),action["id"],composing)
+        rejected=proof_codes[1]==1
+        proof_codes[2]==1 && push!(reasons,"shared_resource_binding_unproved")
+        for (i,item) in pairs(sources)
+            proof_codes[i+2]==1 || continue
+            (;model,selected,claims,retired,count_bases)=item
             expected = plan_channels(selected.fragments)
             isnothing(expected) && continue
             # A refuted declaration is excluded from the frozen set above.
@@ -1866,14 +1948,6 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 support=project_qualified_receipt(knowledge.projections,support,observation,action,history,receipt_successors)
             end
             push!(supports,support)
-        end
-        filter!(choice -> isnothing(choice.model.rule.parent) || choice.model.rule.parent ∉ blocked_parents,supports)
-        if !isempty(blocked_resources)
-            filter!(supports) do choice
-                movers = filter(item->item.family == :translation,choice.fragments)
-                Tuple(sort!(scope_key.(movers))) ∉ blocked_resources
-            end
-            push!(reasons,"shared_resource_binding_unproved")
         end
         ruling=public_support!(supports,forecasts,version,composing,action["id"])
         chosen=ruling.chosen
