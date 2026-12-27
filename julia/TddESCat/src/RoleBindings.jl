@@ -46,7 +46,7 @@ function rebind_roles(worker,patterns,frame;fixed=nothing)
     request=IOBuffer()
     restricted=!isnothing(fixed)
     restricted && length(fixed)!=length(patterns) && throw(ArgumentError("unaligned role domains"))
-    println(request,restricted ? "16 " : "15 ",length(patterns))
+    println(request,length(patterns))
     println(request,size(frame,1),' ',size(frame,2))
     println(request,join((Int(v) for v in transpose(frame)),' '))
     for pattern in patterns
@@ -124,7 +124,7 @@ function role_offsets(worker,geometry,queries)
         return [Address[] for _ in queries]
     end
     request=IOBuffer()
-    println(request,"13 ",length(queries))
+    println(request,length(queries))
     println(request,length(geometry))
     for sites in geometry
         send_role_group(request,sites)
@@ -154,7 +154,7 @@ function inverse_offsets(worker,sites,words)
     result=NamedTuple[]
     isempty(words) && return result
     request=IOBuffer()
-    println(request,"14 ",length(words))
+    println(request,length(words))
     send_role_group(request,sites)
     for word in words
         !isempty(word) && issorted(word) && allequal(sum(abs,p) for p in word) ||

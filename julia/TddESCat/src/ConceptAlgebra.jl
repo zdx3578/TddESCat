@@ -59,7 +59,7 @@ function native_concepts(worker,domains,vocabulary,known,excluded,bases)
     rectangles=NamedTuple[]
     isempty(bases) && return rectangles
     input=IOBuffer()
-    println(input,"54 ",length(bases))
+    println(input,length(bases))
     cells=sum(a->length(known[a])+length(excluded[a]),vocabulary;init=0)
     println(input,length(domains),' ',length(vocabulary),' ',cells)
     for (j,a) in pairs(vocabulary), (flag,rows) in ((1,known[a]),(0,excluded[a])), i in rows

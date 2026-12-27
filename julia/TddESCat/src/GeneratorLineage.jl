@@ -97,7 +97,7 @@ function revision_trial(arms,reference)
             :fewer_rows : :no_reduction
     end
     input=IOBuffer()
-    println(input,"53 ",length(arms))
+    println(input,length(arms))
     for (i,arm) in pairs(arms)
         print(input,arm.supplied,' ',Int(restored[i]),' ')
     end

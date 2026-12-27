@@ -128,7 +128,7 @@ function open_program_schedule(graph,registry;layers=nothing)
     key=(n,ports,demands,proposed)
     answer=get!(worker.wire_schedules,key) do
         input=IOBuffer()
-        println(input,"59 ",n+1)
+        println(input,n+1)
         println(input,length(graph.ports),' ',length(demands),' ',length(proposed))
         for rows in (ports,demands),row in rows
             println(input,join(row,' '))

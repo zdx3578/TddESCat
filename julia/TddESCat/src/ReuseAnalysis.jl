@@ -181,7 +181,7 @@ end
 
 function native_node_rows(worker,patterns)
     buf=IOBuffer()
-    println(buf,"60 ",length(patterns))
+    println(buf,length(patterns))
     println(buf,join(length.(patterns),' '))
     for tokens in patterns
         println(buf,join(tokens,' '))

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from scripts.v14_public_prefix import read_public_file
+from scripts.v21_action_category import ACTION_AUTHORITY_WIDTHS
 
 
 def require(ok, message):
@@ -31,7 +32,7 @@ def completed_sessions(raw, operations, *, require_modes=False):
             row = MODE.fullmatch(line)
             require(row, "Malformed native authority counters")
             key, mode, *values = map(int, row.groups())
-            require(key not in completed and 1 <= mode <= 31, "Unregistered mode or closed session")
+            require(key not in completed and 1 <= mode <= len(ACTION_AUTHORITY_WIDTHS), "Unregistered mode or closed session")
             modes = transactions.setdefault(key, {})
             require(str(mode) not in modes, "Repeated native authority mode")
             modes[str(mode)] = dict(zip(UNITS, values, strict=True))

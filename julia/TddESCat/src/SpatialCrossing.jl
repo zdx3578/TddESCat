@@ -86,7 +86,7 @@ function crossing_clearance(lines,axis,form,point)
         end
         isempty(onlines) && return nothing
         buf=IOBuffer()
-        println(buf,"69 ",length(onlines))
+        println(buf,length(onlines))
         for k in sort!(collect(keys(onlines)))
             a,b=onlines[k],lines[k]
             println(buf,length(a),' ',length(b))

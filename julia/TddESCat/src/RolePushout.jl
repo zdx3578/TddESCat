@@ -27,7 +27,7 @@ function native_role_vertices(worker,contracts,types)
     end
     raw=get!(worker.role_spans,pieces) do
         buf=IOBuffer()
-        println(buf,"71 ",length(pieces))
+        println(buf,length(pieces))
         for p in pieces
             println(buf,length(p[1]),' ',length(p[3]))
             for col in p

@@ -2,7 +2,12 @@
 from collections import Counter
 import re
 
-ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role"]
+# BEGIN generated from gap/ActionCognition/protocol.tsv
+ACTION_PROTOCOL = 22
+ACTION_OPERATIONS = ["matches", "cover", "binding", "visible", "preimage", "projection", "factor", "finite", "minima", "partitions", "incidence", "rebuild", "offsets", "inverse", "rebind", "restrict", "trial_order", "obligations", "synthesize", "interpret", "derive", "consume", "retire", "constructions", "squares", "glue", "scope_train", "scope_apply", "leaders", "service_plan", "service_order", "service_front", "deadline", "round", "duties", "comparison", "preserve_scope", "preserve", "tied_probes", "transfer", "gain_program", "modify_generator", "authority", "gain_select", "reader_policy", "information_orders", "role_review", "history_paths", "history_feedback", "projection_review", "role_witnesses", "revision_roots", "revision_trial", "concepts", "rational_rank", "joint_search", "join_support", "integer_expressions", "wire_schedule", "producer_nodes", "window_order", "window_demand", "unclaimed", "observation_agenda", "anti_unify", "order_bounds", "order_covers", "measure_intervals", "occupied_gap", "numeric_roles", "role_pushout", "window_review", "construction_slice", "fit_role"]
+ACTION_SHAPES = ((1, 0, 0, 2), (1, 0, 0, 8), (1, 0, 1, 0), (1, 64, 0, 1), (1, 32, 0, 1), (1, 0, 1, 0), (1, 0, 1, 0), (0, 0, 1, 0), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 0, 4), (1, 0, 1, 0), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 10), (1, 0, 0, 1), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 1), (1, 0, 0, 3), (1, 0, 0, 1), (1, 2, 0, -1), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 0, 4), (1, 0, 0, 4), (1, 0, 0, 2), (1, 0, 0, 1), (1, 0, 6, 0), (1, 0, 0, 7), (1, 0, 0, 3), (1, 0, 3, 0), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 0, 2), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 0, 1), (1, 0, 6, 0), (1, 0, 0, 2), (1, 0, 0, 3), (1, 0, 0, 1), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 2, 0), (1, 0, 0, 3), (1, 0, 0, 1), (1, 0, 0, 6), (1, 0, 0, 1), (1, 0, 1, 0), (1, 0, 0, 3), (1, 0, 1, 0), (1, 0, 0, 6), (1, 0, 0, 1), (1, 0, 0, 9), (1, 0, 0, 5), (1, 0, 0, 2), (1, 0, 0, 2), (1, 0, 1, 1), (1, 0, 0, 10), (1, 0, 0, 2), (1, 0, 1, 0), (1, 0, 0, 2), (1, 1, 0, 8), (1, 0, 0, 2), (1, 0, 0, 2))
+ACTION_AUTHORITY_WIDTHS = (11, 14, 7, 8, 11, 10, 7, 4, 5, 3, 2, 9, 13, 9, 3, 9, 3, 17, 6, 8, 9, 14, 7, 3, 10, 11, 13, 6, 4, 3, 5)
+# END generated protocol
 
 
 def require(test, message):
@@ -175,7 +180,7 @@ def verify_ticket(ticket, session, *, isolated=False):
             fields.update(("settings", "versions"))
         if version >= 56:
             fields.update(("protocol", "operations"))
-            require(version == 56 and isinstance(native, dict) and native.get("protocol") == 22
+            require(version == 56 and isinstance(native, dict) and native.get("protocol") == ACTION_PROTOCOL
                     and native.get("operations") == ACTION_OPERATIONS, "Invalid action kernel contract")
         require(isinstance(native, dict) and set(native) == fields and integer(native["version"])
                 and native["version"] == (3 if version >= 56 else 2 if version >= 54 else 1) and all(

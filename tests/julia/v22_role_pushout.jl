@@ -49,7 +49,7 @@ end
         empty=merge(a,(;incidence=Tuple{String,String}[]))
         @test T.join_effect_roles([empty]).status==:bound
         buf=IOBuffer()
-        print(buf,"71 2\n2 0\n1 2\n1 2\n\n\n2 0\n1 3\n2 3\n\n\n")
+        print(buf,"2\n2 0\n1 2\n1 2\n\n\n2 0\n1 3\n2 3\n\n\n")
         @test N.exchange(w,buf,"role_pushout")==[-1,1]
     end
 end

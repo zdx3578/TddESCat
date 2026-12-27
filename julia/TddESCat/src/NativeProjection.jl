@@ -41,7 +41,7 @@ function projection(key::Vector{Int},readout::Vector{Int},successor::Vector{Int}
     w.counts[7]+=1
     get!(w.ledger.projections,diagram) do
         request=IOBuffer()
-        println(request,"6 ",n)
+        println(request,n)
         for values in diagram
             println(request,join(values,' '))
         end

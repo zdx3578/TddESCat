@@ -98,7 +98,7 @@ function review_role_evidence(worker,role,group,command,origin,previous,frame,me
     end
     isempty(rows) && error("Missing role witnesses")
     raw=IOBuffer()
-    println(raw,"51 ",length(rows))
+    println(raw,length(rows))
     println(raw,group,' ',command[1])
     println(raw,join(Iterators.flatten(rows),' '))
     result=action_exchange(worker,raw,"role_witnesses")
@@ -195,7 +195,7 @@ end
 function rank_role_offers!(plan,worker,admissible)
     isempty(admissible) && return
     raw=IOBuffer()
-    println(raw,"17 ",length(admissible))
+    println(raw,length(admissible))
     for o in admissible
         println(raw,join((o.tries,o.contexts,o.bindings,o.inverses,length(o.targets),o.command...,o.origin...),' '))
     end
@@ -229,7 +229,7 @@ function review_projections(worker,jobs,pending)
     end
     shared=filter(v->length(v)>1,collect(values(writes)))
     input=IOBuffer()
-    println(input,"50 ",length(jobs))
+    println(input,length(jobs))
     println(input,length(pending),' ',sum(length,shared;init=0))
     for job in jobs
         print(input,length(job.pattern),' ')

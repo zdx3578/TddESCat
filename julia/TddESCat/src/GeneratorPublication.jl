@@ -48,7 +48,7 @@ function native_revision_pair(worker,items)
     # permission is inherited from another root with an equal row table.
     groups=Dict{String,Int}()
     input=IOBuffer()
-    println(input,"52 ",length(items))
+    println(input,length(items))
     for item in items
         ids=[get!(groups,group,length(groups)+1) for group in item.groups]
         println(input,length(ids),' ',length(item.distinct))

@@ -6,7 +6,7 @@ import TOML
 function package_digest()
     root=AdjacentEffects.ACTION_PACKAGE
     paths=sort!([relpath(joinpath(dir,name),root) for (dir,_,files) in walkdir(root)
-                for name in files if splitext(name)[2] in (".g",".gd",".gi",".proof") &&
+                for name in files if splitext(name)[2] in (".g",".gd",".gi",".proof",".tsv") &&
                     !startswith(relpath(joinpath(dir,name),root),"tst/")])
     isempty(paths) && error("Missing ActionCognition")
     content_hash(join((name*"="*content_hash(read(joinpath(root,name)))*"\n" for name in paths)))
@@ -155,7 +155,7 @@ function binding_proof(move::Vector{Int},left::Vector{Int},right::Vector{Int})
     index=get!(log.links,key) do
         w.counts[6]+=1
         request=IOBuffer()
-        println(request,"3 ",n)
+        println(request,n)
         for values in (move,left,right)
             println(request,join(values,' '))
         end
@@ -200,7 +200,7 @@ function cover!(w,rows)
     id=get!(log.decisions,rows) do
         w.counts[2]+=1
         request=IOBuffer()
-        println(request,"2 ",length(rows))
+        println(request,length(rows))
         for row in rows
             println(request,join(row," "))
         end
@@ -249,7 +249,7 @@ function equalize(pairs)
         atoms=sort!(unique!(vcat(first.(basis),last.(basis))))
         labels=Dict(value=>i for (i,value) in enumerate(atoms))
         request=IOBuffer()
-        println(request,"1 ",length(basis))
+        println(request,length(basis))
         for (a,b) in basis
             println(request,labels[a]," ",labels[b])
         end

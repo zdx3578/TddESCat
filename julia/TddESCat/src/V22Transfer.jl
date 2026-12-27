@@ -18,7 +18,7 @@ function ask(mode,rows;head=(),table=Row[])
     worker=NativeActionCategory.CHANNEL[]
     isnothing(worker) && error("No live transfer kernel")
     request=IOBuffer()
-    println(request,"40 ",length(rows))
+    println(request,length(rows))
     println(request,mode)
     isempty(head) || println(request,join(head,' '))
     isempty(table) || println(request,join(Iterators.flatten(table),' '))

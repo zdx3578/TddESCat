@@ -6,7 +6,7 @@ function native_preservation(worker,rows,order,counts,leaders,offers,ready,input
     compare=get(inputs,:preservation_feedback_version,1)==1
     domains=Dict{Any,Int}()
     input=IOBuffer()
-    println(input,"37 ",length(order))
+    println(input,length(order))
     println(input,inputs.remaining,' ',Int(compare))
     for i in order
         row=rows[i]
@@ -45,7 +45,7 @@ function native_preservation(worker,rows,order,counts,leaders,offers,ready,input
     end
     proof=inputs.planning_proofs[root.domain.projection]
     menus=Dict(v.id=>mask(v.actions) for v in proof.projected_inputs.views)
-    println(input,"38 ",length(tied))
+    println(input,length(tied))
     println(input,Int(compare),' ',length(applicable))
     targets=map(tied) do j
         row=rows[j]
@@ -90,7 +90,7 @@ function native_probes(worker,leaders,tied,allow)
     boxes=Dict{Any,Int}()
     names=Any[]
     input=IOBuffer()
-    println(input,"39 ",length(tied))
+    println(input,length(tied))
     println(input,Int(allow))
     for k in tied
         p=leaders[k]

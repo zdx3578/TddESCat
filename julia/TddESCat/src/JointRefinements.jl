@@ -274,7 +274,7 @@ end
 # to the full original observations and source bindings in the host.
 function native_joint_search(worker,columns,choices,limit,queue,solutions,at,checked)
     input=IOBuffer()
-    println(input,"56 ",length(choices))
+    println(input,length(choices))
     println(input,join((length(columns),limit,at,checked,length(queue),length(solutions)),' '))
     for col in columns
         labels=Dict{Int,Int}()

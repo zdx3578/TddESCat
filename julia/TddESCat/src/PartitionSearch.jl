@@ -33,14 +33,14 @@ function partition_search(worker,columns,answers;scope=nothing)
             length(unique_columns)==length(previous.columns) &&
             all(old==view(new,1:n-1) for (old,new) in zip(previous.columns,unique_columns))
         request=IOBuffer()
-        println(request,"9 ",delta ? 1 : n)
+        println(request,delta ? 1 : n)
         println(request,length(unique_columns))
         println(request,slot," ",revision," ",Int(delta))
         println(request,delta ? last(answers) : join(answers,' '))
         for column in unique_columns
             println(request,delta ? last(column) : join(column,' '))
         end
-        transmitted=position(request)
+        transmitted=action_payload_bytes("minima",request)
         fields=action_exchange(worker,request,"minima")
         if !isnothing(scope)
             windows[scope]=(;slot,revision,columns=unique_columns,answers=copy(answers))
@@ -177,7 +177,7 @@ function separating_reads(learning,groups,columns,answers)
     end
     worker=learning.worker
     request=IOBuffer()
-    println(request,findfirst(==("gain_select"),ACTION_OPERATIONS)," ",n)
+    println(request,n)
     println(request,length(origins))
     println(request,join(quotient_codes(groups),' '))
     println(request,join(quotient_codes(answers),' '))

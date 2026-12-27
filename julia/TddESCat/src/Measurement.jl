@@ -463,7 +463,7 @@ end
 function compile_scalar_templates!(worker,units)
     isempty(units) && return
     input=IOBuffer()
-    println(input,"58 ",length(units))
+    println(input,length(units))
     println(input,join(units,' '))
     raw=NativeActionCategory.exchange(worker,input,"integer_expressions",BigInt)
     offset=0

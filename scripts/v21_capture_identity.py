@@ -60,7 +60,7 @@ def verifier_identity():
                     "v22_scope_trials.py", "v22_agenda.py", "v22_authority.py", "v22_ranking.py",
                     "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py",
                     "v22_transfer.py", "v22_transfer_seal.jl", "v22_notebook.py", "v22_notebook_bootstrap.py",
-                    "v22_capabilities.py", "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
+                    "v22_protocol.py", "v22_capabilities.py", "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
 
 
 def action_category_identity(path=None, *, probe=False):
@@ -85,30 +85,32 @@ def action_category_identity(path=None, *, probe=False):
             or not all(isinstance(v, str) and re.fullmatch(r"[0-9]+([.-][0-9]+)+", v)
                        for v in versions.values())):
         raise ValueError(f"Invalid native CAP version identity in {settings}")
-    from scripts.v21_action_category import ACTION_OPERATIONS
+    from scripts.v21_action_category import ACTION_OPERATIONS, ACTION_PROTOCOL
 
     package = ROOT / "gap/ActionCognition"
     program = package / "bin/serve.g"
     expected = [versions[k] for k in names]
     paths = sorted(path for path in package.rglob("*") if path.is_file()
-                   and path.suffix in (".g", ".gd", ".gi", ".proof") and path.relative_to(package).parts[0] != "tst")
+                   and path.suffix in (".g", ".gd", ".gi", ".proof", ".tsv") and path.relative_to(package).parts[0] != "tst")
     if program not in paths:
         raise ValueError("Missing ActionCognition package")
     contents = "".join(f"{path.relative_to(package)}={file_digest(path)}\n" for path in paths)
     if probe:
+        from scripts.v22_protocol import generate
+        generate(ROOT)
         if Path(roots[-1]).resolve() != Path(gap).resolve().parent:
             raise ValueError("Invalid GAP root order")
         result = subprocess.run([gap, "-l", ";".join(roots), "-b", "-q", "-r", "-A",
                                  "--quitonbreak", "--alwaystrace", str(program)],
-                                input="22 1 0 0 0\n22 1 1 0 0\n", text=True, capture_output=True, timeout=120)
-        ready = ["ready", "22", "1", "0", *expected, ",".join(ACTION_OPERATIONS)]
+                                input=f"{ACTION_PROTOCOL} 1 0 0 0\n{ACTION_PROTOCOL} 1 1 0 0\n", text=True, capture_output=True, timeout=120)
+        ready = ["ready", str(ACTION_PROTOCOL), "1", "0", *expected, ",".join(ACTION_OPERATIONS)]
         if (result.returncode or result.stderr or
-                result.stdout.split() != [*ready, "finished", "22", "1", "1", "0", "0"]):
+                result.stdout.split() != [*ready, "finished", str(ACTION_PROTOCOL), "1", "1", "0", "0"]):
             raise ValueError(f"Native CAP preflight failed, expected {expected}, "
                              f"loaded {result.stdout[:250]!r}, {result.stderr[:500]}")
     return dict(version=3, settings=sha256(raw).hexdigest(), binary=file_digest(Path(gap)),
                 versions=expected, program=sha256(contents.encode()).hexdigest(),
-                protocol=22, operations=ACTION_OPERATIONS.copy())
+                protocol=ACTION_PROTOCOL, operations=ACTION_OPERATIONS.copy())
 
 
 def check_action_category(public, seal):

@@ -22,7 +22,7 @@ function response_diagram(worker,n,m,overrides;
         all(x->-m<=x<=n && x!=0,(a,b)) && t>0 || throw(ArgumentError("invalid relation"))
     end
     request=IOBuffer()
-    println(request,"11 ",n)
+    println(request,n)
     println(request,m,' ',base,' ',length(overrides),' ',length(edges))
     for values in (rows,cols,premises)
         println(request,join(values,' '))
@@ -30,7 +30,7 @@ function response_diagram(worker,n,m,overrides;
     for triples in (overrides,edges)
         isempty(triples) || println(request,join(Iterators.flatten(triples),' '))
     end
-    sent=position(request)
+    sent=action_payload_bytes("incidence",request)
     fields=action_exchange(worker,request,"incidence")
     length(fields)>=11 || error("truncated incidence image")
     l,r,rounds,visits,known,untested,hidden,mixed,splits,blocks,disputes=fields[1:11]

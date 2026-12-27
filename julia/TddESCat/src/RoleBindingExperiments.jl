@@ -125,7 +125,7 @@ function motion_role_review(trials,initial)
     labels,origins=agenda_labels(p for t in trials for p in t.possible)
     groups=Dict{Any,Int}()
     input=IOBuffer()
-    println(input,"47 ",length(trials))
+    println(input,length(trials))
     println(input,"1 ",sum(t->length(t.possible),trials))
     for t in trials
         group=isnothing(t.group) ? 0 : get!(groups,t.group,length(groups)+1)
@@ -279,7 +279,7 @@ function role_readout_selection(sites,n,options)
         return (point,stationary,worst(point))
     end
     input=IOBuffer()
-    println(input,"47 ",length(options))
+    println(input,length(options))
     println(input,"2 ",n)
     for (x,y) in options
         print(input,x,' ',y,' ',length(sites[(x,y)]),' ')

@@ -8,6 +8,24 @@ const A=T.AdjacentEffects
     identity=N.contract()
     @test identity["version"]==3 && identity["protocol"]==22
     @test identity["operations"]==collect(A.ACTION_OPERATIONS)
+    for (i,name) in pairs(A.ACTION_OPERATIONS)
+        low,high,slope,offset=A.ACTION_SHAPES[i]
+        n=high==0 ? max(low,3) : high
+        body=offset<0 ? "" : join(fill(-2,n*slope+offset),' ')*"\n"
+        @test A.action_header(collect(codeunits("$n\n"*body)),name)==i
+        request=IOBuffer()
+        print(request,"$n\n",body)
+        @test A.action_payload_bytes(name,request)==sizeof("$i $n\n"*body)
+        @test_throws ErrorException A.action_header(collect(codeunits("$(low-1)\n"*body)),name)
+        @test_throws ErrorException A.action_header(collect(codeunits("$n\n0 0 0 0 0 0 0 0 0 0 0 0 0\n")),name)
+        if high!=0
+            @test_throws ErrorException A.action_header(collect(codeunits("$(high+1)\n"*body)),name)
+        end
+    end
+    @test A.action_header(collect(codeunits("1\n  3  2\t1 \r\n")),"round")==34
+    @test_throws ErrorException A.action_header(collect(codeunits("1\n2   1 \n")),"round")
+    @test A.action_header(collect(codeunits("0\n\n\n\n\n")),"finite")==8
+    @test_throws ErrorException A.action_header(collect(codeunits("1\n1\n")),"extra")
     @test isnothing(A.ACTIVE_QUOTIENT[])
     @test isnothing(N.with_backend(()->A.ACTIVE_QUOTIENT[],nothing;frozen=true))
     @test_throws ErrorException N.with_backend(()->nothing,merge(identity,Dict("program"=>"old")))
@@ -25,6 +43,11 @@ const A=T.AdjacentEffects
             @test w.kernel===A.ACTIVE_QUOTIENT[]
             @test A.Memory().quotient.worker===w.kernel
             push!(sessions,w.kernel.session)
+            for body in ("0\n\n\n","2\n1 2 3\n","2\n1 2","2\n")
+                raw=IOBuffer()
+                print(raw,body)
+                @test_throws ErrorException A.action_exchange(w.kernel,raw,"factor")
+            end
             @test w.kernel.sequence==0
             @test N.projection([1,1,2],[1,2,2],[1,1,2]).failed==[1,1,0]
             N.with_backend(identity) do
@@ -41,6 +64,24 @@ const A=T.AdjacentEffects
         end
     end
     @test allunique(sessions)
+    for (i,name) in pairs(A.ACTION_OPERATIONS)
+        low,high,slope,offset=A.ACTION_SHAPES[i]
+        n=high==0 ? max(low,3) : high
+        body=offset<0 ? "" : join(fill(-2,n*slope+offset),' ')*"\n"
+        @test A.action_header(collect(codeunits("$n\n"*body)),name)==i
+        request=IOBuffer()
+        print(request,"$n\n",body)
+        @test A.action_payload_bytes(name,request)==sizeof("$i $n\n"*body)
+        @test_throws ErrorException A.action_header(collect(codeunits("$(low-1)\n"*body)),name)
+        @test_throws ErrorException A.action_header(collect(codeunits("$n\n0 0 0 0 0 0 0 0 0 0 0 0 0\n")),name)
+        if high!=0
+            @test_throws ErrorException A.action_header(collect(codeunits("$(high+1)\n"*body)),name)
+        end
+    end
+    @test A.action_header(collect(codeunits("1\n  3  2\t1 \r\n")),"round")==34
+    @test_throws ErrorException A.action_header(collect(codeunits("1\n2   1 \n")),"round")
+    @test A.action_header(collect(codeunits("0\n\n\n\n\n")),"finite")==8
+    @test_throws ErrorException A.action_header(collect(codeunits("1\n1\n")),"extra")
     @test isnothing(A.ACTIVE_QUOTIENT[])
     println("identity=",T.JSON.json(identity))
 end

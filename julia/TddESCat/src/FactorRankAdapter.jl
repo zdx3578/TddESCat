@@ -39,7 +39,7 @@ end
 function native_rational_rank(worker,matrix)
     h,w=size(matrix)
     input=IOBuffer()
-    println(input,"55 ",h)
+    println(input,h)
     println(input,w)
     for row in eachrow(matrix)
         for x in row

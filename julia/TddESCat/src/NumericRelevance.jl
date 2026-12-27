@@ -170,7 +170,7 @@ function additional_numeric_roles(existing,language;deduplicate=true)
     end
     if !isempty(labels) && any(>(0),labels)
         buf=IOBuffer()
-        println(buf,"70 ",length(labels))
+        println(buf,length(labels))
         println(buf,join(labels,' '))
         ids=NativeActionCategory.exchange(worker,buf,"numeric_roles")
         issorted(ids) && allunique(ids) && all(i->1<=i<=length(labels) && labels[i]>0,ids) ||

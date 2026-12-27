@@ -394,7 +394,7 @@ function unclaimed_dimensions(images)
         return rows
     end
     input=IOBuffer()
-    println(input,"63 ",length(images))
+    println(input,length(images))
     for row in images
         println(input,join(row,' '))
     end
@@ -425,7 +425,7 @@ function observation_agenda(proposals)
     commands=sort!(unique!(PublicActionKey[action_key(p.action) for p in proposals]))
     scopes=sort!(unique!(String[p.scope for p in proposals]))
     input=IOBuffer()
-    println(input,"64 ",length(proposals))
+    println(input,length(proposals))
     for p in proposals
         println(input,searchsortedfirst(commands,action_key(p.action)),' ',Int(p.mode!="repeat"),' ',
                 length(p.facts),' ',p.first_sequence,' ',searchsortedfirst(scopes,p.scope))

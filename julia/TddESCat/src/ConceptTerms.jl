@@ -371,7 +371,7 @@ function native_anti_unify(worker,left,right,registry,left_slots,right_slots)
     # Instantiation below is per occurrence, with its own two substitutions.
     raw=get!(worker.generalizations,(a,b,nodes)) do
         buf=IOBuffer()
-        println(buf,"65 ",length(nodes))
+        println(buf,length(nodes))
         println(buf,a,' ',b)
         for r in nodes
             println(buf,r[1],' ',r[2],' ',r[3],' ',length(r)-3)

@@ -29,7 +29,7 @@ function information_orders(order)
     ranks=first(agenda_labels(r.rank for r in rows))
     merits=order.scored ? first(agenda_labels(-r.information for r in rows)) : nothing
     input=IOBuffer()
-    println(input,"46 ",length(rows))
+    println(input,length(rows))
     for r in rows
         click,other,visits=r.priority
         print(input,Int(click),' ',Int(other),' ',visits,' ',Int(order.history_active && !r.unseen),' ',

@@ -54,7 +54,7 @@ function read_role_points(worker,pattern,reader,points)
     policies=reader.proof.policies
     training=reader.training
     request=IOBuffer()
-    println(request,findfirst(==("interpret"),ACTION_OPERATIONS),' ',length(points))
+    println(request,length(points))
     println(request,"1 ",-length(policies))
     send_role_group(request,role_geometry(pattern))
     for (x,y) in points

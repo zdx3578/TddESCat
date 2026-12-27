@@ -122,7 +122,7 @@ function obligation_failures(worker,claims,forecast,blocked)
     bysite=Dict(e[1:2]=>e for e in writes)
     length(bysite)==length(writes) || error("Duplicate final assignment")
     request=IOBuffer()
-    println(request,findfirst(==("obligations"),AdjacentEffects.ACTION_OPERATIONS),' ',length(claims))
+    println(request,length(claims))
     println(request,length(writes))
     isempty(writes) || println(request,join(Iterators.flatten(writes),' '))
     for claim in claims

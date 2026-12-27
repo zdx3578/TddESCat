@@ -1,7 +1,11 @@
 # One sealed worker for the entire learner. Only integers and a closed set of
 # reply tags cross the wire. Keep the lock through validation and accounting.
-const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role")
+# BEGIN generated from gap/ActionCognition/protocol.tsv
 const ACTION_PROTOCOL=22
+const ACTION_OPERATIONS=("matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role",)
+const ACTION_SHAPES=((1,0,0,2),(1,0,0,8),(1,0,1,0),(1,64,0,1),(1,32,0,1),(1,0,1,0),(1,0,1,0),(0,0,1,0),(1,0,0,1),(1,0,0,1),(1,0,0,4),(1,0,1,0),(1,0,0,1),(1,0,0,1),(1,0,0,2),(1,0,0,2),(1,0,0,10),(1,0,0,1),(1,0,0,2),(1,0,0,2),(1,0,0,1),(1,0,0,3),(1,0,0,1),(1,2,0,-1),(1,0,0,1),(1,0,1,0),(1,0,0,4),(1,0,0,4),(1,0,0,2),(1,0,0,1),(1,0,6,0),(1,0,0,7),(1,0,0,3),(1,0,3,0),(1,0,0,2),(1,0,0,2),(1,0,0,2),(1,0,0,2),(1,0,0,1),(1,0,0,1),(1,0,0,2),(1,0,0,1),(1,0,0,1),(1,0,0,1),(1,0,0,1),(1,0,6,0),(1,0,0,2),(1,0,0,3),(1,0,0,1),(1,0,0,2),(1,0,0,2),(1,0,0,2),(1,0,2,0),(1,0,0,3),(1,0,0,1),(1,0,0,6),(1,0,0,1),(1,0,1,0),(1,0,0,3),(1,0,1,0),(1,0,0,6),(1,0,0,1),(1,0,0,9),(1,0,0,5),(1,0,0,2),(1,0,0,2),(1,0,1,1),(1,0,0,10),(1,0,0,2),(1,0,1,0),(1,0,0,2),(1,1,0,8),(1,0,0,2),(1,0,0,2),)
+const ACTION_AUTHORITY_WIDTHS=(11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6,4,3,5,)
+# END generated protocol
 const ACTION_PACKAGE=normpath(joinpath(@__DIR__,"../../../gap/ActionCognition"))
 const ACTION_PROGRAM=joinpath(ACTION_PACKAGE,"bin","serve.g")
 const QuotientProof = @NamedTuple{classes::Vector{Int},table::Vector{Int},witness::Tuple{Int,Int}}
@@ -32,16 +36,54 @@ function action_reply(fields,tag,id,sequence,::Type{T}=Int) where T<:Integer
     parse.(T,fields[6:end])
 end
 
+# Callers serialize the count and body only. Derive the wire number and
+# the reply tag from the same symbol, before reserving a session sequence.
+function action_number(tag)
+    op=findfirst(==(tag),ACTION_OPERATIONS)
+    isnothing(op) && error("Undeclared native operation $tag")
+    op
+end
+
+# Domain counters include the operation and space but exclude the envelope.
+action_payload_bytes(tag,request)=position(request)+ndigits(action_number(tag))+1
+
+function action_header(payload,tag)
+    op=action_number(tag)
+    stop=findfirst(==(0x0a),payload)
+    !isnothing(stop) && 2<=stop<=20 && last(payload)==0x0a ||
+        error("Truncated native question for $tag")
+    n=tryparse(Int,String(copy(@view payload[1:stop-1])))
+    low,high,scale,offset=ACTION_SHAPES[op]
+    !isnothing(n) && low<=n && (high==0 || n<=high) ||
+        error("Invalid native size for $tag")
+    if offset<0
+        stop==length(payload) || error("Unexpected body for $tag")
+    else
+        lastfield=findnext(==(0x0a),payload,stop+1)
+        isnothing(lastfield) && error("Missing native body for $tag")
+        # Match GAP SplitString. Several packed producers leave a final
+        # delimiter, which must not introduce a phantom integer.
+        width=0
+        space=true
+        @inbounds for k in stop+1:lastfield-1
+            current=payload[k] in (0x20,0x09,0x0d)
+            width+=space & !current
+            space=current
+        end
+        width==Base.checked_add(Base.checked_mul(scale,n),offset) ||
+            error("Wrong initial native width for $tag")
+    end
+    op
+end
+
 function action_exchange(w::ActionKernel,request,tag,::Type{T}=Int) where T<:Integer
     lock(w.guard) do
         payload=take!(request)
-        operation=findfirst(==(tag),ACTION_OPERATIONS)
-        !isnothing(operation) && startswith(String(copy(@view payload[1:min(end,16)])),"$operation ") ||
-            error("Undeclared native operation $tag")
+        operation=action_header(payload,tag)
         w.sequence+=1
         started=time_ns()
         frame=IOBuffer()
-        write(frame,"$ACTION_PROTOCOL $(w.session) $(w.sequence) ",payload)
+        write(frame,"$ACTION_PROTOCOL $(w.session) $(w.sequence) $operation ",payload)
         bytes=take!(frame)
         write(w.process,bytes)==length(bytes) || error("Truncated native question")
         w.sent+=length(bytes)
@@ -173,7 +215,7 @@ function quotient_factor!(worker::ActionKernel,columns::Vector{Vector{Int}},answ
         proof=get(worker.cache,(key,target),nothing)
         if isnothing(proof)
             request=IOBuffer()
-            println(request,"7 ",n)
+            println(request,n)
             println(request,join(key,' '))
             println(request,join(target,' '))
             proof=checked_quotient(action_exchange(worker,request,"factor"),key,target)

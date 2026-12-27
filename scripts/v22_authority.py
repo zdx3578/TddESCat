@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import read_public_file
-from scripts.v21_action_category import ACTION_OPERATIONS
+from scripts.v21_action_category import ACTION_OPERATIONS, ACTION_PROTOCOL
 from scripts.v22_operational import digest, require
 
 
@@ -46,7 +46,7 @@ class AuthorityAudit:
         self.public = Path(public)
         session = self.read("learning", "session")
         contract = session.get("native_action_category") or {}
-        require(contract.get("protocol") == 22 and contract.get("operations") == ACTION_OPERATIONS and
+        require(contract.get("protocol") == ACTION_PROTOCOL and contract.get("operations") == ACTION_OPERATIONS and
                 "authority" in ACTION_OPERATIONS and session.get("frozen") is False,
                 "undeclared native command authority")
         self.previous = None

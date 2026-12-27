@@ -30,7 +30,7 @@ function interval_readings(rows)
     missing=isnothing(worker)
     missing && !isnothing(LIVE_AUTHORITY[]) && error("Missing interval solver")
     buf=IOBuffer()
-    println(buf,"68 ",length(rows))
+    println(buf,length(rows))
     for (axis,unit,box,ref) in rows
         axis in (1,2) && strict_integer(axis) && strict_integer(unit) && unit>0 &&
             length(box)==length(ref)==4 && all(r->all(strict_integer,r) &&

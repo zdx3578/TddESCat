@@ -188,7 +188,7 @@ function fit_role(worker,pattern,origins,examples,cutoff;invent=true)
     isempty(examples) && return nothing
     table=role_rows(pattern,origins,examples,cutoff)
     request=IOBuffer()
-    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(examples))
+    println(request,length(examples))
     println(request,length(table.unique_questions),' ',Int(invent))
     send_role_rows(request,table)
     fields=action_exchange(worker,request,"fit_role")
@@ -346,7 +346,7 @@ end
 # Do not filter unpromising roles or supply an inverse list to the kernel.
 function bound_role_request(worker,tables,jobs,frame,menu,previous)
     request=IOBuffer()
-    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(jobs))
+    println(request,length(jobs))
     println(request,"-1 1")
     println(request,join((size(frame,2),size(frame,1),previous,(Int(a in menu) for a in 1:6)...),' '))
     for (table,job) in zip(tables,jobs)
@@ -357,7 +357,7 @@ function bound_role_request(worker,tables,jobs,frame,menu,previous)
         send_role_rows(request,table)
         send_role_group(request,[(o...,get(table.bindings,o,0)) for o in job.locations])
     end
-    action_exchange(worker,request,"fit_role")
+    return action_exchange(worker,request,"fit_role")
 end
 
 function agreement_on_role(role,origin,command,word,previous,answer;

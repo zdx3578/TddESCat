@@ -15,9 +15,12 @@ end
 function authority_request(mode,rows)
     w=NativeActionCategory.CHANNEL[]
     !isnothing(w) && !isempty(rows) || error("Missing native command authority")
+    widths=AdjacentEffects.ACTION_AUTHORITY_WIDTHS
+    mode isa Int && 1<=mode<=length(widths) && all(r->length(r)==widths[mode],rows) ||
+        error("Invalid authority row for mode $mode")
     request=IOBuffer()
     op=findfirst(==("authority"),AdjacentEffects.ACTION_OPERATIONS)
-    println(request,op,' ',length(rows))
+    println(request,length(rows))
     println(request,mode)
     println(request,join(Iterators.flatten(rows),' '))
     # A concurrent math request may be in the same channel. Hold its

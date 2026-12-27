@@ -27,7 +27,7 @@ function native_leaders(worker,active,version,turn)
         (nothing,nothing,nothing)
     end
     input=IOBuffer()
-    println(input,"29 ",length(active))
+    println(input,length(active))
     println(input,version,' ',turn)
     for p in active
         a,x,y=action_key(p.action)
@@ -110,7 +110,7 @@ function native_plans(worker,groups,choices,priority,ready,compatible)
         push!(instances,(slot,questions))
     end
     input=IOBuffer()
-    println(input,"30 ",length(jobs))
+    println(input,length(jobs))
     println(input,Int(compatible))
     write(input,take!(payload))
     numbers=NativeActionCategory.exchange(worker,input,"service_plan")
@@ -159,7 +159,7 @@ function native_service_order(worker,commands,scores,counts)
     n=length(commands)
     n==length(scores) && n>0 || error("Empty service ranking")
     input=IOBuffer()
-    println(input,"31 ",n)
+    println(input,n)
     for (k,s) in zip(commands,scores)
         a,x,y=k
         num,den=service_ratio(s)
@@ -177,7 +177,7 @@ end
 function native_deadline(worker,rows,coverage,remaining,index)
     ids,names=agenda_labels(r.question for r in rows)
     input=IOBuffer()
-    println(input,"33 ",length(rows))
+    println(input,length(rows))
     println(input,Int(!isempty(coverage)),' ',remaining,' ',index)
     for r in rows
         a,x,y=r.action
@@ -257,7 +257,7 @@ function native_front(worker,admissible,priority,service_ready,offers,grouped,se
         end
     end
     input=IOBuffer()
-    println(input,"32 ",length(labels))
+    println(input,length(labels))
     println(input,join(Int.(policy),' '))
     write(input,take!(payload))
     println(input)
@@ -329,7 +329,7 @@ function native_round(worker,available,service,endpoint_pending,protect,remainin
     end
     isempty(rows) && error("Empty public service round")
     input=IOBuffer()
-    println(input,"34 ",length(rows))
+    println(input,length(rows))
     for (mask,a,b) in rows
         print(input,mask,' ',a,' ',b,' ')
     end
@@ -366,7 +366,7 @@ function native_duties(worker,leaders,missing,duties,joint,deferred)
         push!(ids,id)
     end
     input=IOBuffer()
-    println(input,"35 ",length(classes))
+    println(input,length(classes))
     println(input,Int(joint),' ',length(tiers))
     println(input,join(tiers,' '))
     write(input,take!(payload))
@@ -443,7 +443,7 @@ function native_scores(worker,rows,merits,bounds;tradeoffs=false,compact=false)
     (;classes,ids)=comparison_classes(rows,bounds,compact)
     n=length(classes)
     input=IOBuffer()
-    println(input,"36 ",n)
+    println(input,n)
     println(input,Int(tradeoffs),' ',Int(!isnothing(bounds)))
     for row in classes, x in row
         print(input,x,' ')

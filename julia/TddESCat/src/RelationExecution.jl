@@ -385,7 +385,7 @@ function restrict_join_support!(worker,frontier,key)
         # Send one label per distinct right key. Left keys are numbered
         # by first occurrence, independent of the original row identity.
         input=IOBuffer()
-        println(input,"57 ",length(left))
+        println(input,length(left))
         println(input,length(right))
         println(input,join((get(ids,k,length(left)+i) for (i,k) in pairs(right)),' '))
         raw=NativeActionCategory.exchange(worker,input,"join_support")

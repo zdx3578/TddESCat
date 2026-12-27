@@ -46,12 +46,12 @@ function (m::SectionMemo)(q)
         return deepcopy(prior)
     end
     request=IOBuffer()
-    println(request,"4 ",size)
+    println(request,size)
     println(request,q.n)
     for column in (q.roles,q.sites,q.readings)
         println(request,join(column,' '))
     end
-    m.sent+=position(request)
+    m.sent+=AdjacentEffects.action_payload_bytes("visible",request)
     start=w.elapsed_ns
     fields=exchange(w,request,"visible")
     m.nanoseconds+=w.elapsed_ns-start

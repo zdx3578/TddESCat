@@ -3949,7 +3949,7 @@ function native_history_paths(worker,model,paths)
         end
     end
     input=IOBuffer()
-    println(input,"48 ",length(paths))
+    println(input,length(paths))
     println(input,model["initial"],' ',length(edges),' ',length(nodes))
     for (s,a,b,next) in edges
         print(input,s,' ',a,' ',b,' ',next,' ')
@@ -4650,7 +4650,7 @@ end
 
 function history_feedback_codes(worker,mode,rows)
     input=IOBuffer()
-    println(input,"49 ",length(rows))
+    println(input,length(rows))
     println(input,mode)
     for row in rows, value in row
         print(input,Int(value),' ')
