@@ -5,9 +5,126 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import read_public_file
 from scripts.v21_scoped_claims import program_receipts
-from scripts.v22_health import require
+from scripts.v22_health import History, identity, require
 from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
+
+
+def phase_events(report, pending, width):
+    """Join the observer's open slots only to this game's independently rebuilt paid uses."""
+    require(report["status"] == "verified" and not report["causal_authority"], "Unverified phase replay")
+    counts, histories, events = Counter(), {}, []
+    reuses = set()
+    repairs, references = {}, []
+    for link in report["lineage"]["links"]:
+        birth = link["child"]
+        repairs.setdefault(birth["event"], set()).add(birth["definition"])
+        paid = [u["use"] for u in link["reuses"] if u["independent"] and u["emitted"]]
+        reuses.update(paid)
+        references.append(dict(parent=link["parent"]["definition"], failure=link["failure"]["use"],
+                               child=birth["definition"], counterexamples=link["witnesses"],
+                               validation=(link.get("validation") or {}).get("use"), reuses=paid))
+    for row, issued in zip(report["actions"], pending, strict=True):
+        uses, answers = [], {}
+        for part in row["phase"]:
+            use = part["use"]
+            uses.append([use, part["slot"], part["definition"], part["role"], part["binding"], part["question"]])
+            counts[part["verdict"]] += 1
+            # One result per question per event, even with multiple aliases.
+            key = identity([row["attempt"], row["segment"], row["action"], part["question"],
+                            bool(part["admission"])])
+            answers.setdefault(key, set()).add(part["verdict"])
+        require(issued == (row["event"], row["response"], uses), "Unbound phase slots or wrong receipt")
+        if row["boundary"] != "continuous":
+            histories.clear()
+        signals = {}
+        for scope, statuses in answers.items():
+            if statuses - {"supported", "refuted"}:
+                counts["open_questions"] += 1
+                if "refuted" not in statuses:
+                    continue
+            history = histories.setdefault(scope, History(width))
+            signal = history.update(row["step"], "refuted" not in statuses)
+            if signal["event"] != "ok" or signal["trend"] == "worsening_twice":
+                signals[scope] = signal
+            counts["worsening"] += int(signal["trend"] == "worsening_twice")
+        if not uses and row["event"] not in repairs:
+            continue
+        paid = []
+        for part in row["phase"]:
+            slot = {k: part[k] for k in ("slot", "use", "definition", "role", "binding", "question", "verdict",
+                                        "decision", "phase", "admission")}
+            slot.update(first_wrong=next(iter(part["wrong"]), None), reuse=part["use"] in reuses,
+                        deleted=len(part["lost"]), covered=sum(c["coverage"] == "covered" for c in part["lost"]))
+            paid.append(slot)
+        event = {k: row[k] for k in ("attempt", "segment", "step", "event", "before", "command", "action",
+                                    "root", "payment", "decision")}
+        events.append(dict(**event, readers=paid, revised=sorted(repairs.get(row["event"], ())), signals=signals))
+    require(sum(len(e["readers"]) for e in events) == report["counts"]["phase"]
+            and len(reuses) == report["independent"]["applications"], "Phase reader denominator")
+    return dict(file=identity(report), status=report["status"], counts=report["counts"], events=events,
+                game=report["game"], last_prefix=report["last_prefix"],
+                revisions=references,
+                independent=report["independent"], deletions=report["deletions"], verdicts=dict(counts),
+                phase_prediction_gain=None, control_gain=None)
+
+
+class PhaseReview:
+    """Hold the verified step identities, without copying frames or disclosing scores to the solver."""
+    def __init__(self, public, width):
+        self.public, self.width = public, width
+        self.steps, self.pending = [], []
+        self.report = None
+        session = json.loads(read_public_file(public, "learning/session.json")[0])
+        self.enabled = (session.get("scoped_use_version") == 5
+                        and bool(session.get("phase_branch_version")) and not session["frozen"])
+
+    def check(self, actual, measured, decision):
+        expected = measured["counts"].get("phase_pending", 0)
+        if not self.enabled:
+            require(not expected, "Phase readers without a supported payment protocol")
+            return
+        applications = decision["scoped_uses"]["applications"]
+        uses = [[u[k] for k in ("id", "slot", "definition", "role", "binding", "question")]
+                for u in applications if u["reader"] == "phase" and measured["boundary"] == "continuous"]
+        require(len(uses) == expected and measured["details"]["capacity"]["operators"]["applications"] == len(applications),
+                "Changed phase pending denominator")
+        self.steps.append({k: actual[k] for k in ("step", "event", "command", "decision", "before", "prefix",
+                                                 "boundary", "action", "segment")})
+        self.pending.append((measured["event"], measured["response"], uses))
+
+    def finish(self, summary, totals):
+        if not self.enabled:
+            return {}
+        from tests.bench.v22_phase_consumption import review
+        self.report = review(self.public, summary["game"], self.steps, summary["last_prefix"])
+        index = phase_events(self.report, self.pending, self.width)
+        require(index["counts"]["phase"] == totals["phase_pending"], "Unmatched phase readings")
+        return dict(phase_consumption=index)
+
+
+def phase_batch(rows):
+    reports = [row["health"].get("phase_consumption") for row in rows]
+    if not any(reports):
+        return {}
+    for row, report in zip(rows, reports, strict=True):
+        require(report and report["status"] == "verified" and report["counts"]["actions"] == row["health"]["actions"]
+                and report["game"] == row["game"] and report["last_prefix"] == row["receipts"]["last_prefix"]
+                and report["counts"]["phase"] == row["health"]["totals"].get("phase_pending", 0)
+                and report["phase_prediction_gain"] is None and report["control_gain"] is None,
+                "Missing phase audit or unsupported gain")
+        events = report["events"]
+        slots = [u["use"] for e in events for u in e["readers"]]
+        observed = {u["use"] for e in events for u in e["readers"] if u["reuse"]}
+        required = {use for rev in report["revisions"] for use in rev["reuses"]}
+        require(len({e["root"] for e in events}) == len(events)
+                and len(slots) == len(set(slots)) == report["counts"]["phase"]
+                and required == observed and len(observed) == report["independent"]["applications"]
+                and sum(any(u["reuse"] for u in e["readers"]) for e in events) == report["independent"]["events"],
+                "Duplicate phase payment or reuse")
+    combined = {field: dict(sum((Counter(r[field]) for r in reports), Counter()))
+                for field in ("counts", "verdicts", "deletions", "independent")}
+    return dict(phase_consumption=dict(**combined, phase_prediction_gain=None, control_gain=None))
 
 
 class Review:
@@ -15,6 +132,7 @@ class Review:
         self.public, self.width = public, width
         self.observer = None
         self.settlements = Counter()
+        self.phases = PhaseReview(public, width)
 
     def check(self, event, decision, check, prior, data, ledger):
         if self.observer is None:
@@ -35,6 +153,7 @@ class Review:
         require((actual["event"], actual["step"], actual["decision"], actual["boundary"]) ==
                 (measured["event"], measured["step"], detail["decision"], measured["boundary"]),
                 "different receipt or action")
+        self.phases.check(actual, measured, decision)
         prefix = detail.get("prefix") or detail.get("promotion_prefix")
         if prefix:
             plan = check["adjacent_effect"]["control"]
@@ -86,7 +205,8 @@ class Review:
             verified = verify_native(self.observer.sessions, summary["native_traffic"])
         return dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
-                    requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"])
+                    requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],
+                    **self.phases.finish(summary, totals))
 
 
 def batch_health(rows):
@@ -108,4 +228,4 @@ def batch_health(rows):
     scores = live_rates(totals)
     return dict(version=VERSION, games=per_game, totals=dict(totals), programs=dict(programs),
                 rates=scores, requests=dict(requests), capabilities=coverage(scores, requests, expanded=True),
-                independent_intervention_required=True)
+                independent_intervention_required=True, **phase_batch(rows))

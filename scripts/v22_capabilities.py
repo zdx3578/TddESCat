@@ -680,6 +680,47 @@ def index_ablation(public, game, steps, uses, out, record):
     return dict(counts=report["counts"], file=file)
 
 
+def checked_phase_routes(report, checked):
+    """The independent scheduling audit replays the entire set of phase proposals."""
+    routes = [dict(command=r["command"], event=r["event"], **contrast)
+              for r in report["actions"] if (contrast := r["experiment"]["sealed_source_removal"])]
+    require(checked["game_id"] == report["game"] and checked["actual_actions"] == len(report["actions"])
+            and digest(routes) == digest(checked["phase_routes"]), "Unverified phase route")
+    return dict(routes=len(routes), changed=sum(r["changed_command"] is True for r in routes))
+
+
+def index_phase_consumption(public, game, steps, prefix, out, record, *, health=None, checks=None):
+    """Reuse the fresh raw recheck, never links imported from the submitted report."""
+    from scripts.v21_collect import save
+    from tests.bench.v22_phase_consumption import review
+    report = health.phases.report if health else None
+    if report is None:
+        report = review(public, game, steps, prefix)
+    require(report["game"] == game and report["causal_authority"] is False,
+            "Foreign phase review or unsupported causal authority")
+    if report["status"] == "verified":
+        require(report["last_prefix"] == prefix and report["counts"]["actions"] == len(steps)
+                and all(all(row[k] == step[k] for k in ("step", "event", "decision", "prefix", "command", "segment"))
+                        for row, step in zip(report["actions"], steps, strict=True)), "Changed phase audience")
+    routes = None
+    if report.get("sealed_routes") and checks is not None:
+        routes = checked_phase_routes(report, json.loads(evidence_file(checks, "verify-diagnostic.json")[1]))
+    save(out/"phase_consumption.json", report)
+    from scripts.v22_health import identity
+    file = identity(report)
+    # Identifiers only. A reused definition with multiple parents does not
+    # earn another dispatch, independent intervention or gain.
+    for n, item in enumerate(report.get("actions", ()), 1):
+        if item["phase"] or item["quotients"]:
+            record((4, 7, 21, 23, 76), [], game=game, phase_consumption=file, row=n,
+                   event=item["event"], payment=item["payment"], root=item["root"])
+    for n, link in enumerate(report.get("lineage", {}).get("links", ()), 1):
+        record((17, 19, 20, 35, 63), [], game=game, phase_consumption=file, revision=n,
+               refuted=link["failure"]["use"], version=link["child"]["definition"])
+    return dict(file=file, checked_sources=routes,
+                **{k: v for k, v in report.items() if k not in ("actions", "lineage")})
+
+
 def index_followups(report, game, record, **details):
     from tests.bench.v22_object_closure import followup_paths
     index = handoff_index(report, game)
@@ -1064,6 +1105,8 @@ def public_batch(root, kind, status, record, destination):
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     observed = version is not None and b'launch["step_health_version"]' in git(
         "show", launch["commit"]+":scripts/v22_acceptance.py")
+    phase_observed = observed and b"class PhaseReview:" in git(
+        "show", launch["commit"]+":scripts/v22_health_review.py")
     require(observed == ("step_health" in summary) and launch.get("step_health_version") ==
             (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),
@@ -1084,7 +1127,13 @@ def public_batch(root, kind, status, record, destination):
         actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes,
                          **(dict(health_review=health) if observed else {}))
         if observed:
-            require(health.finish(actual) == row["health"] ==
+            verified = health.finish(actual)
+            if not phase_observed:
+                # Collections predating the paid phase join retain their original contract.
+                verified.pop("phase_consumption", None)
+            else:
+                require("phase_consumption" in verified, "Missing phase review")
+            require(verified == row["health"] ==
                     json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
         saved = json.loads((out/"summary.json").read_bytes())
         if not has_traffic:
@@ -1110,6 +1159,8 @@ def public_batch(root, kind, status, record, destination):
             require(links["counts"]["actions"] == len(steps) and len(links["paths"]) == len(uses),
                     "handoff action or supplier denominator")
             handoffs[game]["ablation"] = index_ablation(public, game, steps, uses, out, record)
+            handoffs[game]["phase_consumption"] = index_phase_consumption(
+                public, game, steps, actual["last_prefix"], out, record, health=health, checks=root/"checks"/game)
             details["handoffs"] = handoffs[game]["file"]
             ledgers.append(actual["by_action"])
             usages.extend(uses)
@@ -1478,6 +1529,16 @@ def render(report):
                     f"按游戏和实发事件去重为 {cut['restored_events']} 步。"
                     f"在后续实签问题上，答案改变 {cut['consumer_changed']} 条。"
                     "这项对照限于局部回答，未重跑仲裁或实发。"]
+        stages = [item.get("phase_consumption") for item in source["handoffs"].values()]
+        if stages and all(r and r["status"] == "verified" for r in stages):
+            paid = sum((Counter(r["counts"]) for r in stages), Counter())
+            used = sum((Counter(r["independent"]) for r in stages), Counter())
+            out += [f"相位程序实收 {paid['phase']} 次，有原反例的修订版本 {paid['repairs']} 个。"
+                    f"独立再用并发出写入 {used['applications']} 次，去重为 {used['events']} 次签发。"
+                    f"逐程序删项 {used['lost']} 格，按事件和帧去重 {used['positions']} 格。"
+                    f"其中端点 {used['endpoint_positions']} 格，完整组合已写入相同值 {used['covered']} 格，"
+                    f"有同次获支持商程序的 {used['supported_quotient']} 格。"
+                    "未据此认定整机新增预测或选令收益。"]
     if "integration" in report:
         local = report["integration"]
         out += ["", "## 启动时未封存构建的专项日志", "",
