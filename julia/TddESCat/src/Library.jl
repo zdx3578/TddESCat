@@ -594,6 +594,10 @@ function verify_constructed_sources(rows,signature,entries;methods=(),guard_read
     registry,defs=registry_from(signature,entries)
     heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
     published_outputs=Set(first(key) for key in keys(heads))
+    # A validation call has exactly one signature and registry. Only reuse
+    # an identical replay inside that call. Keep the publications separate
+    # and check each certificate, including those of mathematical aliases.
+    replays=Dict{Tuple{String,Tuple},Vector{NamedTuple}}()
     for row in rows
         id=row["stable_id"]
         def=defs[id]
@@ -601,8 +605,23 @@ function verify_constructed_sources(rows,signature,entries;methods=(),guard_read
         n=length(row["events"])
         all(length(row[k])==n for k in ("inputs","substitutions","slot_sorts","ports")) ||
             error("Incomplete construction provenance")
+        shared=false
         if haskey(row,"joint_evidence")
-            verify_joint_effect_sources(row,row["joint_evidence"],signature,entries,registry,defs,published_outputs)
+            evidence=row["joint_evidence"]
+            group=get!(Vector{NamedTuple},replays,(id,Tuple(row["events"])))
+            replay=(events=row["events"],ports=row["ports"],inputs=row["inputs"],
+                substitutions=row["substitutions"],sorts=row["slot_sorts"],
+                parents=evidence["definitions"],samples=evidence["samples"])
+            shared=any(prior->same_joint_definition(prior,replay),group)
+            if shared
+                occursin(r"^[a-f0-9]{64}\z",evidence["certificate"]) ||
+                    error("Joint effect lacks its published source predictions")
+                count_work!("joint_source_reuses")
+            else
+                verify_joint_effect_sources(row,evidence,signature,entries,registry,defs,published_outputs)
+                count_work!("joint_source_replays")
+                push!(group,replay)
+            end
         end
         if haskey(row,"derived_head")
             h=row["derived_head"]
@@ -685,6 +704,7 @@ function verify_constructed_sources(rows,signature,entries;methods=(),guard_read
                 length(gap["queries"])==length(gap["points"]) && allunique(gap["queries"]) ||
                 error("Residual-derived port lost its independent source")
         end
+        shared && continue
         for (text,args,slots) in zip(row["inputs"],row["substitutions"],row["slot_sorts"])
             call=wire_call(id,[decode_program(a,registry) for a in args])
             original=decode_program(text,registry)

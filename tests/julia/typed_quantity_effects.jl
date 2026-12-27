@@ -611,6 +611,52 @@ function adjudicate_quantity_trace!(store,state,pair,trace,source)
         grounding=T.read_json(T.store_path(store,"grounding",trace.event*".json"))["source_semantics"])
 end
 
+function joint_quantity_withdrawals(knowledge,compound,certificate,dir,limits)
+    # Start from a separate frozen snapshot; re-publication must not change
+    # the subsequent control test's library, feedback or training set.
+    local_copy=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+    index=local_copy.dependencies
+    id=compound.rule.id
+    registration=index.owners[id].origin
+    owner=local_copy.constructions.joint_problems[registration.key]
+    others=setdiff(owner.joint_consumers,[id])
+    @test !isempty(others)
+    alternatives=[p["origin"] for p in certificate["selection"]["lineage"]
+        if any(peer->p["origin"] ∉ index.owners[peer].reads,others)]
+    @test !isempty(alternatives)
+    root=first(alternatives)
+    T.invalidate_dependents!(index,[root])
+    live()=Set(m.rule.id for models in values(first(T.public_model_catalog(local_copy))) for m in models)
+    @test id ∉ live() && !isdisjoint(live(),others)
+    T.withdraw_joint_publications!(local_copy)
+    @test all(m->m.rule.id!=id,local_copy.active)
+    @test id ∉ owner.joint_consumers
+    remaining=copy(owner.joint_consumers)
+    @test !isempty(remaining)
+    lost=certificate["compiled"]["definition"]["stable_id"]
+    T.invalidate_dependents!(index,[lost])
+    same=Set(r for r in remaining if lost in index.owners[r].reads)
+    @test !isempty(same) && isdisjoint(same,live())
+    T.withdraw_joint_publications!(local_copy)
+    @test isdisjoint(owner.joint_consumers,same)
+    # Restoring inputs opens a new search, never the old qualification.
+    delete!(index.invalid,root)
+    delete!(index.invalid,lost)
+    mktempdir() do tmp
+        second=joinpath(tmp,"rebuild")
+        cp(dir,second)
+        T.advance_typed_joint_sources!(local_copy,second,limits,256)
+        rebuilt=only(m for m in local_copy.active if haskey(index.owners,m.rule.id) &&
+            get(index.owners[m.rule.id].origin,:ids,nothing)==registration.ids)
+        @test rebuilt.rule.id!=id && rebuilt.rule.id in live() && id in index.invalid
+        @test T.active_id(rebuilt)!=T.active_id(compound)
+        @test T.mechanism_digest(rebuilt)!=T.mechanism_digest(compound)
+        fresh=T.typed_joint_proof(first(rebuilt.rule.effects))
+        proof=T.read_json(joinpath(second,"joint-compositions",fresh.certificate*".json"))
+        @test proof["selection"]["replaces"]==Dict("owner"=>id,"certificate"=>registration.certificate)
+    end
+end
+
 @testset "A compound action needs both learned quantities on the same receipt" begin
     game="joint-quantities"
     full=quantity_snapshot(game,0,0,joint_quantity_frame(1,8))
@@ -637,7 +683,14 @@ end
         @test length(knowledge.constructions.joint_problems)==1
         @test !any(r->any(e->!isnothing(T.typed_joint_proof(e)),r.effects),knowledge.rules)
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
-        T.advance_output_constructions!(restored,3length(restored.constructions.queue),dir,limits;query_work=256)
+        work=T.ExecutionTrace(T.RunStore(dir))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>work) do
+            T.advance_output_constructions!(restored,3length(restored.constructions.queue),dir,limits;query_work=256)
+        end
+        @test 0<work.counters["joint_parent_compilations"]<=work.counters["joint_parent_assignments"]
+        @test work.counters["joint_parent_receipt_checks"]==4*work.counters["joint_parent_assignments"]
+        println("joint_parent_work=",T.JSON.json(Dict(k=>v for (k,v) in work.counters if startswith(k,"joint_parent"))))
+        flush(stdout)
         release=T.current_learning_library(dir)
         compound=first(m for m in restored.active if any(e->!isnothing(T.typed_joint_proof(e)),m.rule.effects))
         composition=T.typed_joint_proof(first(compound.rule.effects))
@@ -650,11 +703,37 @@ end
         @test any(e->e["stable_id"]==composition.definition &&
             e["joint_evidence"]["certificate"]==composition.certificate,release.evidence)
         @test length(composition.sources)==2
+        selection=certificate["selection"]
+        owner=restored.constructions.joint_problems[selection["problem"]]
+        @test selection["eligible"]==owner.order && length(owner.order)==4
+        @test selection["compared"][1:2]==getproperty.(composition.sources,:event)
+        @test [parent["port"] for parent in selection["lineage"]]==[1,2]
+        @test all(p->p["origin"] in getproperty.(restored.rules,:id),selection["lineage"])
+        @test all(e->issubset(owner.order,e.output_relation.reads),compound.rule.effects)
+        @test all(!isempty(owner.roles[ref]) for ref in owner.order)
+        joint_quantity_withdrawals(restored,compound,certificate,dir,limits)
         @test Set(composition.definitions) <= Set(e["stable_id"] for e in release.evidence if haskey(e,"typed_evidence"))
         @test all(s->length(s["output"])==2,certificate["sources"])
         source=first(certificate["sources"])
         altered=deepcopy(release.evidence)
-        record=only(e for e in altered if e["stable_id"]==composition.definition && haskey(e,"joint_evidence"))
+        aliases=filter(e->e["stable_id"]==composition.definition && haskey(e,"joint_evidence"),altered)
+        @test length(aliases)>1 && allunique(e["joint_evidence"]["certificate"] for e in aliases)
+        # A repeated mathematical replay must not hide a changed certificate,
+        # source tuple or program in a later occurrence.
+        replay=T.ExecutionTrace(T.RunStore(dir))
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>replay) do
+            T.verify_constructed_sources(altered,release.signature,release.snapshot.entries)
+        end
+        @test replay.counters["joint_source_replays"]==1
+        @test replay.counters["joint_source_reuses"]==length(aliases)-1
+        record=last(aliases)
+        ref=record["joint_evidence"]["certificate"]
+        record["joint_evidence"]["certificate"]="invalid"
+        @test_throws ErrorException T.verify_constructed_sources(altered,release.signature,release.snapshot.entries)
+        record["joint_evidence"]["certificate"]=ref
+        record["ports"][1]=1
+        @test_throws ErrorException T.verify_constructed_sources(altered,release.signature,release.snapshot.entries)
+        record["ports"][1]=0
         record["joint_evidence"]["samples"][1]["row"]=reverse(source["row"])
         @test_throws ErrorException T.verify_constructed_sources(altered,release.signature,release.snapshot.entries)
         # The published callable can supply a projected relation without an EffectModel.
@@ -783,6 +862,16 @@ end
         @test all(q->confirmed.event in q.reads,values(eligible.proofs))
         used=quantity_trace(restored,compound,next,context;ranked=true)
         wrong=quantity_pair(game,10,2,joint_quantity_frame(1,6),joint_quantity_frame(2,4))
+        # The third comparison has exactly the first positive's before
+        # state and predecessor but a different result. A forecast cannot
+        # erase an applicable counterexample by excluding it from training.
+        prior,bad=wrong
+        sample=T.motion_example(prior,bad;history=[2])
+        effects=T.observed_effects(prior,bad;meters=deepcopy(context))
+        conflicting=T.PublicTrial(sample,effects.action,effects)
+        reviewed=T.fit_joint_condition(compound.rule,[restored.trials[1:2];conflicting],limits)
+        @test sample.event_id in reviewed.counterexamples
+        @test !T.joint_condition_covers(reviewed)
         contradicted=quantity_trace(restored,compound,wrong,context;ranked=true)
         @test all(r->r.joint_status==:refuted,contradicted.check.effect_query_checks)
         @test any(r->r.status==:supported && r.raw_value==2,contradicted.check.effect_query_checks)

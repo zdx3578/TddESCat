@@ -44,7 +44,57 @@ def matrices(rows, joint, counts):
     return work
 
 
-def replay(lines, output):
+def parent_reference(targets, members):
+    """Independent product on original event names and legal commands.
+
+    Keep the support upper bound and overlapping write/hold conflicts separate.
+    Positions are one based, first port varying fastest, including all aliases.
+    """
+    keys = sorted(targets)
+    events = {s["supplier"]: {ref for ref, _ in s["sources"]}
+              for group in targets.values() for s in group}
+    positions = []
+    same_command = incompatible = 0
+    for i, k in enumerate(keys, 1):
+        for j, other in enumerate(keys[i:], i+1):
+            for y, second in enumerate(targets[other], 1):
+                for x, first in enumerate(targets[k], 1):
+                    if first["command"] != second["command"]:
+                        continue
+                    same_command += 1
+                    if len(events[first["supplier"]] & events[second["supplier"]]) < 2:
+                        continue
+                    positions.append([i, j, x, y])
+                    incompatible += any(members[k][p] != members[other][p]
+                                        for p in members[k].keys() & members[other].keys())
+    return dict(positions=positions, same_command=same_command, incompatible=incompatible)
+
+
+def parent_packet(game, step, report, checked):
+    """Recover simultaneous claims and their *distinct* raw positive events.
+
+    Keep all suppliers, including two claims on the same command or witness.
+    Group by full target (changes and holds). This is a replay of the joint
+    support question, without asking the solver to issue a new command.
+    """
+    by_target = defaultdict(list)
+    members = {}
+    for row in report["offers"]:
+        if not row["admitted"]:
+            continue
+        proof = checked[row["supplier"]]
+        atoms = report["programs"][row["program"]-1]["atoms"]
+        sources = [atoms[i] for i in proof["positive"]]
+        require(len(sources) == row["positive"] and all(a[0] in report["events"] for a in sources),
+                "unbound parent projection")
+        key = row["target"]
+        members[key] = {(x, y): (old, new) for x, y, old, new in proof["targets"]}
+        by_target[key].append(dict(supplier=row["supplier"], command=row["command"], sources=sources))
+    return dict(game=game, step=step, report=digest(report), targets=by_target,
+                reference=parent_reference(by_target, members))
+
+
+def replay(lines, output, *, parents=None):
     source = EXPERIMENT/"final"
     games = json.loads((source/"summary.json").read_bytes())["captures"]
     totals = Counter()
@@ -70,10 +120,13 @@ def replay(lines, output):
                 work.update(matrices(rows, joint, counts))
 
             with patch("scripts.v22_operational.verify_joint_images", collect):
-                audit_domain(report, known, before["frame"][-1], data["candidates"], before=current,
-                             menu=before["available_actions"], attempts=attempts)
+                checked = audit_domain(report, known, before["frame"][-1], data["candidates"], before=current,
+                                       menu=before["available_actions"], attempts=attempts)
             projections.verify(report, known, before["frame"][-1], data["projection"])
             require(bool(work) == ("joint" in report), "unseen preimage")
+            if parents is not None:
+                packet = parent_packet(game, step, report, checked)
+                parents.write(json.dumps(packet, separators=(",", ":"))+"\n")
             if work:
                 key = digest(report)
                 for index, (columns, uses) in enumerate(work.items(), 1):
@@ -159,10 +212,17 @@ if __name__ == "__main__":
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--live", nargs="+", help="Read these audited games from the specified batch")
+    parser.add_argument("--parents", type=Path, help="Export same-prefix, admitted parent projections for replay")
     args = parser.parse_args()
+    if args.parents and args.live:
+        parser.error("Parent projection requires a complete history replay")
     with gzip.open(args.output, "xt") as log:
         if args.live:
             print(json.dumps(replay_live(args.trace, args.live, log)))
         else:
             with gzip.open(args.trace, "rb") as stream:
-                print(json.dumps(replay(stream, log)))
+                if args.parents:
+                    with args.parents.open("x", encoding="utf-8") as parents:
+                        print(json.dumps(replay(stream, log, parents=parents)))
+                else:
+                    print(json.dumps(replay(stream, log)))

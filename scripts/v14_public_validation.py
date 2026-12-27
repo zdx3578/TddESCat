@@ -2076,6 +2076,126 @@ def recorded_output_observation(public, event, link):
     return contract, answer, decision, prediction
 
 
+def check_joint_selection(proof, receipt, output_proofs, prior_publication=None):
+    """Verify parent provenance and scope separately from the compiled relation."""
+    prefix = "constructed-joint-parents1-"
+    selection = proof.get("selection")
+    if selection is None and not proof["owner"].startswith(prefix):
+        return
+    if (not isinstance(selection, dict) or type(selection.get("version")) is not int or selection["version"] != 1
+            or not re.fullmatch("[0-9a-f]{64}", selection["stamp"])):
+        raise ValueError("Missing joint parent selection")
+    eligible = selection["eligible"]
+    compared = selection["compared"]
+    sources = [s["event"] for s in proof["sources"]]
+
+    def ordered(group):
+        refs = set(group)
+        return group == [ref for ref in eligible if ref in refs]
+
+    if (len(set(eligible)) != len(eligible) or not ordered(compared)
+            or compared[:len(sources)] != sources or len(sources) < 2
+            or ("refinement" in proof and compared != eligible)):
+        raise ValueError("Joint parent comparison omitted or duplicated a witness")
+    for ref in eligible:
+        event, response = receipt(ref)
+        before, prior = receipt(event["before_ref"])
+        frame = prior["frame"][-1]
+        if (event["event_id"] != ref or before["event_id"] != event["before_ref"]
+                or event["action"] != proof["action"] or before["sequence"] >= event["sequence"]
+                or before["completion"] != "confirmed" or event["completion"] != "confirmed"
+                or proof["domain"] != [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]
+                or receipt_boundary(event, prior, response) != "continuous"):
+            raise ValueError("Joint parent comparison crossed a public prefix")
+    if (len(selection["ports"]) != len(proof["definitions"])
+            or len(selection["lineage"]) != len(proof["definitions"])):
+        raise ValueError("Joint parent comparison lost a port")
+    refinement = proof.get("refinement")
+    problem = semantic_digest([proof["domain"], proof["action"], selection["ports"]] if refinement is None
+                              else [refinement["previous"], refinement["scope"], refinement["events"]])
+    occurrences = []
+    for i, (parent, definition, expression) in enumerate(zip(
+            selection["lineage"], proof["definitions"], proof["expressions"], strict=True), 1):
+        authority = parent["authority"]
+        if not isinstance(authority, dict):
+            raise ValueError("Missing typed joint parent authority")
+        original = output_proofs(definition, authority["evidence_ref"], authority["question"])
+        if (authority != {k: original[k] for k in ("question", "catalog", "evidence_ref")}
+                or expression != original["structure"]
+                or [s["event"] for s in original["samples"]] != parent["sources"]
+                or semantic_digest(original["samples"]) != authority["evidence_ref"]):
+            raise ValueError("Joint parent differs from its original published proof")
+        binding = semantic_digest([definition, expression["selectors"], expression["role_layout"]])
+        references = parent.get("references")
+        if (not isinstance(references, list) or definition not in references
+                or not all(isinstance(ref, str) and ref for ref in references) or len(set(references)) != len(references)):
+            raise ValueError("Joint parent lost its training or prerequisite references")
+        occurrence = semantic_digest([binding, parent["origin"], authority, parent["reads"], parent["sources"], references])
+        negative, pending = parent["refuted"], parent["pending"]
+        if (type(parent["port"]) is not int or parent["port"] != i or binding != parent["binding"]
+                or parent["occurrence"] != occurrence or not set(parent["sources"]).issubset(parent["reads"])
+                or set(negative) & (set(compared) | set(pending)) or not ordered(negative) or not ordered(pending)):
+            raise ValueError("Joint parent lineage or comparison changed")
+        occurrences.append(occurrence)
+    name = [problem, occurrences, proof["version"] - 1]
+    replaces = selection.get("replaces")
+    if replaces is not None:
+        if (not isinstance(replaces, dict) or set(replaces) != {"owner", "certificate"}
+                or prior_publication is None or replaces["owner"] == proof["owner"]):
+            raise ValueError("Missing withdrawn joint publication")
+        prior = prior_publication(replaces["certificate"])
+        former = prior["selection"]
+        if (prior["owner"] != replaces["owner"] or former["problem"] != problem
+                or [p["occurrence"] for p in former["lineage"]] != occurrences):
+            raise ValueError("A joint replacement took the identity of an unrelated publication")
+        name.append(replaces)
+    owner = prefix + semantic_digest(name)
+    if problem != selection["problem"] or proof["owner"] != owner:
+        raise ValueError("Joint parent identities do not reproduce the published owner")
+
+
+def joint_port_evidence(ports, values):
+    """Read the overlap of members inside a single event, never across two frames."""
+    needed, overlaps = set(), set()
+    bindings = {}
+    for port, value in zip(ports, values, strict=True):
+        slot = port["port"]
+        expected, family, operand = port["expected"], port["family"], port["operand"]
+        if expected != value:
+            needed.add(slot)
+        tokens = set()
+        if family in QUANTITY_OUTPUT_ATOMS:
+            tokens.add(("quantity", family, operand["instance"]))
+            pixels = operand.get("support", [])
+        else:
+            pixels = operand
+        for x, y, _ in pixels:
+            tokens.add(("before", x, y))
+            if family == "count":
+                continue
+            for phase, delta in (("expected", expected), ("observed", value)):
+                if family == "translation" and delta is None:
+                    continue
+                dx, dy = delta if family == "translation" else (0, 0)
+                tokens.add((phase, x+dx, y+dy))
+        overlaps.update((other, slot) for other, prior in bindings.items() if not tokens.isdisjoint(prior))
+        bindings[slot] = tokens
+    return frozenset(needed), frozenset(overlaps)
+
+
+def joint_reopened_ports(evidence):
+    """Keep only the per-observation slot relation for later transitive closure."""
+    needed, overlaps = set(), set()
+    for changed, edges in evidence:
+        needed.update(changed)
+        overlaps.update(edges)
+    while True:
+        extra = {p for a, b in overlaps if a in needed or b in needed for p in (a, b)} - needed
+        if not extra:
+            return needed
+        needed.update(extra)
+
+
 def typed_joint_certificate_reader(public, receipt, *, source_public=None, output_proofs=None):
     from tests.bench.v14_numeric_process import checked_quantity_calibration, components, scoped_read
 
@@ -2093,12 +2213,13 @@ def typed_joint_certificate_reader(public, receipt, *, source_public=None, outpu
                 or len(sources) < 2 or len({s["event"] for s in sources}) != len(sources)
                 or definitions != [e["definition"]["stable_id"] for e in expressions]):
             raise ValueError("Typed joint certificate lost its published port definitions or distinct receipts")
+        check_joint_selection(proof, receipt, output_proofs, read)
         role_bound = proof["version"] == 3
         program = joint_compiled_program(proof) if proof["version"] in (2, 3) else None
         refinement = proof.get("refinement")
         retained = {}
         observation_ledger = {}
-        changed = set()
+        observations = []
         observed_ports = None
         if refinement is not None:
             original = read(refinement["previous"])
@@ -2143,8 +2264,7 @@ def typed_joint_certificate_reader(public, receipt, *, source_public=None, outpu
                 for p, out, value in zip(observed_ports, source["output"], answer["output_answer"]["ports"], strict=True):
                     if out["operand"] != p["operand"] or out["numeric_scope"] != p.get("numeric_scope") or out["value"] != value:
                         raise ValueError("Joint refinement substituted a frozen port reading")
-                    if p["expected"] != value:
-                        changed.add(p["port"])
+                observations.append(joint_port_evidence(observed_ports, answer["output_answer"]["ports"]))
             elif link is not None:
                 raise ValueError("Joint publication omitted its observation lineage")
             cache = dict(previous_action=prior["action_input"]["id"], groups=components(before))
@@ -2179,6 +2299,7 @@ def typed_joint_certificate_reader(public, receipt, *, source_public=None, outpu
                         joint_result_rows(program, inputs, role_bound=role_bound) != {tuple(observed)}):
                     raise ValueError("Published joint relation differs from the original bound tuple")
         if refinement is not None:
+            changed = joint_reopened_ports(observations)
             for p, parent, expression, definition in zip(observed_ports, refinement["parents"],
                     original["expressions"], definitions, strict=True):
                 task = None
@@ -2368,6 +2489,15 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
             if (expected != marker["sources"] or proof["owner"] != marker["owner"]
                     or proof["version"] != marker["version"] or proof["definitions"] != marker["definitions"]):
                 raise ValueError("Typed joint declaration changed its published composition")
+            selection = proof.get("selection")
+            if selection is not None:
+                compared = set(selection["eligible"])
+                if not compared <= earlier:
+                    raise ValueError("Joint selection looked past the frozen prefix")
+                for q in claims:
+                    lineage = selection["lineage"][q["port"]-1]
+                    if not (compared | set(lineage["reads"])) <= set(q["reads"]):
+                        raise ValueError("A joint consumer omitted the reads of its original port")
             for q in claims:
                 expr = {k: v for k, v in q["expression"].items() if k != "joint_output"}
                 if expr != proof["expressions"][q["port"]-1]:
@@ -7171,8 +7301,7 @@ def checked_output_observation_gain(contract, row, history, proofs, joint_certif
         raise ValueError("Learning gain lacks the earlier independently observed outputs")
     witness = dict(event=event, before=answer["before"], value=answer["value"])
     ports = probe.get("ports")
-    changed = {p["port"] for p, actual in zip(ports, answer["ports"], strict=True)
-               if p["expected"] != actual} if ports is not None else set()
+    bindings = joint_port_evidence(ports, answer["ports"]) if ports is not None else None
     observations = [w for w, _ in previous] + [witness]
     events = [s["event"] for s in observations]
 
@@ -7192,12 +7321,12 @@ def checked_output_observation_gain(contract, row, history, proofs, joint_certif
     else:
         original = joint_certificate(probe["certificate"])
         task = semantic_digest([probe["certificate"], scope, events])
-        need_refinement = previous[0][1] | changed
+        need_refinement = joint_reopened_ports([previous[0][1], bindings])
         parents = [dict(port=p["port"], task=task_for(p, semantic_digest([scope, p["port"]]))[0])
                    for p in ports if p["port"] in need_refinement]
         consumer = dict(kind="joint_output_construction", task=task, parents=parents,
                         sources=[*[s["event"] for s in original["sources"]], *events])
-    history[scope] = [*previous, (witness, changed)]
+    history[scope] = [*previous, (witness, bindings)]
     return dict(event=event, question=contract["question"], scope=scope, observations=observations, consumer=consumer)
 
 

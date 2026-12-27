@@ -198,6 +198,38 @@ ACTestJointBinding:=function()
 end;
 ACTestJointBinding();
 
+# The last column is a posting-list identity, not a member identity.
+# The common event, prefix, command and role must all agree before the
+# corresponding parent programs become candidates for joint compilation.
+ACTestJointParents:=function()
+    local make,edges,left,right,answer,shared,expected,required;
+    edges:=function(ids,col,posting)
+        local row;
+        row:=List([1..4],i->[i,ids[i],i]);
+        Add(row,[col,posting,posting]);
+        return row;
+    end;
+    make:=rows->rec(guard:=1,kind:=1,closed:=1,rows:=rows,query:=[]);
+    required:=[1..6];
+    left:=make([edges([1,1,1,1],5,51)]);
+    for shared in Tuples([0,1,2],4) do
+        right:=make([edges(shared,6,61)]);
+        answer:=ACJointBindings([left,right],[],[99,1,1,1],[[]],[],required);
+        if 0 in shared then expected:=2;
+        elif 2 in shared then expected:=1;
+        else expected:=3; fi;
+        if answer[8]<>expected then Error("wrong witness status ",shared,answer); fi;
+    od;
+    left:=make([edges([1,1,1,1],5,51),edges([1,1,1,1],5,52)]);
+    right:=make([edges([1,1,1,1],6,61)]);
+    answer:=ACJointBindings([left,right],[],[99,1,1,1],[[]],[],required);
+    if answer[8]<>5 or answer[9]<>2 or answer[15]<>51 or answer[22]<>52 then
+        Error("lost alternative parent provenance ",answer);
+    fi;
+    Print("joint parent bindings checked 81 and two distinct suppliers\n");
+end;
+ACTestJointParents();
+
 ACTestBoundary := function()
     local span,parts,shape,p,raw;
     span:=ACWireComponents(2,1,[[1,1],[2,1]]);
