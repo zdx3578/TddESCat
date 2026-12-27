@@ -7,7 +7,7 @@ Base.Experimental.@compiler_options infer=false optimize=0
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
-using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
+using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
@@ -590,13 +590,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isempty(decision.ranked) && break
         # Record retries even if a final permission check later vetoes this slot.
         projection=frozen ? nothing : (;locked=role_locked,events=[r.event for r in role_prefix.histories],
-            sample=role_prefix.plan.projection,tasks=services.proof)
+            sample=role_prefix.plan.projection,tasks=services.proof,ranking=ranking_input(decision.ranked))
         execution_stage!("spatial";projection)
         spatial_started = time_ns()
         role_admission=frozen ? nothing :
             admit_response_roles(role_prefix,adjacent_memory,knowledge,entry,decision,coordinates)
         adjacent_proposal=frozen ? nothing : adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
-            locked=role_locked,prefix=role_prefix,force_baseline=!isnothing(confirmation))
+            locked=role_locked,prefix=role_prefix,force_baseline=!isnothing(confirmation),ranking=projection.ranking)
+        initial_restriction=frozen ? nothing : adjacent_proposal.restriction
         item = frozen ? first(decision.ranked) : adjacent_proposal.item
         policy_note = nothing
         goal_cursor = nothing
@@ -1176,7 +1177,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             restore_base=()->begin
                 role_locked && error("Cannot substitute an authorized continuation")
                 baseline=adjacent_selection(adjacent_memory,knowledge,entry,decision.ranked;
-                    locked=false,prefix=role_prefix,force_baseline=true)
+                    locked=false,prefix=role_prefix,force_baseline=true,ranking=projection.ranking)
                 isnothing(revisits) || (baseline=merge(baseline,(;revisits)))
                 baseline.item,baseline
             end
@@ -1587,6 +1588,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         isnothing(task_review) || (decision_record["controller_review"]=task_review)
         if !isnothing(role_admission)
             decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)
+            retried=adjacent_proposal.restriction
+            decision_record["adjacent_admission"]=(;version=1,initial=initial_restriction,
+                retry=initial_restriction===retried ? nothing : retried)
             isnothing(position_bank) || (decision_record["position_recovery"]=position_readout(position_bank,position_trace))
         end
         if !isnothing(startup_measurement) && rec.ordinary_sent==0 && entry.event["before_ref"]===nothing

@@ -148,13 +148,74 @@ end
 include("ResponseAdmission.jl")
 include("OperationalCommitment.jl")
 
-function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_baseline=false)
+# Freeze the complete ordered input to this decision before any later
+# arbitration supplement can change the ranking. One row per occurrence.
+ranking_row(r)=Int[action_key(r.action)...,!isnothing(r.follow),!isnothing(r.experiment),
+                   !isnothing(r.chosen),r.rank...]
+ranking_input(ranked)=map(ranking_row,ranked)
+
+# The historical rank may have different arities. Never tie (1,) with
+# (1,0) by padding away a distinction.
+function ranked_alternatives(rows;locked,force_baseline)
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && error("Public alternative admission requires GAP")
+    n=length(rows)
+    n>0 && minimum(length,rows)>=7 || error("Empty public rank")
+    width=maximum(length,rows)-6
+    menu=unique(first.(rows))
+    request=IOBuffer()
+    println(request,length(menu))
+    println(request,"-2 ",n,' ',Int(locked),' ',Int(force_baseline)," 0 1 ",width)
+    println(request,join(menu,' '))
+    for r in rows
+        print(request,r[1],' ',r[4],' ',r[5],' ',r[6],' ',length(r)-6)
+        for k in 7:6+width
+            print(request,' ',k<=length(r) ? r[k] : 0)
+        end
+        println(request)
+    end
+    raw=NativeActionCategory.exchange(worker,request,"public_domain")
+    !isempty(raw) && 1<=first(raw)<=n && length(raw)==1+first(raw)+n ||
+        error("Truncated public alternative selection")
+    indices=raw[2:1+first(raw)]
+    blocked=raw[2+first(raw):end]
+    first(indices)==1 && issorted(indices) && allunique(indices) && last(indices)<=n &&
+        all(x->x in (0,-1,-2,3,4,5,-6,-7,-8),blocked) || error("Unknown ranked alternative")
+    (;indices,blocked)
+end
+
+# An intervening goal can insert and re-sort fully evaluated commands.
+# Match the frozen rows as a subsequence, never by their later slot.
+function restored_baseline(ranked,ranking)
+    0<length(ranking)<=length(ranked) || error("Missing public candidate")
+    first_slot=0
+    next=1
+    for (i,row) in enumerate(ranked)
+        r=ranking[next]
+        if action_key(row.action)==(r[1],r[2],r[3])
+            ranking_row(row)==r || error("Changed public candidate")
+            next==1 && (first_slot=i)
+            next==length(ranking) && return ranked[first_slot]
+            next+=1
+        end
+    end
+    error("Original public order lost")
+end
+
+function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_baseline=false,
+                            ranking=ranking_input(ranked))
     before=entry.event["event_id"]
     verify_response_prefix(prefix,memory,knowledge,entry,locked)
-    baseline=first(ranked)
-    uncommitted(row)=row.rank==baseline.rank && isnothing(row.follow) && isnothing(row.experiment) &&
-        isnothing(row.chosen) && 1<=row.action["id"]<=6
-    choices=locked || force_baseline || !uncommitted(baseline) ? [baseline] : filter(uncommitted,ranked)
+    extra=length(ranking)!=length(ranked)
+    extra && !force_baseline && error("Changed public candidate population")
+    restriction=ranked_alternatives(ranking;locked,force_baseline)
+    if extra
+        restriction.indices==[1] || error("Supplement entered an earlier vote")
+        choices=[restored_baseline(ranked,ranking)]
+    else
+        choices=ranked[restriction.indices]
+    end
+    baseline=first(choices)
     frame=last(entry.observation.frames)
     decision=AdjacentEffects.choose(memory,frame,action_key.(getproperty.(choices,:action));
         menu=entry.observation.available_actions,equalize=action_equalizer(memory))
@@ -163,7 +224,7 @@ function adjacent_selection(memory,knowledge,entry,ranked;locked,prefix,force_ba
     V22Transfer.prepare!(memory,knowledge,entry)
     probe=V22Transfer.propose(frame,decision.route,coverage)
     index=!isnothing(probe) ? probe.index : isnothing(coverage) ? decision.index : coverage.index
-    result=(;item=choices[index],decision.route,coverage,probe)
+    result=(;item=choices[index],decision.route,coverage,probe,restriction)
     haskey(decision,:prepared) ? merge(result,(;prepared=(;before,decision.prepared...))) : result
 end
 

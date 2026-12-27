@@ -151,6 +151,55 @@ class TaskEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_review(proof, dict(locked=True, changed=busy), menu, context)
 
+    def test_adjacent_decisions_use_the_pre_supplement_ranking(self):
+        from scripts.v22_projection import check_ranking, check_restriction, restriction
+        rows = [[i, -1, -1, 0, 0, 0, 3, 0] for i in (1, 2, 7)]
+        rows.extend([[3, -1, -1, 0, 1, 0, 3, 0], [6, 9, 11, 0, 0, 0, 3, 1]])
+        menu = [1, 2, 3, 6, 7]
+        check_ranking(rows, menu)
+        initial = dict(indices=[1, 2], blocked=[0, 0, 5, -7, 4])
+        self.assertEqual(restriction(rows, False, False), initial)
+        stage = dict(locked=False, ranking=rows, tasks=dict(facts=dict(confirmation=False)))
+        candidates = [dict(action=dict(id=r[0], x=r[1], y=r[2]), rank=r[6:]) for r in rows]
+        late = dict(action=dict(id=6, x=1, y=3), rank=[2, 0])
+        report = dict(supplements=[[6, 1, 3]])
+        ticket = dict(route=dict(commands=[r[:3] for r in rows[:2]]))
+        admission = dict(version=1, initial=initial, retry=None)
+        decision = dict(candidates=[late, *candidates], adjacent_admission=admission, adjacent_effect=ticket)
+        result = check_restriction(decision, stage, report)
+        self.assertEqual((result["considered"], result["consumed"], result["supplements"]), (5, 2, 1))
+        for bad in (dict(decision, candidates=candidates),
+                    dict(decision, candidates=[late, *reversed(candidates)]),
+                    dict(decision, adjacent_admission=None),
+                    dict(decision, adjacent_admission=dict(admission, initial=dict(initial, indices=[1]))),
+                    dict(decision, adjacent_effect=dict(route=dict(commands=[rows[0][:3]])))):
+            with self.assertRaises(ValueError):
+                check_restriction(bad, stage, report)
+        ticket["operational"] = dict(attempts=[dict(failures=[dict(kind="adjacent")])])
+        ticket["route"]["commands"].pop()
+        with self.assertRaises(ValueError):
+            check_restriction(decision, stage, report)
+        admission["retry"] = dict(indices=[1], blocked=[-2]*len(rows))
+        self.assertTrue(check_restriction(decision, stage, report)["restored"])
+        with self.assertRaises(ValueError):
+            check_restriction(decision, dict(stage, locked=True), report)
+        for bad in ([], rows+rows[:1], list(reversed(rows)), [[1, -1, -1, True, 0, 1, 3]],
+                    [[2, -1, -1, 1, 0, 0, 3]], [[6, 64, 3, 0, 0, 1, 1]]):
+            with self.assertRaises(ValueError):
+                check_ranking(bad, menu)
+        for mask in range(256):
+            a, b = [rows[0][:], rows[1][:]]
+            a[5] = (mask >> 2) & 1
+            if mask & 8:
+                b.pop()
+            if mask & 16:
+                b[0] = 7
+            b[3:6] = [(mask >> k) & 1 for k in (5, 6, 7)]
+            trial = restriction([a, b], mask & 1, mask & 2)
+            self.assertEqual(trial["indices"], [1] if mask else [1, 2])
+            first = next((v for i, v in enumerate((-1, -2, 3, 4, 5, -6, -7, -8)) if mask & 1 << i), 0)
+            self.assertEqual(trial["blocked"][1], first)
+
     def test_reconstruct_every_attempt(self):
         import json
         from pathlib import Path
@@ -175,10 +224,11 @@ class TaskEvidence(unittest.TestCase):
             last = dict(command="c", stage="spatial", generation="B", sequence=1, before="a",
                         member_projection=value)
 
-            def check(first):
+            def check(first, decision=None):
                 (learn/"session.json").write_text(json.dumps(session))
                 (learn/"execution.jsonl").write_text(json.dumps(first)+"\n"+json.dumps(last)+"\n")
-                return ProjectionLedger(root, False).check(event, obs, subject(""), obs, True,
+                return ProjectionLedger(root, False).check(event, obs, dict(subject(""), supplements=[]), obs, True,
+                                                           decision=decision,
                                                            review=dict(locked=False, changed=None),
                                                            candidates=[sealed.offer])
 
@@ -187,6 +237,22 @@ class TaskEvidence(unittest.TestCase):
             self.assertEqual(row["tasks"], proof)
             self.assertEqual(row["previous_trials"][0]["tasks"], proof)
             self.assertEqual(row["task_prefix"]["confirmation"]["subject"], sealed.offer["subject"])
+            session["controller_tasks_version"] = 2
+            with self.assertRaisesRegex(ValueError, "missing pre-action ranking"):
+                check(first)
+            value["ranking"] = [[6, 1, 1, 0, 0, 0, 3, 0], [7, -1, -1, 0, 0, 0, 3, 0]]
+            admission = dict(version=1, initial=dict(indices=[1], blocked=[-2, -2]), retry=None)
+            decision = dict(adjacent_admission=admission,
+                            candidates=[dict(action=dict(id=6, x=1, y=1), rank=[3, 0]),
+                                        dict(action=dict(id=7), rank=[3, 0])],
+                            adjacent_effect=dict(route=dict(commands=[[6, 1, 1]])))
+            self.assertEqual(check(first, decision)["alternatives"]["consumed"], 1)
+            with self.assertRaisesRegex(ValueError, "changed adjacent admission"):
+                check(first, dict(decision, adjacent_admission=dict(admission, initial=dict(indices=[1], blocked=[0, 5]))))
+            session["controller_tasks_version"] = 1
+            with self.assertRaisesRegex(ValueError, "downgraded public ranking"):
+                check(first, decision)
+            del value["ranking"]
             # Mask the confirmation and adapt the blocked reason coherently.
             # Replaying just the admission truth table would accept this.
             hidden = deepcopy(first)

@@ -194,42 +194,83 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
 end
 
 
-# Prefer a tested, observable reversal. A target supported only by a
-# conjecture is an experiment, not a demonstration of exclusive causation.
-function quotient_control(memory,forecasts,commands,original,owners)
-    (original==1 && length(commands)>1 && !isnothing(memory.previous)) || return nothing
-    reverse_goal=Set{Edit}((column,row,observed,prior)
-        for (column,row,prior,observed) in memory.previous.endpoint)
+# Send the observed relation, without suppressing a candidate, choosing
+# a reversal or deciding which contrast is conclusive on the host.
+function adjacent_decision(worker,previous,forecasts,observations)
+    n=length(forecasts)
     baseline=first(forecasts)
     rival=get(baseline,:quotient,nothing)
-    ranked=Tuple{NTuple{5,Int},Int,Vector{Edit}}[]
-    for (index,forecast) in pairs(forecasts)
-        proof=get(forecast,:quotient,nothing)
-        (isnothing(proof) || isempty(proof.eligible)) && continue
-        targets=Edit[edit for edit in proof.eligible if length(owners[(0,edit...)])==1]
-        isempty(targets) && continue
-        restores=filter(in(reverse_goal),targets)
-        goal=isempty(restores) ? targets : restores
-        # A contrast has to contradict EVERY actually retained target.
-        opposed=index!=1 && all(goal) do edit
-            baseline.expects_empty || (!isnothing(rival) &&
-                (rival.enabled || edit[1:2] in rival.held)) ||
-                any(row->row[1]==0 && row[2:3]==edit[1:2] && row[5]!=edit[4],baseline.edits)
-        end
-        # When tests have equal control priority, vary a single confirmed
-        # read at the smallest positive distance from the preceding click.
-        tested=any(entry->entry.target in goal,get(proof,:distinctions,()))
-        distance=tested && memory.previous.command[1]==6 ?
-            click_distance(commands[index],memory.previous.command) : 0
-        score=(Int(!isempty(restores)),Int(opposed),Int(distance>0),-distance,Int(index==1))
-        push!(ranked,(score,index,goal))
+    held=isnothing(rival) ? Address[] : rival.held
+    prior=isnothing(previous) ? Edit[] : previous.endpoint
+    anchor=isnothing(previous) ? (0,-1,-1) : previous.command
+    images=Edit[]
+    ids=Dict{Edit,Int}()
+    image(edit)=get!(ids,edit) do
+        push!(images,edit)
+        length(images)
     end
-    isempty(ranked) && return nothing
-    score,index,targets=ranked[argmax(first.(ranked))]
-    index==1 && return nothing
-    reason=score[2]==1 ? :quotient_contrast : :quotient_experiment
-    prior=argmax([(item[1][1],item[1][2],item[1][5]) for item in ranked])
-    (;index,reason,without_distinction=commands[ranked[prior][2]],targets=[(0,edit...) for edit in targets])
+    links=[(image(edit),command...) for (command,edit) in observations]
+    body=IOBuffer()
+    for row in forecasts
+        proof=get(row,:quotient,nothing)
+        claims=Int[image(Base.tail(edit)) for edit in row.edits if first(edit)==0]
+        confirmed=Int[image(Base.tail(edit)) for edit in row.confirmed]
+        candidates=isnothing(proof) ? Int[] : Int[image(edit) for edit in proof.eligible]
+        tested=isnothing(proof) ? Int[] : Int[image(item.target) for item in proof.distinctions]
+        groups=(claims,confirmed,candidates,tested)
+        println(body,join((row.command...,row.conflicts,length.(groups)...),' '))
+        for group in groups
+            println(body,join(group,' '))
+        end
+    end
+    request=IOBuffer()
+    menu=unique([row.command[1] for row in forecasts])
+    println(request,length(menu))
+    println(request,join((-6,length(images),length(links),length(prior),length(held),
+        Int(baseline.expects_empty),Int(!isnothing(rival) && rival.enabled)),' '))
+    println(request,join(menu,' '))
+    println(request,n)
+    println(request,join(anchor,' '))
+    for item in images
+        println(request,join(item,' '))
+    end
+    for link in links
+        println(request,join(link,' '))
+    end
+    write(request,take!(body))
+    for item in prior
+        println(request,join(item,' '))
+    end
+    for site in held
+        println(request,join(site,' '))
+    end
+    reply=action_exchange(worker,request,"public_domain")
+    length(reply)>=3+3n || error("Truncated adjacent decision")
+    chosen,mode,prior_choice=reply[1:3]
+    1<=chosen<=n && mode in 0:2 || error("Unbound adjacent decision")
+    scores=NTuple{3,Int}[]
+    for (i,row) in pairs(forecasts)
+        score=(reply[3i+1],reply[3i+2],reply[3i+3])
+        0<=score[1]<=score[2]==row.proven && score[3]==-row.conflicts ||
+            error("Unbound adjacent support")
+        push!(scores,score)
+    end
+    retained=reply[4+3n:end]
+    allunique(retained) && all(k->checkbounds(Bool,images,k),retained) || error("Unbound effect image")
+    targets=NTuple{5,Int}[(0,images[k]...) for k in retained]
+    selected=forecasts[chosen]
+    if mode==0
+        prior_choice==0 && length(targets)==scores[chosen][1] && issubset(targets,selected.confirmed) ||
+            error("Unbound confirmed target")
+        return (;chosen,scores,target=targets,promotion=nothing)
+    end
+    chosen!=1 && 1<=prior_choice<=n && !isempty(targets) && all(t->first(t)==0,scores) &&
+        issubset(images[retained],selected.quotient.eligible) || error("Unbound contrast")
+    promotion=(;index=chosen,reason=mode==2 ? :quotient_contrast : :quotient_experiment,
+        without_distinction=forecasts[prior_choice].command,targets)
+    # If the complete composition later refuses this promotion, the
+    # original command is still the only incumbent.
+    (;chosen=1,scores,target=NTuple{5,Int}[],promotion)
 end
 
 # Materialise only the program instances admitted by the composition.

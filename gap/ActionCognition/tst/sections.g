@@ -142,6 +142,18 @@ ACTestPublicDomain:=function()
     if ACPublicDomain([6],[1,4,0,0,0,0,0],input,[],[],[])<>[1,0,0,0,1,0,0,0,0,1,0] then
         Error("unlicensed optional position");
     fi;
+    input:=[[[6,5,1],0,[1],[],[1],[1]],[[6,1,1],0,[2],[],[2],[2,2]]];
+    raw:=[[5,1,2,3],[1,1,2,3]];
+    if ACAdjacentDecision(input,raw,[],[],[6,0,1],0,0,[])<>[2,1,1,0,0,0,0,0,0,2] then
+        Error("lost the decision without distinction");
+    fi;
+    if ACAdjacentDecision(input,raw,[[2,4,-1,-1]],[],[6,0,1],1,0,[])<>[1,0,0,0,0,0,0,0,0] then
+        Error("granted control for a shared target");
+    fi;
+    input[1][4]:=[1];
+    if ACAdjacentDecision(input,raw,[[1,6,5,1]],[],[6,0,1],1,0,[])<>[1,0,0,1,1,0,0,0,0,1] then
+        Error("duplicate evidence displaced a confirmed target");
+    fi;
     if ACPublicTasks([6,2],[0,1,0,0,0,1,1,1,1,1,1,1,1,1,1,0])<>
         [0,0,-17,0,0,0,0,-6,0,0,0,0,16] then Error("confirmation suppressed other tasks"); fi;
     if ACPublicTasks([1,2],[0,1,1,0,0,0,1,1,1,1,1,1,1,1,1,1])<>
