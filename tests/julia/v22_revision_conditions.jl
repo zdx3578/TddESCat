@@ -49,6 +49,11 @@ end
         numeric=T.mechanism_numeric(model)
         @test length(numeric)==count(e->!isnothing(e.numeric),effects)
         @test T.mechanism_version(model,numeric)==T.active_id(model)
+        work=T.RevisionReadings()
+        sorted=T.revision_readings!(work,model)
+        @test T.mechanism_version(model,sorted,work)==T.active_id(model)
+        @test T.mechanism_version(model,sorted,work)==T.mechanism_version(model,numeric)
+        @test length(work.version_text)==length(work.groups)
         @test T.mechanism_meaning(model,numeric)==T.mechanism_meaning(model)
         @test T.revision_evidence!(T.RevisionSyntax(),T.mechanism_meaning(model,numeric),
                 Dict{String,T.RevisionConditionBytes}()).digest==T.mechanism_digest(model)
@@ -84,7 +89,17 @@ end
     # The first changed reading determines the public numbering.
     meaning=(numeric=[b,c,a],effect="one",feasible=true,conditions=[])
     result=T.revision_evidence!(syntax,meaning,nothing,work)
-    @test length(work.projections)==2
+    @test length(work.projections)==2 && length(work.semantic_text)==2
+    @test T.JSON.json(T.revision_version_column!(work,a))==T.JSON.json(a)
+    @test T.JSON.json(T.revision_version_column!(work,c))==T.JSON.json(c)
+    @test length(work.version_text)==1
+    @test T.JSON.json(T.revision_version_column!(work,b))!=T.JSON.json(a)
+    @test length(work.version_text)==2
+    changed=(;meaning...,numeric=[a,c,b])
+    swapped=T.revision_evidence!(syntax,changed,nothing,work)
+    @test swapped.digest==T.semantic_hash(T.JSON.parse(T.JSON.json(changed)))
+    @test swapped.digest!=result.digest
+    @test length(work.semantic_text)==2
     @test syntax.terms[1:length(b)]==b
     @test result.digest==T.semantic_hash(T.JSON.parse(T.JSON.json(meaning)))
     @test result.meaning.numeric[2].slots!==result.meaning.numeric[3].slots

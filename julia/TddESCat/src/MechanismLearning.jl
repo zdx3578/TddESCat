@@ -488,7 +488,7 @@ active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
 
 # A revision needs the ordered numeric alternatives both for its identity and
 # for its semantic evidence. Ordinary version checks still stream one effect.
-function mechanism_version(model::ActiveMechanism,numeric)
+function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
     fields = Any[model.rule.id,predicate_records(model.condition.atoms),model.condition.feasible,model.condition.complete]
     isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
@@ -498,7 +498,8 @@ function mechanism_version(model::ActiveMechanism,numeric)
             frontier = effect.numeric
             index+=1
             terms=isnothing(numeric) ? numeric_meaning(frontier) : numeric[index]
-            push!(fields,(frontier.order,terms,
+            encoded=isnothing(readings) ? terms : revision_version_column!(readings,terms)
+            push!(fields,(frontier.order,encoded,
                 [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
         end
     end
