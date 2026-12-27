@@ -1,0 +1,195 @@
+{
+  "trees": [
+    {
+      "split_columns": [
+        7,
+        19,
+        43,
+        46,
+        79,
+        61
+      ],
+      "multi_value_splits": 18,
+      "visited": 352499,
+      "root_column": 3,
+      "root_set": [
+        70
+      ],
+      "first_multi_value": {
+        "column": 2,
+        "node": 25,
+        "gain": 107.52347332600421,
+        "values": [
+          32,
+          89,
+          95,
+          101,
+          104,
+          108
+        ]
+      },
+      "explained_fraction": 0.05096397979439349,
+      "min_support": 16
+    },
+    {
+      "split_columns": [
+        10,
+        28,
+        36,
+        48,
+        79,
+        50,
+        4
+      ],
+      "multi_value_splits": 24,
+      "visited": 453209,
+      "root_column": 4,
+      "root_set": [
+        67
+      ],
+      "first_multi_value": {
+        "column": 5,
+        "node": 5,
+        "gain": 107.3399949101628,
+        "values": [
+          67,
+          69,
+          77,
+          83,
+          84,
+          95
+        ]
+      },
+      "explained_fraction": 0.03800555761313451,
+      "min_support": 16
+    },
+    {
+      "split_columns": [
+        16,
+        21,
+        43,
+        30,
+        56,
+        78,
+        5,
+        6
+      ],
+      "multi_value_splits": 14,
+      "visited": 337887,
+      "root_column": 3,
+      "root_set": [
+        73
+      ],
+      "first_multi_value": {
+        "column": 4,
+        "node": 10,
+        "gain": 127.81545918495118,
+        "values": [
+          34,
+          71,
+          101,
+          103,
+          110,
+          111
+        ]
+      },
+      "explained_fraction": 0.03220532623966421,
+      "min_support": 16
+    },
+    {
+      "split_columns": [
+        19,
+        21,
+        37,
+        39,
+        51,
+        57,
+        17,
+        9,
+        5
+      ],
+      "multi_value_splits": 16,
+      "visited": 342056,
+      "root_column": 1,
+      "root_set": [
+        95
+      ],
+      "first_multi_value": {
+        "column": 5,
+        "node": 13,
+        "gain": 33.34361356321652,
+        "values": [
+          100,
+          101,
+          114,
+          116
+        ]
+      },
+      "explained_fraction": 0.023402455992455606,
+      "min_support": 16
+    }
+  ],
+  "relations": [
+    {
+      "first": 1,
+      "second": 0,
+      "joint": 1310,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 2,
+      "second": 0,
+      "joint": 982,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 2,
+      "second": 1,
+      "joint": 1004,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 0,
+      "joint": 1543,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 1,
+      "joint": 1547,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 2,
+      "joint": 1272,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    }
+  ],
+  "extra_bytes": 75628
+}

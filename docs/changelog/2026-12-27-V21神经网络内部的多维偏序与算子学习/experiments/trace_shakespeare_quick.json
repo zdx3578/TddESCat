@@ -1,0 +1,139 @@
+{
+  "trees": [
+    {
+      "split_columns": [
+        10,
+        14,
+        27,
+        77,
+        69,
+        58
+      ],
+      "multi_value_splits": 0,
+      "visited": 428532,
+      "root_column": 2,
+      "root_set": [
+        32
+      ],
+      "explained_fraction": 0.05675309906073178,
+      "min_support": 19
+    },
+    {
+      "split_columns": [
+        11,
+        14,
+        38,
+        46,
+        81,
+        65
+      ],
+      "multi_value_splits": 0,
+      "visited": 395354,
+      "root_column": 5,
+      "root_set": [
+        84
+      ],
+      "explained_fraction": 0.03465690079349393,
+      "min_support": 16
+    },
+    {
+      "split_columns": [
+        15,
+        18,
+        20,
+        36,
+        68,
+        98
+      ],
+      "multi_value_splits": 0,
+      "visited": 397156,
+      "root_column": 3,
+      "root_set": [
+        106
+      ],
+      "explained_fraction": 0.02610946482782872,
+      "min_support": 16
+    },
+    {
+      "split_columns": [
+        13,
+        17,
+        55,
+        57,
+        62,
+        51
+      ],
+      "multi_value_splits": 0,
+      "visited": 407643,
+      "root_column": 4,
+      "root_set": [
+        106
+      ],
+      "explained_fraction": 0.02134632253372215,
+      "min_support": 16
+    }
+  ],
+  "relations": [
+    {
+      "first": 1,
+      "second": 0,
+      "joint": 1236,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 2,
+      "second": 0,
+      "joint": 1401,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 2,
+      "second": 1,
+      "joint": 1281,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 0,
+      "joint": 1303,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 1,
+      "joint": 1272,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    },
+    {
+      "first": 3,
+      "second": 2,
+      "joint": 1318,
+      "left": 256,
+      "right": 256,
+      "left_refines": false,
+      "right_refines": false,
+      "incomparable": true
+    }
+  ],
+  "extra_bytes": 75628
+}
