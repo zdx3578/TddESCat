@@ -1,0 +1,1112 @@
+{
+  "actions": {
+    "ACTION1": 168,
+    "ACTION2": 166,
+    "ACTION3": 191,
+    "ACTION4": 175,
+    "ACTION5": 108,
+    "ACTION6": 434,
+    "ACTION7": 8
+  },
+  "applications": [
+    [
+      "r11l-aa269680",
+      17,
+      6,
+      1
+    ],
+    [
+      "r11l-aa269680",
+      23,
+      6,
+      0
+    ],
+    [
+      "r11l-aa269680",
+      39,
+      6,
+      0
+    ],
+    [
+      "r11l-aa269680",
+      41,
+      6,
+      0
+    ],
+    [
+      "r11l-aa269680",
+      42,
+      6,
+      0
+    ],
+    [
+      "r11l-aa269680",
+      49,
+      6,
+      0
+    ],
+    [
+      "tn36-ab4f63cc",
+      9,
+      6,
+      1
+    ],
+    [
+      "tn36-ab4f63cc",
+      10,
+      6,
+      1
+    ]
+  ],
+  "by_game": {
+    "ar25-e3c63847": {},
+    "bp35-0a0ad940": {},
+    "cd82-fb555c5d": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 24,
+      "key_width_1": 14,
+      "key_width_2": 110,
+      "key_width_3": 14,
+      "keys_with_crossing": 52,
+      "keys_with_omitted_end": 16,
+      "keys_with_omitted_joint_partition": 16,
+      "minimal_keys": 138,
+      "omitted_ends": 16,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 16
+    },
+    "cn04-65d47d14": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 28,
+      "key_width_1": 43,
+      "key_width_2": 71,
+      "keys_with_crossing": 16,
+      "keys_with_omitted_end": 4,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 114,
+      "omitted_ends": 4,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 2
+    },
+    "dc22-4c9bff3e": {},
+    "ft09-0d8bbf25": {},
+    "g50t-5849a774": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 34,
+      "key_width_1": 14,
+      "key_width_2": 48,
+      "key_width_3": 58,
+      "key_width_4": 12,
+      "keys_with_crossing": 40,
+      "keys_with_omitted_end": 6,
+      "keys_with_omitted_joint_partition": 2,
+      "minimal_keys": 132,
+      "omitted_ends": 6,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 6
+    },
+    "ka59-9f096b4a": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 9,
+      "key_width_1": 21,
+      "key_width_2": 23,
+      "keys_with_crossing": 0,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 44,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "lf52-271a04aa": {},
+    "lp85-305b61c3": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 34,
+      "key_width_1": 106,
+      "key_width_2": 48,
+      "keys_with_crossing": 68,
+      "keys_with_omitted_end": 48,
+      "keys_with_omitted_joint_partition": 48,
+      "minimal_keys": 154,
+      "omitted_ends": 48,
+      "omitted_matching_correct": 20,
+      "omitted_matching_next": 20,
+      "omitted_with_next": 48
+    },
+    "ls20-9607627b": {},
+    "m0r0-dadda488": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 10,
+      "key_width_1": 9,
+      "key_width_2": 18,
+      "keys_with_crossing": 0,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 27,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "r11l-aa269680": {
+      "additional_answer": 2,
+      "additional_correct": 2,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 21,
+      "key_width_2": 250,
+      "keys_with_crossing": 250,
+      "keys_with_omitted_end": 200,
+      "keys_with_omitted_joint_partition": 193,
+      "minimal_keys": 250,
+      "omitted_ends": 285,
+      "omitted_matching_correct": 2,
+      "omitted_matching_next": 2,
+      "omitted_with_next": 186
+    },
+    "re86-4e57566e": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 15,
+      "key_width_1": 1,
+      "key_width_2": 14,
+      "keys_with_crossing": 0,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 15,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "s5i5-a48e4b1d": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 44,
+      "key_width_1": 305,
+      "key_width_2": 17,
+      "keys_with_crossing": 21,
+      "keys_with_omitted_end": 11,
+      "keys_with_omitted_joint_partition": 8,
+      "minimal_keys": 322,
+      "omitted_ends": 19,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 8
+    },
+    "sb26-7fbdac44": {},
+    "sc25-f9b21a2f": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 1,
+      "key_width_2": 1,
+      "keys_with_crossing": 0,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 1,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "sk48-41055498": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 11,
+      "key_width_2": 3,
+      "key_width_3": 16,
+      "keys_with_crossing": 5,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 19,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "sp80-0ee2d095": {},
+    "su15-4c352900": {
+      "additional_answer": 2,
+      "additional_correct": 0,
+      "additional_incorrect": 2,
+      "eligible_prefixes": 30,
+      "key_width_1": 246,
+      "key_width_2": 74,
+      "keys_with_crossing": 58,
+      "keys_with_omitted_end": 50,
+      "keys_with_omitted_joint_partition": 48,
+      "minimal_keys": 320,
+      "omitted_ends": 52,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 2,
+      "omitted_with_next": 47
+    },
+    "tn36-ab4f63cc": {
+      "additional_answer": 3,
+      "additional_correct": 3,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 39,
+      "key_width_1": 182,
+      "key_width_2": 40,
+      "keys_with_crossing": 38,
+      "keys_with_omitted_end": 27,
+      "keys_with_omitted_joint_partition": 27,
+      "minimal_keys": 222,
+      "omitted_ends": 159,
+      "omitted_matching_correct": 4,
+      "omitted_matching_next": 4,
+      "omitted_with_next": 23
+    },
+    "tr87-cd924810": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 7,
+      "key_width_3": 16,
+      "keys_with_crossing": 12,
+      "keys_with_omitted_end": 11,
+      "keys_with_omitted_joint_partition": 6,
+      "minimal_keys": 16,
+      "omitted_ends": 13,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 11
+    },
+    "tu93-2b534c15": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 36,
+      "key_width_2": 50,
+      "key_width_3": 23,
+      "keys_with_crossing": 56,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 73,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    },
+    "vc33-9851e02b": {
+      "additional_answer": 7,
+      "additional_correct": 6,
+      "additional_incorrect": 1,
+      "eligible_prefixes": 46,
+      "key_width_1": 290,
+      "key_width_2": 77,
+      "keys_with_crossing": 66,
+      "keys_with_omitted_end": 66,
+      "keys_with_omitted_joint_partition": 66,
+      "minimal_keys": 367,
+      "omitted_ends": 224,
+      "omitted_matching_correct": 9,
+      "omitted_matching_next": 10,
+      "omitted_with_next": 64
+    },
+    "wa30-ee6fef47": {
+      "additional_answer": 0,
+      "additional_correct": 0,
+      "additional_incorrect": 0,
+      "eligible_prefixes": 19,
+      "key_width_1": 1,
+      "key_width_2": 12,
+      "key_width_3": 18,
+      "keys_with_crossing": 12,
+      "keys_with_omitted_end": 0,
+      "keys_with_omitted_joint_partition": 0,
+      "minimal_keys": 31,
+      "omitted_ends": 0,
+      "omitted_matching_correct": 0,
+      "omitted_matching_next": 0,
+      "omitted_with_next": 0
+    }
+  },
+  "comparisons": [
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          0,
+          49,
+          0,
+          5
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            0,
+            49,
+            0,
+            5
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          0,
+          49,
+          0,
+          5
+        ]
+      ],
+      "game": "r11l-aa269680",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "location",
+            "click"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        },
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "location",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 47
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          26,
+          63,
+          0,
+          5
+        ],
+        [
+          27,
+          63,
+          0,
+          5
+        ]
+      ],
+      "added_edits": [
+        []
+      ],
+      "correct_addition": false,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          26,
+          63,
+          0,
+          5
+        ],
+        [
+          27,
+          63,
+          0,
+          5
+        ]
+      ],
+      "game": "su15-4c352900",
+      "keys": [
+        {
+          "additions": [
+            0
+          ],
+          "correct": false,
+          "expected": 2,
+          "fields": [
+            "click",
+            "previous_click"
+          ],
+          "reference": "screen",
+          "width_has_answer": false
+        },
+        {
+          "additions": [
+            0
+          ],
+          "correct": false,
+          "expected": 2,
+          "fields": [
+            "click",
+            "previous_click"
+          ],
+          "reference": "click",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 40
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          30,
+          1,
+          9,
+          3
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            30,
+            1,
+            9,
+            3
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          30,
+          1,
+          9,
+          3
+        ]
+      ],
+      "game": "tn36-ab4f63cc",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "click",
+            "previous_click"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 46
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          28,
+          1,
+          9,
+          3
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            28,
+            1,
+            9,
+            3
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          28,
+          1,
+          9,
+          3
+        ]
+      ],
+      "game": "tn36-ab4f63cc",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "click",
+            "previous_click"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        },
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "previous_click",
+            "displacement"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 48
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          41,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            40,
+            0,
+            7,
+            4
+          ],
+          [
+            41,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": false,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          41,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            2
+          ],
+          "correct": false,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 18
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          40,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            40,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          40,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 19
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          26,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            26,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          26,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 30
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          22,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            22,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          22,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 33
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          18,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            18,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          18,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 36
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          12,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            12,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          12,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 41
+    },
+    {
+      "action": 6,
+      "actual_edits": [
+        [
+          8,
+          0,
+          7,
+          4
+        ]
+      ],
+      "added_edits": [
+        [
+          [
+            8,
+            0,
+            7,
+            4
+          ]
+        ]
+      ],
+      "correct_addition": true,
+      "distinct_additions": 1,
+      "frozen_correct": true,
+      "frozen_edits": [
+        [
+          8,
+          0,
+          7,
+          4
+        ]
+      ],
+      "game": "vc33-9851e02b",
+      "keys": [
+        {
+          "additions": [
+            1
+          ],
+          "correct": true,
+          "expected": 1,
+          "fields": [
+            "displacement",
+            "from_effect"
+          ],
+          "reference": "location",
+          "width_has_answer": false
+        }
+      ],
+      "present_correct": false,
+      "present_width": 0,
+      "step": 44
+    }
+  ],
+  "counters": {
+    "invented_candidates": 136,
+    "invented_fits": 1126,
+    "recursive_fits": 9934
+  },
+  "counts": {
+    "commands": 1250,
+    "continuous": 1235,
+    "invented_control": 3,
+    "invented_hits": 18,
+    "invented_issued": 8,
+    "invented_new": 4,
+    "invented_new_hits": 3,
+    "invented_writes": 19
+  },
+  "findings": {
+    "additional_answer": 14,
+    "additional_correct": 11,
+    "additional_incorrect": 3,
+    "affected_game_steps": 127,
+    "affected_games": 10,
+    "distinct_next_actions": 11,
+    "eligible_game_steps": 408,
+    "eligible_prefixes": 408,
+    "games_with_keys": 17,
+    "key_width_1": 1232,
+    "key_width_2": 856,
+    "key_width_3": 145,
+    "key_width_4": 12,
+    "keys_with_crossing": 694,
+    "keys_with_omitted_end": 439,
+    "keys_with_omitted_joint_partition": 414,
+    "minimal_keys": 2245,
+    "next_correct": 9,
+    "next_frozen_correct": 11,
+    "omitted_ends": 826,
+    "omitted_matching_correct": 35,
+    "omitted_matching_next": 38,
+    "omitted_with_next": 411,
+    "unique_next_correct": 0
+  },
+  "shortest_witness": {
+    "after": [
+      1,
+      2,
+      2,
+      3,
+      3,
+      3
+    ],
+    "answers": [
+      1,
+      2,
+      3,
+      3,
+      3,
+      3
+    ],
+    "before": [
+      1,
+      2,
+      2,
+      3,
+      4,
+      2
+    ],
+    "distinct_joint_missing": true,
+    "edit_counts": [
+      12,
+      9,
+      0,
+      0,
+      0,
+      0
+    ],
+    "fields": [
+      "location",
+      "displacement"
+    ],
+    "game": "su15-4c352900",
+    "omitted": true,
+    "other": [
+      [
+        1,
+        1,
+        2,
+        2,
+        2,
+        2
+      ]
+    ],
+    "proposed": [
+      "row",
+      "class_endpoint",
+      "class_count",
+      "class_colors",
+      "class_empty"
+    ],
+    "raw_values": [
+      [
+        33,
+        57
+      ],
+      [
+        32,
+        61
+      ],
+      [
+        32,
+        61
+      ],
+      [
+        56,
+        63
+      ],
+      [
+        54,
+        63
+      ],
+      [
+        52,
+        63
+      ]
+    ],
+    "reference": "screen",
+    "replaced_field": "location",
+    "reverse_split": [
+      7,
+      9
+    ],
+    "selected": [
+      [
+        "size"
+      ],
+      [
+        "class_endpoint",
+        "class_count",
+        "class_colors",
+        "class_empty"
+      ]
+    ],
+    "split": [
+      4,
+      12
+    ],
+    "steps": [
+      3,
+      4,
+      5,
+      7,
+      9,
+      12
+    ],
+    "through": 12
+  }
+}
