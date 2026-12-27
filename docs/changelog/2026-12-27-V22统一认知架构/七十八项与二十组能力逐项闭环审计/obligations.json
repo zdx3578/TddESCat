@@ -1,0 +1,14 @@
+{
+  "obligations": {
+    "cases": 17496,
+    "joint_nonempty": 642,
+    "separate_but_no_joint": 432,
+    "known_change_only_false_positive": 2976
+  },
+  "coverage": {
+    "all_selected": true,
+    "one_short": false,
+    "same_total_ragged": false,
+    "long_format": false
+  }
+}
