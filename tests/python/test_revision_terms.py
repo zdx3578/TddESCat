@@ -11,6 +11,53 @@ from scripts.v14_public_validation import materialized_revisions, revision_ledge
 
 
 class RevisionTerms(TestCase):
+    def test_audit_headers_stream_all_occurrences_and_only_expand_refuted_queries(self):
+        terms = [dict(code='行,"\\\n' + str(i), ports=[True, i], guard=[dict(b=None, a="é")])
+                 for i in range(2)]
+        columns = [[], [1, 2] * 513, [1], []]
+        front = dict(条件=["甲", -2.5], numeric=dict(slots=columns), a=[None, []], z=3)
+        actual = dict(front, numeric=[[terms[i - 1] for i in seq] for seq in columns])
+        digest = semantic_digest(actual)
+        row = dict(parent_meaning=front, replacement_meaning=front, parent_semantics=digest,
+                   replacement_semantics=digest, refuted_queries=[], event_ref="event")
+        check = dict(revisions=[row, dict(row, refuted_queries=["q"])],
+                     revision_terms=dict(format="mechanism-numeric-terms/v1", count=4108, terms=terms))
+        raw = json.dumps(check).encode()
+        full = read_public_check(None, "unused", raw=raw)
+        partial = read_public_check(None, "unused", raw=raw, revision_headers=True)
+        header, challenge = partial["revisions"]
+        self.assertNotIn("parent_meaning", header)
+        self.assertNotIn("replacement_meaning", header)
+        self.assertEqual(challenge, full["revisions"][1])
+        self.assertEqual(full["revisions"][0]["parent_meaning"], actual)
+        self.assertEqual(revision_ledger(full["revisions"], sha256(raw).hexdigest()),
+                         revision_ledger(partial["revisions"], sha256(raw).hexdigest()))
+        with self.assertRaises(ValueError):
+            revision_ledger(partial["revisions"], None)
+        challenge["parent_meaning"]["numeric"][1][0]["ports"].clear()
+        self.assertEqual(challenge["replacement_meaning"], actual)
+        header["refuted_queries"].append("q")
+        with self.assertRaises(ValueError):
+            revision_ledger(partial["revisions"], sha256(raw).hexdigest())
+        for value in (True, 0, 1.0, -1, 2, 3):
+            damaged = json.loads(raw)
+            damaged["revisions"][0]["parent_meaning"]["numeric"]["slots"][1][0] = value
+            with self.assertRaises(ValueError):
+                expand_revision_terms(damaged, revision_headers=True)
+        for mutator in (
+            lambda m: m["numeric"]["slots"][1].reverse(),
+            lambda m: m["numeric"]["slots"][1].__setitem__(514, 2),
+            lambda m: m["numeric"]["slots"].pop(),
+            lambda m: m["条件"].append(1),
+        ):
+            damaged = json.loads(raw)
+            mutator(damaged["revisions"][0]["replacement_meaning"])
+            with self.assertRaisesRegex(ValueError, "meaning changed"):
+                expand_revision_terms(damaged, revision_headers=True)
+        single = dict(check, revisions=[row], revision_terms=dict(check["revision_terms"], count=2054))
+        with patch("scripts.v14_public_prefix._copy_json_tree", side_effect=AssertionError):
+            self.assertEqual(len(expand_effect_verdicts(single, None, None, revision_headers=True)["revisions"]), 1)
+
     def test_ledger_reopens_the_exact_numeric_receipt_once_per_event(self):
         term = dict(code="y", ports=["n"], guard=[])
         meaning = dict(numeric=[[term]*601])

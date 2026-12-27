@@ -25,6 +25,7 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
+    VerifiedRevisionHeader,
     checked_payment_seal, checked_payment_index, checked_source_epoch, coverage_triples, expand_effect_verdicts, read_public_check, expand_public_decision, joint_composition_path, live_cognitive_progress, public_blob,
     public_decision_matches, read_public_decision_and_prediction, read_public_file, read_public_prediction, tracks_cognitive_closure,
     tracks_source_semantics, indexed_transient_questions, receipt_boundary, continuous_history, temporal_input_protocol,
@@ -4909,12 +4910,17 @@ _MEANINGS = ("parent_meaning", "replacement_meaning")
 def revision_ledger(rows, source_hash, endpoints=()):
     """Link both full numeric meanings to the checked command and row order."""
     if source_hash is None:
+        if any(isinstance(row, VerifiedRevisionHeader) for row in rows):
+            raise ValueError("Revision header lacks source")
         return {"revisions": [*rows, *endpoints]}
     if not rows or not isinstance(source_hash, str) or not re.fullmatch("[a-f0-9]{64}", source_hash):
         raise ValueError("Unbound revision source")
     entries = []
     for row in rows:
-        if not all(k in row for k in _MEANINGS):
+        if isinstance(row, VerifiedRevisionHeader):
+            if row.get("refuted_queries") or any(k in row for k in _MEANINGS):
+                raise ValueError("Invalid revision header")
+        elif not all(k in row for k in _MEANINGS):
             raise ValueError("Missing revision meanings")
         entries.append({k: v for k, v in row.items() if k not in _MEANINGS})
     return dict(revisions=[*entries, *endpoints],
@@ -5074,7 +5080,7 @@ def read_revision_sources(public, events, numeric_versions):
         output=public_response(public,event)
         command=item["command"]+".json"
         decision,prediction=read_public_decision_and_prediction(public, command)
-        check=read_public_check(public,command)
+        check=read_public_check(public,command,revision_headers=True)
         earlier={ref for ref in descriptors if int(ref.rsplit("-c",1)[1])<event["sequence"]}
         item["verified_ports"]=revision_ports(item["verified_ports"],item["action_consumer"],decision,check,prediction,event,
             prior,output,earlier,prior_event["action"]["id"],set(),watched=wanted)
@@ -9033,7 +9039,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths, *, head=Non
                 if session["cognitive_closure_version"]>=8:
                     name=cut["command_ref"]+".json"
                     decision=json.loads((public/"decisions"/name).read_bytes())
-                    check=read_public_check(public,name)
+                    check=read_public_check(public,name,revision_headers=True)
                     bound=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
                     requested=required_endpoint_revisions(decision,check,session["frozen"],public=public,event=cut)
                     scoped=(deadline.get("timing_scope")=="required_endpoint_optimization"
@@ -9102,7 +9108,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths, *, head=Non
                         raise ValueError("Earlier active fitting has no original measured timeout")
                     frozen=sorted(required_endpoint_revisions(
                         json.loads((public/"decisions"/name).read_bytes()),
-                        read_public_check(public,name),False,public=public,event=source_event))
+                        read_public_check(public,name,revision_headers=True),False,public=public,event=source_event))
                     timeout=root["failure"]
                     if (not frozen or root["dispatch"]!=work["dispatch"] or root["decision"]!=work["decision"]
                             or root.get("isolated_endpoint_fits")!=frozen or work.get("required_endpoints")!=frozen
@@ -9232,7 +9238,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         original=event["command_ref"]+".json"
         previous=json.loads((public/"decisions"/original).read_bytes())
         raw_check=(public/"checks"/original).read_bytes()
-        observed=read_public_check(public,original,raw=raw_check)
+        observed=read_public_check(public,original,raw=raw_check,revision_headers=True)
         requested=sorted(required_endpoint_revisions(previous,observed,False,public=public,event=event))
         if work.get("required_endpoints",[])!=requested:
             raise ValueError("Independent action omitted an original required optimization scope")
@@ -13817,7 +13823,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     @lru_cache(maxsize=4)
     def effect_check_at(ref):
         command=json.loads(read_public_file(public, Path("events")/(ref+".json"))[0])["command_ref"]
-        return read_public_check(public, command+".json")
+        return read_public_check(public, command+".json", revision_headers=True)
     numeric_evidence_at = source_evidence_reader(effect_check_at, maxsize=32)
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
@@ -14025,7 +14031,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             check = json.loads(raw_check)
             revision_source = check_digest if "revision_terms" in check else None
             del raw_check
-            check = expand_effect_verdicts(check, decision.get("effect_declarations", ()), decision_digest)
+            check = expand_effect_verdicts(check, decision.get("effect_declarations", ()), decision_digest,
+                                           revision_headers=window_rows is None or window_summary)
             if (type(decision.get("control_components_version", 0)) is not int
                     or decision.get("control_components_version", 0) != (0 if closure_session["frozen"] else components_version)):
                 raise ValueError("Control component contract changed across dispatch")

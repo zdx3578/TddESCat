@@ -307,7 +307,7 @@ def command_evidence(public, recorded, coverage, control, audited_windows, *, li
         decision = load(public / "decisions" / name, row["dispatch"])
         raw = (public / "checks" / name).read_bytes()
         require(sha256(raw).hexdigest() == row["check_sha256"], "Outcomes changed since verification")
-        check = read_public_check(public, name, raw=raw)
+        check = read_public_check(public, name, raw=raw, revision_headers=True)
         row.update(candidate_index(decision, row))
         row.update({k: verified_row[k] for k in ("reviewed", "binding", "boundary", "motion", "control_adoptions",
                                                  "independent_support") if k in verified_row})
