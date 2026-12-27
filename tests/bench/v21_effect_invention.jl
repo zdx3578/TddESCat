@@ -2,11 +2,12 @@
 # loading the next response. Only the judge opens its confirmation record.
 include(joinpath(@__DIR__,"..","julia","audit_partial_public_queries.jl"))
 
-function replay_effect_invention(public,limit;verify=true,learn=false,release=false)
+function replay_effect_invention(public,limit;verify=true,learn=false,release=false,opportunity=false)
     game=pinned_source(public)
     knowledge=(;trials=NamedTuple[],constructions=T.RelationConstructionBank(),dependencies=T.DependencyIndex())
     origins=Dict{String,Union{String,Nothing}}()
-    journal=learn ? T.read_generation_journal() : nothing
+    opportunity && !learn && error("Missing read generation")
+    journal=learn ? T.read_generation_journal(;opportunity_version=Int(opportunity)) : nothing
     before=nothing
     rows=NamedTuple[]
     pending=Ref{Any}(nothing)
@@ -56,6 +57,7 @@ function replay_effect_invention(public,limit;verify=true,learn=false,release=fa
     end
     isnothing(pending[]) || error("Pending effect action")
     base=(;game,rows,phase_branch_version=release ? 2 : 1)
+    opportunity && (base=merge(base,(;read_opportunity_version=1)))
     return learn ? (;base...,read_generation_version=1,read_factor_version=1) : base
 end
 
@@ -67,7 +69,8 @@ function export_effect_invention(args)
     guard=departure || first(args)=="--transport-guards"
     transport=guard || first(args)=="--transport"
     transport && (args=args[2:end])
-    learn=first(args)=="--read-generation"
+    opportunity=first(args)=="--read-opportunity"
+    learn=opportunity || first(args)=="--read-generation"
     learn && (args=args[2:end])
     dest,limit,paths=args[1],parse(Int,args[2]),args[3:end]
     !ispath(dest) && !isempty(paths) && limit>0 || error("Require new report, a positive bound and public paths")
@@ -75,7 +78,7 @@ function export_effect_invention(args)
         report=Base.ScopedValues.with(T.EFFECT_TRANSPORT=>transport,T.EFFECT_TRANSPORT_GUARDS=>guard,
                                      T.EFFECT_DEPARTURES=>departure,T.EFFECT_MOTION=>motion,
                                      T.EFFECT_BOUNDARY=>boundary) do
-            replay_effect_invention(public,limit;learn,release)
+            replay_effect_invention(public,limit;learn,release,opportunity)
         end
         transport && (report=merge(report,(;effect_transport_version=release ? 6 : boundary ? 5 : motion ? 4 : departure ? 3 : guard ? 2 : 1)))
         println((;report.game,actions=length(report.rows),

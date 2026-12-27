@@ -36,7 +36,7 @@ if not names or len(names)!=len(set(names)):
     raise ValueError("Missing or repeated test")
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
-required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.",
+required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_read_applications.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
@@ -179,6 +179,7 @@ class Checks:
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v22_quotient_paths", self.gap, out/"quotient_paths.json"),
+            ("v21_read_generation", out/"read_legacy.json", out/"read_screening.json"),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",), ("v22_scoped_programs", out/"programs.json"),
             ("v21_source_routes", out/"sources.json", out/"phases.json"),
             ("v21_dispatch_inventory", out/"inventory.json"),
@@ -199,6 +200,7 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         self.bench("v22_phase_branches", out/"phase_branches.json")
+        self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")
         for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),

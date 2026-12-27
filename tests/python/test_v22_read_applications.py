@@ -13,6 +13,98 @@ class ReadApplications(unittest.TestCase):
         self.counts, self.samples = read_cases(unedited(), dict(root="a"), 3, [self.route] * 2,
                                                ports=self.ports, traces=self.traces)
 
+    def test_transfer_reprices_every_cut_and_rejects_changed_answers(self):
+        from tests.bench.v22_read_transfer import replay
+        route = dict(self.route, work=1)
+        compared = replay(unedited(), unedited(), [route, route], ports=self.ports)
+        self.assertEqual(compared["status"], "equal")
+        self.assertEqual(compared["child"]["rounds"], 2)
+        self.assertEqual(compared["child"]["states"]*2, self.counts["states"])
+        with self.assertRaisesRegex(ValueError, "Unbound read generation round"):
+            replay(unedited(), unedited(), [dict(route, selected=[2])], ports=self.ports)
+
+    def test_actual_work_priced_per_definition_and_budget(self):
+        from scripts.v21_read_generation import actual_read_work
+        pairs = [compare_read_route(unedited(), self.route, trace) for trace in self.traces]
+        packet = dict(counters=self.counts)
+        legacy = actual_read_work(packet, pairs, self.traces, False)
+        self.assertEqual(legacy["child"]["rounds"], 4)
+        packet["execution"] = dict(executed={k: v//2 for k, v in self.counts.items()})
+        once = actual_read_work(packet, pairs, self.traces, True)
+        self.assertEqual(once["status"], "equal")
+        self.assertEqual(once["child"]["rounds"], 2)
+        # The withdrawn program can have a different remaining budget.
+        # The two occurrences must then be paid separately by that arm.
+        pairs[1]["rounds"][1]["parent_limit"] -= 1
+        split = actual_read_work(packet, pairs, self.traces, True)
+        self.assertEqual(split["parent"]["rounds"], 3)
+        self.assertEqual(split["child"]["rounds"], 2)
+        self.assertEqual(split["status"], "reduced")
+        packet["execution"]["executed"]["states"] += 1
+        with self.assertRaisesRegex(ValueError, "Detached read execution"):
+            actual_read_work(packet, pairs, self.traces, True)
+
+    def test_health_does_not_join_foreign_receipts_or_cross_resets(self):
+        from scripts.v22_read_health import ReadHealth
+        health = ReadHealth()
+        self.assertIsNone(health.report()["ratios"]["improved"]["rate"])
+
+        def use(i, *, losses=0, reset=False, grant="edit", swap=False):
+            event, prior = f"e{i}", f"e{i-1}"
+            if reset:
+                health.reset()
+                prior = "new"
+            reading = dict(event="other" if swap else event, before=prior, root=f"r{i}", order=i,
+                           publication=None if i > 1 else grant, proof=grant if i > 1 else None,
+                           opportunity=None, roots=["r1"], questions=1, status="no_witness",
+                           reasons={grant: "used"} if i > 1 else {}, work=None)
+            if i > 1:
+                reading["work"] = dict(status="regressed" if losses else "equal",
+                                       savings=dict(states=-losses, extensions=0))
+            health.accept(dict(event_id=event, command_ref=f"c{i}", action=dict(id=1), before_ref=prior),
+                          (dict(event_id=prior), dict(game_id="game")), reading)
+
+        use(1)
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            use(2, swap=True)
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            use(2, grant="wrong")
+        for i in range(2, 17):
+            use(i, losses=int(i in (7, 12, 16)))
+        self.assertEqual([w["failures"] for w in health.windows], [0, 1, 2])
+        self.assertEqual([w["worsening"] for w in health.windows], [False, False, True])
+        self.assertEqual(health.first["edit"]["event"], "e7")
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            use(16)
+        for i in range(17, 32):
+            use(i, reset=i == 17, losses=int(i in (17, 18, 19, 22, 23, 24, 27, 28, 29, 30)))
+        self.assertEqual(health.counts["worsening"], 1)
+        self.assertEqual(health.counts["local_reuse"], 15)
+        self.assertEqual(health.counts["comparable"], 30)
+        self.assertFalse(health.steps[-1]["local_reuse"])
+
+    def test_opportunities_consume_parent_forks_and_consistent_selectors(self):
+        from scripts.v21_read_generation import read_opportunity
+        hidden = dict(id="yes", q=dict(rows=[[1, 2, 3], [1, 2, 4], [2, 3, 4]],
+                                      costs=[5, 1, 5, 1], resources=[[]]*4, prices=[]),
+                      trace=dict(forks=[dict(selected=[], remaining=[1, 2, 3])]))
+        off = dict(id="no", q=dict(rows=[[1, 2, 3], [1, 4, 5], [2, 4, 6], [3, 5, 6]],
+                                   costs=[1]*6, resources=[[]]*6, prices=[]), trace=hidden["trace"])
+        self.assertEqual(read_opportunity([off]), dict(forks=1, selectors=7, aliases=5,
+                                                       exchanges=4, conclusions=2, witness=None))
+        self.assertEqual(read_opportunity([off, hidden])["witness"],
+                         dict(id="yes", fork=1, selectors=[3, 4, 6], kind="conclusion",
+                              proof=dict(port=2, charge=1, covered=3, alternatives=3)))
+
+    def test_read_opportunities_require_frozen_parent_accounting(self):
+        from scripts.v21_effect_invention import InventionAudit
+        for factor, enabled, claimed in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1, True, True), (1, 1, True), (1, 2, 2)]:
+            session = dict(effect_invention_version=1, read_generation_version=1, read_factor_version=factor,
+                           confirmation_source_version=2, frozen=False, read_opportunity_version=enabled)
+            decision = dict(read_generation_version=1, read_factor_version=factor, read_opportunity_version=claimed)
+            with self.assertRaisesRegex(ValueError, "read opportunity protocol"):
+                InventionAudit().verify(session, decision, {}, {}, None, None)
+
     def test_repeated_calls_have_two_bills_and_one_training_example(self):
         self.assertEqual(len(self.traces), 2)
         self.assertEqual(len(self.samples), 1)

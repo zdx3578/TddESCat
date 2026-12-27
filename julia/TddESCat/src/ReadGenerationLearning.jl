@@ -1,9 +1,22 @@
 # Only the anonymous, final nonempty obligation of each actual search can
 # be evidence. The stage indices below refer to distinct source components,
 # not to the number of binary guards induced from an action.
-function read_generation_journal()
-    return (;version=READ_GENERATOR_VERSION,events=String[],sources=NamedTuple[],
+function read_generation_journal(;opportunity_version=0)
+    journal=(;version=READ_GENERATOR_VERSION,events=String[],sources=NamedTuple[],
         grants=NamedTuple[],pending=Int[],proposal=NamedTuple[])
+    opportunity_version===0 && return journal
+    opportunity_version===1 || error("Unknown read opportunity version")
+    return merge(journal,(;opportunity_version,reviewed=Int[]))
+end
+
+read_opportunity_version(journal)=isnothing(journal) ? 0 : get(journal,:opportunity_version,0)
+
+function read_opportunity_contract(session)
+    v=get(session,"read_opportunity_version",0)
+    v===0 || (v===1 && get(session,"read_generation_version",0)===READ_GENERATOR_VERSION &&
+        get(session,"read_factor_version",0)===1 && get(session,"frozen",true)===false) ||
+        error("Unknown read opportunity protocol")
+    return v
 end
 
 function generation_scope(rows,groups)
@@ -27,6 +40,9 @@ function generation_review_context(journal,scope,invalid)
     lost=Set{String}()
     shared=String[]
     for sample in journal.sources
+        # A screened source carried no vote. Keep its proof and cost for
+        # recovery without making later questions depend on that source.
+        haskey(sample,:opportunity) && isnothing(sample.opportunity.witness) && continue
         src=sample.scope
         !isdisjoint(src.support,scope.support) && push!(shared,src.root)
         if !isdisjoint(invalid,src.support) || src.root in invalid || !isdisjoint(invalid,sample.ids)
@@ -57,7 +73,7 @@ end
 
 # Last rounds already include all previous conflicts. Repeated occurrences
 # are charged to the actual pass, but a single root cannot multiply support.
-function retained_generation_cases(pass,scope,order)
+function retained_generation_cases(pass,scope,order;examples=nothing)
     pass.owner===current_task() && pass.trace || error("Not a recorded generation")
     rows=NamedTuple[]
     seen=Set{String}()
@@ -68,7 +84,9 @@ function retained_generation_cases(pass,scope,order)
         key in seen && continue
         push!(seen,key)
         data=(;parent=pass.program,r.q,root=scope.root,order,r.limit,trace=r.result)
-        push!(rows,(;r.number,r.q,r.limit,id=semantic_hash(data)))
+        id=semantic_hash(data)
+        isnothing(examples) || push!(examples,(;data...,id))
+        push!(rows,(;r.number,r.q,r.limit,id))
     end
     return rows
 end
@@ -90,7 +108,40 @@ function clear_generation_review!(journal)
     empty!(journal.proposal)
 end
 
-function review_generation_source!(journal,context,retained)
+# Test only a recorded fork of the selected parent. No child definition,
+# validation outcome or not-yet-observed task is an input. The first proof
+# opens the entire source; an unsuccessful source pays for every probe.
+function read_opportunity(examples)
+    forks=selectors=aliases=exchanges=conclusions=0
+    receipt(witness)=(;forks,selectors,aliases,exchanges,conclusions,witness)
+    for e in examples
+        for (i,fork) in pairs(e.trace.forks)
+            forks+=1
+            active=fork.remaining
+            isempty(active) && continue
+            ctx=edit_context(e,fork)
+            bindings=generation_bindings(ctx,active)
+            selectors+=length(GENERATOR_SELECTORS)
+            aliases+=length(GENERATOR_SELECTORS)-length(bindings)
+            for y in sort!(collect(keys(bindings)))
+                conclusions+=1
+                closed=checked_conclusion(ctx,active,y)
+                isnothing(closed) || return receipt((;id=e.id,fork=i,selectors=bindings[y],
+                    kind="conclusion",proof=closed))
+                for x in active
+                    x==y && continue
+                    exchanges+=1
+                    exchanged=checked_exchange(ctx,x,y)
+                    isnothing(exchanged) || return receipt((;id=e.id,fork=i,selectors=bindings[y],
+                        kind="exchange",proof=exchanged))
+                end
+            end
+        end
+    end
+    return receipt(nothing)
+end
+
+function review_generation_source!(journal,context,retained,examples)
     (;selection,scope,order,status,withdrawn)=context
     (;program,proof)=selection
     status=="available" && !isempty(retained) || error("Ineligible generation evidence")
@@ -99,6 +150,14 @@ function review_generation_source!(journal,context,retained)
     allunique(ids) && allunique(numbers) && issorted(numbers) && first(numbers)>0 &&
         allunique(semantic_hash(r.q) for r in retained) || error("Duplicate generation witness")
     sample=(;scope,order,program=program.definition,proof,cases=retained,ids,withdrawn)
+    if read_opportunity_version(journal)===1
+        length(examples)==length(ids) && all(e.parent==program.definition && e.root==scope.root &&
+            e.order==order && e.id==id for (e,id) in zip(examples,ids)) || error("Unbound read opportunities")
+        sample=merge(sample,(;opportunity=read_opportunity(examples)))
+        # Keep the original event ordinals independently of pending votes.
+        # Dropping a screened source must fail recovery even after the last grant.
+        push!(journal.reviewed,order)
+    end
     if any(j->begin
             prior=journal.sources[j]
             prior.proof!=proof || prior.scope.root in withdrawn
@@ -106,6 +165,9 @@ function review_generation_source!(journal,context,retained)
         clear_generation_review!(journal)
     end
     push!(journal.sources,sample)
+    if haskey(sample,:opportunity) && isnothing(sample.opportunity.witness)
+        return (;status="no_opportunity")
+    end
     push!(journal.pending,length(journal.sources))
     stage=length(journal.pending)
     stage==1 && return (;status="first_training")
@@ -139,17 +201,21 @@ function settle_read_generation!(journal,run,invalid)
     (;selection,scope,order,status,shared,withdrawn)=context
     pass.owner===current_task() && !pass.sealed && pass.program==selection.program.definition &&
         generation_review_context(journal,scope,invalid)==context || error("Stale generation decision")
-    retained=pass.trace ? retained_generation_cases(pass,scope,order) : NamedTuple[]
+    examples=pass.trace && read_opportunity_version(journal)===1 ? NamedTuple[] : nothing
+    retained=pass.trace ? retained_generation_cases(pass,scope,order;examples) : NamedTuple[]
     decision=if status!="available"
         (;status)
     elseif isempty(retained)
         (;status="no_witness")
     else
-        review_generation_source!(journal,context,retained)
+        review_generation_source!(journal,context,retained,examples)
     end
     push!(journal.events,last(scope.events))
     packet=(;journal.version,scope,order,program=pass.program,selection.proof,selection.epoch,
         shared,withdrawn,pass.questions,pass.counters,sources=String[r.id for r in retained],decision)
+    if !isnothing(examples) && !isempty(retained)
+        packet=merge(packet,(;opportunity=last(journal.sources).opportunity))
+    end
     if !isempty(pass.reused)
         packet=merge(packet,(;execution=read_factorization(pass)))
     end
@@ -168,7 +234,7 @@ function restore_read_generation(saved,groups)
     saved.version===READ_GENERATOR_VERSION && allunique(saved.events) &&
         issorted([s.order for s in saved.sources]) && allunique(s.order for s in saved.sources) ||
         error("Invalid read generation journal")
-    result=read_generation_journal()
+    result=read_generation_journal(;opportunity_version=read_opportunity_version(saved))
     for s in saved.sources
         positive_integer(s.order) && s.order<=length(saved.events) &&
             saved.events[s.order]==last(s.scope.events) || error("Wrong generation event")
@@ -178,8 +244,8 @@ function restore_read_generation(saved,groups)
         context=generation_review_context(result,s.scope,Set(s.withdrawn))
         context.selection.program.definition==s.program && context.selection.proof==s.proof &&
             context.withdrawn==s.withdrawn || error("Wrong generation parent in checkpoint")
-        replay_read_cases(context.selection.program,s)
-        review_generation_source!(result,context,deepcopy(s.cases))
+        examples=replay_read_cases(context.selection.program,s)
+        review_generation_source!(result,context,deepcopy(s.cases),examples)
         push!(result.events,last(s.scope.events))
     end
     append!(result.events,saved.events[length(result.events)+1:end])
@@ -189,6 +255,7 @@ end
 
 function bind_read_generation(contract,restored)
     version=get(contract,"read_generation_version",0)
+    opportunity_version=read_opportunity_contract(contract)
     saved=isnothing(restored) ? nothing : get(restored.state,:read_generation,nothing)
     if version===0
         isnothing(saved) || error("Unexpected generation journal")
@@ -197,10 +264,11 @@ function bind_read_generation(contract,restored)
     version===READ_GENERATOR_VERSION && get(contract,"frozen",true)===false &&
         get(contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ||
         error("Unknown read generation service")
-    isnothing(restored) && return read_generation_journal()
+    isnothing(restored) && return read_generation_journal(;opportunity_version)
     isnothing(saved) && error("Missing read generation receipts")
     # checked_recovery_protocol replays the journal before any interrupted
     # settlement is resumed. Do not pay again on entering the driver.
-    saved.version===version || error("Changed read generation journal")
+    saved.version===version && read_opportunity_version(saved)===opportunity_version ||
+        error("Changed read generation journal")
     return saved
 end

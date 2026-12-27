@@ -423,6 +423,16 @@ function edit_context(example,fork)
     return generation_context(example.q,fork.selected,residual,fork.remaining)
 end
 
+# One proof per distinct target, with every selector retained.
+function generation_bindings(ctx,active)
+    bindings=Dict{Int,Vector{Int}}()
+    for s in eachindex(GENERATOR_SELECTORS)
+        y=generation_target(ctx,active,s)
+        push!(get!(Vector{Int},bindings,y),s)
+    end
+    return bindings
+end
+
 # Anti-unify at the boundary of the old fork. Its number of children,
 # resource names and prior choices need not coincide. Repeated references
 # to a target in one patch must instantiate to exactly the same child.
@@ -438,11 +448,7 @@ function collect_generation_repairs(parent,examples)
             ctx=edit_context(example,fork)
             # Instantiate each distinct binder only once, regardless of
             # the number of syntactic descriptions of that same child.
-            bindings=Dict{Int,Vector{Int}}()
-            for s in eachindex(GENERATOR_SELECTORS)
-                y=generation_target(ctx,active,s)
-                push!(get!(Vector{Int},bindings,y),s)
-            end
+            bindings=generation_bindings(ctx,active)
             avoided+=(length(GENERATOR_SELECTORS)-length(bindings))*(length(active)-1)
             for y in sort!(collect(keys(bindings))), x in active
                 x==y && continue
@@ -479,11 +485,7 @@ function collect_conclusions(parent,examples;limit)
             active=fork.remaining
             isempty(active) && continue
             ctx=edit_context(example,fork)
-            bindings=Dict{Int,Vector{Int}}()
-            for s in eachindex(GENERATOR_SELECTORS)
-                y=generation_target(ctx,active,s)
-                push!(get!(Vector{Int},bindings,y),s)
-            end
+            bindings=generation_bindings(ctx,active)
             avoided+=length(GENERATOR_SELECTORS)-length(bindings)
             for y in sort!(collect(keys(bindings)))
                 probes+=1

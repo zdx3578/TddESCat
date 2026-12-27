@@ -97,10 +97,10 @@ end
     @test_throws ArgumentError T.prepare_generation_pass(pass,[(;cost=1,inputs=[("g",typemax(Int))])],[1])
 end
 
-function read_generation_fixture()
+function read_generation_fixture(;opportunity_version=0)
     T=TddESCat
     groups=Dict{String,Union{Nothing,String}}()
-    registry=T.read_generation_journal()
+    registry=T.read_generation_journal(;opportunity_version)
     records=NamedTuple[]
     function material(i)
         rows=[(;event_id="e$i",before_id="b$i"),(;event_id="f$i",before_id="c$i")]
@@ -108,14 +108,16 @@ function read_generation_fixture()
         get!(groups,"f$i","h$i")
         return rows
     end
-    function work(i;repeat=false,unconfirmed=false,invalid=Set{String}(),trivial=false,shared=nothing)
+    function work(i;repeat=false,unconfirmed=false,invalid=Set{String}(),trivial=false,shared=nothing,
+                  cheaper=false,disjoint=false)
         rows=material(i)
         unconfirmed && (groups["e$i"]=nothing)
         isnothing(shared) || (groups["e$i"]=shared)
         r=T.begin_read_generation(registry,rows,groups,invalid)
-        ports=[(;cost=1,inputs=Tuple{String,Int}[]) for _ in 1:4]
-        cases=[(;summary=0,public_key=v,values=v,answer=trivial ? 0 : v[1]) for v in
-            [(0,0,0,0),(1,1,1,0),(1,0,0,1)]]
+        ports=[(;cost,inputs=Tuple{String,Int}[]) for cost in (cheaper ? (4,1,2,3) : (1,1,1,1))]
+        values=disjoint ? [(0,0,0,0),(1,1,0,0),(0,0,1,1)] :
+            [(0,0,0,0),(1,1,1,0),cheaper ? (1,1,0,1) : (1,0,0,1)]
+        cases=[(;summary=0,public_key=v,values=v,answer=trivial ? 0 : maximum(v)) for v in values]
         planned=T.separate_readings(cases,ports)
         routes=NamedTuple[]
         for _ in 1:(repeat ? 2 : 1)
@@ -188,8 +190,8 @@ end
         end
     end
     if abspath(PROGRAM_FILE)==abspath(@__FILE__) && !isempty(ARGS)
-        !isfile(only(ARGS)) || error("Output exists")
-        T.atomic_json(only(ARGS),f.records)
+        length(ARGS)<=2 && !isfile(first(ARGS)) || error("Invalid output")
+        T.atomic_json(first(ARGS),f.records)
     end
 end
 
@@ -207,4 +209,80 @@ end
     @test isempty(f.journal().grants)
     active=T.begin_read_generation(f.journal(),f.material(7),f.groups,())
     @test_throws ErrorException T.settle_read_generation!(f.journal(),active,Set(["b7"]))
+end
+
+@testset "只用父项的实际剩余分支判断机会并保留独立源" begin
+    T=TddESCat
+    # Two distinct targets for seven selectors, neither with a legal
+    # exchange or conclusion. Every failed proof must be accounted for.
+    q=T.generation_question([[1,2,3],[1,4,5],[2,4,6],[3,5,6]],ones(Int,6))
+    fork=(;selected=Int[],pivot=[1,2,3],remaining=[1,2,3])
+    case=(;id="no",q,trace=(;forks=[fork]))
+    blocked=T.read_opportunity([case])
+    @test blocked==(;forks=1,selectors=7,aliases=5,exchanges=4,conclusions=2,witness=nothing)
+    empty=(;case...,trace=(;forks=[merge(fork,(;remaining=Int[]))]))
+    @test T.read_opportunity([empty]).selectors==0
+    # Earliest and latest are insufficient. The interior target only
+    # becomes available through the resource/price-sensitive selectors.
+    q=T.generation_question([[1,2,3],[1,2,4],[2,3,4]],Int[5,1,5,1])
+    hidden=(;id="yes",q,trace=(;forks=[fork]))
+    mixed=T.read_opportunity([case,empty,hidden,case])
+    @test mixed.forks==3 && mixed.witness.id=="yes"
+    @test mixed.witness.kind=="conclusion" && mixed.witness.proof.port==2
+    @test mixed.witness.selectors==[3,4,6]
+
+    f=read_generation_fixture(;opportunity_version=1)
+    for i in 1:8
+        actual=f.work(i)
+        @test haskey(actual,:opportunity) && !isnothing(actual.opportunity.witness)
+        @test actual.epoch==(i-1)÷4
+    end
+    @test length(f.journal().grants)==2
+    # No untested definition influences which parent branches were useful.
+    @test f.work(9;cheaper=true).decision.status=="first_training"
+    skip=f.work(10;repeat=true,disjoint=true)
+    @test skip.decision.status=="no_opportunity" && isnothing(skip.opportunity.witness)
+    @test skip.questions==2 && length(skip.sources)==1 && !isempty(skip.execution.reused)
+    @test skip.counters["states"]==2*skip.execution.executed["states"]>0
+    @test skip.opportunity.conclusions>0 && length(f.journal().pending)==1
+    approved=f.work(11;shared="g10",cheaper=true)
+    @test approved.decision.status=="proposed" && isempty(approved.shared)
+    @test approved.epoch==2 && length(f.journal().grants)==2
+    @test f.work(12;cheaper=true).decision.status=="first_validation"
+    rejected=f.work(13;disjoint=true)
+    @test rejected.decision.status=="no_opportunity" && length(f.journal().pending)==3
+    promoted=f.work(14;shared="g13",cheaper=true)
+    @test promoted.epoch==2 && promoted.decision.status=="verified"
+    @test length(f.journal().grants)==3
+    parent=f.journal().grants[2]
+    child=f.journal().grants[3]
+    @test child.prior==parent.definition && child.parent==parent.program.definition && child.through==14
+    @test isdisjoint([skip.scope.root,rejected.scope.root],child.roots)
+    @test Set(child.training)==Set([only(f.records[9].packet.sources),only(f.records[11].packet.sources)])
+    @test Set(child.sources)==Set([only(f.records[12].packet.sources),only(f.records[14].packet.sources)])
+    used=f.work(15;cheaper=true)
+    @test used.proof==child.definition && used.epoch==3 && used.counters["states"]<promoted.counters["states"]
+    @test f.work(16;invalid=Set(["b12"])).epoch==2
+    @test f.work(17;invalid=Set(["e5"])).epoch==1
+    @test f.work(18;invalid=Set(["e1"])).epoch==0
+    @test f.work(19;invalid=Set(["b10"]),cheaper=true).epoch==3
+    @test f.work(20;shared="h14").epoch==2
+    @test f.work(21;invalid=Set([parent.definition])).epoch==1
+    @test f.work(22;invalid=Set([child.proposal])).epoch==2
+    @test f.work(23;cheaper=true).epoch==3
+    journal=f.journal()
+    idx=only(findall(s->s.order==10,journal.sources))
+    tampered=deepcopy(journal)
+    sample=tampered.sources[idx]
+    tampered.sources[idx]=merge(sample,(;opportunity=merge(sample.opportunity,(;conclusions=0))))
+    @test_throws ErrorException T.restore_read_generation(tampered,f.groups)
+    @test_throws ErrorException T.restore_read_generation(merge(journal,(;opportunity_version=0)),f.groups)
+    removed=deepcopy(journal)
+    deleteat!(removed.sources,only(findall(s->s.order==22,removed.sources)))
+    @test_throws ErrorException T.restore_read_generation(removed,f.groups)
+    @test_throws ErrorException T.read_generation_journal(;opportunity_version=true)
+    if abspath(PROGRAM_FILE)==abspath(@__FILE__) && length(ARGS)==2
+        !ispath(ARGS[2]) || error("Output exists")
+        T.atomic_json(ARGS[2],f.records)
+    end
 end
