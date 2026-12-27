@@ -1,5 +1,5 @@
 ACTestGainMethods := function()
-    local generated,rows,cols,child,another,code,q,reader,n,g,a,v,expected,trial,i,j,x,y,checks,plan,swapped,pairs;
+    local generated,rows,cols,child,another,code,q,reader,n,g,a,v,expected,trial,i,j,x,y,checks,plan,swapped,pairs,demand,actual;
     generated:=[ACGainRoot];
     child:=ACModifyGenerator(ACGainRoot,[[6,8,2,32,18]]);
     if child.site<>2 then Error("did not select the most repeated subgraph"); fi;
@@ -38,6 +38,32 @@ ACTestGainMethods := function()
     if trial.gains<>fail or trial.work<>[2,11,45,45] or ACRunGain(q).gains<>[435,435] then
         Error("dense scan lost work or failed to fall back");
     fi;
+    demand:=ACGainDemand(child.code,plan);
+    if demand=fail or demand<>ACPublishedDemand or IsMutable(demand) or
+       ACReleaseDemand("0\n",child.code,plan,ACPairReceipts)<>fail or
+       ACReleaseDemand("0\n",child.code,fail,ACPairReceipts)<>fail or
+       ACGainDemand(ACGainRoot,plan)<>fail then
+        Error("unverified demand graph");
+    fi;
+    for n in [5..19] do
+        # Equal endpoints alone cannot justify removing the anchor.
+        for g in [List([1..n],i->1),List([1..n],i->1+i mod 2),
+                  Concatenation([1,2],List([1..n-2],i->1))] do
+            cols:=[[1..n],Reversed([1..n]),List([1..n],i->1+i mod 3),g];
+            for a in [g,[1..n],cols[3]] do
+                q:=ACGenerateGain(child.code,g,cols,[2,3,1,4,2],a);
+                trial:=ACRunGain(q);
+                if trial<>ACRunGain(q,ACGainRunPairs) then Error("wrong run multiplicities"); fi;
+                actual:=ACGainSelect(g,cols,[2,3,1,4,2],a,2);
+                v:=Maximum(trial.gains);
+                if actual[3]<>v or actual{[13..Length(actual)]}<>Positions(trial.gains,v)
+                   or actual[8]<>1 or (actual[4]=3 and (Length(Set(g))<>1 or
+                      actual[11]<>0 or actual[12]<>actual[2]-1)) then
+                    Error("unverified projected count or missing alias");
+                fi;
+            od;
+        od;
+    od;
     for n in [1..32] do
         cols:=[];
         for i in [1..n] do Append(cols,[[1,0],[3,i],[5,0],[7,i]]); od;

@@ -16,7 +16,11 @@ function E.action_exchange(w::E.ActionKernel,request::IOBuffer,tag::String)
         fields=String.(split(strip(raw),'\n'))
         count=parse(Int,fields[2])
         reply=answer
-        if count<0
+        if count==0
+            deleteat!(fields,2)
+            uses[answer[4]]=get(uses,answer[4],0)+1
+            reply=vcat(answer[1:3],answer[13:end])
+        elseif count<0
             fields[2]=string(-count)
             uses[answer[4]]=get(uses,answer[4],0)+1
             reply=vcat(answer[1:3],answer[8:end])

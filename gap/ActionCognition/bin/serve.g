@@ -454,10 +454,16 @@ ACRequest := function(stream,op,n,state,initial)
         return ACTransaction(state,m,List([1..n],i->a{[width*(i-1)+1..width*i]}));
     elif op="gain_select" then
         m:=ACRead(stream,initial)[1];
-        if m=0 then Error("missing ordered definitions"); fi;
+        if m=0 then
+            # Retain the old short and pair ledgers. Extended requests
+            # also count column reuse and physically built term nodes.
+            m:=ACRead(stream,1)[1];
+            if m<1 then Error("missing ordered definitions"); fi;
+            revision:=2;
+        else revision:=m<0; fi;
         a:=ACRead(stream,n); answers:=ACRead(stream,n);
         legs:=ACReadGroup(stream,n);
-        return ACGainSelect(a,legs,ACRead(stream,AbsInt(m)),answers,m<0);
+        return ACGainSelect(a,legs,ACRead(stream,AbsInt(m)),answers,revision);
     elif op="reader_policy" then
         a:=ACReadGroup(stream,2,initial);
         rows:=List([1..n],i->Concatenation([1],ACRead(stream,2)));

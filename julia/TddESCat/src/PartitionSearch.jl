@@ -178,28 +178,47 @@ function separating_reads(learning,groups,columns,answers)
     worker=learning.worker
     request=IOBuffer()
     println(request,n)
-    println(request,-length(origins)) # include actual visits and any abandoned scan
+    println(request,0) # return both schedule and execution costs
+    println(request,length(origins))
     println(request,join(quotient_codes(groups),' '))
     println(request,join(quotient_codes(answers),' '))
     println(request,length(index))
     println(request,join(Iterators.flatten(representatives),' '))
     println(request,join(origins,' '))
     result=action_exchange(worker,request,"gain_select")
-    length(result)>=8 || error("missing separating definitions")
-    width,nodes,best,mode,scanned,examined,pairs=result[1:7]
-    winners=result[8:end]
+    length(result)>=13 || error("missing separating definitions")
+    width,nodes,best,mode,scanned,examined,pairs,enabled,reused,probed,built,residual=result[1:12]
+    winners=result[13:end]
     width==length(index) && nodes==2width+2 && 0<best<=n*(n-1)÷2 &&
         issorted(winners) && allunique(winners) && 1<=first(winners)<=last(winners)<=length(origins) ||
         error("invalid gain image or work")
     0<=pairs<=examined<=scanned*(scanned-1)÷2 && 0<=scanned<=n &&
-        ((mode==0 && scanned==0) || (mode==1 && scanned==n) || (mode==2 && scanned>0)) ||
-        error("invalid pair work")
+        ((mode==0 && scanned==0) || (mode==1 && scanned==n) || (mode==2 && scanned>0) ||
+         (mode==3 && scanned==n && examined==0)) || error("invalid pair work")
+    # The host has already assigned consecutive labels in first occurrence
+    # order. Keep term construction, label checks and actual evaluation separate.
+    if enabled==1
+        mode!=0 && reused==width && probed in (0,2,n+2) &&
+            built==(mode==2 ? nodes : 0) && residual==(mode==3 ? nodes-1 : 0) &&
+            (mode!=3 || probed==n+2) || error("invalid scheduled gain work")
+    else
+        enabled==reused==probed==residual==0 && mode!=3 && built==nodes ||
+            error("invalid restored gain work")
+    end
     selected=BitSet(origins[winners])
     findall(in(selected),origins)==winners || error("dropped tied read definition")
     count_quotient!(learning,:gain_requests)
-    count_quotient!(learning,:gain_histograms,mode==1 ? 0 : nodes)
-    count_quotient!(learning,:gain_row_visits,mode==1 ? 0 : n*nodes)
-    count_quotient!(learning,:gain_pair_rows,scanned)
+    histograms=mode==1 ? 0 : built+residual
+    count_quotient!(learning,:gain_histograms,histograms)
+    count_quotient!(learning,:gain_row_visits,n*histograms)
+    count_quotient!(learning,:gain_schedule_requests,enabled)
+    count_quotient!(learning,:gain_reused_columns,reused)
+    count_quotient!(learning,:gain_guard_visits,probed)
+    count_quotient!(learning,:gain_nodes_planned,nodes)
+    count_quotient!(learning,:gain_nodes_built,built)
+    count_quotient!(learning,:gain_restricted_uses,Int(mode==3))
+    count_quotient!(learning,:gain_restricted_histograms,residual)
+    count_quotient!(learning,:gain_pair_rows,mode==3 ? 0 : scanned)
     count_quotient!(learning,:gain_pair_tests,examined)
     count_quotient!(learning,:gain_pair_comparisons,mode==1 ? pairs*width : 0)
     count_quotient!(learning,:gain_pair_uses,Int(mode==1))

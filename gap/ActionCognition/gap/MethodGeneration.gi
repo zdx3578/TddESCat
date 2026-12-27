@@ -139,24 +139,39 @@ ACGainDefinition := function(state,key)
     return state.gainCode;
 end;
 
-# Called only with a type-checked definition from the current request
-# or the release proof. Inputs are checked anew even on a definition hit.
-ACInstantiateGain := function(code,group,readings,aliases,answer)
-    local n,program,i,r,op,table,maps,j;
-    n:=Length(group);
-    if n=0 or IsEmpty(readings) or not ForAll(Concatenation([group,answer],readings),
-       v->Length(v)=n and ForAll(v,x->IsInt(x) and x>0 and x<=n)) then
-        Error("expected a total bounded categorical table");
-    fi;
-    if Set(aliases)<>[1..Length(readings)] then Error("missing gain definition"); fi;
-    program:=rec(group:=group,answer:=answer,readProjection:=[],termProjection:=[]);
-    maps:=[];
-    for i in [1..Length(code)] do
+# Read a partition only once when its labels already follow first-use
+# order. A foreign labelling still needs the complete image. The check
+# also validates every original cell on the fast path.
+ACCheckedGainColumns := function(readings,n)
+    local table,ordered,col,v,k,canonical;
+    table:=[]; ordered:=0;
+    for col in readings do
+        if Length(col)<>n then Error("incomplete gain column"); fi;
+        k:=0; canonical:=true;
+        for v in col do
+            if not IsPosInt(v) or v>n then Error("out-of-scope gain cell"); fi;
+            if v>k then
+                if v<>k+1 then canonical:=false; fi;
+                k:=v;
+            fi;
+        od;
+        if canonical then
+            Add(table,col);
+            ordered:=ordered+1;
+        else Add(table,ACGainKey(col)); fi;
+    od;
+    return rec(values:=table,ordered:=ordered);
+end;
+
+# Run an ordered slice of the original graph. With no transformation the
+# schedule is its complete topological order. The second slice consumes
+# exactly the first one's maps, including the original alias projection.
+ACGainSlice := function(program,code,ids,maps,table,aliases)
+    local i,r,op,j,image;
+    for i in ids do
         r:=code[i]; op:=r[1];
         if op=1 then
-            table:=List(readings,ACGainKey);
             # Image along an onto alias map has the very same values.
-            # Move only the projection through the map, never the labels.
             if code[i+1][1]<>5 then table:=table{aliases}; fi;
         elif op=2 then
             program.readings:=table;
@@ -170,6 +185,14 @@ ACInstantiateGain := function(code,group,readings,aliases,answer)
         elif op=4 then program.signs:=[1,-1,-1,1];
         elif op=5 then
             if Length(table)=1 then maps[i]:=rec(values:=table,projection:=aliases);
+            elif IsBound(program.ordered) then
+                image:=Set(table);
+                if Length(table)=Length(image) then
+                    # No alias can be lost by keeping this enumeration.
+                    maps[i]:=rec(values:=table,projection:=aliases);
+                else
+                    maps[i]:=rec(values:=image,projection:=List(table,x->PositionSorted(image,x)){aliases});
+                fi;
             else
                 maps[i]:=ACGainImage(table);
                 maps[i].projection:=maps[i].projection{aliases};
@@ -180,6 +203,33 @@ ACInstantiateGain := function(code,group,readings,aliases,answer)
         elif op=10 then program.termProjection:=maps[r[3]].projection;
         fi;
     od;
+    return program;
+end;
+
+# Called only with a type-checked definition from the current request
+# or the release proof. Inputs are checked anew even on a definition hit.
+ACInstantiateGain := function(code,group,readings,aliases,answer,schedule...)
+    local n,program,columns,plan;
+    n:=Length(group);
+    if n=0 or IsEmpty(readings) or not ForAll([group,answer],
+       v->Length(v)=n and ForAll(v,x->IsInt(x) and x>0 and x<=n)) then
+        Error("expected a total bounded categorical table");
+    fi;
+    if Set(aliases)<>[1..Length(readings)] then Error("missing gain definition"); fi;
+    program:=rec(group:=group,answer:=answer,readProjection:=[],termProjection:=[]);
+    if IsEmpty(schedule) or schedule[1]=fail then
+        if not ForAll(readings,v->Length(v)=n and ForAll(v,x->IsPosInt(x) and x<=n)) then
+            Error("incomplete gain readings");
+        fi;
+        return ACGainSlice(program,code,[1..Length(code)],[],List(readings,ACGainKey),aliases);
+    fi;
+    plan:=schedule[1];
+    if plan.parent<>code then Error("different demand parent"); fi;
+    columns:=ACCheckedGainColumns(readings,n);
+    program.ordered:=columns.ordered;
+    program.maps:=[];
+    ACGainSlice(program,code,plan.eager,program.maps,columns.values,aliases);
+    program.nodeCount:=plan.fixed+plan.varying*Length(program.readings);
     return program;
 end;
 
@@ -194,8 +244,9 @@ ACGainPairs := function(keys)
     return Sum(Collected(keys),p->QuoInt(p[2]*(p[2]-1),2));
 end;
 
-ACRunGain := function(p)
-    local radix,base,terms,term,keys,counts,gains,i;
+ACRunGain := function(p,algorithm...)
+    local radix,base,terms,term,keys,counts,gains,i,multiplicity;
+    if IsEmpty(algorithm) then multiplicity:=ACGainPairs; else multiplicity:=algorithm[1]; fi;
     radix:=Length(p.group)+1;
     base:=radix*p.group;
     counts:=[];
@@ -205,7 +256,7 @@ ACRunGain := function(p)
         elif term[1]=5 then keys:=base+p.answer;
         elif term[1]=7 then keys:=radix*(base+p.readings[term[2]])+p.answer;
         else Error("unrecognized count projection"); fi;
-        Add(counts,ACGainPairs(keys));
+        Add(counts,multiplicity(keys));
     od;
     gains:=[];
     if IsEmpty(p.termProjection) then
@@ -353,12 +404,13 @@ end;
 # node count. A refused plan always runs the untouched parent.
 ACGainPairScan := function(plan,p)
     local key,other,groups,n,i,cost,k,j,left,right,x,total,score,
-          gains,col,width,limit;
+          gains,col,width,limit,nodes;
     if plan.byGroup then key:=p.group; other:=p.answer;
     else key:=p.answer; other:=p.group; fi;
     n:=Length(key); groups:=[]; cost:=0; left:=[]; right:=[];
     width:=Length(p.readings);
-    limit:=QuoInt(n*(Length(p.terms)-1),width+1);
+    if IsBound(p.nodeCount) then nodes:=p.nodeCount; else nodes:=Length(p.terms); fi;
+    limit:=QuoInt(n*(nodes-1),width+1);
     for i in [1..n] do
         k:=key[i];
         if not IsBound(groups[k]) then groups[k]:=[i]; continue; fi;
@@ -395,35 +447,178 @@ end;
 
 # Publication is bound to the actual parent, its inferred action and
 # separated cost reviews. A withdrawn proof cannot select a child path.
-ACReleasePairs := function(payload,parent)
+ACCostGates := function(payload,proof,n)
     local rows,checks;
     rows:=List(SplitString(payload,"","\n"),s->List(SplitString(s,""," "),Int));
     if rows=[[0]] then return fail; fi;
-    if Length(rows)<>4 or rows[1]<>ACPairProof(parent) then Error("unbound pair derivation"); fi;
-    checks:=rows{[2..4]};
+    if Length(rows)<>n+1 or rows[1]<>proof then Error("unbound computation"); fi;
+    checks:=rows{[2..n+1]};
     if not ForAll(checks,r->Length(r)=7 and ForAll(r,IsPosInt) and r[2]>r[3]
-        and r[4]>r[5] and r[6]<=r[1] and r[7]<2^256) or Length(Set(checks,Last))<>3 then
-        Error("unverified pair derivation");
+        and r[4]>r[5] and r[6]<=r[1] and r[7]<2^256) or Length(Set(checks,Last))<>n then
+        Error("unverified computation");
     fi;
+    return checks;
+end;
+
+ACReleasePairs := function(payload,parent)
+    if ACCostGates(payload,ACPairProof(parent),3)=fail then return fail; fi;
     return ACGainPairPlan(parent);
 end;
 
-BindGlobal("ACPublishedPairs",ACReleasePairs(StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"pairs.proof")),ACPublishedGain));
+BindGlobal("ACPairReceipts",StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"pairs.proof")));
+BindGlobal("ACPublishedPairs",ACReleasePairs(ACPairReceipts,ACPublishedGain));
+
+# Restrict the inferred expression to the diagonal of its common
+# coordinate. Project masks, add coefficients of coincident terms and
+# keep the four remaining possibilities (neither, other, read, both).
+ACGainResidual := function(pairs)
+    local index,terms,j,mask,k;
+    if pairs.byGroup then index:=4; else index:=1; fi;
+    terms:=[0,0,0,0];
+    for j in [1..Length(pairs.masks)] do
+        mask:=pairs.masks[j];
+        k:=1+QuoInt(mask,index) mod 2+2*(QuoInt(mask,2) mod 2);
+        terms[k]:=terms[k]+pairs.signs[j];
+    od;
+    return terms;
+end;
+
+# Sum binomial multiplicities without storing a separate pair per
+# label. The keys can be sparse (a product can have quadratic range).
+ACGainRunPairs := function(keys)
+    local ordered,last,k,seen,total;
+    ordered:=ShallowCopy(keys); Sort(ordered);
+    last:=0; seen:=0; total:=0;
+    for k in ordered do
+        if k<>last then last:=k; seen:=0; fi;
+        total:=total+seen; seen:=seen+1;
+    od;
+    return total;
+end;
+
+# The dense input can itself be a counterexample to pair expansion.
+# Its common key is checked anew, never inferred from an earlier call.
+ACGainRestricted := function(plan,p)
+    local c,key,other,n,base,score,col,gains;
+    if plan.byGroup then key:=p.group; other:=p.answer;
+    else key:=p.answer; other:=p.group; fi;
+    n:=Length(key);
+    # Use the same budget as the pair evaluator. This cut may replace
+    # only an inevitably refused search on a verified constant key.
+    p.probed:=0;
+    if (n-1)*(Length(p.readings)+1)<=2*(p.nodeCount-1) then return fail; fi;
+    p.probed:=2;
+    if key[1]<>key[n] then return fail; fi;
+    p.probed:=n+2;
+    if Length(Set(key))<>1 then return fail; fi;
+    c:=plan.residual;
+    base:=c[1]*QuoInt(n*(n-1),2);
+    if c[2]<>0 then base:=base+c[2]*ACGainRunPairs(other); fi;
+    gains:=[];
+    for col in p.readings do
+        score:=base;
+        if c[3]<>0 then score:=score+c[3]*ACGainRunPairs(col); fi;
+        if c[4]<>0 then score:=score+c[4]*ACGainRunPairs((n+1)*col+other); fi;
+        Add(gains,score);
+    od;
+    p.histograms:=ACDecisionBit(c[2]<>0)+Length(p.readings)*Number(c{[3,4]},x->x<>0);
+    return rec(gains:=gains{p.readProjection},work:=[3,n,0,0]);
+end;
+
+# Determine the exact producers of a set of read ports. All indices
+# belong to an already checked acyclic program. Do not traverse the
+# data input when the consumer asks only for the inverse enumeration.
+ACGainDemand := function(code,pairs)
+    local types,roots,i,need,visit,late,early,bound,fixed,varying,term,
+          arity,projection,wire,residual;
+    if pairs=fail or ACGainPairPlan(code)<>pairs then return fail; fi;
+    types:=ACTypeGraph(code,ACGainTypes);
+    roots:=Positions(types,2);
+    if Length(roots)<2 or not 5 in types or not 6 in types then return fail; fi;
+    # The pair evaluator uses the read table and the pullback to names.
+    # For the term image it asks only for the number of distinct nodes.
+    need:=[]; projection:=[];
+    visit:=function(j)
+        if j=0 or j in need then return; fi;
+        AddSet(need,j);
+        if code[j][1]<>9 then visit(code[j][2]); fi;
+        visit(code[j][3]);
+    end;
+    visit(First(roots));
+    for i in [1..Length(code)] do
+        if code[i][1]=9 then visit(i); Add(projection,i); fi;
+    od;
+    early:=need;
+    late:=Difference([1..Length(code)],early);
+    if IsEmpty(late) or IsEmpty(projection) or
+       not ForAll(late,j->types[j] in [2,3,4,6]) then return fail; fi;
+    # The binding coordinate is zero for a common producer and positive
+    # for a separate producer per read. Deduplicate masks within each
+    # fibre. A pair result uses both sides of this indexed coproduct.
+    bound:=ACGenerateGain(code,[1],[[1]],[1],[1]).terms;
+    fixed:=[]; varying:=[];
+    for term in bound do
+        if term[2]=0 then AddSet(fixed,term[1]);
+        elif term[2]=1 then AddSet(varying,term[1]);
+        else return fail; fi;
+    od;
+    if IsEmpty(varying) or not IsEmpty(Intersection(fixed,varying)) or
+       Union(fixed,varying)<>Set(pairs.masks) then return fail; fi;
+    arity:=[Length(fixed),Length(varying)];
+    residual:=ACGainResidual(pairs);
+    wire:=Concatenation(ACPairProof(code),arity,residual,[Length(early)],early,[Length(late)],late);
+    return Immutable(rec(parent:=code,eager:=early,deferred:=late,fixed:=arity[1],
+                         varying:=arity[2],wire:=wire,byGroup:=pairs.byGroup,residual:=residual));
+end;
+
+ACReleaseDemand := function(payload,code,pairs,receipts)
+    local plan,parent;
+    if pairs=fail then return fail; fi;
+    parent:=ACCostGates(receipts,ACPairProof(code),3);
+    if parent=fail then return fail; fi;
+    plan:=ACGainDemand(code,pairs);
+    if plan=fail then return fail; fi;
+    if ACCostGates(payload,Concatenation(plan.wire,Flat(parent)),5)=fail then return fail; fi;
+    return plan;
+end;
+
+BindGlobal("ACPublishedDemand",ACReleaseDemand(StringFile(Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"demand.proof")),ACPublishedGain,ACPublishedPairs,ACPairReceipts));
 
 ACGainSelect := function(group,columns,aliases,answer,options...)
-    local p,result,best,winners,work,head;
-    p:=ACInstantiateGain(ACPublishedGain,group,columns,aliases,answer);
+    local p,result,best,winners,work,head,plan,count;
+    plan:=ACPublishedDemand;
+    # Legacy cost requests expose just the original pair/term counters.
+    if options=[true] then plan:=fail; fi;
+    p:=ACInstantiateGain(ACPublishedGain,group,columns,aliases,answer,plan);
     work:=[0,0,0,0];
+    if plan=fail then count:=Length(p.terms); else count:=p.nodeCount; fi;
     if ACPublishedPairs=fail then result:=ACRunGain(p);
     else
-        result:=ACGainPairScan(ACPublishedPairs,p);
+        result:=fail;
+        if plan<>fail then result:=ACGainRestricted(plan,p); fi;
+        if result=fail then result:=ACGainPairScan(ACPublishedPairs,p); fi;
         work:=result.work;
-        if result.gains=fail then result:=ACRunGain(p); fi;
+        if result.gains=fail then
+            if plan<>fail then
+                ACGainSlice(p,plan.parent,plan.deferred,p.maps,p.readings,aliases);
+                if count<>Length(p.terms) then Error("changed fallback image"); fi;
+                result:=ACRunGain(p,ACGainRunPairs);
+            else result:=ACRunGain(p); fi;
+        fi;
     fi;
     best:=Maximum(result.gains);
     winners:=Positions(result.gains,best);
-    head:=[Length(p.readings),Length(p.terms),best];
-    if options=[true] then Append(head,work); fi;
+    head:=[Length(p.readings),count,best];
+    if options=[true] or options=[2] then Append(head,work); fi;
+    if options=[2] then
+        if plan=fail then Append(head,[0,0,0,count,0]);
+        else
+            Append(head,[1,p.ordered,p.probed]);
+            if IsBound(p.terms) then Append(head,[count,0]);
+            elif IsBound(p.histograms) then Append(head,[0,p.histograms]);
+            else Append(head,[0,0]); fi;
+        fi;
+    fi;
     return Concatenation(head,winners);
 end;
 
