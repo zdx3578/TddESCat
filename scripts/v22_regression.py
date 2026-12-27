@@ -40,7 +40,7 @@ skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_health.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",
-          "test_v22_role_health.", "test_v22_guard_recovery.",
+          "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
@@ -176,7 +176,7 @@ class Checks:
         suites = [
             ("v17_action_object_evidence",), ("v22_window_focus",), ("v14_program_control",), ("v21_permutation_plans",),
             ("v22_role_pushout",), ("v22_rigid_ports",), ("v21_response_composites",), ("v21_rigid_supports",),
-            ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
+            ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v19_numeric_partitions",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
             ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),

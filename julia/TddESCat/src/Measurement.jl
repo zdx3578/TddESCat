@@ -201,10 +201,74 @@ function writable_claim!(frontier,key,source)
     return claim
 end
 
-function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false,initial_answers=nothing)
+# A freshly scheduled guard restricts the unconditional verdict column.
+# Only the ordered event/value image is common. Each program and guard
+# owns a separately writable handle; an old or partial claim keeps its
+# own assessment order. This table lives for one discovery batch.
+struct GuardImages
+    order::Vector{String}
+    scratch::Vector{Symbol}
+    columns::Dict{Vector{Symbol},Dict{String,Symbol}}
+end
+GuardImages(f)=GuardImages(copy(f.order),Vector{Symbol}(undef,length(f.order)),Dict())
+
+function initial_guard_history!(f,term,guard,batch)
+    # Only a fresh, immediate guard with no previously assessed source is
+    # an opportunity. Keep counters outside the learned state.
+    count_work!("numeric_guard_image_opportunities")
+    base=get(f.claims,(term,()),nothing)
+    if isnothing(base) || length(base.answers)!=length(f.order)
+        count_work!("numeric_guard_image_incomplete")
+        return NumericHistory()
+    end
+    images=batch.images
+    if isnothing(images)
+        images=batch.images=GuardImages(f)
+    end
+    images.order==f.order || error("Changed observation order in numeric seed batch")
+    values=images.scratch
+    avoided=0
+    for (i,event) in pairs(f.order)
+        verdict=get(base.answers,event,nothing)
+        if verdict ∉ (:positive,:counterexample,:unresolved)
+            count_work!("numeric_guard_image_invalid_base")
+            return NumericHistory()
+        end
+        row=f.rows[event]
+        g=scalar_guard(guard,row.state)
+        values[i]=g==disproven ? :outside : g==unknown_truth ? :unresolved : verdict
+        # numeric_verdict would skip scalar_value itself for missing data.
+        avoided+=g==proven && !isnothing(row.before) && !isnothing(row.after)
+    end
+    count_work!("numeric_guard_image_rows",length(values))
+    count_work!("numeric_guard_image_evaluations_saved",avoided)
+    entries=get(images.columns,values,nothing)
+    if isnothing(entries)
+        count_work!("numeric_guard_image_builds")
+        # Insert exactly as assess_numeric_row! would. Pre-sizing a
+        # dictionary can change the iteration order of old checkpoints.
+        entries=Dict{String,Symbol}()
+        for (i,event) in pairs(f.order)
+            entries[event]=values[i]
+        end
+        images.columns[copy(values)]=entries
+    else
+        count_work!("numeric_guard_image_reuses")
+    end
+    NumericHistory(entries,true)
+end
+
+function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false,
+                           initial_answers=nothing,projection=nothing)
     key = (term,guard)
     if !haskey(frontier.claims,key)
-        answers=isnothing(initial_answers) ? NumericHistory() : copy(initial_answers)
+        answers=if !isnothing(initial_answers)
+            copy(initial_answers)
+        elseif !isnothing(projection) && immediate && !isempty(guard)
+            initial_guard_history!(frontier,term,guard,projection)
+        else
+            NumericHistory()
+        end
         frontier.claims[key] = (;answers)
         # A cover seed is assessed now. It must not displace scheduled work.
         if cover_only
@@ -276,8 +340,9 @@ mutable struct NumericPartitionBatch
     eligible::Union{Nothing,Bool}
     schedules::Dict{Vector{String},NumericGuardSchedule}
     same_cardinality::Union{Nothing,Bool}
+    images::Union{Nothing,GuardImages}
 end
-numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing)
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing)
 Base.length(batch::NumericPartitionBatch) = sum(s->length(s.anchors),values(batch.schedules);init=0)
 
 function numeric_cover_domain(f,batch)
@@ -357,7 +422,7 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
         isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
         claim=existing
         if isnothing(existing) || length(existing.answers)<length(f.order)
-            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
+            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
             claim=f.claims[key]
         end
         claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
@@ -411,8 +476,9 @@ mutable struct NumericSeedBatch
     same_cardinality::Union{Nothing,Bool}
     vocabulary::Union{Nothing,Set{NumericAtom}}
     eligible::Dict{String,Vector{NumericAtom}}
+    images::Union{Nothing,GuardImages}
 end
-NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing,nothing,Dict())
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing,nothing,Dict(),nothing)
 
 # The batch lives only while the observation prefix and language are
 # fixed. Terms can disagree about positives and negatives, while sharing
@@ -462,7 +528,7 @@ function seed_singletons!(f,term,claim,source,seeds)
             in!(atom,seen) && continue
             all(features->get(features,atom[1],nothing) !== nothing &&
                 features[atom[1]] != atom[2],negatives) || continue
-            key=schedule_numeric!(f,term,(atom,);immediate=true,source)
+            key=schedule_numeric!(f,term,(atom,);immediate=true,source,projection=seeds)
             isnothing(planned) || push!(planned,(atom,f.claims[key].answers))
         end
     end
@@ -501,8 +567,9 @@ mutable struct RefitSeedBatch
     rows::Dict{String,RefitAtomRow}
     plans::Dict{Vector{Symbol},RefitSeedPlan}
     same_cardinality::Union{Nothing,Bool}
+    images::Union{Nothing,GuardImages}
 end
-RefitSeedBatch(run::RefitSingletons)=RefitSeedBatch(run,Dict(),Dict(),nothing)
+RefitSeedBatch(run::RefitSingletons)=RefitSeedBatch(run,Dict(),Dict(),nothing,nothing)
 
 function refit_atom_row(f,event,batch)
     get!(batch.rows,event) do
@@ -561,7 +628,7 @@ function seed_singletons!(f,term,claim,source,batch::RefitSeedBatch)
         i in issued && continue
         guard=(f.literals[i],)
         initial_answers=term==plan.producer ? nothing : f.claims[(plan.producer,guard)].answers
-        schedule_numeric!(f,term,guard;immediate=true,initial_answers)
+        schedule_numeric!(f,term,guard;immediate=true,initial_answers,projection=batch)
         push!(issued,i)
         run.scheduled+=1
     end

@@ -1,5 +1,111 @@
 using Test,TddESCat
 
+@testset "数值守卫只共享同一前缀的完整回答，缺测、证据顺序与许可独立" begin
+    T=TddESCat
+    function panel()
+        f=T.ScalarFrontier()
+        for i in reverse(1:23)
+            event="event-$i"
+            features=Dict("a"=>i%2,"b"=>i%2,"c"=>i%3,"other"=>i%2)
+            i==7 && delete!(features,"other")
+            i==13 && (delete!(features,"a"); delete!(features,"b"))
+            slots=Dict{String,Int}("q"=>i%2)
+            i==11 && empty!(slots)
+            state=(;features,slots)
+            push!(f.order,event)
+            f.rows[event]=(;before=i==19 ? nothing : i%2,after=i==5 ? nothing : 0,
+                state,phase=:final,capacity=nothing,reads=[event])
+        end
+        append!(f.literals,sort!(unique([entry for row in values(f.rows)
+            for entry in Tuple.(collect(row.state.features))])))
+        for term in [T.ScalarProgram(0),T.ScalarProgram(1),T.ScalarProgram(2),T.ScalarProgram(0,("q",))]
+            T.remember_term!(f,term;immediate=true)
+        end
+        f
+    end
+    guards=[(),(("a",0),),(("b",0),),(("other",1),),(("c",1),),
+        (("a",0),("c",1)),(("c",1),("a",0)),(("no",1),("b",1))]
+    for branch in (:ordinary,:joint,:refit)
+        f=panel()
+        projection=branch===:ordinary ? T.NumericSeedBatch() :
+            branch===:joint ? T.numeric_partition_batch() : T.RefitSeedBatch(T.RefitSingletons(f))
+        trace=T.ExecutionTrace("","test",ReentrantLock(),"","",0,0,Dict(),Dict())
+        expected=0
+        Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            for term in f.terms, guard in guards
+                key=T.schedule_numeric!(f,term,guard;immediate=true,projection,cover_only=branch===:joint)
+                answers=f.claims[key].answers
+                reference=Dict{String,Symbol}()
+                for e in f.order
+                    r=f.rows[e]
+                    reference[e]=T.numeric_verdict(term,guard,r)
+                    if !isempty(guard) && all(a->get(r.state.features,a[1],nothing)==a[2],guard)
+                        expected+=!isnothing(r.before) && !isnothing(r.after)
+                    end
+                end
+                @test collect(answers)==collect(reference)
+                # Already scheduled and complete, no new projection opportunity.
+                T.schedule_numeric!(f,term,guard;immediate=true,projection,cover_only=branch===:joint)
+            end
+        end
+        fresh=length(f.terms)*(length(guards)-1)
+        @test trace.counters==Dict("numeric_guard_image_opportunities"=>fresh,
+            "numeric_guard_image_rows"=>fresh*length(f.order),
+            "numeric_guard_image_builds"=>length(projection.images.columns),
+            "numeric_guard_image_reuses"=>fresh-length(projection.images.columns),
+            "numeric_guard_image_evaluations_saved"=>expected)
+        a=f.claims[(first(f.terms),guards[2])].answers
+        b=f.claims[(first(f.terms),guards[3])].answers
+        c=f.claims[(f.terms[2],guards[2])].answers
+        @test a!==b && b!==c && a.entries===b.entries===c.entries
+        @test b["event-13"]==:unresolved && b["event-5"]==:outside
+        @test allunique(objectid(r.answers) for r in values(f.claims))
+        @test length(projection.images.columns)<length(f.claims)-length(f.terms)
+        @test T.valid_numeric_claim(f,f.claims[(first(f.terms),guards[2])])==(branch!==:joint)
+        # Restore prior to any intervention, then split the two leaves separately.
+        reopened=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(f))))
+        @test reopened.order==f.order && reopened.work==f.work && reopened.claims==f.claims
+        k=(first(f.terms),guards[2])
+        reopened.claims[k].answers["event-2"]=:counterexample
+        @test reopened.claims[k].answers["event-2"]==:counterexample
+        @test reopened.claims[(first(f.terms),guards[3])].answers["event-2"]==:positive
+        @test a["event-2"]==:positive
+        delete!(a,"event-4")
+        @test !haskey(a,"event-4") && haskey(b,"event-4") && haskey(c,"event-4")
+        @test a.entries!==b.entries && b.entries===c.entries
+        # The projection is bound to this frozen occurrence order.
+        reverse!(f.order)
+        @test_throws ErrorException T.schedule_numeric!(f,first(f.terms),(("c",0),);immediate=true,projection)
+    end
+    # A stale equal-length map or a missing answer must take the raw path.
+    for fake in (false,true)
+        f=panel()
+        term=first(f.terms)
+        raw=f.claims[(term,())].answers
+        delete!(raw,"event-2")
+        fake && (raw["elsewhere"]=:positive)
+        projection=T.NumericSeedBatch()
+        trace=T.ExecutionTrace("","test",ReentrantLock(),"","",0,0,Dict(),Dict())
+        key=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            T.schedule_numeric!(f,term,guards[2];immediate=true,projection)
+        end
+        reason=fake ? "numeric_guard_image_invalid_base" : "numeric_guard_image_incomplete"
+        @test trace.counters==Dict("numeric_guard_image_opportunities"=>1,reason=>1)
+        a=f.claims[key].answers
+        @test !a.shared && a["event-2"]==:positive && !haskey(a,"elsewhere")
+        @test all(a[e]==T.numeric_verdict(term,guards[2],f.rows[e]) for e in f.order)
+    end
+    source=panel()
+    term=first(source.terms)
+    key=T.schedule_numeric!(source,term,guards[2])
+    previous=source.claims[key].answers
+    previous["event-2"]=:unresolved
+    fork=T.advanced_numeric_frontier(source,0)
+    T.schedule_numeric!(fork,term,guards[2];immediate=true,source,projection=T.NumericSeedBatch())
+    @test length(previous)==1 && length(fork.claims[key].answers)==length(fork.order)
+    @test fork.claims[key].answers["event-2"]==previous["event-2"]==:unresolved
+end
+
 @testset "同一数值前沿的反例分区仅生成一次证明" begin
     T=TddESCat
     state(i)=(;features=Dict("a"=>i,"b"=>i),slots=Dict{String,Int}())
