@@ -121,6 +121,8 @@ end
     @test_throws ErrorException T.ranked_public_actions(knowledge,obs,[3,2],Dict{T.ConcreteAction,Int}(),0;goal_versions=invoked.ranked)
     T.goal_producer_batch(knowledge,goals,obs,[3,2],0,();audit=invoked)
     @test invoked.rules==reported.rules
+    @test T.live_goal_producer(knowledge,"repaint")===only(knowledge.active)
+    @test isnothing(T.live_goal_producer(knowledge,"not-published"))
     T.register_goal_program!(invoked,2,cursor,result,start)
     T.register_goal_program!(invoked,3,cursor,nothing,nothing)
     c=merge(choice,(;subject=(service,(result.contract,result.target)),ready=true))
@@ -141,4 +143,93 @@ end
         @test proof.truth==T.disproven && proof.action==Dict("id"=>1)
         @test proof.establishes==[:preparation] && "training" in proof.reads
     end
+end
+
+@testset "已撤销的联合证书不能从旧计划或替代父本恢复授权" begin
+    T=TddESCat
+    knowledge=T.OnlineKnowledge()
+    index=knowledge.dependencies
+    frame=zeros(UInt8,4,5)
+    frame[2,2]=3
+    role=only(filter(g->length(g)==1,T.public_components(frame)))
+    paint=T.EffectModel(:pigment,T.shape_template(role),(1,1),[3,4],T.ColorCell[],false)
+    patch=T.FramePatch(size(frame),[],[(1,1,3,4)])
+    guard=T.GuardSearch(T.MotionPredicate[T.HistorySuffix([1,2])],["training"],String[],String[],true,true,1)
+    function activate(id,step,effect)
+        rule=T.JointMechanism(id,step,[effect],String[],"training",[],[],[],nothing,patch)
+        model=T.ActiveMechanism(rule,guard,String[],String[])
+        push!(knowledge.active,model)
+        model
+    end
+    function bind_parent(parent,previous=nothing)
+        ids=(parent,"shared")
+        publication=T.joint_publication_name("joint",ids,2,previous)
+        certificate=T.semantic_hash([publication,"witness"])
+        T.register_consumer!(index,publication,(;kind=:typed_joint,ids,certificate);reads=[parent])
+        joint_output=(;owner=publication,certificate)
+        effect=T.bind_open_output(paint,(;structure=(;joint_output)))
+        activate(publication,1,effect)
+    end
+    original=bind_parent("A")
+    alternative=bind_parent("B")
+    target=activate("target",2,paint)
+    a,b=Dict("id"=>1),Dict("id"=>2)
+    follow=(;action=b,model=target,expected=4)
+    current=[(;action=b,chosen=follow)]
+    plan(m)=T.propose_condition_plan((;action=a,chosen=(;model=m),follow),"prepare")
+    pending=plan(original)
+    again=plan(alternative)
+    status(x)=T.recheck_condition_plan(knowledge,x,current).status
+    @test status(pending)==status(again)=="ready"
+    @test T.live_goal_producer(knowledge,original.rule.id)===original
+
+    # The saved projection still matches its own model and the public
+    # observation. Only the publication supplying the transition changes.
+    key=T.action_key(a)
+    id=original.rule.id
+    version=T.active_id(original)
+    model=T.PlanningModel(Set((1,2)),Dict(1=>Set([key]),2=>Set{T.ConcreteAction}()),
+        Dict((1,key)=>T.SuccessorScope(Set([2]),T.proven,true,Set([id]))),
+        Dict(1=>Set(["old"]),2=>Set(["new"])),Dict(id=>version))
+    node=T.solve_policy(model,Set([1]),Set([2])).policy
+    states=[T.ProjectedState(copy(frame),[1,2],Int[]) for _ in 1:2]
+    edges=Dict((1,key)=>T.ProjectedEdge(2,id,Dict{String,Any}()))
+    projection=T.GoalProjection(model,states,edges,Set([2]),NamedTuple[],1,0)
+    cursor=T.GoalCursor(projection,node,"prepare",1,T.DependencyIndex(),String[])
+    obs=(;frames=[frame],available_actions=[1,2],levels_completed=0)
+    goal=T.PublicPreparation("target",0,[1],a,(;kind=:observed_context,context=T.relation_context(obs)),String[],nothing)
+    fresh()=T.project_goal_model(knowledge,obs,Int[],goal,1,0;prefix_depth=0,require_goal_action=true).model.versions
+    @test id in keys(fresh())
+    cached=(;action=a,projection_contract=(;rule=id,mechanism=version,coverage=(;reads=["direct"])))
+    @test T.live_distinction_projection(knowledge,cached,obs,Int[])===cached.projection_contract
+    push!(index.invalid,"direct")
+    @test isnothing(T.live_distinction_projection(knowledge,cached,obs,Int[]))
+    delete!(index.invalid,"direct")
+    T.invalidate_dependents!(index,["A"])
+    @test original in knowledge.active
+    @test status(pending)=="dependency_changed" && status(again)=="ready"
+    @test isnothing(T.live_distinction_projection(knowledge,cached,obs,Int[]))
+    frozen=(;action=a,effect_sources=[(;model=original,fragments=NamedTuple[],expected=Dict())])
+    result=T.projected_alternatives(knowledge,frozen,obs,Int[])
+    @test !result.complete && isempty(result.alternatives) && result.census.unresolved==[id]
+    @test isnothing(T.live_goal_producer(knowledge,id))
+    @test T.live_goal_producer(knowledge,alternative.rule.id)===alternative
+    push!(knowledge.active,alternative)
+    @test isnothing(T.live_goal_producer(knowledge,alternative.rule.id))
+    @test pop!(knowledge.active)===alternative
+    @test id ∉ keys(fresh()) && alternative.rule.id in keys(fresh())
+    denied=T.live_goal_step(cursor,knowledge,(;ranked=NamedTuple[]),obs;explain=true)
+    @test denied.reason=="dependency_changed" && denied.change==(;source=id,version,current=nothing)
+
+    filter!(m->m.rule.id!=id,knowledge.active)
+    @test isnothing(T.live_goal_producer(knowledge,id))
+    T.invalidate_dependents!(index,["B"])
+    @test status(again)=="dependency_changed"
+    @test Set(keys(fresh()))==Set(["target"])
+    delete!(index.invalid,"A")
+    replacement=bind_parent("A",T.typed_joint_proof(first(original.rule.effects)))
+    @test id==original.rule.id!=replacement.rule.id
+    @test T.live_goal_producer(knowledge,replacement.rule.id)===replacement
+    @test status(plan(replacement))=="ready" && status(pending)=="dependency_changed"
+    @test isnothing(T.live_goal_producer(knowledge,id))
 end

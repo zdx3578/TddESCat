@@ -174,7 +174,7 @@ function goal_producer_domain(knowledge,access,pending,before,meters,screen;audi
     for code in unique(before.available_actions)
         for id in access_ids(access,"producer",(mechanism=[("action",code)],))
             model=knowledge.active[access.producers[id]]
-            joint_model_live(knowledge,model) || continue
+            planning_model_live(knowledge,model) || continue
             isempty(model.condition.atoms) && continue
             rules+=1
             reason,capacity=screen && pixels ? pixel_write_evidence(model,before.frame,meters) : (:not_screened,nothing)

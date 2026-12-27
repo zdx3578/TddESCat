@@ -6,7 +6,8 @@ import unittest
 from scripts.v14_control_qualification import checked_public_branches
 from scripts.v14_public_validation import EffectPreparationAudit
 from scripts.v18_effect_route import (
-    check_binding_change, checked_routes, operation_and_action, qualification_change, route_branch, route_plan, route_reads,
+    check_binding_change, checked_live_route, checked_routes, operation_and_action, qualification_change,
+    route_branch, route_plan, route_reads,
 )
 from scripts.v14_public_windows import experimental_use_counts
 from tests.bench.v14_computation_process import canonical
@@ -91,6 +92,27 @@ class ExperimentalRouteTest(unittest.TestCase):
             route_branch(changed, visible(self.views[3]))
         with self.assertRaises(ValueError):
             route_branch(steps[:3], visible(self.views[3]))
+
+    def test_dependency_loss_respects_the_live_suffix(self):
+        _, steps = self.plan()
+        remaining = route_branch(steps, visible(self.views[3]))
+        cap = dict(route=dict(steps=remaining))
+        current = [dict(rule="rule3", mechanism="v"), dict(rule="replacement", mechanism="v2")]
+
+        def check(change, rows):
+            rejected = dict(reason="dependency_changed", change=change)
+            checked_live_route(cap, self.proof, rejected, {(3, -1, -1): rows}, None, None,
+                               history_version=None, receipt=None, visits=None, ledger=None,
+                               decision_at=None, receipt_checker=None, refutations=None)
+
+        lost = dict(source="rule4", version="v", current=None)
+        # An independently admitted replacement does not revive rule4.
+        check(lost, current)
+        for damage in (dict(source="rule1"), dict(source="rule3"), dict(version="old"), dict(current="v")):
+            with self.assertRaisesRegex(ValueError, "matching changed dependency"):
+                check(dict(lost, **damage), current)
+        with self.assertRaisesRegex(ValueError, "matching changed dependency"):
+            check(lost, [*current, dict(rule="rule4", mechanism="v")])
 
     def test_bound_reserves_the_final_experiment_and_includes_every_rival(self):
         self.assertEqual(self.plan(2), ("insufficient_budget", []))

@@ -270,6 +270,13 @@ const M = TddESCat
     function continue_route()
         return M.abstraction_followup(route_knowledge,prepared_decision,route_first.observation,[0,1],"route-first")
     end
+    # A stored counterexample is still visible during withdrawal propagation.
+    # Neither its fact nor the direct event may restore the prior route.
+    for source in (counterexample,dependency,"route-first")
+        push!(route_knowledge.dependencies.invalid,source)
+        @test isnothing(continue_route())
+        delete!(route_knowledge.dependencies.invalid,source)
+    end
     saved_counterexample=pop!(route_knowledge.projections.abstraction_trials,counterexample)
     @test isnothing(continue_route())
     changed_counterexample=deepcopy(saved_counterexample)
@@ -703,8 +710,15 @@ end
     unrelated=merge(shared_effects,Dict((2,key(2))=>effect([5],["rb2"])))
     @test isnothing(M.abstraction_followup(restore,decision(2;actions=shared_actions,transitions=unrelated),
         raw(2,1),[0,1],"shared-prepare-1"))
-    correct=M.abstraction_followup(restore,decision(2;actions=shared_actions,transitions=shared_effects),
+    resume_branch()=M.abstraction_followup(restore,decision(2;actions=shared_actions,transitions=shared_effects),
         raw(2,1),[0,1],"shared-prepare-1")
+    push!(restore.dependencies.invalid,"ra2")
+    @test isnothing(resume_branch())
+    delete!(restore.dependencies.invalid,"ra2")
+    push!(restore.dependencies.invalid,"rb2")
+    @test !isnothing(resume_branch())
+    delete!(restore.dependencies.invalid,"rb2")
+    correct=resume_branch()
     @test correct.item.action==Dict("id"=>2)
     foreign=packet("shared-refuted","shared-prepare-1",5,2,14;actions=shared_actions)
     refute_review=deepcopy(restore.projections)
