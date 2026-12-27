@@ -362,6 +362,7 @@ def add_evidence(report, evidence, tasks, facets, **details):
 
 PYTHON_PROBES = {
     "test_v21_review_delivery.": (77,), "test_v21_review_cadence.": (77,), "test_v22_reflection.": (77,),
+    "test_v21_operator_monitor.": (66, 67, 68),
     "test_v22_producer_nodes.": (64,), "test_v22_native_traffic.": (64, 75),
     "test_v22_object_history.": (20, 23, 76), "test_v22_receipts.": (76,),
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
@@ -698,10 +699,14 @@ TRAFFIC_TASKS = {
 def launch_accounting(manifest):
     """Only a pre-instrumentation build may lack the new fields in its saved report."""
     verifier = manifest["verifier"]
-    files = ("scripts/v22_receipts.py", "scripts/v22_acceptance.py")
+    files = ("scripts/v22_receipts.py", "scripts/v22_acceptance.py", "scripts/v22_reflection.py")
     source = snapshot(verifier["commit"], files)
-    return (b'summary["native_traffic"]' in source.get(files[0], b""),
-            b'launch["review_verification"]' in source.get(files[1], b""))
+    version = None
+    if b'launch["review_verification"]' in source.get(files[1], b""):
+        marker = re.search(rb"^VERSION = ([0-9]+)$", source[files[2]], re.MULTILINE)
+        require(marker is not None, "Missing review contract in launch sources")
+        version = int(marker[1])
+    return b'summary["native_traffic"]' in source.get(files[0], b""), version
 
 
 def public_batch(root, kind, status, record, destination):
@@ -729,8 +734,9 @@ def public_batch(root, kind, status, record, destination):
     total = 0
     reviewed = []
     version = launch.get("review_verification")
-    has_traffic, has_reviews = launch_accounting(manifest)
-    require((version is not None) == ("reflection" in summary) == has_reviews, "Unbound independent review launch")
+    has_traffic, expected_version = launch_accounting(manifest)
+    require(version == expected_version and (version is not None) == ("reflection" in summary),
+            "Unbound independent review launch")
     for row in checks:
         game = row["game"]
         public = Path(row["public"]).resolve(strict=True)
@@ -756,6 +762,15 @@ def public_batch(root, kind, status, record, destination):
             record((77,), ["independent"], review=result, **details)
             if result["advanced_rechecks"]:
                 record((77,), ["production"], rechecks=result["advanced_rechecks"], **details)
+            if "controls" in result:
+                control = result["controls"]
+                record((67, 68), ["independent"], controls=control, report=result["report"], **details)
+                if control.get("computation"):
+                    record((68,), ["production"], reordered=control["computation"], **details)
+                if control.get("command"):
+                    record((68,), ["production", "dispatch"], changed=control["command"], **details)
+                if control.get("resumed"):
+                    record((67,), ["production", "dispatch"], resumed=control["resumed"], **details)
         if "native_traffic" in actual:
             traffic = actual["native_traffic"]
             for op, metrics in sorted(traffic["operations"].items()):

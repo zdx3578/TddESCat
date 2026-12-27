@@ -255,6 +255,26 @@ class ContrastReview(unittest.TestCase):
         proof = dict(window_request_feedback=summary)
         check["window_comparisons"] = pairs
         checked_window_request_feedback(check, proof)
+        from scripts.v22_window_effects import change
+        decision["action"] = new["action"]
+        seen = dict(event="e", before=before, verdict="L", action=new["action"])
+
+        def compare(offer, evidence):
+            pair = evidence["window_comparisons"][offer["owner"]]
+            record = {k: pair[k] for k in ("id", "owner", "window", "status", "event")}
+            return change(offer, dict(record, proof="receipt", comparison=pair, verdict="L"), seen, evidence, decision)
+
+        self.assertEqual(compare(build, check)["effect"], "computation")
+        self.assertEqual(compare(request, check)["effect"], "command")
+        for patch in (dict(selected="x"), dict(candidates=["y", "x"]), dict(candidates=["x", "x", "y"])):
+            altered = dict(check, window_construction_feedback=dict(constructed, **patch))
+            altered["window_comparisons"] = request_comparisons(decision, altered, judgment)
+            with self.assertRaises(ValueError):
+                compare(build, altered)
+        unchanged = dict(constructed, candidates=["y", "x"], original="y", status="ordinary_slice_already_due")
+        same = dict(check, window_construction_feedback=unchanged)
+        same["window_comparisons"] = request_comparisons(decision, same, judgment)
+        self.assertEqual(compare(build, same)["effect"], "unchanged")
         for poison in (lambda p: p["construction"].update(attributed_to_slice=4),
                        lambda p: p["history"].update(unissued_outcome=1),
                        lambda p: p.pop("history")):

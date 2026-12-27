@@ -6,7 +6,7 @@ import json
 from scripts.v19_reflection_audit import reflection_report, require
 from scripts.v21_collect import save
 
-VERSION = 1
+VERSION = 2
 
 
 def outcome_summary(audit, *, outcomes=True):
@@ -78,8 +78,12 @@ def review(public, checks, seal, receipts, output):
     require(audit["implementation"] == seal["commit"] and audit["ordinary"] == receipts["actions"]
             and game.name == receipts["game"], "Review used a different public prefix")
     version = seal.get("review_verification")
-    require(version is None or type(version) is int and version == VERSION, "Unknown independent review version")
+    require(version is None or type(version) is int and version in (1, VERSION), "Unknown independent review version")
     result = outcome_summary(audit, outcomes=version is not None)
+    if version == VERSION:
+        from scripts.v22_window_effects import routes
+        audit["window_controls"] = routes(public, audit["windows"])
+        result["controls"] = audit["window_controls"]["counts"]
     save(output, audit)
     return dict(result, terminal=audit["terminal_sha256"], chain=audit["receipt_chain_sha256"],
                 ledger=audit["ledger_sha256"], sampler=audit["sampler_sha256"],
@@ -88,7 +92,7 @@ def review(public, checks, seal, receipts, output):
 
 def aggregate(rows):
     counts = Counter()
-    outcomes, statuses = Counter(), Counter()
+    outcomes, statuses, controls = Counter(), Counter(), Counter()
     for row in rows:
         statuses[row["status"]] += 1
         counts.update({k: row[k] for k in ("actions", "windows", "tails", "computed", "recommendations",
@@ -96,6 +100,9 @@ def aggregate(rows):
                                            "effective", "first_reads", "unread", "active_unread", "unread_reset_dispatches",
                                            "terminal_pending")})
         counts["missing_windows"] += len(row["missing_windows"])
+        if "controls" in row:
+            controls.update(row["controls"])
         if row["outcomes"] is not None:
             outcomes.update(row["outcomes"])
-    return dict(games=len(rows), counts=dict(counts), outcomes=dict(outcomes), statuses=dict(statuses))
+    extra = dict(controls=dict(controls)) if controls else {}
+    return dict(games=len(rows), counts=dict(counts), outcomes=dict(outcomes), statuses=dict(statuses), **extra)

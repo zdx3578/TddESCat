@@ -57,3 +57,40 @@ class ReviewSummary(unittest.TestCase):
         audit["windows"][0]["terminal_residuals"]["verified"] = 3
         with self.assertRaises(ValueError):
             outcome_summary(audit)
+
+    def test_waiting_only_counts_after_a_later_command(self):
+        import json
+        from unittest.mock import patch
+        from scripts.v22_window_effects import routes
+        request = dict(id="a", owner="history", window="r1")
+        wait = dict(id="a", window="r1", reason="previously_confirmed")
+        reply = dict(id="a", owner="history", event="e3")
+        docs, windows = {}, []
+        for i in (1, 2, 3):
+            record = "r"+str(i)
+            windows.append(dict(start=i, end=i, record=record))
+            docs[record] = dict(start_step=i, end_step=i, id=record, phase="settled", revision=False,
+                                previous_record=None if i == 1 else "r"+str(i-1),
+                                pending_requests=[request] if i < 3 else [],
+                                interventions=[dict(event="e"+str(i), sequence=i, history_wait=wait if i==2 else None)],
+                                previous_consumptions=[reply] if i==3 else [])
+        with patch("scripts.v22_window_effects.public_blob", side_effect=lambda p, r: json.dumps(docs[r])), \
+                patch("scripts.v22_window_effects.confirmed", side_effect=lambda *args: dict(effect="command")):
+            partial = routes(None, windows[:2])
+            self.assertEqual(partial["unconfirmed"], ["a"])
+            self.assertEqual(partial["changes"], [])
+            final = routes(None, windows)
+            self.assertEqual(final["counts"]["resumed"], 1)
+            self.assertEqual(final["counts"]["first_followup_changes"], 0)
+            self.assertEqual(final["changes"][0]["waits"][0]["event"], "e2")
+            docs["r3"]["previous_consumptions"].append(reply)
+            with self.assertRaises(ValueError):
+                routes(None, windows)
+            docs["r3"]["previous_consumptions"].pop()
+            docs["r2"]["pending_requests"] = [dict(request, window="r2")]
+            with self.assertRaises(ValueError):
+                routes(None, windows)
+            docs["r2"]["pending_requests"] = [request]
+            docs["r2"]["previous_record"] = "r3"
+            with self.assertRaises(ValueError):
+                routes(None, windows)
