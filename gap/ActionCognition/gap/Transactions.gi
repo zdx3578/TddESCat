@@ -56,29 +56,69 @@ ACConsumeCommand := function(t,r)
     return true;
 end;
 
-# One row per active source in original order, followed by the optional
-# adjacent promotion. The caller supplies witnesses, never a replacement.
-# Columns: kind, source, claimed sites, missing sites, tombstone, base, used.
+# Resolve the actual final endpoint, the credited claims and the untouched
+# alternatives together. The host cannot supply a count of failed obligations.
+# Tags 0..4 encode the frame, admitted sources, writes, claims and targets.
+# Answers are commit (1), retry (2), restore the unpromoted base (3).
 ACRemainingSuppliers := function(rows)
-    local i,r,answer,removed;
-    answer:=[7,0];
-    removed:=0;
-    if Length(Set(List(rows,r->r[2])))<>Length(rows) then return [0,0,15]; fi;
-    for i in [1..Length(rows)] do
-        r:=rows[i];
-        if not r[1] in [1,2] or r[2]<=0 or r[3]>4096 or r[3]<r[4] or r[4]<0 or
-           r[5]<>0 or not r[6] in [0,1] or not r[7] in [0,1] or
-           r{[6,7]}<>rows[1]{[6,7]} then return [0,i,16]; fi;
-        if r[1]=2 then
-            if i<>Length(rows) or r[3]=0 or r{[6,7]}<>[1,0] then return [0,i,17]; fi;
-            if r[4]>0 then answer[2]:=1; fi;
-        elif r[4]=0 then
-            Add(answer,i);
-        fi;
-        if r[4]>0 then removed:=removed+1; fi;
+    local h,n,m,k,base,used,active,live,writes,goals,owners,
+          claimed,r,i,j,p,q,codes,at,failed,retry,retained;
+    h:=rows[1];
+    if h[1]<>0 or h[7]<>1 or Minimum(h)<0 or Maximum(h{[5,6]})>1 or
+       h[3]>4096 or Length(rows)<1+h[2]+h[3]+2*h[4] then return [0,1,15]; fi;
+    n:=h[2]; m:=h[3]; k:=h[4]; base:=h[5]; used:=h[6];
+    live:=NewDictionary(0,true);
+    active:=[];
+    for i in [1..n] do
+        r:=rows[i+1];
+        if r[1]<>1 or Minimum(r{[2..4]})<=0 or r{[5..7]}<>[0,0,0] or
+           LookupDictionary(live,r[2])<>fail then return [0,i+1,16]; fi;
+        AddDictionary(live,r[2],i);
+        Add(active,r{[2..4]});
     od;
-    if removed=0 then return [0,0,18]; fi;
-    return answer;
+    writes:=[];
+    for i in [n+2..n+m+1] do
+        r:=rows[i];
+        if r[1]<>2 or r{[6,7]}<>[0,0] then return [0,i,17]; fi;
+        Add(writes,r{[2..5]});
+    od;
+    p:=n+m+2; claimed:=NewDictionary(0,true);
+    goals:=[]; owners:=[]; retry:=false;
+    for j in [1..k] do
+        if p>Length(rows) then return [0,p,18]; fi;
+        r:=rows[p];
+        if r[1]<>3 or Minimum(r{[2..4]})<=0 or not r[5] in [1,2] or
+           r[6]<1 or r[6]>4096 or p+r[6]>Length(rows) or r[7]<>0 or
+           LookupDictionary(claimed,r[2])<>fail then return [0,p,19]; fi;
+        AddDictionary(claimed,r[2],true);
+        i:=LookupDictionary(live,r[2]);
+        if r[5]=1 then
+            if i=fail or active[i]<>r{[2..4]} then return [0,p,20]; fi;
+        else
+            if base<>1 or used<>0 or i<>fail or 0 in owners then return [0,p,21]; fi;
+            i:=0;
+        fi;
+        Add(owners,i);
+        q:=rows{[p+1..p+r[6]]};
+        if not ForAll(q,t->t[1]=4 and t[7]=j and (i>0 or t[4]<>t[5])) then
+            return [0,p,22];
+        fi;
+        Add(goals,List(q,t->t{[2..6]}));
+        p:=p+r[6]+1;
+    od;
+    if p<>Length(rows)+1 then return [0,p,23]; fi;
+    codes:=ACObligations(writes,goals);
+    if ForAll(codes,IsZero) then return Concatenation([7,1,0],codes); fi;
+    failed:=BlistList([1..n],[]);
+    at:=1;
+    for j in [1..k] do
+        if ForAny([at..at+Length(goals[j])-1],a->codes[a]<>0) then
+            if owners[j]=0 then retry:=true; else failed[owners[j]]:=true; fi;
+        fi;
+        at:=at+Length(goals[j]);
+    od;
+    retained:=Filtered([1..n],i->not failed[i]);
+    return Concatenation([7,2+ACDecisionBit(retry),Length(retained)],retained,codes);
 end;
 
 # Negative ordinals introduce a group (supplier, primary, changed).

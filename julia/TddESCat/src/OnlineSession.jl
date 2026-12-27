@@ -2294,6 +2294,7 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
                                   GUARD_REPAIR_COVER=>(repair_cover_version==1),
                                   GUARD_ATTRIBUTION=>(guard_attribution_version==1),
                                   GUARD_DIRECTIONS=>(direction_version==1),
+                                  GUARD_PHASE_RECOVERY=>(!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION),
                                   JOINT_COUNT_READS_VERSION=>joint_count_reads_version,
                                   ROLE_COVER_MEMORY=>role_memo,
                                   EFFECT_DEFINITION_MEMO=>definition_memo)

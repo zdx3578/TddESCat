@@ -448,7 +448,7 @@ function position_backoff!(load,cache,entry,admission,records)
     if isnothing(state) || state.bank.game!=obs.game_id || state.root!=next ||
             length(state.events)>length(records)-start+1 ||
             any(i->state.events[i]!=events[start+i-1],eachindex(state.events))
-        config=TOML.parsefile(normpath(joinpath(@__DIR__,"../../../config/v21_role_vectors.toml")))
+        config=role_configuration()
         state=(;bank=PositionBank(obs.game_id,next,config["functions"]),root=next,events=String[])
     end
     # Failed verification cannot leave a partially advanced cursor.

@@ -561,6 +561,9 @@ def factor_evidence(public,events,used,relation_calls):
         if digest(cert)!=path.stem or blob["certificate_sha256"]!=path.stem:
             raise ValueError("Incidence certificate differs from its content")
         check_guard_witness_closure(cert)
+        if "role_recall" in cert:
+            from tests.bench.v21_phase_rebinding import check_guard_phases
+            check_guard_phases(cert, events, lru_cache(maxsize=32)(lambda ref: public_response(public, events[ref])))
         for rec in cert["incidence_views"]:
             view=rec["view"]
             truths=raw_factor_view(public,events,rec,cache)

@@ -1442,8 +1442,47 @@ def checked_guard_generation(generation, comparisons, candidates=None):
     return outcomes
 
 
+def guard_role_order(cert):
+    """Map original positions to actual occurrence positions. Equal event ids are not unique."""
+    report = cert["role_recall"]
+    fields = {"query", "positions", "order", "ties", "prior_events", "first_valid", "control"}
+    rows, choices = cert["comparison"], cert["candidates"]
+    if type(report) is not dict or set(report) != fields or report["control"] is not False:
+        raise ValueError("Unexpected guard reranking grant")
+    positions, order, query, sizes = (report[k] for k in ("positions", "order", "query", "ties"))
+    prior = report["prior_events"]
+    if (type(query) is not int or not 1 <= query <= len(rows)
+            or not all(type(xs) is list and xs and all(type(n) is int and n > 0 for n in xs)
+                       for xs in (positions, order, sizes))
+            or query in positions or positions != sorted(set(positions)) or positions[-1] > len(rows)
+            or sorted(order) != list(range(1, len(positions) + 1)) or order == sorted(order)
+            or sum(sizes) != len(order) or type(prior) is not list or len(prior) != len(rows)
+            or not choices or report["first_valid"] != choices[0]["entry"]["stable_id"]):
+        raise ValueError("Incomplete guard reranking")
+    mapping = list(range(len(rows)))
+    cursor = 0
+    for size in sizes:
+        chunk = order[cursor:cursor + size]
+        if chunk != sorted(chunk):
+            raise ValueError("Reordered guard tie")
+        cursor += size
+    for dest, j in zip(positions, order, strict=True):
+        mapping[positions[j-1]-1] = dest-1
+    domain = [rows[i] for i in mapping]
+    selected = [domain[i-1] for i in positions]
+    if (prior != [r["event_ref"] for r in domain]
+            or cert["recalled_events"] != list(dict.fromkeys(r["event_ref"] for r in rows))
+            or any(row["before_ref"] == domain[query-1]["before_ref"]
+                   or row["event_ref"] == prior[query-1] for row in selected)
+            or not {"proven", "disproven"} <= {row["verdict"] for row in selected}):
+        raise ValueError("Changed guard query or lost competition")
+    return mapping
+
+
 def check_guard_witness_closure(cert):
     """Replay all retained guard dependencies, including failed generation paths."""
+    if "role_recall" in cert:
+        guard_role_order(cert)
     if "witness_closure" not in cert:
         return  # Historical packets kept the unfiltered evaluation table.
     account = cert["witness_closure"]
@@ -2374,7 +2413,7 @@ def observe(public: Path):
             if decision["before_ref"] != event["before_ref"] or checks["event_ref"] != ref or decision["action"] != action:
                 raise ValueError("Pre-action choice and resulting event are unrelated")
             frozen = pred.get("predicted_values",{})
-            before, final = prior["frame"][-1], response["frame"][-1]
+            before, _ = prior["frame"][-1], response["frame"][-1]
             qs = {q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("numeric_scope")}
             stages = {}
             def groups(idx):

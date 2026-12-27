@@ -2845,6 +2845,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         end for candidate in candidates])
     count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
     isnothing(generation) || (certificate["guard_generation"]=finish_guard_generation!(generation))
+    if !isnothing(role_proposal) && hasproperty(role_proposal,:positions)
+        certificate["role_recall"]=phase_guard_receipt(role_proposal,first(candidates).entry["stable_id"])
+    end
     guard_witness_closure!(certificate)
     certificate_sha=semantic_hash(certificate)
     isnothing(generation) || record_guard_cost!(generation,certificate["guard_generation"],recalled,certificate_sha)

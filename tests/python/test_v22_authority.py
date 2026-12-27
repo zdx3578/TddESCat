@@ -38,20 +38,46 @@ class Authority(unittest.TestCase):
     def test_only_failed_suppliers_can_be_withdrawn(self):
         self.start()
         for state in product(range(3), repeat=4):
-            # No claim, complete claim, or one missing member.
-            active = [[1, HUGE+i, 2*int(x > 0), int(x == 2), 0, 1, 0] for i, x in enumerate(state)]
+            # Each active source has either no claim, both obligations
+            # fulfilled or a correct change with a violated internal hold.
+            active = [[1, HUGE+i, 31+i, 53+i, 0, 0, 0] for i in range(4)]
             for adjacent in (0, 1, 2):
-                rows = active + ([[2, 9, 3, int(adjacent == 2), 0, 1, 0]] if adjacent else [])
+                writes, claims, verdict = [], [], []
+                issued = 0
+                for i, x in enumerate((*state, adjacent)):
+                    if x == 0:
+                        continue
+                    issued += 1
+                    if i < 4:
+                        writes.append([2, i, 0, 1, 2, 0, 0])
+                        if x == 2:
+                            writes.append([2, i, 1, 1, 2, 0, 0])
+                        claims.extend([[3, *active[i][1:4], 1, 2, 0],
+                                       [4, i, 0, 1, 2, 1, issued], [4, i, 1, 1, 1, 1, issued]])
+                        verdict.extend([0, 3 if x == 2 else 0])
+                    else:
+                        if x == 1:
+                            writes.append([2, i, 0, 1, 3, 0, 0])
+                        claims.extend([[3, 9, 21, 47, 2, 1, 0], [4, i, 0, 1, 3, 1, issued]])
+                        verdict.append(2 if x == 2 else 0)
+                rows = [[0, len(active), len(writes), issued, 1, 0, 1], *active, *writes, *claims]
                 answer = self.ask(7, *rows)
                 if 2 in state or adjacent == 2:
-                    self.assertEqual(answer, [7, int(adjacent == 2)]+[i+1 for i, x in enumerate(state) if x != 2])
+                    keep = [i+1 for i, x in enumerate(state) if x != 2]
+                    self.assertEqual(answer, [7, 3 if adjacent == 2 else 2, len(keep), *keep, *verdict])
                 else:
-                    self.assertEqual(answer[0], 0)
-        failed = [1, HUGE, 2, 2, 0, 0, 1]
-        self.assertEqual(self.ask(7, failed), [7, 0])
-        self.assertEqual(self.ask(7, failed, failed)[0], 0)
+                    self.assertEqual(answer, [7, 1, 0, *verdict])
+        header = [0, 1, 0, 1, 0, 1, 1]
+        offer = [1, HUGE, 2, 2, 0, 0, 0]
+        claim = [3, HUGE, 2, 2, 1, 1, 0]
+        target = [4, 0, 0, 1, 2, 1, 1]
+        self.assertEqual(self.ask(7, header, offer, claim, target), [7, 2, 0, 2])
+        self.assertEqual(self.ask(7, changed(header, 1, 2), offer, offer, claim, target)[0], 0)
         for i, value in enumerate((2, 0, 1, -1, 1, 3, 4)):
-            self.assertEqual(self.ask(7, changed(failed, i, value))[0], 0)
+            self.assertEqual(self.ask(7, header, changed(offer, i, value), claim, target)[0], 0)
+        for i, value in enumerate((1, 33, 4, 3, 2, 2, 1)):
+            self.assertEqual(self.ask(7, header, offer, changed(claim, i, value), target)[0], 0)
+        self.assertEqual(self.ask(7, [1, HUGE, 2, 2, 0, 0, 1])[0], 0)
         self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
 
     def test_independent_group_assessment(self):
