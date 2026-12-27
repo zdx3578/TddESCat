@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "1": 44,
+    "2": 34
+  },
+  "effect_fields_ignored": true,
+  "function_only": true,
+  "listed_at_old_review": {
+    "外部核验": 4,
+    "常规主路": 13,
+    "未连主路": 2,
+    "条件": 59
+  },
+  "live_release": false,
+  "mismatched_handoff_rejected": true,
+  "short_public300_blocks_second_stage_only": true,
+  "upstream_verification_executed": false,
+  "without_effect_fields": {
+    "m1": true,
+    "m2": true
+  }
+}
