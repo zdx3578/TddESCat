@@ -2005,7 +2005,7 @@ const DISPATCH_SELECTORS=(
     "action_object_contract_version","action_object_stability_version","context_source_version",
     "numeric_relevance_version","numeric_role_demand_version","count_branch_demand_version",
     "count_guard_plan_version","count_partition_version","count_plan_version","count_pair_version","count_capability_version",
-    "source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
+    "quotient_path_version","source_capability_version","origin_derivations_version","paid_check_version","count_expression_reads_version",
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","join_pair_version","component_key_version","effect_transport_version","read_generation_version","information_route_version","policy_evidence_version","regulation_experiment_version")
@@ -2086,6 +2086,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     seal_dispatch_inventory!(record,ar)
     if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
         record["scoped_use_version"]=SCOPED_USE_VERSION
+        get(session_contract,"quotient_path_version",0)===1 && (record["quotient_path_version"]=1)
         record["scoped_uses"]=freeze_scoped_uses((),contracts,(),())
         attach_scoped_history!(record,state.knowledge.dependencies)
         finalize_scoped_uses!(record,state.knowledge.dependencies)

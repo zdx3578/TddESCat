@@ -178,6 +178,8 @@ SPECIALIST = {
     "julia-v21_source_routes": (31, 32, 63, 78),
     "julia-v21_native_control": (18, 26, 28),
     "julia-v21_recursive_quotient": (17, 23, 29, 59),
+    "julia-v22_quotient_paths": (17, 23, 59),
+    "v22_quotient_paths": (17, 23, 59),
     "julia-v21_repeated_coverage": (25, 27),
     "julia-v21_operator_monitor": (64, 66, 67),
     "julia-v19_execution_trace": (64,),

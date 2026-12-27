@@ -25,6 +25,37 @@ function phase_call(invention,before,command)
     response
 end
 
+# Dictionary indices are local to this dispatch. A binding's identity
+# depends only on its own evidence and maps, not the order or presence
+# of other successful explanations.
+function scoped_quotient_readers(diagram,reads,port,targets)
+    rows=program_field(diagram,:rows)
+    !isempty(rows) && allunique(last(r) for r in rows) &&
+        all(r->length(r)==2 && all(in(reads),r),rows) || error("Unbound quotient rows")
+    paths=program_field(diagram,:paths)
+    seals=map(program_digest,paths)
+    inputs=map(program_field(diagram,:readers)) do entry
+        id,alias,value=entry
+        path=paths[id]
+        arrows=program_field(path,:arrows)
+        sink=isempty(arrows) ? 1 : last(arrows)[2]
+        program=program_field(path,:nodes)[sink][alias]
+        (;program,value,path=seals[id])
+    end
+    templates=program_field(diagram,:templates)
+    factors=map(program_digest,program_field(diagram,:factors))
+    base=program_digest([port,targets,rows])
+    function apply(item)
+        pattern=templates[program_field(item,:template)]
+        selected=[inputs[i] for i in program_field(item,:inputs)]
+        factor=factors[program_field(item,:factor)]
+        definition=program_digest([program_field(pattern,:scope),program_field(pattern,:reference),
+            [r.program for r in selected],[r.value for r in selected],program_field(pattern,:answer)])
+        proof=(base,[r.path for r in selected],factor,definition)
+        definition,proof
+    end
+end
+
 function scoped_applications(decision)
     before=decision["before_ref"]
     cmd=action_key(decision["action"])
@@ -36,6 +67,8 @@ function scoped_applications(decision)
     end
     adjacent=get(decision,"adjacent_effect",nothing)
     bindings=get(decision,"quotient_bindings",())
+    version=get(decision,"quotient_path_version",0)
+    version===0 || version===1 || error("Unknown quotient application protocol")
     if !isnothing(adjacent)
         forecast=program_field(adjacent,:forecast)
         program_field(adjacent,:before)==before && program_command(forecast)==cmd ||
@@ -65,9 +98,17 @@ function scoped_applications(decision)
                 hit=selected && any(e->(0,e...) in targets,output)
                 role=!used ? "replaced" : hit ? "selected_experiment" : "prediction"
                 question=program_digest(["quotient",kind,cmd[1],port])
+                diagram=response_field(b,:diagram)
+                (version===1)==!isnothing(diagram) || error("Missing or unexpected quotient diagram")
+                apply=isnothing(diagram) ? nothing : scoped_quotient_readers(diagram,reads,port,output)
                 active=program_field(b,:active)
                 isempty(active) && error("Missing applied quotient definition")
                 for item in active
+                    if !isnothing(apply)
+                        definition,proof=apply(item)
+                        bind(kind,role,question,definition,proof,i)
+                        continue
+                    end
                     sources=program_field(item,:sources)
                     !isempty(sources) && issubset(sources,reads) || error("Unbound quotient proof")
                     definition=program_digest([program_field(item,k) for k in (:scope,:reference,:axes,:values,:answer)])
@@ -107,7 +148,8 @@ function finalize_scoped_uses!(decision,index;memory=nothing)
     frozen=decision["scoped_uses"]
     history=scoped_prior_reads(index,frozen)
     if !isnothing(memory) && haskey(decision,"adjacent_effect")
-        groups=AdjacentEffects.paid_quotient_bindings(memory,decision["adjacent_effect"].forecast)
+        groups=AdjacentEffects.paid_quotient_bindings(memory,decision["adjacent_effect"].forecast;
+            diagrams=get(decision,"quotient_path_version",0)===1)
         isempty(groups) || (decision["quotient_bindings"]=groups)
     end
     rows=scoped_applications(decision)

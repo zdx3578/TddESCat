@@ -27,6 +27,17 @@ class ProgramReceipts(unittest.TestCase):
         d["scoped_uses"] = dict(dispatch_uses(d), applications=final_programs(d))
         return checked_dispatch_uses(self.session, d, self.event, None)
 
+    def test_projection_protocol_is_pinned_before_any_application(self):
+        d = self.decision
+        self.freeze()
+        for version in (True, False, -1, 1, 2, "1"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                checked_dispatch_uses(dict(self.session, quotient_path_version=version), d, self.event, None)
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                checked_dispatch_uses(self.session, dict(d, quotient_path_version=version), self.event, None)
+        self.session["quotient_path_version"] = d["quotient_path_version"] = 1
+        self.assertEqual(self.freeze()["applications"], [])
+
     def test_phase_attribution(self):
         phase = dict(index=0, kind="indexed")
         p = dict(phase=phase, definition="phase", admission="grant", old=1, value=2, cells=[[1, 0, 1]])

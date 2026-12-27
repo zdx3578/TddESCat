@@ -117,7 +117,7 @@ function member_predictions(learning,input,reads)
         if !isnothing(rules) && !isempty(rules)
             relative=member_binding(scope,sites,input.command)
             read_quotient_sources!(reads,rules)
-            for rule in rules
+            for (ordinal,rule) in pairs(rules)
                 binding=bind_quotient(rule,input)
                 isnothing(binding) && continue
                 value=only(binding.answer)[4]
@@ -131,7 +131,7 @@ function member_predictions(learning,input,reads)
                 verified=successes>0 && failures==0
                 distinction=verified && scope[2]===:point ?
                     click_distinction(rule,binding,learning.members.samples[scope],observed,value;input) : nothing
-                push!(candidates,(;value,identity,sensitive,verified,distinction,reading=binding.identity,sources=rule.dependencies,
+                push!(candidates,(;value,identity,sensitive,verified,distinction,ordinal,reading=binding.identity,sources=rule.dependencies,
                     invented=any(is_invented_read,rule.axes)))
             end
         end

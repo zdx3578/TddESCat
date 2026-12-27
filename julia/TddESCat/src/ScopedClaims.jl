@@ -576,7 +576,7 @@ function check_scoped_dispatch(record,ticket)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
     version==5 && verify_program_dispatch(ticket)
-    for key in ("effect_invention","quotient_bindings","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
+    for key in ("effect_invention","quotient_bindings","quotient_path_version","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue
@@ -592,7 +592,7 @@ function check_scoped_dispatch(record,ticket)
     return version
 end
 
-function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,application_version=0,paid_version=0,exact_version=0,withdrawal=nothing)
+function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing,paths_version=0,application_version=0,paid_version=0,exact_version=0,withdrawal=nothing)
     selector=scoped_withdrawal(withdrawal)
     index=state.knowledge.dependencies
     events=Set{String}()
@@ -625,6 +625,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         get(decision,"motion_application_version",0)===application_version ||
             error("Recovered another applied motion protocol")
         get(decision,"paid_check_version",0)===paid_version || error("Changed payment contract")
+        get(decision,"quotient_path_version",0)===paths_version || error("Changed quotient path contract")
         check_path=store_path(store,"checks",name)
         digest=if paid_version===PAID_CHECK_VERSION
             paths=paid_paths(store,event["command_ref"])

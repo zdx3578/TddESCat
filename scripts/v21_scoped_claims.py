@@ -104,6 +104,9 @@ def final_programs(decision):
         rows.append(dict(id=uid, question=question, definition=definition, binding=binding,
                          reader=reader, role=role, slot=slot))
 
+    paths = decision.get("quotient_path_version", 0)
+    if type(paths) is not int or paths not in (0, 1):
+        raise ValueError("Unknown quotient path version")
     bindings = decision.get("quotient_bindings", [])
     adjacent = decision.get("adjacent_effect")
     if adjacent is None and bindings:
@@ -141,6 +144,13 @@ def final_programs(decision):
             hit = any((0, *e) in goal for e in output)
             role = "replaced" if not used else "selected_experiment" if hit else "prediction"
             question = digest(["quotient", kind, cmd[0], port])
+            if bool(paths) != ("diagram" in group):
+                raise ValueError("Missing or extraneous quotient paths")
+            if paths:
+                from scripts.v22_quotient_paths import unpack
+                for version, proof in unpack(group, reads):
+                    add(kind, role, question, version, proof, i)
+                continue
             for item in group["active"]:
                 if not item["sources"] or not set(item["sources"]) <= reads:
                     raise ValueError("Unbound quotient dependency")
@@ -230,6 +240,11 @@ def checked_dispatch_uses(session, decision, event, read_dispatch):
         raise ValueError("Unknown scoped use protocol")
     if decision.get("scoped_use_version", 0) != version:
         raise ValueError("Dispatch lost its scoped use protocol")
+    paths = session.get("quotient_path_version", 0)
+    if (type(paths) is not int or paths not in (0, 1) or paths and version != 5 or
+            type(decision.get("quotient_path_version", 0)) is not int or
+            decision.get("quotient_path_version", 0) != paths):
+        raise ValueError("Changed quotient path protocol")
     if not version:
         if "scoped_uses" in decision:
             raise ValueError("Unversioned scoped obligations")
@@ -354,6 +369,7 @@ class ScopedAudit:
         self.removed = set()
         self.consumption = []
         self.programs = []
+        self.quotient_paths = []
         self.events = set()
         self.goal_protocol = False
         self.pending_goals = {}
@@ -522,6 +538,16 @@ class ScopedAudit:
             # stay visible without becoming interventions or confirmations.
             uses = [dict(**row, status=result["status"])
                     for row, result in zip(dispatch["applications"], extra["applications"], strict=True)]
+            if session.get("quotient_path_version") and decision.get("quotient_bindings"):
+                from scripts.v22_quotient_paths import verify
+                paths = verify(decision["quotient_bindings"], event, receipt)
+                paid = [r for r in uses if r["reader"] != "phase"]
+                if len(paid) != paths["applications"]:
+                    raise ValueError("Unsettled quotient graph")
+                verdicts = defaultdict(int)
+                for r in paid:
+                    verdicts[r["role"] + "/" + r["status"]] += 1
+                self.quotient_paths.append(dict(**paths, sequence=seq, root=root, verdicts=dict(verdicts)))
             self.programs.append(dict(event=ref, sequence=seq, root=root, uses=uses))
         self.receipts[seq] = root
         self.removed.update(cuts)
@@ -599,6 +625,8 @@ class ScopedAudit:
                        withdrawals=sorted(self.removed), consumers=self.consumption)
         if self.programs:
             summary["program_events"] = self.programs
+        if self.quotient_paths:
+            summary["quotient_paths"] = self.quotient_paths
         if self.motion_applications:
             summary["motion_applications"] = list(self.motion_applications.values())
         if self.motion_requests:
