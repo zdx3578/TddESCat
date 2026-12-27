@@ -719,7 +719,7 @@ def checked_public_goal_bindings(decision, prediction, event, prior, parent, row
     receipt = evidence["receipt"]
     goals = checked_public_goal_sources(decision, event, prior, receipt)
     link = row["link"] if row else None
-    blocked = row and decision.get("scoped_use_version") == 4 and row["reason"] in (
+    blocked = row and decision.get("scoped_use_version") in (4, 5) and row["reason"] in (
         "goal_permission_withdrawn", "goal_boundary_or_unavailable")
     rows = goal_binding_rows(goals.values(), None if blocked else link, prior["available_actions"])
     checked_goal_menu(decision, rows)
@@ -736,7 +736,7 @@ def checked_public_goal_bindings(decision, prediction, event, prior, parent, row
         elif not graph:
             raise ValueError("Confirmed public goal lost its original projection")
         elif blocked or row["reason"] == "goal_permission_withdrawn":
-            if "change" in row or "live" in row or decision.get("scoped_use_version") not in (3, 4):
+            if "change" in row or "live" in row or decision.get("scoped_use_version") not in (3, 4, 5):
                 raise ValueError("Revoked goal carried a live binding")
         elif "contact_boundary" in (row.get("change") or {}):
             from scripts.v21_contact_boundary import canonical, checked_contact_input

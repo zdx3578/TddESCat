@@ -36,7 +36,7 @@ if not names or len(names)!=len(set(names)):
     raise ValueError("Missing or repeated test")
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
-required=("test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
+required=("test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
           "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
@@ -175,7 +175,7 @@ class Checks:
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
-            ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),
+            ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",), ("v22_scoped_programs", out/"programs.json"),
             ("v21_source_routes", out/"sources.json", out/"phases.json"),
             ("v21_dispatch_inventory", out/"inventory.json"),
             ("v22_response_incidence", self.gap, out/"observations.txt"),
@@ -194,7 +194,7 @@ class Checks:
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
-        for sample, source in (("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
+        for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
                                ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json")):

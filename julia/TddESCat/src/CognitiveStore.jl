@@ -1941,7 +1941,7 @@ function cognitive_run_protocol(session,frozen)
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application>=2 && scoped==4)) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5))) ||
             error("Invalid scoped withdrawal protocol")
         application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end

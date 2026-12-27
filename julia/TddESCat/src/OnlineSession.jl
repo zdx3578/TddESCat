@@ -223,7 +223,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
-                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history",
+                 "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
                  "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
@@ -1602,7 +1602,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
             continuation=hasproperty(goal_pending,:link) ? goal_pending.link : nothing,
             followup=get(check_record,"control_followup",nothing),before=obs,after=resulting.observation,
-            withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
+            adjacent=adjacent_verdict,invention,withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
     if observe_omissions
         check_record["unclaimed"]=close_observations!(knowledge,obs,resulting.observation,event,effects,
@@ -2087,6 +2087,8 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
         record["scoped_use_version"]=SCOPED_USE_VERSION
         record["scoped_uses"]=freeze_scoped_uses((),contracts,(),())
+        attach_scoped_history!(record,state.knowledge.dependencies)
+        finalize_scoped_uses!(record,state.knowledge.dependencies)
     end
     if compatible_service_votes
         record["task_arbitration"]=merge(record["task_arbitration"],(;service_vote_version=1,ar.ranking_ready))

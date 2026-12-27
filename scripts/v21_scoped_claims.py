@@ -91,9 +91,142 @@ def dispatch_uses(decision, *, publication=None):
     return dict(services=[services[k] for k in sorted(services)], constructed=[uses[k] for k in sorted(uses)])
 
 
+def final_programs(decision):
+    """Read the actual command, final combined edits and admitted phase parts."""
+    action = decision["action"]
+    cmd = [action["id"], action.get("x", -1), action.get("y", -1)]
+    before = decision["before_ref"]
+    rows = []
+
+    def add(reader, role, question, definition, proof, slot):
+        binding = digest([before, cmd, proof])
+        uid = digest([question, definition, binding, reader, role])
+        rows.append(dict(id=uid, question=question, definition=definition, binding=binding,
+                         reader=reader, role=role, slot=slot))
+
+    bindings = decision.get("quotient_bindings", [])
+    adjacent = decision.get("adjacent_effect")
+    if adjacent is None and bindings:
+        raise ValueError("Unissued quotient program")
+    if adjacent is not None:
+        f = adjacent["forecast"]
+        if adjacent["before"] != before or f["command"] != cmd:
+            raise ValueError("Wrong adjacent audience")
+        q = f.get("quotient")
+        if len(bindings) != (int(q["enabled"]) + len(q["applied"]) if q else 0):
+            raise ValueError("Missing or extra quotient use")
+        if q and (q["applied"] != sorted(set(q["applied"])) or
+                  any(type(i) is not int or i < 1 for i in q["applied"])):
+            raise ValueError("Repeated member application")
+        route = adjacent["route"]
+        selected = adjacent["adopted"] and "quotient" in route
+        if selected and not (route["proposal"] == cmd and route["baseline"] != cmd and route["changed"]):
+            raise ValueError("Control belongs to another action")
+        goal = {tuple(e) for e in route["target"]} if selected else set()
+        net = {tuple(e[1:]) for e in f["edits"] if e[0] == 0}
+        occupied = {e[:2] for e in net}
+        reads = set(f["reads"])
+        for i, group in enumerate(bindings, 1):
+            kind = "endpoint" if q["enabled"] and i == 1 else "member"
+            output, port = group["targets"], group["port"]
+            if group["kind"] != kind or not group["active"] or (port is None) != (kind == "endpoint"):
+                raise ValueError("Missing quotient audience")
+            if kind == "endpoint":
+                used = set(map(tuple, output)) == net and (net or f["expects_empty"])
+                if len(group["active"]) != q["confirmed"]:
+                    raise ValueError("Missing confirmed endpoint program")
+            else:
+                used = output and all(((x, y) not in occupied if old == new else (x, y, old, new) in net)
+                                      for x, y, old, new in output)
+            hit = any((0, *e) in goal for e in output)
+            role = "replaced" if not used else "selected_experiment" if hit else "prediction"
+            question = digest(["quotient", kind, cmd[0], port])
+            for item in group["active"]:
+                if not item["sources"] or not set(item["sources"]) <= reads:
+                    raise ValueError("Unbound quotient dependency")
+                version = digest([item[k] for k in ("scope", "reference", "axes", "values", "answer")])
+                add(kind, role, question, version, [port, output, item["sources"]], i)
+
+    invention = decision.get("effect_invention")
+    if invention is not None:
+        calls = [c for c in invention["menu"]["calls"] if c["command"] == cmd]
+        participation = invention["participation"]
+        if (invention["command"] != cmd or len(calls) > 1 or
+                bool(calls) == (participation == "no_method")):
+            raise ValueError("Unissued phase program")
+        for call in calls:
+            response = call["response"]
+            if (response["scope"]["before"] != before or response["scope"]["command"] != cmd
+                    or not (participation == "same_command" or
+                            participation in ("primary_experiment", "shared_experiment") and call["proposed"] is True)):
+                raise ValueError("Wrong phase binding or proposed command")
+            for slot, p in enumerate(response["trace"]["parts"], 1):
+                if not p["cells"] or p.get("release", {}).get("fit", {}).get("status") == "blocked":
+                    continue
+                role = participation if p["admission"] is not None else "same_command"
+                question = digest(["phase", cmd[0], p["phase"], p["old"]])
+                proof = [response["seal"], p["admission"], p["phase"], p["old"], p["value"], p["cells"]]
+                add("phase", role, question, p["definition"], proof, slot)
+    if len({r["id"] for r in rows}) != len(rows):
+        raise ValueError("Duplicate program settlement")
+    return rows
+
+
+def program_receipts(dispatch, decision, check, event, frames):
+    """One result per real binding. No control benefit is inferred here."""
+    for field in ("effect_invention", "adjacent_effect"):
+        if (field in decision) != (field in check):
+            raise ValueError("Missing or foreign program settlement")
+    inv = decision.get("effect_invention")
+    if inv is not None:
+        verdict = check["effect_invention"]
+        chosen = next((r["response"] for r in inv["menu"]["calls"] if r["command"] == inv["command"]), None)
+        if (verdict["seal"] != (chosen and chosen["seal"]) or
+                len(verdict["parts"]) != (len(chosen["trace"]["parts"]) if chosen else 0) or
+                chosen and (verdict["judgment"]["event"] != event["event_id"] or
+                            verdict["judgment"]["seal"] != chosen["seal"])):
+            raise ValueError("Phase receipt does not pay for the selected call")
+    measured, result = {}, []
+    for row in dispatch["applications"]:
+        i = row["slot"] - 1
+        if row["reader"] == "phase":
+            proof = verdict["parts"][i]
+            if row["definition"] != proof["definition"]:
+                raise ValueError("Phase receipt changed its program")
+            status = proof["status"]
+        elif row["role"] == "replaced":
+            status = "not_issued"
+        elif check["adjacent_effect"]["status"] != "settled":
+            status = "unreadable"
+        else:
+            if i not in measured:
+                a, b = (side["frame"][-1] for side in frames)
+                group = decision["quotient_bindings"][i]
+                if len(a) != len(b) or any(len(x) != len(y) for x, y in zip(a, b)):
+                    raise ValueError("Program crossed an incompatible observation")
+                wanted = list(map(tuple, group["targets"]))
+                for x, y, old, _ in wanted:
+                    if x < 0 or y < 0 or y >= len(a) or x >= len(a[y]) or a[y][x] != old:
+                        raise ValueError("Wrong concrete program preimage")
+                if len(set(e[:2] for e in wanted)) != len(wanted):
+                    raise ValueError("Duplicate member site")
+                if row["reader"] == "member":
+                    ok = all(b[y][x] == value for x, y, _, value in wanted)
+                else:
+                    observed = {(x, y, old, b[y][x]) for y, line in enumerate(a) for x, old in enumerate(line)
+                                if old != b[y][x]}
+                    ok = observed == set(wanted)
+                    if ok != check["adjacent_effect"]["exact"]:
+                        raise ValueError("Unverified endpoint quotient")
+                measured[i] = "supported" if ok else "refuted"
+            status = measured[i]
+        result.append(dict(use=row["id"], status=status))
+    return result
+
+
 def checked_dispatch_uses(session, decision, event, read_dispatch):
     version = session.get("scoped_use_version", 0)
-    if type(version) is not int or version not in (0, 1, 2, 3, 4) or type(decision.get("scoped_use_version", 0)) is not int:
+    if type(version) is not int or version not in (0, 1, 2, 3, 4, 5) or type(decision.get("scoped_use_version", 0)) is not int:
         raise ValueError("Unknown scoped use protocol")
     if decision.get("scoped_use_version", 0) != version:
         raise ValueError("Dispatch lost its scoped use protocol")
@@ -109,7 +242,11 @@ def checked_dispatch_uses(session, decision, event, read_dispatch):
     if typed and publication is None:
         raise ValueError("Missing pre-action construction evidence")
     expected = dispatch_uses(decision, publication=publication)
-    if decision.get("scoped_uses") != expected:
+    if version == 5:
+        expected["applications"] = final_programs(decision)
+    elif "quotient_bindings" in decision:
+        raise ValueError("Unversioned quotient consumers")
+    if decision.get("scoped_uses") != expected or digest(decision.get("scoped_uses")) != digest(expected):
         raise ValueError("Dispatch omitted, duplicated or substituted a proof, purpose or reader")
     return expected
 
@@ -216,6 +353,7 @@ class ScopedAudit:
         self.unverified = set()
         self.removed = set()
         self.consumption = []
+        self.programs = []
         self.events = set()
         self.goal_protocol = False
         self.pending_goals = {}
@@ -339,6 +477,8 @@ class ScopedAudit:
                 updates.append(dict(scope=scope, **adjudicate(available)))
         if decision.get("scoped_history", []) != readers:
             raise ValueError("Changed, missing or foreign scoped consumer history")
+        if version == 5:
+            extra["applications"] = program_receipts(dispatch, decision, check, event, frames)
         expected = dict(root=root, services=services, facts=facts, updates=updates, **extra)
         if removed is not None:
             expected["withdraw"] = removed
@@ -377,6 +517,12 @@ class ScopedAudit:
         self.goal_protocol |= version >= 3
         self.events.add(ref)
         self.unverified.update(unverified)
+        if version == 5 and extra["applications"]:
+            # The same event can pay for several providers. Replaced targets
+            # stay visible without becoming interventions or confirmations.
+            uses = [dict(**row, status=result["status"])
+                    for row, result in zip(dispatch["applications"], extra["applications"], strict=True)]
+            self.programs.append(dict(event=ref, sequence=seq, root=root, uses=uses))
         self.receipts[seq] = root
         self.removed.update(cuts)
         for row in facts:
@@ -451,6 +597,8 @@ class ScopedAudit:
         summary = dict(interventions=len(self.receipts), rows=self.observations,
                        unverified=sorted(self.unverified), scopes=len(self.history),
                        withdrawals=sorted(self.removed), consumers=self.consumption)
+        if self.programs:
+            summary["program_events"] = self.programs
         if self.motion_applications:
             summary["motion_applications"] = list(self.motion_applications.values())
         if self.motion_requests:
@@ -482,7 +630,7 @@ def withdrawal_effect(session, seq, ref, constructed, extra):
     item = extra.get("motion_application") or {}
     from scripts.v21_motion_applications import valid_motion_supports
     paths = item.get("supports", [])
-    if (session.get("motion_application_version") not in (2, 3) or session.get("scoped_use_version") != 4
+    if (session.get("motion_application_version") not in (2, 3) or session.get("scoped_use_version") not in (4, 5)
             or item.get("event") != ref or not paths or not valid_motion_supports(item)):
         raise ValueError("Expected a disjoint pair of confirmed motion proofs from this application")
     removed = {"motion-selected": paths[:1], "motion-alternate": paths[1:], "motion-both": paths}[use]
@@ -519,11 +667,11 @@ def check_scoped_withdrawal(execution, session):
     budget = execution.get("max_ordinary_actions")
     if (not valid_withdrawal(value) or session.get(key) != value or session.get("frozen") is not False
             or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
-            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4)):
+            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4, 5)):
         raise ValueError("Different, unbounded or combined scoped intervention")
     if parse_withdrawal(value)[1].startswith("motion-") and (
             session.get("motion_application_version") not in (2, 3) or session.get("motion_priority_version") != 1
-            or session["scoped_use_version"] != 4 or execution.get("frozen_evaluation")
+            or session["scoped_use_version"] not in (4, 5) or execution.get("frozen_evaluation")
             or any(k in execution or k in session for k in ("withhold_motion_priority_sequence",
                                                              "withhold_motion_grant_sequence", "withhold_regulation_sequence"))):
         raise ValueError("Motion proof withdrawal requires a single verified paid application")

@@ -1,0 +1,393 @@
+{
+  "check": {
+    "adjacent_effect": {
+      "exact": true,
+      "status": "settled"
+    }
+  },
+  "decision": {
+    "action": {
+      "id": 6,
+      "x": 1,
+      "y": 0
+    },
+    "adjacent_effect": {
+      "adopted": true,
+      "before": "B",
+      "forecast": {
+        "command": [
+          6,
+          1,
+          0
+        ],
+        "edits": [
+          [
+            0,
+            1,
+            0,
+            1,
+            2
+          ]
+        ],
+        "expects_empty": false,
+        "quotient": {
+          "applied": [
+            1,
+            2
+          ],
+          "confirmed": 1,
+          "enabled": true
+        },
+        "reads": [
+          "s1",
+          "s2",
+          "s3",
+          "s4"
+        ]
+      },
+      "route": {
+        "baseline": [
+          6,
+          0,
+          0
+        ],
+        "changed": true,
+        "proposal": [
+          6,
+          1,
+          0
+        ],
+        "quotient": {},
+        "target": [
+          [
+            0,
+            1,
+            0,
+            1,
+            2
+          ]
+        ]
+      }
+    },
+    "adopted_proofs": [],
+    "before_ref": "B",
+    "question_contracts": [],
+    "quotient_bindings": [
+      {
+        "active": [
+          {
+            "answer": [
+              [
+                0,
+                0,
+                1,
+                2
+              ]
+            ],
+            "axes": [
+              [
+                "relative_cell",
+                "click",
+                [
+                  1,
+                  0
+                ],
+                [
+                  [
+                    4,
+                    1
+                  ],
+                  [
+                    6,
+                    1
+                  ]
+                ]
+              ]
+            ],
+            "reference": "click",
+            "scope": [
+              1,
+              2
+            ],
+            "sources": [
+              "s1",
+              "s2"
+            ],
+            "values": [
+              1
+            ]
+          }
+        ],
+        "kind": "endpoint",
+        "port": null,
+        "targets": [
+          [
+            1,
+            0,
+            1,
+            2
+          ]
+        ]
+      },
+      {
+        "active": [
+          {
+            "answer": [
+              [
+                0,
+                0,
+                -1,
+                2
+              ]
+            ],
+            "axes": [
+              [
+                "relative_cell",
+                "click",
+                [
+                  1,
+                  0
+                ],
+                [
+                  [
+                    4,
+                    1
+                  ],
+                  [
+                    6,
+                    1
+                  ]
+                ]
+              ]
+            ],
+            "reference": "click",
+            "scope": [
+              1,
+              "point",
+              -1,
+              -1
+            ],
+            "sources": [
+              "s1",
+              "s2"
+            ],
+            "values": [
+              1
+            ]
+          },
+          {
+            "answer": [
+              [
+                0,
+                0,
+                -1,
+                2
+              ]
+            ],
+            "axes": [
+              [
+                "click",
+                "identity",
+                null
+              ]
+            ],
+            "reference": "click",
+            "scope": [
+              1,
+              "point",
+              -1,
+              -1
+            ],
+            "sources": [
+              "s3"
+            ],
+            "values": [
+              1
+            ]
+          }
+        ],
+        "kind": "member",
+        "port": [
+          1,
+          "point",
+          -1,
+          -1
+        ],
+        "targets": [
+          [
+            1,
+            0,
+            1,
+            2
+          ]
+        ]
+      },
+      {
+        "active": [
+          {
+            "answer": [
+              [
+                0,
+                0,
+                -1,
+                256
+              ]
+            ],
+            "axes": [
+              [
+                "relative_cell",
+                "click",
+                [
+                  1,
+                  0
+                ],
+                [
+                  [
+                    4,
+                    1
+                  ],
+                  [
+                    6,
+                    1
+                  ]
+                ]
+              ]
+            ],
+            "reference": "click",
+            "scope": [
+              1,
+              "point",
+              -1,
+              -1
+            ],
+            "sources": [
+              "s1",
+              "s2"
+            ],
+            "values": [
+              1
+            ]
+          }
+        ],
+        "kind": "member",
+        "port": [
+          1,
+          "point",
+          -1,
+          -1
+        ],
+        "targets": [
+          [
+            2,
+            0,
+            1,
+            1
+          ]
+        ]
+      }
+    ],
+    "scoped_use_version": 5,
+    "scoped_uses": {
+      "applications": [
+        {
+          "binding": "280f4c9a23202776fecf780fdeea8de78bbf1aa071e403841d02ca9d774a64ee",
+          "definition": "0de0e08d82879ba01ab58d2cd1cc95b5c5c8d6161cd1ffa6ca7d1dc5cdf93e09",
+          "id": "17be24703ed40858091ad684579696b906ba9911afdfc150b1f4a25e7e62d541",
+          "question": "d793840210b367b79ca84399c33c00f625c4c4f1bdc95283575fba57a84fbacd",
+          "reader": "endpoint",
+          "role": "selected_experiment",
+          "slot": 1
+        },
+        {
+          "binding": "9487d3b04b4342c299a8fbbedd40d3b6978ef6a3f101ae11f5c38b3abd76321f",
+          "definition": "2eed263b39060fe814c1c77b2f92217b6602671187ee48d77ea39448c46cf0ba",
+          "id": "1ad210fdda096f0394fba2c7945e9b0cfb88dd90e1179eef6dfbd906ba71465e",
+          "question": "4b0c4c5bca4a6d6bb05abe8421dec15d13a4ef1f609de7d1f0998d7d734189ca",
+          "reader": "member",
+          "role": "selected_experiment",
+          "slot": 2
+        },
+        {
+          "binding": "10d728385cd86c95e9491df8bc887a291ac92fbafbf510656ba6b2512717e537",
+          "definition": "291130593c1ccafa1d03ae9a4ed54ac69db1aae066d3fe9f4735fd291423f7e1",
+          "id": "e3109f114e69ff3e4a6b1420de8c0a2d87c70cb07a943834e06d6d4bdf0a68ad",
+          "question": "4b0c4c5bca4a6d6bb05abe8421dec15d13a4ef1f609de7d1f0998d7d734189ca",
+          "reader": "member",
+          "role": "selected_experiment",
+          "slot": 2
+        },
+        {
+          "binding": "e1e5912796c015757b35e0d95108d155105311ad920990a91c93e4638fd16e04",
+          "definition": "b8a6a4dd3ac29eeb511df3704a38de6f11eb5dd4bc285f0196151e3348f1ee7d",
+          "id": "2c76a0c6767ca4555d32ff43ba4613f6e77bf28963fec4a5792b7214ce563659",
+          "question": "4b0c4c5bca4a6d6bb05abe8421dec15d13a4ef1f609de7d1f0998d7d734189ca",
+          "reader": "member",
+          "role": "prediction",
+          "slot": 3
+        }
+      ],
+      "constructed": [],
+      "services": []
+    }
+  },
+  "event": {
+    "action": {
+      "id": 6,
+      "x": 1,
+      "y": 0
+    },
+    "before_ref": "B",
+    "completion": "confirmed",
+    "event_id": "E",
+    "response_blob": "bytes",
+    "sequence": 3
+  },
+  "frames": [
+    {
+      "frame": [
+        [
+          [
+            4,
+            1,
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "frame": [
+        [
+          [
+            4,
+            2,
+            1
+          ]
+        ]
+      ]
+    }
+  ],
+  "payment": {
+    "applications": [
+      {
+        "status": "supported",
+        "use": "17be24703ed40858091ad684579696b906ba9911afdfc150b1f4a25e7e62d541"
+      },
+      {
+        "status": "supported",
+        "use": "1ad210fdda096f0394fba2c7945e9b0cfb88dd90e1179eef6dfbd906ba71465e"
+      },
+      {
+        "status": "supported",
+        "use": "e3109f114e69ff3e4a6b1420de8c0a2d87c70cb07a943834e06d6d4bdf0a68ad"
+      },
+      {
+        "status": "supported",
+        "use": "2c76a0c6767ca4555d32ff43ba4613f6e77bf28963fec4a5792b7214ce563659"
+      }
+    ],
+    "facts": [],
+    "root": "85a8a8dff7867aa82b49be8b542ca3c499c31b4a3f7a83682cfe3ba4e7514834",
+    "services": [],
+    "updates": []
+  }
+}

@@ -1,7 +1,9 @@
 # Every ordinary declaration already owns its prediction. Only materialize
 # extra edges for served queries and for constructed expressions. This avoids
 # expanding all aliases in the scalar portfolio to attach an empty audience.
-const SCOPED_USE_VERSION=4
+const SCOPED_USE_VERSION=5
+
+include("ScopedPrograms.jl")
 
 include("GoalSettlements.jl")
 include("MotionSettlements.jl")
@@ -378,7 +380,7 @@ end
 
 function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,groups,settlement,controls,components;
                              learn=true,consumers=(),withdrawal=nothing,continuation=nothing,followup=nothing,
-                             before=nothing,after=nothing)
+                             before=nothing,after=nothing,adjacent=nothing,invention=nothing)
     frozen=decision["scoped_uses"]
     expected=scoped_services(contracts,decision["adopted_proofs"])
     expected==frozen.services || error("Scoped receipt changed the original service list")
@@ -463,6 +465,10 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             end
         end
     end
+    if get(decision,"scoped_use_version",0)==5
+        applications=scoped_program_receipts(decision,event,adjacent,invention,before,after)
+        extra=merge(extra,(;applications))
+    end
     facts=[w.fact for w in work]
     selector=scoped_withdrawal(withdrawal)
     withdraw=scoped_withdrawal_ids(selector,sequence,ref,extra,frozen.constructed,learn)
@@ -470,7 +476,7 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
         supplied=prior.origin.result
         get(supplied,:withdraw,nothing)==withdraw || error("Scoped withdrawal changed during recovery")
         supplied.services==services && supplied.facts==facts &&
-            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment,:motion_request,:motion_payment,:motion_application)) ||
+            all(k->get(supplied,k,nothing)==get(extra,k,nothing),(:request,:payment,:motion_request,:motion_payment,:motion_application,:applications)) ||
             error("Changed result for a settled scoped intervention")
         for row in work
             source=index.owners[row.fact.id]
@@ -569,11 +575,17 @@ function check_scoped_dispatch(record,ticket)
     version=get(record,"scoped_use_version",0)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
-    for key in ("effect_invention","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
+    version==5 && verify_program_dispatch(ticket)
+    for key in ("effect_invention","quotient_bindings","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue
         parse_json(JSON.json(ticket[key]))==record[key] || error("Changed frozen field $key")
+    end
+    if version==5
+        haskey(record,"adjacent_effect")==haskey(ticket,"adjacent_effect") &&
+            get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket,"adjacent_effect",nothing))) ||
+            error("Changed adjacent readers on recovery")
     end
     (version>0)==haskey(ticket,"scoped_uses") || error("Missing or unversioned scoped dispatch")
     version>=3 && check_goal_ticket(record,ticket)
@@ -595,7 +607,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         sequence>through && break
         previous=row
         if event["action"]["id"]==0
-            if version==4 && !frozen
+            if version in (4,5) && !frozen
                 verify_goal_boundary(store,index,event,expected,counts)
                 verify_motion_boundary(store,index,event,expected,counts)
             end
@@ -609,7 +621,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         content_hash_file(path)==event["dispatch"]["decision_sha256"] || error("Recovered decision seal changed")
         decision=read_json(path)
         version=something(version,get(decision,"scoped_use_version",0))
-        version in (2,3,4) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
+        version in (2,3,4,5) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
         get(decision,"motion_application_version",0)===application_version ||
             error("Recovered another applied motion protocol")
         get(decision,"paid_check_version",0)===paid_version || error("Changed payment contract")
@@ -629,6 +641,13 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
                 error("Missing response circuit ledger")
         end
         check=recorded["scoped_settlement"]
+        if version==5
+            !isnothing(prior) && prior.event["event_id"]==event["before_ref"] || error("Missing program prefix")
+            uses=scoped_program_receipts(decision,event,get(recorded,"adjacent_effect",nothing),
+                get(recorded,"effect_invention",nothing),prior.observation,row.observation)
+            program_digest(uses)==program_digest(check["applications"]) ||
+                error("Recovered the wrong program results")
+        end
         closure=state.intervention_closure
         final=get(closure.verdicts,ref,nothing)
         if !isnothing(final)
@@ -740,6 +759,7 @@ end
 # Keep the evidence checks independent of the session's immutable learning
 # mode. A proof set is not a value for the frozen-evaluation switch.
 function check_scoped_permission(index,record,contracts=get(record,"question_contracts",());obs=nothing)
+    verify_program_dispatch(record)
     uses=record["scoped_uses"]
     active=get(record,"motion_application_version",0) in (1,2,3)
     members=get(record,"unclaimed_version",0)>=8 ? get(record,"member_forecast",nothing) : nothing

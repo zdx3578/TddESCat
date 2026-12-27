@@ -116,7 +116,7 @@ function member_predictions(learning,input,reads)
         candidates=NamedTuple[]
         if !isnothing(rules) && !isempty(rules)
             relative=member_binding(scope,sites,input.command)
-            append!(reads,first(rules).dependencies)
+            read_quotient_sources!(reads,rules)
             for rule in rules
                 binding=bind_quotient(rule,input)
                 isnothing(binding) && continue
@@ -131,7 +131,7 @@ function member_predictions(learning,input,reads)
                 verified=successes>0 && failures==0
                 distinction=verified && scope[2]===:point ?
                     click_distinction(rule,binding,learning.members.samples[scope],observed,value;input) : nothing
-                push!(candidates,(;value,identity,sensitive,verified,distinction,
+                push!(candidates,(;value,identity,sensitive,verified,distinction,reading=binding.identity,sources=rule.dependencies,
                     invented=any(is_invented_read,rule.axes)))
             end
         end
@@ -168,16 +168,19 @@ function integrate_members!(report,visible,extra,eligible,unchanged,contested,se
     invented=Set{Edit}()
     held=Set{Address}()
     sensitive=Set(eligible)
-    for item in report.members
+    applied=Int[]
+    for (i,item) in pairs(report.members)
         item.value<0 && continue
         any(in(disagreements),item.sites) && continue
         if item.value==item.observed
+            push!(applied,i)
             union!(held,item.sites)
             continue
         end
         group=Edit[(site...,item.observed,item.value) for site in item.sites]
         any(edit->edit[1:2] in contested || unchanged[edit[2]+1,edit[1]+1] ||
             (full && !(edit in visible || edit in additions)),group) && continue
+        push!(applied,i)
         for edit in group
             edit in visible || push!(additions,edit)
             item.invented && push!(invented,edit)
@@ -187,5 +190,5 @@ function integrate_members!(report,visible,extra,eligible,unchanged,contested,se
     end
     filter!(edit->edit[1:2] ∉ disagreements,sensitive)
     (;extra=sort!(collect(additions)),eligible=sort!(collect(sensitive)),
-      held=sort!(collect(held)),invented=sort!(collect(invented)))
+      held=sort!(collect(held)),invented=sort!(collect(invented)),applied)
 end
