@@ -266,9 +266,41 @@ function derived_scalar_suffix(suffix,key,code)
     return merge(suffix,(numeric_cover=Base.tail(proof),))
 end
 
-function packed_scalar_claims(table::ScalarClaimTable,pack)
+function scalar_claim_suffix(claim,key,code)
+    !isempty(claim) && first(keys(claim))===:answers && claim.answers isa ScalarAnswerMap || return nothing
+    suffix=Base.tail(claim)
+    valid_scalar_suffix(suffix) || return nothing
+    return derived_scalar_suffix(suffix,key,code)
+end
+
+# The indices are immutable once published. They can outlive one particular
+# set of answer maps. Validate every row in the current dictionary order
+# before touching pack, so a mismatch can rebuild without extra edges.
+function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
+    !isnothing(old) && old[1]=="scalar_claims" || return nothing
+    slots=old[5]
+    slots isa Vector{NTuple{3,Int}} && length(slots)==length(table) || return nothing
+    palette(column)=Any[owners[ref[2]] for ref in column]
+    programs,guards,extras=palette(old[2]),palette(old[3]),palette(old[4])
+    codes=String[string(p.code) for p in programs]
+    for (row,(key,claim)) in enumerate(table)
+        i,j,k=slots[row]
+        key isa ScalarClaimKey && key[1]===programs[i] && key[2]===guards[j] || return nothing
+        scalar_claim_suffix(claim,key,codes[i])===extras[k] || return nothing
+    end
+    # A proof can still contain a mutable witness. Traverse all palettes
+    # normally and defer the answer column until external aliases are known.
+    visit(xs)=Any[pack(v) for v in xs]
+    return Any["scalar_claims",visit(programs),visit(guards),visit(extras),slots,Any[]]
+end
+
+function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
     n=length(table)
     n>=32 || return nothing
+    if !full_walk
+        prior=repeated_claim_columns(table,epoch.nodes[slot],epoch.by_slot,pack)
+        isnothing(prior) || return prior
+    end
     programs=IdDict{Any,Int}()
     guards=IdDict{Any,Int}()
     extras=IdDict{Any,Int}()
@@ -276,11 +308,10 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
     sizehint!(indices,n)
     codes=String[]
     for (key,claim) in table
-        key isa ScalarClaimKey && !isempty(claim) && first(keys(claim))===:answers &&
-            claim.answers isa ScalarAnswerMap && valid_scalar_suffix(Base.tail(claim)) || return nothing
+        key isa ScalarClaimKey || return nothing
         program=get!(programs,key[1],length(programs)+1)
         program>length(codes) && push!(codes,string(key[1].code))
-        suffix=derived_scalar_suffix(Base.tail(claim),key,codes[program])
+        suffix=scalar_claim_suffix(claim,key,codes[program])
         isnothing(suffix) && return nothing
         row=(program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1))
         push!(indices,row)
@@ -289,8 +320,14 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
     end
     function palette(slots)
         entries=Vector{Any}(undef,length(slots))
+        # Traverse definitions by row of first use, exactly like a revisited
+        # column or a restored wire graph. Hash iteration order can differ
+        # even when every serialized reference stays the same.
         for (value,i) in slots
-            entries[i]=pack(value)
+            entries[i]=value
+        end
+        for i in eachindex(entries)
+            entries[i]=pack(entries[i])
         end
         return entries
     end
@@ -374,7 +411,7 @@ end
 # An answer with any external reference keeps its ordinary graph identity.
 # The remaining ordered snapshots are values only. Never share a mutable
 # dictionary when reconstructing two different rows from the same slot.
-function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
+function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk=false)
     private=IdDict{ScalarAnswerMap,Bool}()
     for (_,table,_) in pending, claim in values(table)
         m=claim.answers
@@ -386,12 +423,22 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
         push!(enclosing,slot)
         palette=Any[]
         indices=Dict{UInt,Vector{Tuple{ScalarAnswerMap,Int}}}()
+        # Copy-on-write histories may have the very same ordered storage.
+        # Cache its slot only during this table visit. The history identities
+        # have already been checked individually for external aliases above.
+        images=IdDict{Dict{String,Symbol},Int}()
         column=kind[6]
         sizehint!(column,length(table))
         for claim in values(table)
             m=claim.answers
             if get(private,m,false)
-                index=scalar_snapshot_slot!(indices,m,length(palette)+1)
+                index=if !full_walk && m isa NumericHistory && m.shared
+                    get!(images,m.entries) do
+                        scalar_snapshot_slot!(indices,m,length(palette)+1)
+                    end
+                else
+                    scalar_snapshot_slot!(indices,m,length(palette)+1)
+                end
                 index>length(palette) && push!(palette,pack(scalar_answer_snapshot(m)))
                 push!(column,index)
             else
@@ -845,7 +892,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # by their owning trial with references to the exact rules.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
                 digest_pair_columns(x,store,epoch,slot) : nothing
-            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack) : nothing
+            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack,epoch,slot,full_walk) : nothing
             if !isnothing(claims)
                 push!(pending,(slot,x,claims))
                 claims
@@ -904,7 +951,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         # The existing owner -> origin -> action edges survive. Visit each
         # mutable action once, outside all owners, without adding a root edge.
         foreach(pack,keys(reader_actions))
-        private=finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots)
+        private=finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk)
         # Packing already marked everything it visited. Only descendants of
         # the reused records can still be missing from the new root.
         examined = length(seen)
