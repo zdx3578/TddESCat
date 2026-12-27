@@ -5,7 +5,7 @@ from random import Random
 import unittest
 
 from scripts.v22_operational import conflict, features, projection
-from scripts.v22_reader_check import generated_word, reader_policy
+from scripts.v22_reader_check import generated_sections, generated_word, reader_policy
 from tests.bench.v22_partition_audit import canonical, kernel, ROOT
 from tddesc_tools.toolchain import runtime_config
 
@@ -95,6 +95,51 @@ class RoleFit(unittest.TestCase):
             self.assertEqual([next(raw) for _ in range(1+len(choice))],
                              [len(choice), *(AXES.index(k)+1 for k in choice)])
         self.assertEqual(list(raw), list(chain.from_iterable(cuts)))
+
+    def test_all_policies_are_live_even_when_the_first_has_an_answer(self):
+        shape = [(0, 0, 1), (0, 1, 1)]
+        for a, b in [((1, 0), (-1, 0)), ((1, 0), (0, -1))]:
+            pts = [a, b, a]
+            labels = [1, 2, 1]
+            reader = reader_policy(shape, pts, labels)
+            probes = list(product(range(-3, 4), repeat=2))
+            original = {}
+            for policies in (reader["policies"], reader["policies"][::-1]):
+                body = [[1, -len(policies)], [2], [0, 0, 0, 1], *[[1, x, y] for x, y in probes], [len(pts)],
+                        [k for (x, y), t in zip(pts, labels, strict=True) for k in (1, x, y, t)]]
+                for policy in policies:
+                    body.extend([[len(policy["code"])], list(chain.from_iterable(policy["code"]))])
+                raw = iter(type(self).ask(20, len(probes), "interpret", body))
+                self.assertEqual([next(raw) for _ in range(3)], [1, len(policies), len(probes)])
+                self.assertGreater(next(raw), next(raw))
+                self.assertEqual([next(raw) for _ in policies], [p["classes"] for p in policies])
+                pools = [[]]+[[next(raw) for _ in range(next(raw))] for _ in range(next(raw))]
+                self.assertEqual(len(set(map(tuple, pools))), len(pools))
+                seen = set()
+                for probe in probes:
+                    model = dict(reader, policies=policies)
+                    expected = generated_sections(model, shape, pts, labels, probe)
+                    code = next(raw)
+                    word = tuple(next(raw) for _ in range(next(raw)))
+                    evidence = [pools[next(raw)] for _ in policies]
+                    self.assertEqual(evidence, expected["evidence"])
+                    value = expected["answer"]
+                    if value is None:
+                        value = (-2 if expected["missing"] else -1) if expected["conflict"] else 0
+                    self.assertEqual(code, value)
+                    self.assertEqual(original.setdefault(probe, code), code)
+                    self.assertEqual(word, generated_word(model, shape, probe) if value > 0 else ())
+                    if evidence[0] and code <= 0:
+                        seen.add(code)
+                self.assertIsNone(next(raw, None))
+                if b == (-1, 0):
+                    if policies == reader["policies"]:
+                        self.assertIn(0, seen)
+                    self.assertEqual(original[(-1, -3)], 0)
+                else:
+                    mixed = generated_sections(reader, shape, pts, labels, (-3, -1))
+                    self.assertTrue(mixed["conflict"] and mixed["missing"])
+                    self.assertIsNone(mixed["answer"])
 
     def test_aliased_readings_ties_invention_and_unknowns(self):
         left, right, tied, first, second = (6, -1, 0), (6, 1, 0), (6, 0, 1), (1, -1, -1), (2, -1, -1)

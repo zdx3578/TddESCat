@@ -59,10 +59,36 @@ def program(metric, reading):
     return code + [[9, 3, 5], [reading, 6, 0]]
 
 
-def generated_word(reader, pattern, point):
-    code = reader["policies"][0]["code"]
+def policy_word(code, pattern, point):
     key = (code[3][0] if code[-1][0] != 13 else 0, code[-1][0])
     return expected(*key, {"members": [p[:2] for p in pattern], "click": point})
+
+
+def generated_word(reader, pattern, point):
+    # This is the class address, never a certificate of common support.
+    return policy_word(reader["policies"][0]["code"], pattern, point)
+
+
+def generated_sections(reader, pattern, points, outputs, probe):
+    """Independently recover every supplier and all competing predictions."""
+    if not reader["policies"] or len(points) != len(outputs) or not points:
+        raise ValueError("empty reader family")
+    claims, unknown, evidence = {}, [], []
+    for index, policy in enumerate(reader["policies"], 1):
+        code = policy["code"]
+        x = policy_word(code, pattern, probe)
+        rows = [i for i, point in enumerate(points, 1) if policy_word(code, pattern, point) == x]
+        evidence.append(rows)
+        if not rows:
+            unknown.append(index)
+            continue
+        answers = {outputs[i-1] for i in rows}
+        if len(answers) != 1:
+            raise ValueError("reader contradicted by its own image")
+        claims.setdefault(answers.pop(), []).append(index)
+    clash = len(claims) > 1
+    value = next(iter(claims)) if not unknown and not clash else None
+    return dict(answer=value, claims=claims, missing=unknown, conflict=clash, evidence=evidence)
 
 
 def reader_policy(pattern, points, outputs):

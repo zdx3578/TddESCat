@@ -198,8 +198,8 @@ ACReaderGraph := function(shapes,examples,answers)
 end;
 
 # A decision is local to this evidence cut. Keep every successful recipe
-# even if several share a factor. Only the selected program is executed
-# on future inputs. No target label or dispatch right crosses that call.
+# even if several share a factor. The first word is a stable class address.
+# ACInterpretSections checks every explanation before reusing an answer.
 ACReaderSelection := function(shapes,examples,answers)
     local graph,policies,r,code,row,words;
     graph:=ACReaderGraph(shapes,examples,answers);
@@ -316,17 +316,10 @@ ACRemoveRoots := function(state,generation,removed)
     return Concatenation([generation,Length(lost)],lost);
 end;
 
-ACDemandGraph := function(state,generation,wanted)
-    local bank,code,leaves,k,slot,reader,r,row,to,pos,full;
-    if state.generation<>generation or state.readers=fail then Error("crossed reader generation"); fi;
-    if Length(Set(wanted))<>Length(wanted) or IsEmpty(wanted) then Error("repeated or missing purpose"); fi;
-    bank:=state.readers;
+ACProgramGraph := function(programs)
+    local code,leaves,reader,r,row,to,pos,full;
     code:=[]; leaves:=[]; full:=0;
-    for k in wanted do
-        if not k in [1..Length(bank.indices)] or not IsEmpty(Intersection(bank.roots[k],bank.withdrawn))
-        then Error("withdrawn or unknown reader"); fi;
-        slot:=bank.indices[k];
-        reader:=ACDerivedCode(bank.catalog[slot[1]],slot[2]);
+    for reader in programs do
         full:=full+Length(reader);
         to:=[0];
         for r in reader do
@@ -338,6 +331,20 @@ ACDemandGraph := function(state,generation,wanted)
         Add(leaves,Last(to));
     od;
     return rec(code:=code,leaves:=leaves,full:=full);
+end;
+
+ACDemandGraph := function(state,generation,wanted)
+    local bank,programs,k,slot;
+    if state.generation<>generation or state.readers=fail then Error("crossed reader generation"); fi;
+    if Length(Set(wanted))<>Length(wanted) or IsEmpty(wanted) then Error("repeated or missing purpose"); fi;
+    bank:=state.readers; programs:=[];
+    for k in wanted do
+        if not k in [1..Length(bank.indices)] or not IsEmpty(Intersection(bank.roots[k],bank.withdrawn))
+        then Error("withdrawn or unknown reader"); fi;
+        slot:=bank.indices[k];
+        Add(programs,ACDerivedCode(bank.catalog[slot[1]],slot[2]));
+    od;
+    return ACProgramGraph(programs);
 end;
 
 # Bind the same derived operation at multiple real sites. Keep the
@@ -357,6 +364,59 @@ ACSharedWords := function(plan,shapes,examples)
         answers[id]:=List(plan.leaves,j->values[j+1]);
     od;
     return rec(ids:=reps,values:=answers);
+end;
+
+# Execute every sufficient definition over a shared graph. Intern equal
+# supports before transfer without equating the identities of programs.
+ACInterpretSections := function(programs,shapes,training,queries)
+    local labels,points,plan,work,index,rows,table,word,refs,sources,lookup,
+          i,j,q,k,hits,r,section,wire,code,classes,values,entry;
+    labels:=List(training,Last); points:=List(training,r->r{[1..3]});
+    if IsEmpty(training) or Minimum(labels)<1 or IsEmpty(programs)
+       or Length(Set(programs))<>Length(programs) then Error("unbound reader family"); fi;
+    for code in programs do
+        if Last(ACTypeGraph(code,ACReadTypes))<>7 or ACSlice(code,Length(code))<>code
+        then Error("invalid reader family"); fi;
+    od;
+    plan:=ACProgramGraph(programs);
+    work:=ACSharedWords(plan,shapes,Concatenation(points,queries));
+    index:=[]; classes:=[];
+    for j in [1..Length(programs)] do
+        table:=NewDictionary([],true); k:=0;
+        for i in [1..Length(training)] do
+            word:=work.values[work.ids[i]][j]; entry:=LookupDictionary(table,word);
+            if entry=fail then
+                AddDictionary(table,word,[labels[i],[i]]); k:=k+1;
+            elif entry[1]<>labels[i] then
+                Error("counterexample to a declared sufficient reader");
+            else
+                Add(entry[2],i);
+            fi;
+        od;
+        Add(index,table); Add(classes,k);
+    od;
+    wire:=[1,Length(programs),Length(work.values),plan.full,Length(plan.code)];
+    Append(wire,classes);
+    sources:=[]; rows:=[];
+    for q in [1..Length(queries)] do
+        values:=work.values[work.ids[Length(training)+q]];
+        hits:=[]; refs:=[];
+        for j in [1..Length(programs)] do
+            entry:=LookupDictionary(index[j],values[j]);
+            if entry=fail then Add(refs,0); continue; fi;
+            k:=Position(sources,entry[2]);
+            if k=fail then Add(sources,entry[2]); k:=Length(sources); fi;
+            Add(hits,[j,[entry[1]],entry[2]]); Add(refs,k);
+        od;
+        section:=ACLocalSections(Length(programs),hits);
+        # The address is useful only for a fully determined answer.
+        if section.code>0 then word:=values[1]; else word:=[]; fi;
+        Append(rows,[section.code,Length(word)]); Append(rows,word); Append(rows,refs);
+    od;
+    Add(wire,Length(sources));
+    for r in sources do Add(wire,Length(r)); Append(wire,r); od;
+    Append(wire,rows);
+    return wire;
 end;
 
 ACUseReaders := function(state,generation,wanted,shapes,examples)

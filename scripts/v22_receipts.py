@@ -95,7 +95,9 @@ def make_pairs(decision, prior, position, prefix):
             p = decision["operational_domain"]["programs"][offer["program"]-1]
             identity = [c["kind"], p["axes"], p["pattern"], offer["group"]]
             if "generated" in p["axes"]:
-                identity.append(p["reader"]["policies"][0]["code"])
+                policies = p["reader"]["policies"]
+                identity.append([item["code"] for item in policies] if p["reader"].get("agreement") == 1
+                                else policies[0]["code"])
             family = digest(identity)
             basis = offer["basis"]
         else:
@@ -261,7 +263,10 @@ class Receipts:
                        positive=c["positive"], negative=c["negative"], opponent=c["opponent"],
                        primary=c["supplier"] == primary, changed=changed, hit=hit, next_consumption=None)
             if "generated" in p["axes"]:
-                use["reader_code"] = p["reader"]["policies"][0]["code"]
+                if p["reader"].get("agreement") == 1:
+                    use["reader_codes"] = [item["code"] for item in p["reader"]["policies"]]
+                else:
+                    use["reader_code"] = p["reader"]["policies"][0]["code"]
             support = report["events"]
             require(event_id not in support, "post-action evidence entered the learned scope")
             key = digest([p["version"], support])

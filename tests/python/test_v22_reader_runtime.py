@@ -26,7 +26,7 @@ class LivePolicy(unittest.TestCase):
         supplier = next(iter(proof.values()))
         self.assertEqual(supplier["events"], ["e1", "e2"])
         self.assertEqual(supplier["negative"], [(1, (6, 2, 2))])
-        for edit in ("lose_alias", "order", "replace", "partition", "remove"):
+        for edit in ("lose_alias", "order", "replace", "partition", "agreement", "remove"):
             changed = deepcopy(sample)
             p, = changed["report"]["programs"]
             reader = p["reader"]
@@ -37,6 +37,8 @@ class LivePolicy(unittest.TestCase):
                 policies.reverse()
             elif edit == "replace":
                 policies[0]["code"][-1][0] = 18
+            elif edit == "agreement":
+                reader["agreement"] = 2
             elif edit == "partition":
                 reader["partitions"] += 1
             else:
