@@ -472,3 +472,84 @@ end
     @test again.restored[key(3)].answers["e3"]==:outside
     @test rows[2]["e3"]==source["e3"]==:outside
 end
+
+@testset "按完整反例列编译数值守卫，逐项核对所有原始判决及首个证明" begin
+    T=TddESCat
+    function panel(rows,mask;reverse=false)
+        f=T.ScalarFrontier()
+        for (i,(a,b)) in enumerate(rows)
+            event="e$i"
+            state=(;features=Dict("a"=>a,"b"=>b),slots=Dict{String,Int}())
+            y=Int(!iszero(mask & (1<<(i-1))))
+            push!(f.order,event)
+            f.rows[event]=(;state,before=0,after=y,phase=:final,guard_input=(instance="measurement",meters=()))
+        end
+        append!(f.literals,[("a",0),("a",1),("b",0),("b",1)])
+        reverse && reverse!(f.literals)
+        f
+    end
+    # The reference visits every positive and every witness without the
+    # schedule. It independently interprets each expression on every row.
+    function original(f,term,negatives)
+        results=Dict{Tuple,NamedTuple}()
+        for e in f.order
+            e in negatives && continue
+            features=[f.rows[n].state.features for n in negatives]
+            for p in T.numeric_guard_distinctions(f.rows[e].state.features,features,negatives)
+                guard=Tuple(p.literals[p.cover.selected])
+                haskey(results,guard) && continue
+                verdicts=Dict(n=>T.numeric_verdict(term,guard,f.rows[n]) for n in f.order)
+                results[guard]=(;anchor=e,answers=verdicts,path=p.path,literals=p.literals,cover=p.cover)
+            end
+        end
+        results
+    end
+    reductions=0
+    cases=0
+    for rows in ([(0,0),(0,0),(1,0),(0,1),(1,1)],[(1,1),(1,1),(1,1),(0,0),(0,0)]),
+        mask in 1:30, reverse in (false,true)
+        f=panel(rows,mask;reverse)
+        answers=Dict(e=>f.rows[e].after==0 ? :positive : :counterexample for e in f.order)
+        negatives=filter(e->answers[e]==:counterexample,f.order)
+        batch=T.numeric_partition_batch()
+        for i in (0,1,2)
+            term=T.ScalarProgram(i)
+            expected=original(f,term,negatives)
+            T.seed_numeric_covers!(f,term,answers;batch)
+            @test length(batch.schedules)==1
+            plan=only(values(batch.schedules))
+            @test length(batch)==length(f.order)-length(negatives)
+            @test length(plan.visits)==length(expected)
+            reductions+=plan.opportunities-length(plan.visits)
+            actual=Dict(g=>c for ((m,g),c) in f.claims if m==term)
+            @test keys(actual)==keys(expected)
+            for (g,record) in expected
+                c=actual[g]
+                p=c.numeric_cover
+                @test c.answers==record.answers && p.anchor==record.anchor
+                @test p.negatives==negatives && p.literals==record.literals
+                @test p.path==record.path && p.cover==record.cover
+                @test p.expression==(;code=string(i),ports=(),guard=g)
+            end
+            cases+=1
+        end
+        @test allunique(objectid(c.answers) for c in values(f.claims))
+        @test isempty(f.work)
+        # The same negative rows with an uncovered observation do not
+        # entitle another term to the earlier projection.
+        unknown=copy(answers)
+        unknown[first(e for e in f.order if answers[e]==:positive)]=:unresolved
+        count=length(f.claims)
+        T.seed_numeric_covers!(f,T.ScalarProgram(3),unknown;batch)
+        @test length(f.claims)==count
+    end
+    @test cases==360 && reductions>0
+    f=panel([(0,0),(0,0),(1,0),(0,1)],12;reverse=true)
+    term=T.ScalarProgram(0)
+    answers=Dict(e=>f.rows[e].after==0 ? :positive : :counterexample for e in f.order)
+    mask=(("b",0),("a",0))
+    T.schedule_numeric!(f,term,mask)
+    T.seed_numeric_covers!(f,term,answers;batch=T.numeric_partition_batch())
+    @test collect(keys(f.claims))==[(term,mask)]
+    @test f.work==[(term,mask)] && isempty(f.claims[term,mask].answers)
+end

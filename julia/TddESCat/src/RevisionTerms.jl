@@ -35,7 +35,7 @@ end
 # Numbering for this grouping is private. Public slots still follow the first
 # actual appearance in a changed meaning, even if earlier pairs were unchanged.
 mutable struct RevisionReadings
-    indices::Dict{Tuple,Int}
+    indices::Dict{ScalarClaimKey,Int}
     expressions::Vector{ScalarEffectExpression}
     order::Vector{Int}
     rank::Vector{Int}
@@ -47,10 +47,13 @@ mutable struct RevisionReadings
     version_text::IdDict{Vector{ScalarEffectExpression},JSON.JSONText}
     semantic_text::IdDict{Vector{ScalarEffectExpression},String}
     scratch::Vector{UInt8}
+    rows::Dict{Tuple,String}
+    seen_rows::Int
+    separate_rows::Int
     columns::Int
     claims::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),IdDict(),UInt8[],0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
 
 # A single private workspace for the two encodings. Every preimage is
 # written from offset zero. Only the digest escapes, never a slice of the
@@ -99,9 +102,38 @@ function rank_revision_terms!(work)
     work.rank
 end
 
+# Only the two frozen snapshots in the current comparison are read here.
+# A changed reading, capacity, phase, state or source vector gets a new row.
+function revision_row!(work,row)
+    work.seen_rows+=1
+    # Compare the exact canonical inputs. Independent snapshots normally
+    # have different Julia object identities. Avoid widening Bool to Int
+    # (Julia's numerical dictionary comparison considers them equal).
+    state=row.state
+    if !(state isa NamedTuple && length(state)==2 &&
+        get(state,:features,nothing) isa Dict{String,Int} &&
+        get(state,:slots,nothing) isa Dict{String,Int} && row.reads isa Vector{String} &&
+        row.before isa Union{Nothing,Int} && row.after isa Union{Nothing,Int} &&
+        row.capacity isa Union{Nothing,Int} && row.phase isa Symbol)
+        work.separate_rows+=1
+        return numeric_row_version(row)
+    end
+    image=(row.before,row.after,row.capacity,row.phase,state.features,state.slots,row.reads)
+    version=get(work.rows,image,nothing)
+    isnothing(version) || return version
+    # Keep only private keys. Mutating one owner's dictionaries can never
+    # change the lookup key of an already encoded row.
+    frozen=(row.before,row.after,row.capacity,row.phase,copy(state.features),copy(state.slots),copy(row.reads))
+    work.rows[frozen]=numeric_row_version(row)
+end
+
 function revision_reading!(work,frontier)
     ids=Int[]
-    for (key,_) in numeric_claims(frontier,work.histories)
+    # Check each witness before consulting the shared expression index.
+    # Visit the original typed entries, without a second generator of pairs.
+    for (key,claim) in frontier.claims
+        valid_numeric_claim(frontier,claim,work.histories) || continue
+        key isa ScalarClaimKey || return numeric_meaning(frontier)
         slot=get(work.indices,key,0)
         if slot==0
             term,guard=key

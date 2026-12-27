@@ -72,6 +72,7 @@ function inverted_programs(x,y,capacity)
 end
 
 const NumericAtom = Tuple{String,Int}
+const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
 const NUMERIC_GUARD_COVER = Base.ScopedValues.ScopedValue(false)
 const COUNT_EXPRESSION_READS = Base.ScopedValues.ScopedValue(false)
 numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))
@@ -261,13 +262,23 @@ end
 
 # A batch belongs to one stable set of rows on one frontier. Never carry
 # partitions across observation, backfill, or continuation boundaries.
+# With every row known, the negative event set determines the positive
+# anchors as its complement. Keep each source proof but look up an identical
+# guard just once for one expression. The loop only ever creates that same
+# key. An earlier rejection (alias or existing mask) remains true throughout.
+struct NumericGuardSchedule
+    anchors::Vector{Tuple{String,NamedTuple}}
+    visits::Vector{Tuple{Int,Int}}
+    opportunities::Int
+end
+
 mutable struct NumericPartitionBatch
     eligible::Union{Nothing,Bool}
-    partitions::Dict{Tuple,NamedTuple}
+    schedules::Dict{Vector{String},NumericGuardSchedule}
     same_cardinality::Union{Nothing,Bool}
 end
 numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing)
-Base.length(batch::NumericPartitionBatch) = length(batch.partitions)
+Base.length(batch::NumericPartitionBatch) = sum(s->length(s.anchors),values(batch.schedules);init=0)
 
 function numeric_cover_domain(f,batch)
     !isnothing(batch) && !isnothing(batch.eligible) && return batch.eligible
@@ -292,47 +303,69 @@ end
 # variable while applying the frozen partition would box each alternative.
 numeric_mask_order(literals,guard)=length(guard)==1 ? guard : Tuple(x for x in literals if x in guard)
 
-function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
-    length(answers)==length(f.order) && all(e->answers[e] in (:positive,:counterexample),f.order) &&
-        numeric_cover_domain(f,batch) || return
-    negatives=[e for e in f.order if answers[e]==:counterexample]
-    isempty(negatives) && return
+function numeric_guard_schedule(f,negatives)
+    anchors=Tuple{String,NamedTuple}[]
+    visits=Tuple{Int,Int}[]
+    seen=Set{Tuple}()
+    opportunities=0
+    features=[f.rows[e].state.features for e in negatives]
     for anchor in f.order
-        answers[anchor]==:positive || continue
-        keyset=(anchor,Tuple(negatives))
-        partition=isnothing(batch) ? nothing : get(batch.partitions,keyset,nothing)
-        if isnothing(partition)
-            features=[f.rows[e].state.features for e in negatives]
-            proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
-            alternatives=NamedTuple[]
-            for proof in proofs
-                guard=Tuple(proof.literals[proof.cover.selected])
-                all(in(f.literals),guard) || continue
-                # The mask lane enumerates in vocabulary order. Check it
-                # once per proof, not again for every expression sharing it.
-                mask_order=numeric_mask_order(f.literals,guard)
-                push!(alternatives,(;proof,guard,mask_order))
-            end
-            partition=freeze_numeric_partition(negatives,alternatives)
-            isnothing(batch) || (batch.partitions[keyset]=partition)
+        anchor in negatives && continue
+        proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
+        alternatives=NamedTuple[]
+        for proof in proofs
+            guard=Tuple(proof.literals[proof.cover.selected])
+            all(in(f.literals),guard) || continue
+            mask_order=numeric_mask_order(f.literals,guard)
+            push!(alternatives,(;proof,guard,mask_order))
+            opportunities+=1
+            in!(guard,seen) || push!(visits,(length(anchors)+1,length(alternatives)))
         end
-        for (;proof,guard,mask_order) in partition.alternatives
-            key=(term,guard)
-            existing=get(f.claims,key,nothing)
-            isnothing(existing) && length(guard)==1 && member_alias(f,only(guard)...,batch) && continue
-            !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
-            isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
-            claim=existing
-            if isnothing(existing) || length(existing.answers)<length(f.order)
-                schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
-                claim=f.claims[key]
-            end
-            claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
-                error("Numerical cover did not separate its original conflict")
-            expression=(;code=string(term.code),ports=term.ports,guard)
-            numeric_cover=(;expression,anchor,partition.negatives,proof...)
-            f.claims[key]=merge(claim,(;numeric_cover))
+        push!(anchors,(anchor,freeze_numeric_partition(negatives,alternatives)))
+    end
+    NumericGuardSchedule(anchors,visits,opportunities)
+end
+
+function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
+    length(answers)==length(f.order) && numeric_cover_domain(f,batch) || return
+    negatives=String[]
+    for event in f.order
+        verdict=answers[event]
+        verdict===:positive && continue
+        verdict===:counterexample || return
+        push!(negatives,event)
+    end
+    (isempty(negatives) || length(negatives)==length(f.order)) && return
+    plan=isnothing(batch) ? nothing : get(batch.schedules,negatives,nothing)
+    if isnothing(plan)
+        plan=numeric_guard_schedule(f,negatives)
+        isnothing(batch) || (batch.schedules[negatives]=plan)
+        count_work!("numeric_cover_schedules")
+    else
+        count_work!("numeric_cover_schedule_reuses")
+    end
+    count_work!("numeric_cover_proof_opportunities",plan.opportunities)
+    count_work!("numeric_cover_guard_visits",length(plan.visits))
+    code=nothing
+    for (i,j) in plan.visits
+        anchor,partition=plan.anchors[i]
+        (;proof,guard,mask_order)=partition.alternatives[j]
+        key=(term,guard)
+        existing=get(f.claims,key,nothing)
+        isnothing(existing) && length(guard)==1 && member_alias(f,only(guard)...,batch) && continue
+        !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
+        isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
+        claim=existing
+        if isnothing(existing) || length(existing.answers)<length(f.order)
+            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true)
+            claim=f.claims[key]
         end
+        claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
+            error("Numerical cover did not separate its original conflict")
+        isnothing(code) && (code=string(term.code))
+        expression=(;code,ports=term.ports,guard)
+        numeric_cover=(;expression,anchor,partition.negatives,proof...)
+        f.claims[key]=merge(claim,(;numeric_cover))
     end
 end
 

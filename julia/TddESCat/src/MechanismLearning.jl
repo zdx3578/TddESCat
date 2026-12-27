@@ -519,6 +519,8 @@ mechanism_numeric(model)=[numeric_meaning(m.numeric) for m in model.rule.effects
 
 active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
 
+numeric_row_version(r)=semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads])
+
 # A revision needs the ordered numeric alternatives both for its identity and
 # for its semantic evidence. Ordinary version checks still stream one effect.
 function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
@@ -533,7 +535,9 @@ function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
             terms=isnothing(numeric) ? numeric_meaning(frontier) : numeric[index]
             encoded=isnothing(readings) ? terms : revision_version_column!(readings,terms)
             push!(fields,(frontier.order,encoded,
-                [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
+                [let r=frontier.rows[e]
+                    isnothing(readings) ? numeric_row_version(r) : revision_row!(readings,r)
+                 end for e in frontier.order]))
         end
     end
     digest=isnothing(readings) ? content_hash(JSON.json(fields)) : revision_digest!(revision_json,readings,fields)
