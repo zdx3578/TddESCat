@@ -51,7 +51,8 @@ def verifier_identity():
                 scripts={f: file_digest(ROOT / "scripts" / f) for f in (
                     "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
                     "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
-                    "v22_window_archive.py",
+                    "v22_window_archive.py", "v22_health.py", "v22_step_readings.py", "v22_live_health.py",
+                    "v22_health_review.py", "check_v13_process.py", "v21_scoped_claims.py",
                     "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
                     "v22_operational.py", "v22_reader_check.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
                     "v22_receipts.py", "v22_timing.py", "v22_forks.py", "v22_projection.py", "v22_object_history.py",

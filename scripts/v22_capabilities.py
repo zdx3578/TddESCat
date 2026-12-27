@@ -1030,6 +1030,7 @@ def public_batch(root, kind, status, record, destination):
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from scripts.v22_receipts import batch_horizon, inspect
     from scripts import v22_reflection
+    from scripts import v22_health_review
 
     _, raw = evidence_file(root, "manifest.json")
     manifest = json.loads(raw)
@@ -1051,6 +1052,10 @@ def public_batch(root, kind, status, record, destination):
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
+    observed = version is not None and b'launch["step_health_version"]' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(observed == ("step_health" in summary) and launch.get("step_health_version") ==
+            (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),
             "Unbound independent review launch")
     if version is not None:
@@ -1065,7 +1070,12 @@ def public_batch(root, kind, status, record, destination):
         public = Path(row["public"]).resolve(strict=True)
         require(public.is_relative_to(root/"captures"/game), "foreign public ledger")
         out = destination/game
-        actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes)
+        health = v22_health_review.Review(public, manifest["config"]["stages"]["diagnosis"]) if observed else None
+        actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes,
+                         **(dict(health_review=health) if observed else {}))
+        if observed:
+            require(health.finish(actual) == row["health"] ==
+                    json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
         saved = json.loads((out/"summary.json").read_bytes())
         if not has_traffic:
             saved.pop("native_traffic", None)
@@ -1143,6 +1153,9 @@ def public_batch(root, kind, status, record, destination):
             if any(r["next_consumption"] for r in uses):
                 record((20,), ["production"], uses=digest(uses), count=actual["consumption"], **details)
     require(total == summary["selected"], "inconsistent aggregate public actions")
+    if observed:
+        captured = json.loads(evidence_file(root, "checks/health.json", summary["step_health"])[1])
+        require(captured == v22_health_review.batch_health(checks), "changed step health batch")
     if version is not None:
         report = json.loads(evidence_file(root, "checks/reflection.json")[1])
         require(v22_reflection.aggregate(reviewed) == summary["reflection"] == report["summary"]

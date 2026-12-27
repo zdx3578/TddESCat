@@ -594,4 +594,26 @@ function choose(memory,frame,commands;menu=nothing,equalize=local_equalizer)
     result=(;index=chosen,forecast=selected,route)
     isnothing(prepared) ? result : merge(result,(;prepared))
 end
+
+# Capture scalar sizes at the actual issue boundary. Never traverse a rule
+# product or call a learner from the observer. Counts belong to this bank,
+# which can be rebuilt or replaced, so successive readings are not additive.
+function capacity_reading(memory::Memory,before,command::Command)
+    learner=memory.quotient
+    prefix=(;version=1,before,command,
+        learned_through=isnothing(memory.previous) ? nothing : memory.previous.event,
+        evidence=length(memory.seen),revision_scopes=length(memory.revisions),
+        adjacent_banks=length(memory.rules))
+    isnothing(learner) && return merge(prefix,(;quotient=nothing))
+    size_of(bank)=sum(length,values(bank);init=0)
+    worker=learner.worker
+    quotient=(;response_events=length(learner.responses.records),
+        native_calls=worker.native_calls,cache_hits=worker.cache_hits,native_failures=worker.failures,
+        sent_bytes=worker.sent,received_bytes=worker.received,
+        samples=size_of(learner.samples),member_samples=size_of(learner.members.samples),
+        endpoint_rules=size_of(learner.rules),member_rules=size_of(learner.members.rules),
+        trials=length(learner.trials),ports=length(learner.members.ports),
+        work=Dict(String(key)=>value for (key,value) in learner.counts))
+    merge(prefix,(;quotient))
+end
 end # module
