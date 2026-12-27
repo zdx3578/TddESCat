@@ -12,7 +12,8 @@ import tomllib
 
 from scripts.v14_public_prefix import live_cognitive_progress, public_blob, read_public_file
 from scripts.v14_public_windows import original_run_status
-from scripts.v19_execution import read_execution
+from scripts.v19_execution import bridge_times, read_execution
+from scripts.v22_timing import design_cost
 from scripts.v21_decision_pressure import audit_pressure
 from scripts.v21_reuse_analysis import audit_reuse
 from scripts.v21_review_delivery import audit_delivery
@@ -412,8 +413,8 @@ def checked_bridge_profile(profile, version, calls):
     for prior, call in calls:
         counts = call["counts"]
         n, timed = counts["calls"], counts.get("service_reports",0)
-        times = {k:v for k,v in counts.items() if k not in
-                 ("first_id","last_id","calls","service_reports")}
+        times = bridge_times(counts)
+        design_cost((call,))
         groups.append(dict(command=prior["command"],generation=prior["generation"],sequence=prior["sequence"],
                            completion_stage=prior["stage"],worker=call["worker"],operation=call["operation"],
                            status=call["status"],calls=n,service_reports=timed,missing_service_reports=n-timed,
@@ -450,6 +451,7 @@ def worker_coverage(public, actions, windows, reader):
     status = ("incomplete_trace" if incomplete else "no_opportunity" if not n else "unmeasured"
               if not reports else "partial" if reports<n else "complete")
     return dict(coverage=status,calls=n,service_reports=reports,missing_service_reports=n-reports,
+                circuit_work=execution["circuit_work"],
                 missing_commands=execution["missing_commands"],incomplete_generations=execution["incomplete"],
                 partial_tail=execution["partial_tail"])
 
@@ -561,14 +563,45 @@ def indexed_boundaries(public, actions):
     return boundaries
 
 
+def chain_digest(public, snap):
+    """Rebuild the diagnostic chain from raw descriptors, including resets."""
+    receipts = []
+    for row in sorted(snap["confirmed_actions"] + snap["confirmed_resets"], key=lambda x: x["sequence"]):
+        raw = read_public_file(public, Path("events") / (row["event"] + ".json"))[0]
+        event = json.loads(raw)
+        require((event["event_id"], event["command_ref"], event["response_blob"], event["sequence"])
+                == (row["event"], row["command"], row["response"], row["sequence"]), "Receipt changed after audit")
+        receipts.append(dict(event=row["event"], descriptor_sha256=digest(raw), command=row["command"],
+                             request_sha256=event["request_sha256"], response_sha256=row["response"],
+                             frames=event["frame_count"]))
+    return digest(json.dumps(receipts, sort_keys=True, separators=(",", ":")).encode())
+
+
 def bind_terminal(terminal, report, windows, events, boundaries):
     """Attach an existing independently audited residual ledger without rerunning the solver."""
-    sealed = terminal["terminal_diagnosis"]
+    origin = terminal["origin"]
+    if "window_verification" in terminal:
+        view = terminal["window_verification"]
+        require(not {"through", "provenance", "scope", "terminal_diagnosis"}.intersection(terminal)
+                and view["scope"] == "same_confirmed_prefix" and terminal["source_unchanged"] is True
+                and terminal["unverified_questions"] == [] and origin["launch_identity"] == "verified"
+                and origin["replay_verified"] is True and origin["attempt_completed_or_won"] is True
+                and terminal["build"]["git_commit"] == origin["commit"]
+                and terminal["build"]["solver_sources"] == origin["source_sha256"] == report["source_sha256"]
+                and view["receipt_chain_sha256"] == origin["receipt_chain_sha256"] == report["receipt_chain_sha256"]
+                and view["resets"] == report["resets"]
+                and terminal["actual_actions"] == view["final_verdicts"] == report["ordinary"],
+                "Diagnostic does not cover the same sealed launch")
+        config = origin["config_sha256"]
+    else:
+        view = terminal
+        require(view["scope"] == "verified_bounded_launch", "Unverified terminal scope")
+        config = terminal["provenance"]["config_sha256"]
+    sealed = view["terminal_diagnosis"]
     audit = sealed["introspection"]
-    require(terminal["scope"]=="verified_bounded_launch" and terminal["through"]==report["through"]
-            and terminal["origin"]["commit"] == report["implementation"] and
-            terminal["provenance"]["config_sha256"] == report["config"] and
-            terminal["origin"]["status"]=="verified_bounded_launch" and
+    require(view["through"]==report["through"]
+            and origin["commit"] == report["implementation"] and config == report["config"] and
+            origin["status"]=="verified_bounded_launch" and
             sealed["final_verdicts"] == report["ordinary"] and
             audit["sha256"] == report["ledger_sha256"] and
             audit["checker_version"] == report["checker"] and
@@ -713,7 +746,7 @@ def reflection_report(public, terminal=None):
                          for k in tasks)
     status = rechecked["status"] if ok or rechecked["violated"] else "inconclusive"
     report = dict(version=1,scope="native_dispatch_settlement_window_and_owner_checks",status=status,
-                  implementation=commit,config=head["config"],checker=head["checker"],host=head["host"],
+                  implementation=commit,source_sha256=head["build"],config=head["config"],checker=head["checker"],host=head["host"],
                   ledger_sha256=identity,sampler_sha256=sample_hash,settings=cfg,
                   through=snap["window_evidence"]["audit_head"],ordinary=len(actions),
                   resets=len(snap["confirmed_resets"]),structural=counts,windows=windows,continuous=progress,
@@ -731,6 +764,7 @@ def reflection_report(public, terminal=None):
         report["decision_pressure"] = decision_pressure
     if terminal:
         raw = Path(terminal).read_bytes()
+        report["receipt_chain_sha256"] = chain_digest(public, snap)
         report["verified_boundaries"] = indexed_boundaries(public,snap["confirmed_actions"])
         progress.update(bind_terminal(json.loads(raw),report,windows,actions,report["verified_boundaries"]))
         report["terminal_sha256"] = digest(raw)

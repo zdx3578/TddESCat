@@ -92,6 +92,28 @@ class BridgeCoverageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checked_bridge_profile(original,2,calls)
 
+    def test_query_work_is_not_time_and_remains_bound_to_the_command(self):
+        counts = dict(self.timed["counts"], design_reports=1, designs=8, distinct_designs=7,
+                      draws=24, requested_draws=192, requested_outcomes=768, batch_groups=1,
+                      design_bindings=384, evaluated_masses=310, circuit_calls=48, draw_updates=24)
+        query = dict(self.timed, operation="query_circuit", counts=counts)
+        self.append(self.start, self.transition, dict(self.closed, calls=[query]))
+        profile = self.trace.window(["b"])
+        checked_bridge_profile(profile, 2, [(self.transition, query)])
+        windows = [dict(start=1, end=1), dict(start=2, end=2)]
+        result = worker_coverage(self.public, [dict(command="a", before="q"), dict(command="b", before="r")],
+                                 windows, self.trace)
+        self.assertEqual(result["circuit_work"]["designs"], 8)
+        self.assertEqual(result["circuit_work"]["other_or_unmeasured"], 1)
+        times = profile["bridge_timing"]["groups"][0]["measurements"]
+        self.assertEqual(times, dict(caller_ns=20, wait_read=12, service_ns=0))
+        for mutation in (dict(designs=True), dict(design_reports=0), dict(unknown_ns=0), dict(service_reports=True)):
+            with self.assertRaises(ValueError):
+                checked_bridge_profile(profile, 2, [(self.transition, dict(query, counts=dict(counts, **mutation)))])
+        times["designs"] = 8
+        with self.assertRaises(ValueError):
+            checked_bridge_profile(profile, 2, [(self.transition, query)])
+
     def test_invalid_reports_do_not_advance_the_reader(self):
         for counts in (dict(calls=1,service_ns=1),dict(calls=1,service_reports=True,service_ns=0),
                        dict(calls=2,service_reports=3,service_ns=3),dict(calls=1,service_reports=1),
@@ -274,6 +296,24 @@ class ReflectionAuditTests(unittest.TestCase):
                         terminal_diagnosis=dict(final_verdicts=6,introspection=audit))
         result = bind_terminal(terminal,report,copy.deepcopy(windows),events,{})
         self.assertEqual(result,dict(independent_model=4,indexed_readable=6,independent_checks=4))
+        full = dict(report, source_sha256="source", receipt_chain_sha256="chain", resets=1)
+        view = dict(scope="same_confirmed_prefix", through="head", final_verdicts=6, resets=1,
+                    receipt_chain_sha256="chain", terminal_diagnosis=terminal["terminal_diagnosis"])
+        origin = dict(terminal["origin"], launch_identity="verified", replay_verified=True,
+                      attempt_completed_or_won=True, source_sha256="source", config_sha256="cfg",
+                      receipt_chain_sha256="chain")
+        raw = dict(origin=origin, window_verification=view, actual_actions=6, unverified_questions=[],
+                   source_unchanged=True, build=dict(git_commit="build", solver_sources="source"))
+        self.assertEqual(bind_terminal(raw, full, copy.deepcopy(windows), events, {}), result)
+        for altered in (dict(raw, source_unchanged=False), dict(raw, terminal_diagnosis={}),
+                        dict(raw, actual_actions=7), dict(raw, unverified_questions=["unknown"]),
+                        dict(raw, origin=dict(origin, replay_verified=False)),
+                        dict(raw, window_verification=dict(view, through="foreign")),
+                        dict(raw, window_verification=dict(view, resets=2)),
+                        dict(raw, origin=dict(origin, receipt_chain_sha256="other"),
+                             window_verification=dict(view, receipt_chain_sha256="other"))):
+            with self.assertRaises(ValueError):
+                bind_terminal(altered, full, copy.deepcopy(windows), events, {})
         with self.assertRaises(ValueError):
             bind_terminal(terminal,dict(report,ledger_sha256="forged"),copy.deepcopy(windows),events,{})
         residual[0]["unresolved"][0]["reason"] = "level_boundary"

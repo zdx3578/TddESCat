@@ -63,6 +63,8 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual((result["query_calls"], result["other_or_unmeasured"], result["designs"]), (4, 2, 16))
         for item in (dict(row, operation="solve"), dict(row, counts=dict(counts, batch_groups=8)),
                      dict(row, counts=dict(counts, draws=True)), dict(row, counts=dict(counts, invalid_design_reports=1)),
+                     dict(row, counts=dict(calls=1, draws=1)), dict(row, counts=dict(calls=True)),
+                     dict(row, operation="solve", counts=dict(calls=1, draws=0)),
                      dict(row, counts=dict(counts, evaluated_masses=400))):
             with self.assertRaises(ValueError):
                 design_cost([item])

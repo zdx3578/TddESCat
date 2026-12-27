@@ -51,17 +51,22 @@ DESIGN_METRICS = ("designs", "distinct_designs", "draws", "requested_draws", "re
                   "batch_groups", "design_bindings", "evaluated_masses", "circuit_calls", "draw_updates")
 
 
+DESIGN_FIELDS = frozenset((*DESIGN_METRICS, "design_reports", "invalid_design_reports"))
+
+
 def design_cost(calls):
     """Query time may overlap another worker or the main task."""
     total = Counter()
     for row in calls:
         counts = row["counts"]
         if row["operation"] != "query_circuit":
-            require("design_reports" not in counts, "Design costs on another operation")
+            require(DESIGN_FIELDS.isdisjoint(counts), "Design costs on another operation")
             continue
-        require(not counts.get("invalid_design_reports"), "Malformed design cost")
+        require("invalid_design_reports" not in counts and type(counts.get("calls")) is int
+                and counts["calls"] > 0, "Malformed design cost")
         n = counts.get("design_reports", 0)
-        require(type(n) is int and 0 <= n <= counts["calls"], "Invalid number of design reports")
+        require(type(n) is int and 0 <= n <= counts["calls"] and (n or DESIGN_FIELDS.isdisjoint(counts)),
+                "Invalid number of design reports")
         total.update(query_calls=counts["calls"], batched=n, other_or_unmeasured=counts["calls"]-n,
                      service_ns=counts.get("service_ns", 0), service_reports=counts.get("service_reports", 0))
         if n:

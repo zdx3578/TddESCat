@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from scripts.v14_public_prefix import public_blob, read_public_file
+from scripts.v22_timing import DESIGN_FIELDS, design_cost
 from tddesc_tools.execution_pressure import settlement_interval, settlement_profile
 
 
@@ -36,6 +37,22 @@ def checkpoint_timings(public, rows, head):
         item.update(publish_and_sync_ns=None, timed_by=None)
 
 
+# Independent of the online recorder. Counts of designs, draws and masses
+# describe work, never durations. Refuse new fields until they are classified.
+TIMING_FIELDS = frozenset(("lock", "encode", "write", "wait_read", "decode", "validate", "caller_ns", "service_ns"))
+BRIDGE_FIELDS = TIMING_FIELDS | DESIGN_FIELDS | {"first_id", "last_id", "calls", "service_reports"}
+
+
+def bridge_times(counts):
+    if not counts.keys() <= BRIDGE_FIELDS or any(type(n) is not int or n < 0 for n in counts.values()):
+        raise ValueError("Invalid bridge cost")
+    reports = counts.get("service_reports", 0)
+    if (not counts.get("calls") or reports > counts["calls"]
+            or ("service_ns" in counts) != bool(reports)):
+        raise ValueError("Invalid worker timing coverage")
+    return {k: n for k, n in counts.items() if k in TIMING_FIELDS}
+
+
 def execution_intervals(records, identities):
     """Validate the trace, charging only intervals owned by the selected commands.
 
@@ -44,6 +61,7 @@ def execution_intervals(records, identities):
     """
     last, totals, work, bridges = {}, defaultdict(Counter), Counter(), defaultdict(Counter)
     phases = defaultdict(list)
+    design = Counter()
     selected = set()
     terminal = {"failed", "cancelled", "closed"}
     for r in records:
@@ -72,17 +90,13 @@ def execution_intervals(records, identities):
         totals[old["command"]][old["stage"]] += delta
         for c in r["calls"]:
             counts = c["counts"]
-            if any(type(n) is not int or n < 0 for n in counts.values()):
-                raise ValueError("Invalid bridge cost")
-            reports = counts.get("service_reports", 0)
-            if (not counts.get("calls") or reports > counts["calls"]
-                    or ("service_ns" in counts) != bool(reports)):
-                raise ValueError("Invalid worker timing coverage")
             key = (c["worker"], c["operation"], c["status"])
-            bridges[key].update({k: n for k, n in counts.items() if not k.endswith("_id")})
+            bridges[key].update(bridge_times(counts))
+            bridges[key].update(calls=counts["calls"], service_reports=counts.get("service_reports", 0))
+        design.update(design_cost(r["calls"]))
         work.update(r["counters"])
     ended = {k: v["stage"] for k, v in last.items() if k in selected}
-    return dict(stage_ns=dict(totals), work=work, ended=ended,
+    return dict(stage_ns=dict(totals), work=work, ended=ended, circuit_work=design,
                 settlement_by_command={k: settlement_profile(v) for k, v in phases.items()},
                 incomplete=[k for k, stage in ended.items() if stage not in terminal],
                 missing_commands=sorted(identities.keys() - totals.keys()),
