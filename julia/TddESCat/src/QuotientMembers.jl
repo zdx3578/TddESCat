@@ -64,11 +64,25 @@ end
 # With this coordinate of the reading removed, the actual target must
 # become ambiguous. A different label on a still-identical response is
 # insufficient. A witness is local to this rule, not a global uniqueness claim.
-function click_distinction(rule,binding,records,observed,target)
+function click_distinction(rule,binding,records,observed,target;input=nothing)
     target==observed && return nothing
-    representative=binding.representative
     for axis in rule.axes
         axis.program[1:2]==(:relative_cell,:click) || continue
+        representative=binding.representative
+        raw=axis.program[1:3]
+        # A class can include several colours. A concrete control witness
+        # must still refer to an original command with this exact reading.
+        if length(axis.program)>3 && !isnothing(input)
+            reading=quotient_read(input,raw)
+            isnothing(reading) && continue
+            group=rule.proof.classes[representative]
+            representative=findfirst(eachindex(records)) do i
+                rule.proof.classes[i]==group && i ∉ rule.unresolved &&
+                    quotient_read(records[i].input,(:relative_cell,:click,(0,0)))==observed &&
+                    quotient_read(records[i].input,raw)==reading
+            end
+            isnothing(representative) && continue
+        end
         for other in eachindex(rule.proof.classes)
             other in rule.unresolved && continue
             axis.column[other]!=axis.column[representative] || continue
@@ -77,8 +91,8 @@ function click_distinction(rule,binding,records,observed,target)
             opposite=answer[4]
             (opposite<0 || opposite==target || opposite==answer[3]) && continue
             return (;source=records[representative].event,obstruction=records[other].event,
-                offset=axis.program[3],reading=axis.values[representative],
-                alternate=axis.values[other],opposite,support=binding.support)
+                offset=axis.program[3],reading=quotient_read(records[representative].input,raw),
+                alternate=quotient_read(records[other].input,raw),opposite,support=binding.support)
         end
     end
     nothing
@@ -116,7 +130,7 @@ function member_predictions(learning,input,reads)
                     (:current_kind,:click,:displacement,:from_effect),rule.axes)
                 verified=successes>0 && failures==0
                 distinction=verified && scope[2]===:point ?
-                    click_distinction(rule,binding,learning.members.samples[scope],observed,value) : nothing
+                    click_distinction(rule,binding,learning.members.samples[scope],observed,value;input) : nothing
                 push!(candidates,(;value,identity,sensitive,verified,distinction,
                     invented=any(is_invented_read,rule.axes)))
             end

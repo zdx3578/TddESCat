@@ -44,9 +44,10 @@ ACCollision := function(partition,answers)
 end;
 
 ACGraph := function(n,columns)
-    local nodes, edges, counters, split, empty, members;
+    local nodes, edges, counters, split, empty, members, lookup;
     empty:=List([1..n],i->1);
     nodes:=[empty]; edges:=[[]]; members:=[];
+    lookup:=NewDictionary(empty,true); AddDictionary(lookup,empty,1);
     counters:=rec(asks:=0,constructed:=0);
     split:=function(k,j)
         local child, id;
@@ -55,9 +56,10 @@ ACGraph := function(n,columns)
         if not IsBound(members[k]) then members[k]:=ACClassRows(nodes[k]); fi;
         child:=ACSplitColumn(members[k],columns[j]);
         counters.constructed:=counters.constructed+1;
-        id:=Position(nodes,child);
+        id:=LookupDictionary(lookup,child);
         if id=fail then
             Add(nodes,child); Add(edges,[]); id:=Length(nodes);
+            AddDictionary(lookup,child,id);
         fi;
         edges[k][j]:=id;
         return id;
@@ -65,32 +67,24 @@ ACGraph := function(n,columns)
     return rec(nodes:=nodes,edges:=edges,split:=split,work:=counters);
 end;
 
-# Traverse only distinctions that split a current obstruction. BFS by
-# cardinality proves no accepted explanation contains another solution.
-# Future lookup of equivalent recipes uses the same graph node and keeps
-# each original definition, its own binding and its deletion witnesses.
+# Maintain the minimal hitting sets of the obstructions discovered so
+# far. An appended observation starts from the actual previous antichain.
+# Only keys missing the new obstruction can grow. A key already hitting
+# it can dominate an extension only if it uses just the added coordinate.
 ACMinima := function(columns,answers,seeds)
-    local n, graph, seen, queue, position, solutions, conflicts, skipped,
-          job, key, id, witness, j, child, next, left, right, out, solution,
-          omitted, remaining, k, proofs, tested, read, refine, known, minpairs;
+    local n, graph, frontier, queued, conflicts, skipped, key, id, witness,
+          j, child, out, solution, omitted, remaining, k, proofs, tested,
+          read, refine, missing, hit, blockers, overlap, required, surviving;
     n:=Length(answers);
     if n=0 or not ForAll(columns,c->Length(c)=n and Minimum(c)>0 and Maximum(c)<=n) then
         Error("invalid distinction domain");
     fi;
     graph:=ACGraph(n,columns);
-    queue:=[]; position:=1; seen:=[];
-    for key in seeds do
-        id:=1;
-        for j in key do id:=graph.split(id,j); od;
-        Add(queue,[key,id]); AddSet(seen,key);
-    od;
-    SortBy(queue,job->Length(job[1]));
-    conflicts:=[]; solutions:=[]; skipped:=0; tested:=0;
+    frontier:=List(seeds,key->[key,0]); queued:=Length(frontier);
+    conflicts:=[]; skipped:=0; tested:=0;
     # A collision is a negative certificate for every key avoiding its
-    # difference set. Grow a maximal failing set of *equalities* by
-    # probing the graph. Its complement is inclusion-minimal. This
-    # preserves incomparable alternatives without forming a pair product.
-    minpairs:=[];
+    # difference set. Probe the graph to minimize that set, without
+    # enumerating the Cartesian product of observations or all subsets.
     read:=function(node)
         if not IsBound(conflicts[node]) then
             conflicts[node]:=ACCollision(graph.nodes[node],answers);
@@ -99,54 +93,68 @@ ACMinima := function(columns,answers,seeds)
         return conflicts[node];
     end;
     refine:=function(node,pair)
-        local same, different, j, candidate, next, kept;
+        local same, different, j, candidate, next;
         if IsEmpty(pair) then return []; fi;
         same:=Filtered([1..Length(columns)],j->columns[j][pair[1]]=columns[j][pair[2]]);
         different:=Difference([1..Length(columns)],same);
-        kept:=[];
         if not IsEmpty(different) then
             for j in same do node:=graph.split(node,j); od;
             for j in different do
                 next:=graph.split(node,j);
                 candidate:=read(next);
-                if IsEmpty(candidate) then Add(kept,j);
-                else node:=next; pair:=candidate; fi;
+                if not IsEmpty(candidate) then node:=next; pair:=candidate; fi;
             od;
-        else kept:=different; fi;
-        Add(minpairs,[kept,pair]);
+        fi;
         return pair;
     end;
-    while position<=Length(queue) do
-        job:=queue[position]; position:=position+1;
-        key:=job[1]; id:=job[2];
-        if ForAny(solutions,s->IsSubset(key,s[1])) then
-            skipped:=skipped+1; continue;
-        fi;
-        known:=First(minpairs,b->IsEmpty(Intersection(key,b[1])));
-        if known=fail then witness:=refine(id,read(id));
-        else witness:=known[2]; fi;
-        if IsEmpty(witness) then
-            Add(solutions,job);
-            continue;
-        fi;
-        left:=witness[1]; right:=witness[2];
-        for j in [1..Length(columns)] do
-            if columns[j][left]=columns[j][right] then continue; fi;
-            child:=Union(key,[j]);
-            if child in seen then continue; fi;
-            AddSet(seen,child);
-            next:=graph.split(id,j);
-            if next=id then Error("counterexample did not split"); fi;
-            if Length(Last(queue)[1])<=Length(child) then Add(queue,[child,next]);
+    while true do
+        witness:=[];
+        for solution in frontier do
+            if solution[2]<>0 then continue; fi;
+            id:=1;
+            for j in solution[1] do id:=graph.split(id,j); od;
+            witness:=read(id);
+            if not IsEmpty(witness) then
+                witness:=refine(id,witness);
+                break;
+            fi;
+            solution[2]:=id;
+        od;
+        if IsEmpty(witness) then break; fi;
+        required:=Filtered([1..Length(columns)],j->columns[j][witness[1]]<>columns[j][witness[2]]);
+        missing:=[]; surviving:=[]; blockers:=[];
+        for j in required do blockers[j]:=[]; od;
+        for solution in frontier do
+            key:=solution[1];
+            overlap:=Intersection(key,required);
+            if IsEmpty(overlap) then
+                Add(missing,key);
             else
-                k:=position;
-                while k<=Length(queue) and Length(queue[k][1])<=Length(child) do k:=k+1; od;
-                Add(queue,[child,next],k);
+                Add(surviving,solution);
+                if Length(overlap)=1 then
+                    hit:=overlap[1]; Add(blockers[hit],Difference(key,[hit]));
+                fi;
             fi;
         od;
+        # Distinct missing keys are incomparable. Their extensions with
+        # the same j stay incomparable; extensions with different j
+        # disagree on the new obstruction. No pairwise comparison needed.
+        for key in missing do
+            for j in required do
+                queued:=queued+1;
+                if ForAny(blockers[j],k->IsSubset(key,k)) then
+                    skipped:=skipped+1;
+                else
+                    child:=Union(key,[j]);
+                    Add(surviving,[child,0]);
+                fi;
+            od;
+        od;
+        frontier:=surviving;
     od;
+    SortBy(frontier,s->[Length(s[1]),s[1]]);
     out:=[];
-    for solution in solutions do
+    for solution in frontier do
         key:=solution[1]; proofs:=[];
         for omitted in key do
             remaining:=Difference(key,[omitted]); k:=1;
@@ -157,9 +165,9 @@ ACMinima := function(columns,answers,seeds)
         od;
         Append(out,Concatenation([Length(key)],key,proofs));
     od;
-    return rec(wire:=Concatenation([Length(solutions),Length(queue),skipped,Length(graph.nodes),
+    return rec(wire:=Concatenation([Length(frontier),queued,skipped,Length(graph.nodes),
                           graph.work.asks,graph.work.constructed,tested],out),
-               seeds:=List(solutions,First));
+               seeds:=List(frontier,First));
 end;
 
 # A coordinate has a family of programs [root, reading, ...]. Each entry

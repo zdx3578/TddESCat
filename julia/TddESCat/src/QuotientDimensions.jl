@@ -40,13 +40,22 @@ end
 
 function quotient_read(input,program)
     field,operation,argument=program
-    if field===:relative_cell
-        column,row=quotient_origin(input,operation) .+ argument
-        checkbounds(Bool,input.frame,row+1,column+1) || return nothing
-        return Int(input.frame[row+1,column+1])
-    end
-    if field===:public_cell
-        return Int(input.frame[argument])
+    if field in (:relative_cell,:public_cell)
+        if field===:relative_cell
+            column,row=quotient_origin(input,operation) .+ argument
+            checkbounds(Bool,input.frame,row+1,column+1) || return nothing
+            observed=Int(input.frame[row+1,column+1])
+        else
+            checkbounds(Bool,input.frame,argument) || return nothing
+            observed=Int(input.frame[argument])
+        end
+        # Always read the public cell first. Class numbers are local to
+        # one map and are never colours on the current or previous frame.
+        for j in 4:length(program)
+            observed=get(program[j],observed,nothing)
+            isnothing(observed) && return nothing
+        end
+        return observed
     end
     value=if field===:current_kind
         input.command[1]
@@ -109,7 +118,24 @@ end
 # Learn several quotients of ONE axis. The old value is the only key at
 # inference. An unseen key in a learned finite map has no value. Arithmetic
 # reads may additionally extrapolate, subject to independent settlement.
-function coarsen_quotient_axis(axis,inputs,purposes)
+# A profile is a function of the observed partition and purpose alone.
+# Its executable codebook, in contrast, must use the originating reader.
+function quotient_class_images(column,purposes)
+    width=maximum(column)
+    result=Vector{Int}[]
+    for purpose in purposes
+        profiles=[BitSet() for _ in 1:width]
+        for position in eachindex(column,purpose)
+            push!(profiles[column[position]],purpose[position])
+        end
+        classes=quotient_codes(profiles)
+        1<maximum(classes)<width || continue
+        classes in result || push!(result,classes)
+    end
+    result
+end
+
+function coarsen_quotient_axis(axis,inputs,purposes,images=Dict{Vector{Int},Vector{Vector{Int}}}())
     result=QuotientAxis[]
     width=maximum(axis.column)
     width>2 || return result
@@ -120,20 +146,15 @@ function coarsen_quotient_axis(axis,inputs,purposes)
             1<maximum(child.column)<width && push!(result,child)
         end
     end
-    # Two values can agree for one purpose (e.g. how much changes)
-    # while disagreeing for another (which new values occur).
-    seen=Set{Vector{Int}}()
-    for purpose in purposes
-        profiles=[BitSet() for _ in 1:width]
-        for position in eachindex(inputs)
-            push!(profiles[axis.column[position]],purpose[position])
-        end
-        classes=quotient_codes(profiles)
-        1<maximum(classes)<width || continue
-        classes in seen && continue
-        push!(seen,classes)
+    profiles=get!(images,axis.column) do
+        quotient_class_images(axis.column,purposes)
+    end
+    for classes in profiles
         mapping=Dict(value=>classes[label] for (value,label) in zip(axis.values,axis.column))
-        push!(result,quotient_axis(inputs,(field,:class,mapping)))
+        # Retain the site, reference and displacement. Different programs
+        # with the same column must not share a learned map or permission.
+        program=is_invented_read(axis) ? (axis.program...,mapping) : (field,:class,mapping)
+        push!(result,quotient_axis(inputs,program))
     end
     result
 end
@@ -166,9 +187,12 @@ function invent_quotient_axes!(axes,inputs,answers,learning=nothing)
         columns=([input.frame[address] for input in inputs] for address in sites)
         winners=separating_reads(learning,groups,columns,answers)
         isempty(winners) && return invented
-        winner=sites[first(winners)]
-        push!(axes,quotient_axis(inputs,(:public_cell,:at,winner)))
-        invented+=1
+        # All sites in this collision differ on the witness. Once added
+        # they cannot recur on a later, still-indistinguishable pair.
+        for k in winners
+            push!(axes,quotient_axis(inputs,(:public_cell,:at,sites[k])))
+        end
+        invented+=length(winners)
     end
 end
 
