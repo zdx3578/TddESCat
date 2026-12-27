@@ -649,3 +649,57 @@ ACRoleWitnesses := function(group,action,rows)
     od;
     return Concatenation([Length(positive)],positive,negative);
 end;
+
+# Compare only residuals from the current construction window. Tied,
+# missing and incomparable neighbours are barriers. Repeated references
+# give no additional evidence for promotion.
+ACWindowOrder := function(rows)
+    local info, moves, order, row, p, i, j, a, b, left, right;
+    info:=[]; moves:=[];
+    for row in rows do
+        p:=row[1];
+        if p[1]<1 or p[2]<1 or p[3]>1 or p[4]>1 or
+                Length(row[2])<>p[5] or Length(row[3])<>p[6] or
+                ForAny(row[2],x->x<1) or ForAny(row[3],x->x<1) then
+            Error("invalid window evidence");
+        fi;
+        Add(info,rec(domain:=p{[1,2]}, ready:=p[3]=1 and p[4]=0 and p[5]>0 and p[6]>0,
+                     witnesses:=Length(Set(row[2])), residuals:=Set(row[3])));
+    od;
+    order:=[1..Length(info)];
+    for i in [2..Length(info)] do
+        j:=i;
+        while j>1 do
+            a:=order[j-1]; b:=order[j];
+            left:=info[a]; right:=info[b];
+            if not left.ready or not right.ready or left.domain<>right.domain
+               or right.witnesses<=left.witnesses or not IsSubset(right.residuals,left.residuals)
+               then break; fi;
+            order[j-1]:=b; order[j]:=a;
+            Add(moves,a); Add(moves,b);
+            j:=j-1;
+        od;
+    od;
+    return Concatenation(order,moves);
+end;
+
+# Only an outstanding request with a currently matching binding can
+# select a computation. The first blocked port is its future wake condition.
+# No authority, success or elapsed benefit is granted by this decision.
+ACWindowDemand := function(rows)
+    local selected, blocked, p, i, missing;
+    selected:=0; blocked:=[];
+    for i in [1..Length(rows)] do
+        p:=rows[i];
+        if not Length(p) in [2,6] or ForAny(p,x->not x in [0,1]) then Error("invalid demand"); fi;
+        missing:=Position(p,0);
+        if missing<>fail then
+            Add(blocked,missing);
+        elif selected=0 then
+            selected:=i; Add(blocked,0);
+        else
+            Add(blocked,7);
+        fi;
+    od;
+    return Concatenation([selected],blocked);
+end;

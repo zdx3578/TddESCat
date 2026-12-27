@@ -165,7 +165,7 @@ class Checks:
             ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",),
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
-            ("v22_support_image_inputs",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
+            ("v22_support_image_inputs",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",),
