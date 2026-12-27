@@ -50,3 +50,30 @@ using Test, TddESCat
     @test T.frozen_response_features("",[group],()).reads==["common","extra","history","late"]
     @test T.has_pending_count(claims)
 end
+
+@testset "电路设计只需输入谓词，仍保留每个别名的独有证据" begin
+    T=TddESCat
+    claims=T.ProjectedClaims()
+    push!(claims,(definition="first",channel="f",predicate="a",guard="proven",reads=["first"]))
+    push!(claims,(definition="b",channel="g",guard="disproven",reads=["second"]))
+    scope=T.AliasScope(T.SHA.SHA256_CTX(),"suffix")
+    for (name,slot,branch) in (("third",1,(predicate="c",guard="disproven")),
+                              ("fourth",1,(guard="disproven",)),("fifth",2,nothing))
+        T.append_alias!(claims,slot,T.DeclarationAlias(name,scope,scope,nothing,[name],String[],branch))
+    end
+    raw=collect(claims)
+    expected=T.frozen_response_features("",[(claims=raw,)],())
+    @test expected.pre==Dict("a"=>nothing,"b"=>0,"c"=>0,"fifth"=>0)
+    @test T.frozen_response_features("",[(;claims)],())==expected
+    for predicates in (Set{String}(),Set(["a","c"]),Set(["b","fifth","unused"]))
+        restricted=T.frozen_response_features("",[(;claims)],();predicates)
+        @test restricted.pre==filter(p->first(p) in predicates,expected.pre)
+        @test restricted.reads==sort(["first","second","third","fourth","fifth"])
+        @test restricted.post==expected.post
+    end
+    # A consumer that needs the identities and channel checks still sees them.
+    checks=[(event="e",definition="fifth",channel="g",actual=2)]
+    @test T.frozen_response_features("e",[(;claims)],checks)==
+        T.frozen_response_features("e",[(claims=raw,)],checks)
+    @test collect(claims)==raw
+end

@@ -688,7 +688,16 @@ function diagnosis_pressure(interventions)
 end
 
 """Order only new comparable construction work. Receipts sharing a group count once."""
-function route_window_requests(schedule,interventions,pressure,groups,window)
+# Only the residuals actually visible at discovery can promote that request.
+# Across a restart retain their finite domains, never an ordinal or a rank.
+function residual_basis(request,by_event)
+    refs=sort!(unique([ref for ref in response_field(response_field(request,:source),:events)
+                       if haskey(by_event,ref)]))
+    return Dict(ref=>isnothing(by_event[ref]) ? nothing :
+        sort!(unique([(q.window,q.phase,q.old,q.new) for q in by_event[ref]])) for ref in refs)
+end
+
+function route_window_requests(schedule,interventions,pressure,groups,window;previous=nothing)
     requests=Any[schedule.pending_requests...]
     ids()=String[response_field(r,:id) for r in requests]
     original=ids()
@@ -696,22 +705,36 @@ function route_window_requests(schedule,interventions,pressure,groups,window)
     by_event=Dict(r.event=>r.residuals for r in interventions)
     positions=Int[]
     ranked=Dict{String,NamedTuple}()
+    retained=Dict{String,Any}()
+    carry=!isnothing(previous)
     for (pos,request) in pairs(requests)
-        response_field(request,:owner)=="construction" && response_field(request,:window)==window || continue
+        response_field(request,:owner)=="construction" || continue
         source=response_field(request,:source)
         id=response_field(request,:id)
-        refs=sort!(unique([ref for ref in response_field(source,:events) if haskey(by_event,ref)]))
-        usable=filter(ref->!isempty(something(by_event[ref],())),refs)
+        fresh=response_field(request,:window)==window
+        if fresh
+            basis=residual_basis(request,by_event)
+        else
+            carry || continue
+            haskey(previous,id) || error("Missing earlier construction evidence")
+            basis=previous[id]
+            issubset(keys(basis),response_field(source,:events)) || error("Crossed construction evidence")
+        end
+        retained[id]=basis
+        refs=sort!(collect(keys(basis)))
+        usable=filter(ref->!isempty(something(basis[ref],())),refs)
         witnesses=sort!(unique(String[g for ref in usable for g in (confirmation_group(groups,ref),) if !isnothing(g)]))
-        missing=filter(ref->isnothing(by_event[ref]) || isnothing(confirmation_group(groups,ref)),refs)
-        domains=Set((q.window,q.phase,q.old,q.new) for ref in usable for q in by_event[ref])
-        push!(evidence,(;id,events=usable,groups=witnesses,missing,domains=length(domains)))
+        missing=filter(ref->isnothing(basis[ref]) || isnothing(confirmation_group(groups,ref)),refs)
+        domains=Set(Tuple(q) for ref in usable for q in basis[ref])
+        row=(;id,events=usable,groups=witnesses,missing,domains=length(domains))
+        push!(evidence,carry ? merge(row,(;origin=response_field(request,:window))) : row)
         kind=response_field(source,:kind)
-        scope=response_field(request,:scope)
+        # A saved JSON scope is an array, a fresh scope is a tuple.
+        scope=response_digest(response_field(request,:scope))
         haskey(ranked,id) && error("Duplicate window request")
-        ranked[id]=(;kind,scope,domains,groups=witnesses,missing=!isempty(missing),
-            pressure=pressure.cognitive.residual_reads>0,
-            ready=pressure.cognitive.residual_reads>0 && !isempty(witnesses) && isempty(missing))
+        due=fresh ? pressure.cognitive.residual_reads>0 : !isempty(domains)
+        ranked[id]=(;kind,scope,domains,groups=witnesses,missing=!isempty(missing),pressure=due,
+            ready=due && !isempty(witnesses) && isempty(missing))
         push!(positions,pos)
     end
     names=original[positions]
@@ -719,8 +742,10 @@ function route_window_requests(schedule,interventions,pressure,groups,window)
     requests[positions]=requests[positions[order]]
     moves=NamedTuple[(;before=names[a],preferred=names[b],reason="more_independent_residual_groups")
                      for (a,b) in trace]
-    routing=(;version=1,original,evidence,moves,ordered=ids())
-    return merge(schedule,(;pending_requests=requests)),routing
+    routing=(;version=carry ? 2 : 1,original,evidence,moves,ordered=ids())
+    result=merge(schedule,(;pending_requests=requests))
+    carry && (result=merge(result,(construction_evidence=retained,)))
+    return result,routing
 end
 
 function discovery_window(interventions)
@@ -849,8 +874,14 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
         schedule,removed=prune_preservation_requests(schedule,interventions)
     end
     routing=nothing
+    prior_basis=if get(run,:window_carry_version,0)==1
+        isnothing(old) ? Dict{String,Any}() : old["construction_evidence"]
+    end
     if !isnothing(discovery)
-        schedule,routing=route_window_requests(schedule,interventions,pressure,run.state.confirmations.seen,identity)
+        schedule,routing=route_window_requests(schedule,interventions,pressure,run.state.confirmations.seen,identity;
+            previous=prior_basis)
+    elseif !isnothing(prior_basis)
+        schedule=merge(schedule,(construction_evidence=prior_basis,))
     end
     record=(;schema_version=version,id=identity,game,first_event,last_event,start_step=isempty(receipts) ? 0 : prior_step+1,
         end_step=n,final,phase,raw_cutoff=event["event_id"],parent,source_sequence=event["sequence"],

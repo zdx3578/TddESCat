@@ -164,7 +164,7 @@ end
 
 response_field(row,key,default=nothing) = row isa AbstractDict ? get(row,string(key),default) : get(row,key,default)
 
-function frozen_response_features(event,declarations,checks)
+function frozen_response_features(event,declarations,checks;predicates=nothing)
     pre = Dict{String,Union{Nothing,Int}}()
     post = Dict{String,Union{Nothing,String}}()
     reads = Set{String}()
@@ -172,25 +172,43 @@ function frozen_response_features(event,declarations,checks)
     function record(predicate,value)
         pre[predicate] = get(pre,predicate,value) == value ? value : nothing
     end
+    needed(id)=isnothing(predicates) || id in predicates
+    function observe(id,guard)
+        needed(id) || return
+        value=string(guard)
+        record(id,value=="proven" ? 1 : value=="disproven" ? 0 : nothing)
+    end
     for group in declarations
         claims=response_field(group,:claims,())
-        # A candidate design needs every predicate but only the union of its
-        # inputs. Identical witnesses allow reading each expression once per
-        # retained branch. Aliases can carry distinct reads, so keep them.
-        if checks===() && claims isa ProjectedClaims && has_pending_count(claims)
+        # Only predicate values are restricted by the input schema. Evidence
+        # still includes every expression, even on a port outside the schema.
+        if checks===() && claims isa ProjectedClaims
             for (;predicate,truth) in pending_count_predicates(claims)
-                record(predicate,truth===proven ? 1 : truth===disproven ? 0 : nothing)
+                needed(predicate) && record(predicate,truth===proven ? 1 : truth===disproven ? 0 : nothing)
             end
             for recipe in pending_count_recipes(claims)
                 union!(reads,recipe.reads)
             end
-            claims=materialized_count_claims(claims)
+            for i in eachindex(claims.slots)
+                body=claims.bodies[claims.slots[i]]
+                alias=claims.aliases[i]
+                if isnothing(alias)
+                    union!(reads,get(body,:reads,()))
+                    observe(string(get(body,:predicate,get(body,:definition,nothing))),get(body,:guard,nothing))
+                else
+                    union!(reads,alias.reads)
+                    # Rebinding can replace the predicate or guard. Reading
+                    # these columns never has to finish either identity hash.
+                    branch=something(alias.branch,NamedTuple())
+                    id=get(branch,:predicate,get(body,:predicate,alias.definition))
+                    observe(string(id),get(branch,:guard,get(body,:guard,nothing)))
+                end
+            end
+            continue
         end
         for claim in claims
             def = string(response_field(claim,:definition))
-            guard = string(response_field(claim,:guard))
-            value = guard == "proven" ? 1 : guard == "disproven" ? 0 : nothing
-            record(string(response_field(claim,:predicate,def)),value)
+            observe(string(response_field(claim,:predicate,def)),response_field(claim,:guard))
             union!(reads,response_field(claim,:reads,String[]))
             checks===() || push!(channels,(def,string(response_field(claim,:channel))))
         end
@@ -2659,8 +2677,9 @@ function circuit_design_input(memory,agenda,context,item,groups,declarations)
     id,x,y = action_key(action)
     owner = id==6 && !isnothing(groups) ? point_component(groups,(x,y)) : nothing
     role = isnothing(owner) ? nothing : click_profile(owner,(x,y))
-    features = frozen_response_features("",get(item,:forecasts,declarations),())
     input = filter(v->v.phase=="before",memory.schema)
+    predicates=Set(v.id for v in input if v.kind=="predicate")
+    features = frozen_response_features("",get(item,:forecasts,declarations),();predicates)
     conditions = response_conditions(input,agenda,context,agenda.previous,action,role,features.pre)
     cell = response_history_cell(agenda,context,agenda.previous,id)
     outside = String[]

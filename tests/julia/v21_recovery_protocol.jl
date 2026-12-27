@@ -24,6 +24,17 @@ using Test,TddESCat
             plan=T.cognitive_run_protocol(phase,false)
             ticket=T.cognitive_run_record(plan,(;generator=1),nothing,nothing,nothing)
             @test T.checked_recovery_protocol(phase,ticket,false)==plan
+            carried=merge(phase,Dict("window_carry_version"=>1,"request_order_version"=>1))
+            ordered=T.cognitive_run_protocol(carried,false)
+            @test ordered.window_carry_version==1
+            delivered=T.cognitive_run_record(ordered,(;generator=1),nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(carried,delivered,false)==ordered
+            @test_throws ErrorException T.checked_recovery_protocol(phase,delivered,false)
+            @test_throws ErrorException T.checked_recovery_protocol(carried,ticket,false)
+            for change in (Dict("request_order_version"=>0),Dict("window_carry_version"=>true),
+                           Dict("self_diagnosis_version"=>2),Dict("recursive_discovery_version"=>5))
+                @test_throws ErrorException T.cognitive_run_protocol(merge(carried,change),false)
+            end
             indexed=merge(phase,Dict("join_pair_version"=>3))
             indexed_plan=T.cognitive_run_protocol(indexed,false)
             indexed_proof=T.cognitive_run_record(indexed_plan,(;generator=1),nothing,nothing,nothing)

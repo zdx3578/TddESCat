@@ -289,6 +289,21 @@ class WindowRoutingTests(unittest.TestCase):
                     pending_requests=[request("z", ["u", "v"]), dict(id="x", owner="preservation"),
                                       request("a", ["u", "again"])])
         checked_request_routing(body, groups)
+        current = deepcopy(body)
+        current["request_routing"]["version"] = 2
+        for record in current["request_routing"]["evidence"]:
+            record["origin"] = "w"
+        proof = checked_request_routing(current, groups, previous={})
+        self.assertEqual(proof["z"], {e: [["final", 1, 2, 3]] for e in ("u", "v")})
+        next_window = dict(current, id="later", interventions=[], pressure=dict(
+            cognitive=dict(residual_reads=0, residual_phase_color_domains=0, unread_interventions=0)))
+        self.assertEqual(proof, checked_request_routing(next_window, groups, previous=proof))
+        for stale in ({}, dict(proof, a={"invalid": []}), dict(proof, z={"u": []})):
+            with self.assertRaises(ValueError):
+                checked_request_routing(next_window, groups, previous=stale)
+        for changed in (dict(groups, v="one"), dict(groups, v=None)):
+            with self.assertRaises(ValueError):
+                checked_request_routing(next_window, changed, previous=proof)
         for changed in (dict(groups, v="one"), dict(groups, v=None)):
             with self.assertRaises(ValueError):
                 checked_request_routing(body, changed)

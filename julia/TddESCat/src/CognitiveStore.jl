@@ -1926,6 +1926,13 @@ function cognitive_run_protocol(session,frozen)
         v===guard && (v===0 || v===READER_DERIVATION_VERSION) || error("Invalid fold transport protocol")
         fields=merge(fields,(reader_derivation_version=v,))
     end
+    if haskey(session,"window_carry_version")
+        v=session["window_carry_version"]
+        v===0 || v===1 && !frozen && get(session,"recursive_discovery_version",0)==7 &&
+            get(session,"self_diagnosis_version",0)==3 && get(session,"request_order_version",0)==1 ||
+            error("Unsupported window evidence protocol")
+        fields=merge(fields,(window_carry_version=v,))
+    end
     return (;fields...,track_source_prefix=true,enforce_ordinary_closure=!frozen,
         session_digest=response_digest(session),
         diagnosis_version=get(session,"self_diagnosis_version",0),
@@ -1949,6 +1956,8 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:window_carry_version,0)===get(expected,:window_carry_version,0) ||
+        error("Missing or changed window evidence protocol")
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
