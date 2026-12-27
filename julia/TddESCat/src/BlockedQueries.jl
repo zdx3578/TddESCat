@@ -118,7 +118,7 @@ function register_blocked_query!(agenda,batch,request,consumer,bindings,reason)
         bindings=[hasproperty(b,:history) ? bind_effect_duties(b,prior,b.history) : b for b in bindings]
     end
     owner,wake=query_route(reason)
-    version=response_digest((;batch.context,bindings,reason))
+    version=projection_digest((;batch.context,bindings,reason))
     attempt=isnothing(prior) ? 1 : prior.attempt+1
     previous=isnothing(prior) ? nothing : prior.before
     change=isnothing(prior) ? "first" : prior.reason!=reason ? "blocker_changed" :
@@ -189,7 +189,7 @@ end
 function query_trial_key(context,binding,readers)
     # The endpoint's query_ref includes before_ref. Only a changed model,
     # variable, version or prediction constitutes a new discrimination.
-    signature(p)=p.kind=="endpoint" ? semantic_hash([p.question,p.observation.attempt]) : response_digest(p)
+    signature(p)=p.kind=="endpoint" ? semantic_hash([p.question,p.observation.attempt]) : projection_digest(p)
     probes=sort!([signature(readers[id].probe) for id in binding.readers])
     return semantic_hash((;context,binding.action,binding.producers,binding.reason,probes))
 end
@@ -247,7 +247,7 @@ function query_endpoint_source!(batch,binding,prior,endpoint,service;request=not
         hasproperty(waiting,:observation) && !isnothing(waiting.observation) &&
             waiting.observation.attempt==observation.attempt && continue
         probe=(;kind="endpoint",question,observation)
-        id=response_digest((;batch.before,action,probe))
+        id=projection_digest((;batch.before,action,probe))
         reader=(;id,action,probe)
         recheck=recheck_query_endpoint(saved,request,reader,batch.before)
         if !isnothing(recheck)

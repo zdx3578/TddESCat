@@ -52,3 +52,29 @@ using Test, TddESCat
     @test !hasproperty(T.freeze_query_batch(legacy_batch,arbitration),:role_library)
     @test isempty(T.freeze_query_batch(active,arbitration).role_library.roles)
 end
+
+@testset "受阻提案的直接编码与原始协议一致，读数改动后重新计量" begin
+    T=TddESCat
+    action=Dict("id"=>6,"x"=>14,"y"=>13)
+    context="same"
+    request=(;use="local_effect",action,window="final")
+    reader=(;kind=:quantity_samples,cells=[(1,2,UInt8(3))],evidence=Dict("values"=>Any[true,0,nothing]))
+    probe=(;action,probe=reader)
+    @test T.projection_wire_safe(probe)
+    @test T.projection_digest(probe)==T.response_digest(probe)
+    seen=String[]
+    for value in Any[true, false, "0", 0, Symbol("有色"), 0.125]
+        reader.evidence["values"][1]=value
+        bindings=[(;action,readers=["query"],rejections=[probe])]
+        batch=T.query_batch("before",(;levels_completed=0),context,false;share_roles=true)
+        reason="competing_measurement_successors"
+        ticket=T.register_blocked_query!(T.RelationAgenda(),batch,request,(;owner="relation"),bindings,reason)
+        @test ticket.version==T.response_digest((;context,bindings,reason))
+        @test T.projection_wire_safe(bindings)==!(value isa AbstractFloat)
+        expected=T.semantic_hash((;context,action,producers=["instance"],reason,probes=[T.response_digest(reader)]))
+        binding=(;action,producers=["instance"],reason,readers=["query"])
+        @test T.query_trial_key(context,binding,Dict("query"=>probe))==expected
+        push!(seen,ticket.version)
+    end
+    @test allunique(seen)
+end

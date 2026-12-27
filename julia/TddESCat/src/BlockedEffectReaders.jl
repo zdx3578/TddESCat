@@ -43,7 +43,7 @@ function blocked_effect_plan!(batch,r,evidence,action,obs;goals=(),reads=nothing
     for (e,part) in zip(evidence.effects,r.result.fragments)
         probe=blocked_effect_probe(r.rule,e,part,last(obs.frames))
         id=if !isnothing(probe)
-            ref=response_digest((;batch.before,action,probe))
+            ref=projection_digest((;batch.before,action,probe))
             get!(batch.readers,ref,(;id=ref,action,probe))
             ref
         end
@@ -57,7 +57,7 @@ function blocked_effect_plan!(batch,r,evidence,action,obs;goals=(),reads=nothing
                 error("Mismatched local condition")
             condition=(;p.version,p.applicable)
         end
-        scope=response_digest((;batch.context,action,r.key,condition,evidence.rule,
+        scope=projection_digest((;batch.context,action,r.key,condition,evidence.rule,
             evidence.references,e.port,e.signature,e.binding,e.expected,e.branches,e.reads,
             program=get(e,:expression,nothing),revision=get(get(e,:search,(;)),:grammar_revision,nothing),
             correlation,probe))
