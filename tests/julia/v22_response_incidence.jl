@@ -84,6 +84,45 @@ with_test_kernel(ARGS[1]) do worker
         chained=A.response_diagram(worker,7,7,A.ResponseCell[];edges=path)
         @test chained.rounds>2 && chained.left==chained.right==collect(1:7)
     end
+    @testset "ordered, participating and endpoint witnesses survive restriction" begin
+        before=UInt8[1 1 1 9; 7 7 7 7]
+        middle=UInt8[2 2 3 9; 7 7 7 7]
+        returned=copy(before)
+        idx=A.ResponseIndex()
+        add(event,action,frames)=A.register_response!(worker,idx,
+            A.concrete(event,"root-"*event,(action,-1,-1),before,frames),before;menu=[1,2,3])
+        first_record=add("restore",1,[middle,returned])
+        @test isempty(first_record.net) && length(first_record.restored)==3
+        @test A.response_value(first_record,(0,0),:participation)==2
+        pair=A.role_pattern([(0,0),(1,0)],before)
+        triple=A.role_pattern([(0,0),(1,0),(2,0)],before)
+        start=A.observed_bindings(idx)
+        @test start[pair][(0,0)]==[:process]
+        @test start[triple][(0,0)]==[:participation]
+        @test isempty(A.observed_bindings(idx;purposes=(:endpoint,)))
+        add("hold",2,[before])
+        roles=A.discover_roles(worker,idx)
+        @test length(roles)==2
+        role=only(filter(r->r.pattern==pair,roles))
+        @test only(only(A.role_membership(idx,role)).sources)==(purpose="process",rows=[1])
+        @test isempty(A.propose_roles(worker,idx,before,[1,2],Dict()).offers)
+        altered=copy(before); altered[1,1]=4
+        add("split",3,[altered])
+        # A different pair with the very same shape is still a participant.
+        @test A.observed_bindings(idx)[pair]==Dict((1,0)=>[:participation])
+        @test !haskey(A.observed_bindings(idx;purposes=(:process,)),pair)
+        restricted=A.withdraw_response_roots(worker,idx,["split"])
+        @test A.observed_bindings(restricted)==start
+        @test !haskey(A.withdraw_response_roots(worker,restricted,["restore"]).counters,:multi_window)
+        @test isempty(A.observed_bindings(A.withdraw_response_roots(worker,idx,["restore"])))
+        delayed=A.ResponseIndex()
+        side=copy(before);side[1,1]=2; side[1,3]=3
+        A.register_response!(worker,delayed,
+            A.concrete("delay","root",(1,-1,-1),before,[side,middle,returned]),before)
+        @test length(delayed.ports[:participation].groups)==1
+        @test length(delayed.ports[:process].groups)==3
+        @test !haskey(A.observed_bindings(delayed),pair)
+    end
     @testset "same receipt order, incremental growth and withdrawal" begin
         memory=A.Memory(quotient=worker)
         frame=zeros(UInt8,2,3)

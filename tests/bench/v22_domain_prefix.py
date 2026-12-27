@@ -62,7 +62,7 @@ def replay(proc, output):
             proc.stdin.flush()
             if continuous:
                 counts["eligible"] += 1
-                known.append(dict(before=current, event=str(step), command=action, prior=image, after=frames[-1]))
+                known.append(dict(before=current, event=str(step), command=action, prior=image, after=frames[-1], frames=frames))
                 current = str(step)
                 attempts[tuple(action)] += 1
             else:

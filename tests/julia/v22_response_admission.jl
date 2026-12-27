@@ -81,5 +81,44 @@ N.with_backend(N.contract()) do
         @test isempty(new.points) && new.stamp.settled==1
         @test_throws ErrorException T.verify_response_prefix(prefix,m,k,shifted,false)
     end
+    @testset "intermediate frames survive the public prefix and supplier binding" begin
+        k=T.OnlineKnowledge()
+        m=A.Memory(solve=N.solve)
+        initial=fill(UInt8(9),6,7)
+        initial[2:3,3].=1
+        start=observation("s",nothing,initial,Dict("id"=>0),1)
+        after=copy(initial);after[2:3,3].=0
+        mid=copy(initial);mid[2:3,3].=3
+        change=observation("a","s",after,Dict("id"=>6,"x"=>3,"y"=>1),2)
+        pushfirst!(change.observation.frames,mid)
+        record!(k,start,change)
+        root=observation("t",nothing,initial,Dict("id"=>0),3)
+        held=observation("b","t",initial,Dict("id"=>6,"x"=>4,"y"=>1),4)
+        pushfirst!(held.observation.frames,mid)
+        record!(k,root,held)
+        shifted=observation("u",nothing,circshift(initial,(1,1)),Dict("id"=>0),5)
+        prefix=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        actions=T.public_action_candidates(shifted.observation,1;role_points=prefix.points)
+        decision=(;ranked=[(;action) for action in actions.actions],actions.click_domain)
+        accepted=T.admit_response_roles(prefix,m,k,shifted,decision,1)
+        report=T.freeze_response_domain(accepted,decision.ranked)
+        @test report.member_version==prefix.plan.projection.version==2
+        @test report.census["multi_window"]==2 && report.census["restored"]==2
+        @test only(only(report.programs).membership)==(origin=(2,1),sources=[
+            (purpose="endpoint",rows=[1]),(purpose="participation",rows=[1,2]),(purpose="process",rows=[1,2])])
+        @test all(e->e[3:4]==(1,0),only(accepted.allowed).offer.targets)
+        if !isempty(ARGS)
+            history=[(;before=s.event["event_id"],event=r.event["event_id"],command=T.action_key(r.observation.action),
+                    prior=collect.(eachrow(last(s.observation.frames))),after=collect.(eachrow(last(r.observation.frames))),
+                    frames=[collect.(eachrow(f)) for f in r.observation.frames]) for (s,r) in ((start,change),(root,held))]
+            T.atomic_json(only(ARGS)*".phases",(;report,history,frame=collect.(eachrow(last(shifted.observation.frames))),
+                candidates=decision.ranked))
+        end
+        push!(k.dependencies.invalid,"read-a")
+        next=T.prepare_response_prefix!(m,k,shifted,Dict();locked=false)
+        @test isempty(next.plan.offers) && next.stamp.settled==1
+        @test !isempty(A.observed_bindings(m.quotient.responses;purposes=(:process,)))
+        @test isempty(A.observed_bindings(m.quotient.responses;purposes=(:endpoint,)))
+    end
 end
 end

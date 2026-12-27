@@ -1,5 +1,6 @@
 """Independent V22 reconstruction on public images, without calling the planner or GAP."""
 from collections import Counter, defaultdict
+from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations
 import json
@@ -29,36 +30,74 @@ def legal(cmd, frame, menu):
                           if a == 6 else x == y == -1)
 
 
-def members(history):
-    """Block membership by concrete point signatures, not reported partitions."""
-    changes = defaultdict(list)
+@lru_cache(maxsize=64)
+def pixel_paths(shape, start, windows):
+    """Cache only pure pixel comparisons with the complete immutable input as key."""
+    prior = np.frombuffer(start, dtype=np.uint8).reshape(shape)
+    paths = defaultdict(list)
+    for k, image in enumerate(windows, 1):
+        after = np.frombuffer(image, dtype=np.uint8).reshape(shape)
+        ys, xs = np.nonzero(prior != after)
+        for x, y, a, b in zip(xs, ys, prior[ys, xs], after[ys, xs], strict=True):
+            paths[int(x), int(y)].append((k, int(a), int(b)))
+        prior = after
+    return tuple((site, (len(windows), tuple(path))) for site, path in paths.items())
+
+
+def ordered_paths(r, version):
+    """Read every public window. Never accept a supplied list of derived edits."""
+    before, after = np.asarray(r["prior"], dtype=np.uint8), r["after"]
+    frames = r.get("frames", [after]) if version == 2 else [after]
+    require(len(frames) > 0, "missing phase input")
+    windows = tuple(np.asarray(f, dtype=np.uint8) for f in frames)
+    require(all(f.shape == before.shape for f in windows), "phase outside the bound image")
+    require(np.array_equal(after, windows[-1]), "phase did not reach the declared endpoint")
+    return pixel_paths(before.shape, before.tobytes(), tuple(f.tobytes() for f in windows))
+
+
+def members(history, version=1):
+    """Rebuild independent whole-member classes from the actual frames."""
+    require(type(version) is int and version in (1, 2), "unknown member projection")
+    endpoint, process = defaultdict(list), defaultdict(list)
     for i, r in enumerate(history):
-        if "edits" not in r:
-            before, after = r["prior"], r["after"]
-            ys, xs = np.nonzero(before != after)
-            r["edits"] = [(int(x), int(y), int(p), int(q))
-                          for x, y, p, q in zip(xs, ys, before[ys, xs], after[ys, xs])]
-        for x, y, p, q in r["edits"]:
-            changes[x, y].append((i, p, q))
-    patterns = defaultdict(set)
-    blocks = set()
-    for exact in (True, False):
+        for site, trace in ordered_paths(r, version):
+            _, path = trace
+            p, q = path[0][1], path[-1][2]
+            if p != q:
+                endpoint[site].append((i, p, q))
+            if version == 2:
+                process[site].append((i, trace))
+    views = [("endpoint", endpoint), ("participation", process if version == 2 else endpoint)]
+    if version == 2:
+        views.append(("process", process))
+    patterns = defaultdict(dict)
+    projected = {}
+    for purpose, changes in views:
         cells = defaultdict(list)
         for site, sig in changes.items():
-            cells[tuple(sig) if exact else tuple(s[0] for s in sig)].append(site)
+            key = tuple(s[0] for s in sig) if purpose == "participation" else tuple(sig)
+            cells[key].append(site)
         for group in cells.values():
             if len(group) < 2:
                 continue
             group = tuple(sorted(group))
-            if group in blocks:
-                continue
-            blocks.add(group)
             u, v = group[0]
-            for i, _, _ in changes[u, v]:
-                prior = history[i]["prior"]
-                pattern = tuple((x-u, y-v, int(prior[y, x])) for x, y in group)
-                patterns[pattern].add((u, v))
+            for entry in changes[u, v]:
+                i = entry[0]
+                key = group, i
+                if key not in projected:
+                    prior = history[i]["prior"]
+                    pattern = tuple((x-u, y-v, int(prior[y, x])) for x, y in group)
+                    projected[key] = patterns[pattern].setdefault((u, v), {})
+                projected[key].setdefault(purpose, []).append(history[i]["event"])
     return patterns
+
+
+def membership_proof(origins, supports, rows):
+    positions = {(r["event"], origin): i for i, (r, origin) in enumerate(rows, 1)}
+    return [dict(origin=list(o), sources=[
+        dict(purpose=p, rows=[positions[event, o] for event in events])
+        for p, events in supports[o].items()]) for o in origins]
 
 
 def match(frame, pattern, origin):
@@ -102,6 +141,8 @@ def check_program(p, history, patterns, by_event):
     program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes")}
     if "reader" in p:
         program["reader"] = p["reader"]
+    if "membership" in p:
+        program["membership"] = p["membership"]
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
     rows, inputs, outputs = [], [], []
     for r in history:
@@ -112,6 +153,8 @@ def check_program(p, history, patterns, by_event):
                 inputs.append(features(pattern, origin, r["command"], previous["command"][0] if previous else 0))
                 outputs.append(tuple(int(r["after"][y+origin[1], x+origin[0]]) for x, y, _ in pattern))
     require(rows and [[r["event"], list(o)] for r, o in rows] == p["atoms"], "incomplete response source")
+    if "membership" in p:
+        require(p["membership"] == membership_proof(origins, patterns[pattern], rows), "unproven member sources")
     names = ["command"]
     if any(row["command"] == 6 for row in inputs):
         names.append("radius")
@@ -267,6 +310,12 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
     ids_set = set(ids)
     source = [r for r in history if r["event"] in ids_set]
     require([r["event"] for r in source] == ids, "post-cutoff or foreign history")
+    member_version = report.get("member_version", 1)
+    multi = (report.get("census") or {}).get("multi_window")
+    require((member_version == 1 and multi is None or member_version == 2
+             and type(multi) is int and multi > 0 and multi == sum(len(r.get("frames", [])) > 1 for r in source))
+            and all(("membership" in p) == (member_version == 2) for p in report["programs"]),
+            "ordered interaction evidence missing or downgraded")
     if stamp["locked"]:
         require(not report["offers"] and not report["probes"] and not report["programs"], "locked expansion")
     check_capacity(report, frame, menu, candidates)
@@ -305,7 +354,7 @@ def audit_domain(report, history, frame, candidates, *, before, menu, attempts=N
         r["after"] = np.asarray(r["after"], dtype=np.uint8)
         require(r["prior"].shape == r["after"].shape == frame.shape and 1 <= r["command"][0] <= 6,
                 "invalid response domain")
-    patterns = members(source)
+    patterns = members(source, member_version)
     programs = report["programs"]
     proofs = [check_program(p, source, patterns, by_event) for p in programs]
     offers = {}
@@ -362,7 +411,7 @@ class OperationalAudit:
         self.attempts[key] += 1
         if continuous:
             history.append(dict(event=event["event_id"], before=event["before_ref"], command=key,
-                                prior=frame, after=current["frame"][-1]))
+                                prior=frame, after=current["frame"][-1], frames=current["frame"]))
         return result
 
 

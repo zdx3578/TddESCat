@@ -282,7 +282,7 @@ class Receipts:
             self.open[event_id].append(use)
         if valid_history:
             self.history[event_id] = dict(event=event_id, before=event["before_ref"], command=cmd,
-                                          prior=image(prior["frame"][-1]), after=image(data["frame"][-1]))
+                                          prior=image(prior["frame"][-1]), after=image(data["frame"][-1]), frames=data["frame"])
         if boundary != "continuous":
             self.segment += 1
             return

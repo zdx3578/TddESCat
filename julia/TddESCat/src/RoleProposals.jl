@@ -280,6 +280,7 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     end
     apply_projection_review!(worker,work,plan,jobs,pending)
     plan.projection=projection_diagnosis(index.work,work)
+    haskey(index.counters,:multi_window) && (plan.projection=merge(plan.projection,(version=2,)))
     index.work=work
     rank_role_offers!(plan,worker,pending)
     count_offer!(plan,:offered,length(plan.offers))

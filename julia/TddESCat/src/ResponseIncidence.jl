@@ -200,10 +200,14 @@ end
 
 function response_value(record,site,purpose)
     purpose===:endpoint && return get(record.net,site,1)
-    purpose===:participation && return 1+Int(haskey(record.net,site))
+    purpose===:participation && return 1+Int(haskey(record.phase,site))
     purpose===:process && return get(record.phase,site,1)
     throw(ArgumentError("unknown response purpose"))
 end
+
+# A restored site participated. Only the endpoint projection may forget
+# intermediate movement. Insertion and withdrawal must touch the same sites.
+response_sources(record,purpose)=purpose===:endpoint ? record.net : record.phase
 
 # A new observation can only split a previous block. Collect the touched
 # roles, keeping one original member per letter and its entire preimage.
@@ -215,7 +219,7 @@ function refine_response!(worker,index,record)
     touched=NamedTuple[]
     for purpose in ResponsePurposes
         partition=index.ports[purpose]
-        sources=purpose===:process ? record.phase : record.net
+        sources=response_sources(record,purpose)
         by_role=Dict{Int,Dict{Int,Vector{Address}}}()
         for site in keys(sources)
             k=get(partition.owner,site,0)
@@ -295,6 +299,7 @@ function index_response!(index,record)
         push!(get!(Vector{Int},index.positions,site),k)
     end
     count_response!(index,:observations)
+    length(change.windows)>1 && count_response!(index,:multi_window)
     count_response!(index,:phase_sites,length(record.phase))
     count_response!(index,:net_sites,length(record.net))
     count_response!(index,:restored,length(record.restored))
@@ -359,7 +364,7 @@ function restricted_responses(worker,index,keep)
         affected=BitSet()
         for id in retired
             record=index.records[id]
-            for site in keys(purpose===:process ? record.phase : record.net)
+            for site in keys(response_sources(record,purpose))
                 push!(affected,old.owner[site])
             end
         end

@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 import unittest
 
-from scripts.v22_operational import audit_domain
+import numpy as np
+
+from scripts.v22_operational import audit_domain, digest, members
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/v22_admission.json"
 
@@ -26,6 +28,55 @@ class TestOperational(unittest.TestCase):
             self.assertEqual(p["targets"], [(3, 2, 1, 0), (3, 3, 1, 0)])
             self.assertEqual(p["negative"], [(1, (6, 5, 2))])
 
+    def test_ordered_classes_and_restriction(self):
+        old = np.array([[1, 1, 1, 9]], dtype=np.uint8)
+        middle = np.array([[2, 2, 3, 9]], dtype=np.uint8)
+        r = dict(event="a", prior=old, after=old, frames=[middle, old])
+        pair = ((0, 0, 1), (1, 0, 1))
+        triple = (*pair, (2, 0, 1))
+        self.assertEqual(members([r]), {})
+        self.assertEqual(members([r], 2), {
+            pair: {(0, 0): {"process": ["a"]}},
+            triple: {(0, 0): {"participation": ["a"]}}})
+        # Same endpoint and participation but a different path order.
+        other = np.array([[2, 3, 3, 9]], dtype=np.uint8)
+        r["frames"] = [middle, other, old]
+        self.assertEqual(members([r], 2), {triple: {(0, 0): {"participation": ["a"]}}})
+        r["frames"] = [other, old]
+        self.assertEqual(members([r], 2)[pair], {(1, 0): {"process": ["a"]}})
+        r["frames"] = [middle, old]
+        self.assertEqual(members([r], 2)[pair], {(0, 0): {"process": ["a"]}})
+        for frames in ([], [middle], [old[:, :-1], old]):
+            with self.assertRaises(ValueError):
+                members([dict(r, frames=frames)], 2)
+
+    def test_ordered_receipt_and_forged_membership(self):
+        sample = json.loads(FIXTURE.with_name("v22_admission_phases.json").read_text())
+        self.assertEqual(len(verify(deepcopy(sample))), 2)
+        for bad in ("phase", "source", "duplicate", "downgrade", "window"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                changed = deepcopy(sample)
+                report = changed["report"]
+                p, = report["programs"]
+                if bad == "phase":
+                    changed["history"][0]["frames"][0][1][2] = 5
+                if bad == "source":
+                    p["membership"][0]["sources"][0]["rows"].append(2)
+                if bad == "duplicate":
+                    p["membership"][0]["sources"].append(p["membership"][0]["sources"][0])
+                if bad == "downgrade":
+                    report.pop("member_version")
+                    p.pop("membership")
+                if bad == "window":
+                    report["census"]["multi_window"] = 1
+                # Re-sign everything. The independent relation must still reject this proof.
+                program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes", "membership") if k in p}
+                p["version"] = digest(dict(program=program, atoms=p["atoms"]))
+                for offer in report["offers"]:
+                    offer["question"] = digest(["operational", [p["version"], offer["origin"], offer["group"]]])
+                    offer["supplier"] = digest(["operational", [offer["question"], offer["command"]]])
+                verify(changed)
+
     def test_post_selection_cannot_buy_credit(self):
         self.sample["report"]["supplements"] = [[6, 4, 3]]
         self.sample["candidates"].append(dict(action=dict(id=6, x=4, y=3)))
@@ -36,7 +87,6 @@ class TestOperational(unittest.TestCase):
 
     def test_ambiguous_translation(self):
         from hashlib import sha256
-        import numpy as np
 
         self.sample["frame"][0][:] = self.sample["frame"][1][:] = [1, 9, 9, 9, 9, 9, 9]
         stamp = self.sample["report"]["stamp"]

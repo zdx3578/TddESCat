@@ -25,7 +25,8 @@ def compare(inputs, answers, atoms, key):
 def deletion_evidence(p, history):
     """Keep all output addresses fixed, including sites with a dropped pre-value test."""
     by_event = {r["event"]: r for r in history}
-    shape, locations, rows, inputs, answers, _, _, _ = check_program(p, history, members(history), by_event)
+    shape, locations, rows, inputs, answers, _, _, _ = check_program(
+        p, history, members(history, 2 if "membership" in p else 1), by_event)
     atoms, axes = p["atoms"], p["axes"]
     readings = {name: compare(inputs, answers, atoms,
                               lambda f: projection(f, [k for k in axes if k != name])) for name in axes}

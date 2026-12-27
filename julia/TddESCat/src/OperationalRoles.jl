@@ -252,10 +252,10 @@ function apply_role(worker,role,frame,origin,command;previous=0)
     role_result(role,origin,command,word,previous)
 end
 
-# The participating and exact-answer quotients can overlap. Preserve both
-# sources of evidence for the same concrete geometry. Restriction to a
+# Ordered process, participation and endpoint classes can overlap.
+# Preserve each purpose for the same concrete geometry. Restriction to a
 # visible value is performed per receipt, never across an unseen frame.
-function observed_bindings(index;purposes=(:participation,:endpoint))
+function observed_bindings(index;purposes=ResponsePurposes)
     roots=Dict{RolePattern,Dict{Address,Vector{Symbol}}}()
     for purpose in purposes
         partition=index.ports[purpose]
@@ -265,7 +265,7 @@ function observed_bindings(index;purposes=(:participation,:endpoint))
             origin=first(points)
             for id in index.positions[origin]
                 record=index.records[id]
-                haskey(record.net,origin) || continue
+                haskey(response_sources(record,purpose),origin) || continue
                 pattern=role_pattern(points,record.prior)
                 locations=get!(Dict{Address,Vector{Symbol}},roots,pattern)
                 names=get!(Vector{Symbol},locations,origin)
@@ -274,6 +274,29 @@ function observed_bindings(index;purposes=(:participation,:endpoint))
         end
     end
     roots
+end
+
+# The rows for each projection refer to the frozen (event, origin) atoms.
+# A recovered process has no endpoint witness. An ordered witness is never
+# converted into a permission to write any of its intermediate colours.
+function role_membership(index,role)
+    results=NamedTuple[]
+    for origin in role.origins
+        sites=bound_sites(role.pattern,origin)
+        sources=NamedTuple[]
+        for purpose in ResponsePurposes
+            partition=index.ports[purpose]
+            owner=get(partition.owner,origin,0)
+            owner>0 && length(partition.groups[owner])==length(sites) &&
+                all(s->get(partition.owner,s,0)==owner,sites) || continue
+            rows=Int[i for (i,e) in pairs(role.examples) if e.origin==origin &&
+                haskey(response_sources(index.records[e.id],purpose),origin)]
+            isempty(rows) || push!(sources,(;purpose=string(purpose),rows))
+        end
+        isempty(sources) && error("No surviving member source")
+        push!(results,(;origin,sources))
+    end
+    results
 end
 
 # Retain one action relation for all bindings proven to be translations

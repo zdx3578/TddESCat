@@ -32,12 +32,12 @@ def visible(frame, pattern, origins):
     return found == 1
 
 
-def scopes(history, frame):
+def scopes(history, frame, version=1):
     frame = np.asarray(frame, dtype=np.uint8)
     for r in history:
         r["prior"] = np.asarray(r["prior"], dtype=np.uint8)
         r["after"] = np.asarray(r["after"], dtype=np.uint8)
-    return [(pattern, site) for pattern, locations in sorted(members(history).items())
+    return [(pattern, site) for pattern, locations in sorted(members(history, version).items())
             if visible(frame, pattern, locations) for site in sorted(locations)]
 
 
@@ -66,7 +66,8 @@ class Projections:
             self.previous, self.bindings, self.expected = [], set(), None
             self.totals["withdrawn"] += 1
             old = 0
-        current = scopes(history, frame)
+        version = report.get("member_version", 1)
+        current = scopes(history, frame, version)
         active = set(current)
         require(len(active) == len(current), "repeated origin in query")
         retained = active & self.bindings
@@ -87,7 +88,7 @@ class Projections:
             pattern, site = self.expected
             hits = sum(int(match(r["prior"], pattern, site)) for r in history)
             future = dict(pattern=list(map(list, pattern)), origin=list(site), through=n, matched=hits)
-        expected = dict(version=1, summary=summary, outcome=outcome, next=future,
+        expected = dict(version=version, summary=summary, outcome=outcome, next=future,
                         retained=len(retained), retired=len(self.bindings-retained))
         require(expected == recorded, "member cost, forecast or scope drift")
         self.totals.update(summary)
@@ -116,7 +117,7 @@ class ProjectionLedger:
             return dict(status="unmeasured")
         key = event["event_id"]
         if continuous:
-            self.input[key] = dict(event=key, prior=prior["frame"][-1], after=reply["frame"][-1])
+            self.input[key] = dict(event=key, prior=prior["frame"][-1], after=reply["frame"][-1], frames=reply["frame"])
         if not report:
             return dict(status="isolated")
         trials = []
@@ -133,7 +134,10 @@ class ProjectionLedger:
                 require(ids == report["events"] and locked == report["stamp"]["locked"],
                         "last projection differs from decision")
             records = [self.input[k] for k in ids]
-            stage = dict(events=ids, stamp=dict(locked=locked))
+            version = (sample or {}).get("version", 1)
+            if r is stages[-1] and sample:
+                require(version == report.get("member_version", 1), "misbound member projection")
+            stage = dict(events=ids, stamp=dict(locked=locked), member_version=version)
             status = self.checker.verify(stage, records, prior["frame"][-1], sample)
             trials.append(dict(status=status, evidence=sample, generation=self.generation, sequence=r["sequence"]))
         return dict(**trials[-1], previous_trials=trials[:-1])

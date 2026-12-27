@@ -49,6 +49,7 @@ function role_supplier_record(index,role)
     atoms=[(index.records[e.id].change.event,e.origin) for e in role.examples]
     program=(;role.pattern,role.origins,alternatives=[string.(k) for k in role.alternatives],axes=string.(role.axes))
     isnothing(role.reader) || (program=merge(program,(reader=role.reader.proof,)))
+    haskey(index.counters,:multi_window) && (program=merge(program,(membership=AdjacentEffects.role_membership(index,role),)))
     (;program...,version=semantic_hash((;program,atoms)),atoms,role.obstruction,role.deletions,
        role.unresolved,conflicts=collect(role.conflict))
 end
@@ -98,6 +99,7 @@ function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)
     # candidate deletion different from an ablation of the ranking signal.
     events=isnothing(index) ? String[] : String[r.change.event for r in index.records]
     report=(;version=1,stamp,capacity,domain,programs,offers,probes,counts,census,events)
+    !isnothing(index) && haskey(index.counters,:multi_window) && (report=merge(report,(member_version=2,)))
     (;allowed,report,actions)
 end
 
