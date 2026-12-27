@@ -832,12 +832,14 @@ def checked_effect_query_table(row, checked, *, action=None, reference_version=0
     return expected
 
 
-def checked_request_routing(body, groups):
+def checked_request_routing(body, groups, *, previous=None):
     """Rebuild the ordering from residuals and the independent confirmation ledger."""
     if (body.get("discovery") or {}).get("version") not in (4, 5):
         if "request_routing" in body:
             raise ValueError("Unversioned construction scheduling evidence")
-        return
+        return previous
+    carry = previous is not None
+    retained = {}
     requests = sorted(body["pending_requests"], key=lambda r: r["id"])
     original = [r["id"] for r in requests]
     residuals = {r["event"]: r["residuals"] for r in body["interventions"]}
@@ -852,14 +854,26 @@ def checked_request_routing(body, groups):
         raise ValueError("Cognitive pressure changed before scheduling")
     indices, evidence, moves, ranks = [], [], [], {}
     for index, row in enumerate(requests):
-        if row["owner"] != "construction" or row["window"] != body["id"]:
+        if row["owner"] != "construction":
             continue
-        refs = sorted(set(row["source"]["events"]).intersection(residuals))
-        events = [e for e in refs if residuals[e]]
+        if row["window"] == body["id"]:
+            refs = set(row["source"]["events"]).intersection(residuals)
+            basis = {e: None if residuals[e] is None else [list(t) for t in sorted(set(map(scope, residuals[e])))]
+                     for e in refs}
+        elif carry:
+            basis = previous.get(row["id"])
+            if basis is None or not set(basis) <= set(row["source"]["events"]):
+                raise ValueError("Detached construction evidence")
+        else:
+            continue
+        retained[row["id"]] = basis
+        events = sorted(e for e, facts in basis.items() if facts)
         known = sorted({groups[e] for e in events if groups.get(e) is not None})
-        missing = [e for e in refs if residuals[e] is None or groups.get(e) is None]
-        domains = {scope(q) for e in events for q in residuals[e]}
+        missing = sorted(e for e, facts in basis.items() if facts is None or groups.get(e) is None)
+        domains = {tuple(q) for e in events for q in basis[e]}
         evidence.append(dict(id=row["id"], events=events, groups=known, missing=missing, domains=len(domains)))
+        if carry:
+            evidence[-1]["origin"] = row["window"]
         indices.append(index)
         ranks[row["id"]] = (len(known) if not missing else 0, domains)
     for stop in range(1, len(indices)):
@@ -873,9 +887,10 @@ def checked_request_routing(body, groups):
                 break
             moves.append(dict(before=left["id"], preferred=right["id"], reason="more_independent_residual_groups"))
             requests[a], requests[b] = right, left
-    expected = dict(version=1, original=original, evidence=evidence, moves=moves, ordered=[r["id"] for r in requests])
+    expected = dict(version=2 if carry else 1, original=original, evidence=evidence, moves=moves, ordered=[r["id"] for r in requests])
     if requests != body["pending_requests"] or body.get("request_routing") != expected:
         raise ValueError("Construction order does not follow its current independent residual groups")
+    return retained if carry else None
 
 
 def compare_runtime_diagnosis(public, snapshot, report):
@@ -898,6 +913,12 @@ def compare_runtime_diagnosis(public, snapshot, report):
         raise ValueError("Unknown session history diagnosis routing version")
 
     records = diagnosis_records(public,snapshot)
+    carry = session.get("window_carry_version", 0)
+    if type(carry) is not int or carry not in (0, 1) or carry and (
+            session.get("recursive_discovery_version") != 7 or version != 3
+            or session.get("request_order_version") != 1 or session.get("frozen")):
+        raise ValueError("Invalid construction evidence version")
+    bases = {} if carry else None
     requests = {}
     unpublished = {}
     consumed = set()
@@ -1145,7 +1166,11 @@ def compare_runtime_diagnosis(public, snapshot, report):
                         from scripts.v19_discovery import discovery_window_report
                         comparison["discovery"] = discovery_window_report(
                             body, checked_answers=answers if reference_version else None)
-                checked_request_routing(body, discovery_groups)
+                bases = checked_request_routing(body, discovery_groups, previous=bases)
+                if carry:
+                    manifest = json.loads(public_blob(public, published["manifest"]))
+                    if manifest["self_diagnosis"].get("construction_evidence") != bases:
+                        raise ValueError("Construction evidence changed across publication")
                 if session.get("request_order_version") == 1 and "request_routing" in body:
                     routing_record = body["request_routing"]
                     comparison["scheduling"] = dict(

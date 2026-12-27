@@ -41,6 +41,31 @@ end
         pending=(;pending_requests=[make("a",["e","dup"]),make("b",["e","f"])])
         routed,proof=T.route_window_requests(pending,rows,T.diagnosis_pressure(rows),groups,"w")
         @test proof.ordered==["b","a"]
+        # A restart rehydrates only source-linked residual domains. The
+        # next window can contain no residuals of its own.
+        saved,snapshot=T.route_window_requests(pending,rows,T.diagnosis_pressure(rows),groups,"w";
+            previous=Dict())
+        @test snapshot.version==2 && snapshot.ordered==["b","a"]
+        restored=T.parse_json(T.JSON.json(saved))
+        history=restored["construction_evidence"]
+        live=(;pending_requests=sort(restored["pending_requests"];by=x->x["id"]))
+        replay(g)=T.route_window_requests(live,NamedTuple[],T.diagnosis_pressure(NamedTuple[]),g,"next";previous=history)
+        again,report=replay(groups)
+        @test report.ordered==["b","a"] && report.moves==snapshot.moves
+        @test again.construction_evidence==history
+        @test last(replay(Dict("e"=>"1","dup"=>"1"))).ordered==["a","b"]
+        @test last(replay(Dict("e"=>"1","dup"=>"1","f"=>"1"))).ordered==["a","b"]
+        @test last(replay(groups)).ordered==["b","a"]
+        @test_throws ErrorException T.route_window_requests(live,rows,T.diagnosis_pressure(rows),groups,"next";
+            previous=Dict())
+        # A fresh named tuple and a saved JSON array represent the same scope.
+        mixed=(;pending_requests=[first(live.pending_requests),merge(make("d",["u","v"]),(;window="next"))])
+        fresh=[merge(rows[i],(;event=event)) for (i,event) in pairs(["u","v"])]
+        active=merge(groups,Dict("u"=>"3","v"=>"4"))
+        later,order=T.route_window_requests(mixed,fresh,T.diagnosis_pressure(fresh),active,"next";previous=history)
+        @test order.ordered==["d","a"] && Set(keys(later.construction_evidence))==Set(["a","d"])
+        @test_throws ErrorException T.route_window_requests(live,rows,T.diagnosis_pressure(rows),groups,"next";
+            previous=merge(history,Dict("a"=>Dict("unrelated"=>nothing))))
         bank=(;queue=["a","b"],tasks=Dict(id=>(;front=(;catalog="c"),domain=scope) for id in ["a","b"]))
         req=T.parse_json(T.JSON.json(routed.pending_requests))
         selected()=T.active_window_construction_request(req,(;constructions=bank),obs)

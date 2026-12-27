@@ -26,6 +26,32 @@ class ContextTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_pending_order(dict(state, **bad), r)
 
+    def test_carry_does_not_allow_midwindow_evidence_substitution(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from scripts.v14_public_prefix import committed_action_verdicts
+
+        requests = [dict(id="q", owner="construction", window="w")]
+        state = dict(request_order_version=1, record="r", pending_requests=requests,
+                     retired_requests=[], construction_evidence={"q": {"e": [["final", -1, 0, 1]]}})
+        data = {"r": dict(pending_requests=requests)}
+        for key, parent in (("last", "mid"), ("mid", "start"), ("start", None)):
+            data[key] = dict(self_diagnosis=state.copy(), parent=parent)
+        session = dict(request_order_version=1, window_carry_version=1)
+        with TemporaryDirectory() as d, patch("scripts.v14_public_prefix.public_blob",
+                side_effect=lambda public, ref: json.dumps(data[ref])), patch(
+                "scripts.v14_public_prefix.read_public_file", return_value=(json.dumps(session),)):
+            public = Path(d)
+            (public / "learning").mkdir()
+            (public / "learning/session.json").touch()
+            self.assertEqual(committed_action_verdicts(public, "last"), {})
+            for replacement in ({}, {"q": {"other": None}}, None):
+                data["mid"]["self_diagnosis"]["construction_evidence"] = replacement
+                with self.assertRaisesRegex(ValueError, "Changed construction evidence"):
+                    committed_action_verdicts(public, "last")
+
     def test_revision_protection_is_limited_to_current_service(self):
         from scripts.v19_context import revision_continuations
 
