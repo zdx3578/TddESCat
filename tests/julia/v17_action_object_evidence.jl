@@ -275,3 +275,35 @@ end
     @test result.distinction.left.output!=result.distinction.right.output
     @test TC.history_scope(agenda,result.context).width>result.distinction.scope.width
 end
+
+@testset "Endpoint history preserves individual source references on action revision" begin
+    frame=zeros(UInt8,4,4)
+    entries=[action_object_entry(i,Dict("id"=>i==1 ? 0 : 1),[frame]) for i in 1:5]
+    # Match the tuple returned by endpoint_history_from and the vector form
+    # retained in archived tests. Prefix order is still part of the work ID.
+    function revision(prefix)
+        index=TC.DependencyIndex()
+        before,observed,current=entries[3:5]
+        source=TC.record_action_object!(index,before,observed,TC.receipt_pattern(before,observed),
+            "decision-4",(),(),Dict()).source
+        reads=(;before=source.before,prefix)
+        scope=(;transition="end-a",definition="suffix-v2",context="scene")
+        work=TC.interpretation_work_id(source.event,"endpoint_history_condition",scope,reads)
+        row=(;source.event,source.before,scope,reads,work)
+        run()=TC.action_object_revisions!(index,current.event,[row],(),Dict(),(;))
+        local item=only(run())
+        @test isempty(run())
+        @test item.pre_action_cutoff==3 && item.source==source.event
+        @test index.owners[TC.action_object_owner(source.event)].origin.source==source
+        @test all(ref->ref in index.owners[TC.action_object_owner(source.event)].reads,item.source_reads)
+        return item
+    end
+    pair=("receipt-1","receipt-2")
+    item=revision(pair)
+    @test item.source_reads==["receipt-1","receipt-2","receipt-3","receipt-4"]
+    @test revision(collect(pair)).version==item.version
+    @test revision(reverse(pair)).evidence.work!=item.evidence.work
+    @test revision((pair...,"receipt-2","receipt-3")).source_reads==item.source_reads
+    @test revision(("receipt-1",)).source_reads==["receipt-1","receipt-3","receipt-4"]
+    @test revision(()).source_reads==["receipt-3","receipt-4"]
+end

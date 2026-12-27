@@ -261,7 +261,9 @@ function action_object_revisions!(index,event,history,contracts,phase_answers,ro
         isnothing(source) && error("Historical interpretation lost its recorded action")
         row.before==source.before && source.observed_at<=event["sequence"] ||
             error("History interpretation changed its original action prefix")
-        original_reads=[row.reads.before;row.reads.prefix]
+        # endpoint_history_from emits a tuple. Keep its exact order in
+        # row.work but pass each receipt separately to the provenance set.
+        original_reads=(row.reads.before,row.reads.prefix...)
         evidence=(;kind="endpoint_history_condition",source=row.event,row.work,
             scope=row.scope,dependencies=[row.scope.transition,row.scope.definition])
         if dynamic_interpretations
