@@ -17,7 +17,8 @@ def review(public, image, *, compare_reads=False):
                        effect_transport_version=image.get("effect_transport_version", 0),
                        phase_branch_version=image.get("phase_branch_version", 0),
                        read_generation_version=image.get("read_generation_version", 0),
-                       read_factor_version=image.get("read_factor_version", 0))
+                       read_factor_version=image.get("read_factor_version", 0),
+                       read_opportunity_version=image.get("read_opportunity_version", 0))
     else:
         session = json.loads((public / "learning/session.json").read_bytes())
     audit = InventionAudit(compare_reads=compare_reads)
@@ -44,7 +45,8 @@ def review(public, image, *, compare_reads=False):
                                 effect_transport_version=session["effect_transport_version"],
                                 phase_branch_version=session["phase_branch_version"],
                                 read_generation_version=session["read_generation_version"],
-                                read_factor_version=session.get("read_factor_version", 0))
+                                read_factor_version=session.get("read_factor_version", 0),
+                                read_opportunity_version=session.get("read_opportunity_version", 0))
                 check["effect_invention"] = row["judgment"]
             else:
                 decision = json.loads((public / "decisions" / ref).read_bytes())
@@ -58,7 +60,9 @@ def review(public, image, *, compare_reads=False):
     require(image is None or next(rows, None) is None, "Unknown receipt")
     report = dict(game=game, **audit.report())
     if compare_reads and audit.reader is not None:
-        report["read_generation_comparisons"] = audit.reader.comparisons()
+        from scripts.v22_read_health import measured_methods, method_counts
+        methods, report["read_generation_comparisons"] = measured_methods(audit)
+        report["read_health"] = dict(**methods, populations=method_counts(methods), fixed_replay=image is not None)
     if session.get("phase_branch_version") and not session["frozen"]:
         report["phase_lineage"] = dict(**lineage.report(), fixed_replay=image is not None)
     return report

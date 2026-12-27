@@ -155,6 +155,7 @@ class Context:
                 launch["review_verification"] = v22_reflection.VERSION
                 launch["step_health_version"] = v22_health_review.VERSION
                 launch["category_progress_version"] = 1
+                launch["read_health_version"] = 1
                 launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
@@ -189,7 +190,7 @@ def run_game(work):
     if row.get("status") == "audited" and "receipts" in row:
         try:
             row["reflection"] = v22_reflection.review(Path(row["public"]), report/game, seal,
-                                                       row["receipts"], report/game/"reflection.json")
+                                                       row["receipts"], report/game/"reflection.json", health=row.get("health"))
         except Exception:
             row["reflection_error"] = traceback.format_exc()
             print(game, "reflection_error", row["reflection_error"], flush=True)

@@ -402,7 +402,7 @@ def ablation_counts(actions, only=None):
     return dict(counts)
 
 
-def review(public, game, steps, last_prefix):
+def review(public, game, steps, last_prefix, *, methods=None):
     """Open every original dispatch and receipt. No externally supplied lineage is accepted."""
     session = json.loads(read_public_file(public, "learning/session.json")[0])
     version = session.get("scoped_use_version", 0)
@@ -414,7 +414,8 @@ def review(public, game, steps, last_prefix):
                     protocol=dict(scoped_use=version, phase=branches, frozen=session["frozen"]))
     require(session.get("paid_check_version") == 1 and session.get("confirmation_source_version") == 2,
             "No signed payment or original group")
-    audit, lineage, baseline = InventionAudit(), PhaseLineage(), EffectAudit()
+    audit = InventionAudit(compare_reads=methods is not None)
+    lineage, baseline = PhaseLineage(), EffectAudit()
     segment = 0
     groups = confirmation_groups(session)
     issued, observed, actions = set(), set(), []
@@ -489,6 +490,9 @@ def review(public, game, steps, last_prefix):
         previous = event, reply
     require(len(actions) == len(steps) > 0 and prefix == last_prefix, "Incomplete or foreign prefix")
     checked_payment_index(public, session, issued)
+    if methods is not None and audit.reader is not None:
+        from scripts.v22_read_health import measured_methods
+        methods.update(measured_methods(audit)[0])
     report = lineage.report()
     independent = join_reuses(actions, report)
     require(totals["phase"] == report.get("paid", 0), "Missing paid phase reader")

@@ -129,13 +129,15 @@ class RelationReview:
                 self.sources.histories.clear()
         self.segments[ref] = self.segment, len(self.roles.rows)
 
-    def finish(self, summary):
+    def finish(self, summary, *, methods=None):
         if not self.enabled:
             return {}
         roles = self.roles.finish()
         origins = self.sources.finish(summary["actions"])
         orders = order_observations(self.public, self.sequence, self.segments, self.width)
         counts = counts_for(roles, origins, orders)
+        if methods:
+            counts.update(methods["populations"])
         require(roles["totals"]["actions"] == summary["actions"], "missing role evidence")
         return dict(relations=dict(version=1, game=summary["game"], last_prefix=summary["last_prefix"],
                                    roles=roles, origins=origins, orders=orders, counts=dict(counts),
@@ -146,6 +148,7 @@ def relation_batch(rows):
     totals = Counter()
     if not any("relations" in row["health"] for row in rows):
         return {}
+    compare_methods = any("read_methods" in row["health"] for row in rows)
     for row in rows:
         report = row["health"].get("relations")
         require(report and report["game"] == row["game"] and report["version"] == 1
@@ -163,6 +166,17 @@ def relation_batch(rows):
                     "mixed source and role events")
             seen.add(left["event"])
         counts = counts_for(role, origin, order)
+        if compare_methods:
+            from scripts.v22_read_health import match_methods
+            methods = row["health"].get("read_methods")
+            require(methods is not None and methods["last_prefix"] == report["last_prefix"],
+                    "missing or foreign read method review")
+            signed = [dict(step, action=action(binding["action"]))
+                      for binding, step in zip(role["rows"], origin["steps"], strict=True)]
+            joined = match_methods(methods, signed, dict(game=row["game"], actions=actions,
+                                                          last_prefix=report["last_prefix"]))
+            require(joined == methods, "changed generator populations")
+            counts.update(joined["populations"])
         require(report["counts"] == dict(counts) and report["rates"] == reviewed_rates(counts),
                 "unreconciled relation denominators")
         totals.update(counts)

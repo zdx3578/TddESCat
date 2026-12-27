@@ -15283,7 +15283,9 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             source_outside_readable=counts["supported"]+counts["refuted"],source_outside_support=counts["supported"],
             unread_attempts=counts["unread"],distinct_groups=len(row["groups"]),distinct_backgrounds=len(row["backgrounds"]))
     if generation_links is not None and effect_invention.reader is not None:
-        generation_links.update(effect_invention.reader.comparisons())
+        from scripts.v22_read_health import measured_methods
+        health, comparisons = measured_methods(effect_invention)
+        generation_links.update(comparisons, health=health)
     if applications is not None:
         program_links.update(applications.report())
     if control_links is not None and inventory is not None and closure_session.get("scoped_use_version", 0) >= 2:
@@ -15609,6 +15611,7 @@ def checked_capture(directory, *, reaudit_template=None):
     if program_links:
         capture["summary"]["program_applications"] = program_links
     if generation_links:
+        capture["summary"]["read_generation_health"] = generation_links.pop("health")
         capture["summary"]["read_generation_comparisons"] = generation_links
     capture["confirmed_origins"] = origins
     return capture

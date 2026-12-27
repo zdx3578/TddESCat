@@ -13,7 +13,11 @@
     "36": ["role_attempt", "role_available"],
     "37": ["role_shared_reads", "role_reordered"],
     "59": ["source_reuse", "source_comparison", "source_not_slower"],
-    "64": ["source_shared", "source_comparison"]
+    "64": ["source_shared", "source_comparison"],
+    "71": ["method_opportunity", "method_application"],
+    "72": ["method_reduced", "method_regressed"],
+    "73": ["method_activation", "method_local_reuse"],
+    "74": ["method_local_descendant"]
   },
   "readings": {
     "01": ["menu_reporting"],

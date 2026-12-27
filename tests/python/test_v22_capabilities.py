@@ -61,6 +61,18 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertEqual(len(plan["categories"]), 20)
         self.assertEqual(plan["source"], C.REVIEW)
 
+    def test_read_method_summary_cannot_detach_from_both_julia_inputs(self):
+        names = ["read_legacy.json", "read_screening.json"]
+        cases = dict(command=["checker", *names], paired={n: self.save(n, [n]) for n in names})
+        for sealed in (None, {}, {names[0]: cases["paired"][names[0]]}):
+            with self.assertRaisesRegex(ValueError, "Missing read generation"):
+                C.checked_read_generation(self.root, dict(cases, paired=sealed), {})
+        with self.assertRaisesRegex(ValueError, "Missing read generation"):
+            C.checked_read_generation(self.root, dict(cases, command=names[::-1]), {})
+        self.save(names[-1], [names[0]])
+        with self.assertRaisesRegex(ValueError, "changed evidence file"):
+            C.checked_read_generation(self.root, cases, {})
+
     def test_horizon_never_transfers_charges_between_games_or_attempts(self):
         from scripts.v22_receipts import batch_horizon
 

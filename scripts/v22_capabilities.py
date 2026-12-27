@@ -147,6 +147,7 @@ SPECIALIST = {
     "julia-v21_spatial_crossing": (11,),
     "julia-v22_order_retrieval": (33,),
     "julia-v21_order_invalidation": (33,),
+    "julia-v21_read_generation": (71, 72, 73, 74), "test_v21_read_generation": (71, 72, 73, 74),
     "julia-v21_order_domains": (33,),
     "julia-v21_order_context": (33, 35), "julia-v21_order_programs": (33,),
     "julia-v21_origin_derivations": (43, 60), "relation-receipts": (33, 36, 37, 38),
@@ -432,7 +433,7 @@ PYTHON_PROBES = {
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
     "test_v22_circuit_audit.": (52, 76), "test_v22_notebook.": (75,),
     "test_v22_transfer_sequences.": (62, 63),
-    "test_v19_action_category.": (25, 75, 76),
+    "test_v19_action_category.": (25, 75, 76), "test_v22_read_applications.": (71, 72, 73, 74),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
     "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),
     "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
@@ -530,6 +531,24 @@ def paired_receipts(root, name, item, contents):
     return dict(checked=sorted(names), paired=paired)
 
 
+def checked_read_generation(root, item, answer):
+    from tests.bench.test_v21_read_generation import opportunity_cycles, verify_cycles
+
+    sources = ["read_legacy.json", "read_screening.json"]
+    sealed = item.get("paired")
+    require(isinstance(sealed, dict) and set(sealed) == set(sources)
+            and [Path(k).name for k in item["command"][-2:]] == sources, "Missing read generation inputs")
+    packets = []
+    for name in sources:
+        require(isinstance(sealed[name], str), "Unsealed read generation inputs")
+        packets.append(json.loads(evidence_file(root, name, sealed[name])[1]))
+    legacy = verify_cycles(packets[0], comparisons={})
+    screened = opportunity_cycles(packets[1])
+    require(legacy["counts"]["uses"] > 0 and len(legacy["grants"]) == 2
+            and answer == dict(legacy, opportunity=screened), "Different read generation replay")
+    return dict(paired=sealed, grants=screened["grants"], paid=screened["counts"]["uses"])
+
+
 def regression(root, status, record):
     python_probes(root, status, record)
     for name, tasks in SPECIALIST.items():
@@ -585,7 +604,9 @@ def regression(root, status, record):
             require(answer and isinstance(answer, dict), "empty independent result")
             facets.append("independent")
             details["result"] = seal
-            if name == "v22_authority_trial":
+            if name == "test_v21_read_generation":
+                details.update(checked_read_generation(root, item, answer))
+            elif name == "v22_authority_trial":
                 audit = answer["audit"]
                 require(audit["withdrawn"] > 0 and audit["quarantined"] > 0 and audit["recovered"] > 0
                         and audit["counterexamples"] > 0, "missing fault tests")
@@ -1163,6 +1184,9 @@ def public_batch(root, kind, status, record, destination):
         "show", launch["commit"]+":scripts/v22_health_review.py")
     relation_observed = observed and b"self.relations = RelationReview(" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
+    measured_reads = observed and b'launch["read_health_version"] = 1' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(launch.get("read_health_version") == (1 if measured_reads else None), "unbound read health contract")
     timed_categories = observed and b'launch["category_progress_version"] = 1' in git(
         "show", launch["commit"]+":scripts/v22_acceptance.py")
     require(launch.get("category_progress_version") == (1 if timed_categories else None),
@@ -1188,6 +1212,8 @@ def public_batch(root, kind, status, record, destination):
                          **(dict(health_review=health) if observed else {}))
         if observed:
             verified = health.finish(actual)
+            if not measured_reads:
+                verified.pop("read_methods", None)
             if relation_observed:
                 require("relations" in verified, "Missing relation review")
             else:
@@ -1229,7 +1255,8 @@ def public_batch(root, kind, status, record, destination):
             ledgers.append(actual["by_action"])
             usages.extend(uses)
             histories.append(json.loads((out/"law_history.json").read_bytes()))
-            result = v22_reflection.review(public, root/"checks"/game, launch, actual, out/"reflection.json")
+            result = v22_reflection.review(public, root/"checks"/game, launch, actual, out/"reflection.json",
+                                           health=row.get("health"))
             audit = json.loads(evidence_file(root, "checks/"+game+"/reflection.json")[1])
             require(result == row["reflection"] and audit == json.loads((out/"reflection.json").read_bytes()),
                     "Changed independent review or outcomes")

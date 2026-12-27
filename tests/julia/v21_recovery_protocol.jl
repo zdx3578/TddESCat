@@ -67,6 +67,19 @@ using Test,TddESCat
             priced_reads=T.cognitive_run_protocol(measured,false)
             bill=T.cognitive_run_record(priced_reads,state,nothing,nothing,nothing)
             @test T.checked_recovery_protocol(measured,bill,false)==priced_reads
+            aware=merge(measured,Dict("read_opportunity_version"=>1))
+            screened=T.cognitive_run_protocol(aware,false)
+            accepted=merge(state,(;read_generation=T.bind_read_generation(aware,nothing)))
+            receipt=T.cognitive_run_record(screened,accepted,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(aware,receipt,false)==screened
+            @test_throws ErrorException T.checked_recovery_protocol(aware,bill,false)
+            @test_throws ErrorException T.checked_recovery_protocol(measured,receipt,false)
+            @test_throws ErrorException T.checked_recovery_protocol(aware,merge(receipt,(;state)),false)
+            @test_throws ErrorException T.bind_read_generation(measured,receipt)
+            @test_throws ErrorException T.cognitive_run_protocol(merge(edit,Dict("read_opportunity_version"=>1)),false)
+            for bad in (true,-1,2)
+                @test_throws ErrorException T.cognitive_run_protocol(merge(measured,Dict("read_opportunity_version"=>bad)),false)
+            end
             @test_throws ErrorException T.checked_recovery_protocol(measured,grant,false)
             @test_throws ErrorException T.checked_recovery_protocol(edit,bill,false)
             @test_throws ErrorException T.cognitive_run_protocol(merge(phase,Dict("read_factor_version"=>1)),false)

@@ -121,6 +121,8 @@ function compare_work(source,out)
     T.atomic_json(out,(;input=T.content_hash(read(source)),uses,receipts,summary,rows))
 end
 
-for i in 1:2:length(ARGS)
-    compare_work(ARGS[i],ARGS[i+1])
+if abspath(PROGRAM_FILE)==abspath(@__FILE__)
+    for i in 1:2:length(ARGS)
+        compare_work(ARGS[i],ARGS[i+1])
+    end
 end

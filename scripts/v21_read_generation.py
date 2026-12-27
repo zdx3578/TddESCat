@@ -82,6 +82,38 @@ def compare_read_route(parent, route, traces, *, parent_budget=100000):
                 parent_work=work if complete else None, child_work=issued, savings=savings)
 
 
+def actual_read_work(packet, pairs, traces, factorized):
+    """Compare physical states, charging each arm's own (question, remaining budget) once."""
+    incomplete = next((p for p in pairs if p["savings"] is None), None)
+    if incomplete is not None:
+        return dict(status="incomplete", savings=None, position=incomplete["position"])
+    totals = {side: dict(rounds=0, states=0, extensions=0) for side in ("parent", "child")}
+    owners = {side: set() for side in totals}
+    first = None
+    for pair, trace in zip(pairs, traces, strict=True):
+        for step, (row, (_, _, solved)) in enumerate(zip(pair["rounds"], trace, strict=True), 1):
+            difference = row["difference"]
+            if first is None and difference["first"] is not None:
+                first = dict(position=pair["position"], step=step, fork=difference["first"], query=row["question"])
+            for side, meter in totals.items():
+                key = (row["question"], row[side + "_limit"])
+                if factorized and key in owners[side]:
+                    continue
+                owners[side].add(key)
+                meter["rounds"] += 1
+                meter["states"] += solved["states"] + (difference["states"] if side == "parent" else 0)
+                meter["extensions"] += (solved["created"] - solved["removed"] +
+                                        (difference["extensions"] if side == "parent" else 0))
+    execution = packet.get("execution")
+    bill = execution["executed"] if execution else packet["counters"]
+    require(totals["child"]["states"] == bill["states"] and
+            totals["child"]["extensions"] == bill["created"] - bill["removed"], "Detached read execution")
+    savings = {k: totals["parent"][k] - totals["child"][k] for k in ("states", "extensions")}
+    status = ("regressed" if min(savings.values()) < 0 else "reduced" if min(savings.values()) > 0 else
+              "partial" if max(savings.values()) > 0 else "equal")
+    return dict(status=status, savings=savings, first_change=first, **totals)
+
+
 def compare_read_use(grants, grant, packet, routes, traces):
     # A grandchild is charged against its immediate parent. Removing an
     # entire lineage at once would also count the parent's own savings.
@@ -164,12 +196,49 @@ def read_cases(program, scope, order, routes, *, ports=PORTS, traces=None, execu
     return dict(counts), examples
 
 
+def read_opportunity(examples):
+    """Rebuild the opportunity test from parent forks, before opening any proposal."""
+    from scripts.v21_generator_edits import evaluation, conclusion
+    cost = dict(forks=0, selectors=0, aliases=0, exchanges=0, conclusions=0)
+    for example in examples:
+        q = example["q"]
+        for index, fork in enumerate(example["trace"]["forks"], 1):
+            cost["forks"] += 1
+            active = fork["remaining"]
+            if not active:
+                continue
+            chosen = set(fork["selected"])
+            residual = [row for row in q["rows"] if chosen.isdisjoint(row)]
+            order, compare_pair = evaluation(q, chosen, residual)
+            bindings = {}
+            for position in range(7):
+                target = min(active, key=lambda i: order(i)[position])
+                bindings.setdefault(target, []).append(position + 1)
+            cost["selectors"] += 7
+            cost["aliases"] += 7 - len(bindings)
+            for y, selectors in sorted(bindings.items()):
+                origin = dict(id=example["id"], fork=index, selectors=selectors)
+                cost["conclusions"] += 1
+                _, proof = conclusion(active, y, order, compare_pair, residual)
+                if proof is not None:
+                    return dict(cost, witness=dict(origin, kind="conclusion", proof=proof))
+                for x in active:
+                    if x != y:
+                        cost["exchanges"] += 1
+                        _, proof = compare_pair(x, y)
+                        if proof is not None:
+                            return dict(cost, witness=dict(origin, kind="exchange", proof=proof))
+    return dict(cost, witness=None)
+
+
 class ReadGenerationAudit:
-    def __init__(self, *, compare_uses=False, factorized=False):
+    def __init__(self, *, compare_uses=False, factorized=False, opportunity=False):
         self.factorized = factorized
+        self.opportunity = opportunity
         self.applications = [] if compare_uses else None
         self.order = 0
         self.events = set()
+        self.last = None
         self.sources = {}
         self.pending = []
         self.edit = None
@@ -177,7 +246,7 @@ class ReadGenerationAudit:
         self.stats = Counter()
         self.first = {}
 
-    def choice(self, scope, invalid):
+    def choice(self, scope, invalid, *, reasons=None):
         support = set(scope["support"])
         lost, shared = set(), []
         for root, sample in self.sources.items():
@@ -198,24 +267,35 @@ class ReadGenerationAudit:
             status = "shared"
         usable = {None}
         grant = None
-        if status in ("available", "shared"):
-            for g in self.grants:
-                if (g["prior"] not in usable or g["through"] >= self.order or
-                        not lost.isdisjoint([g["definition"], g["program"]["definition"], g["proposal"], *g["roots"]])
-                        or not set(g["roots"]).isdisjoint(shared)):
-                    continue
+        for g in self.grants:
+            if status not in ("available", "shared"):
+                reason = status
+            elif g["through"] >= self.order:
+                reason = "not_yet"
+            elif not lost.isdisjoint([g["definition"], g["program"]["definition"], g["proposal"], *g["roots"]]):
+                reason = "withdrawn"
+            elif g["prior"] not in usable:
+                reason = "parent_unavailable"
+            elif not set(g["roots"]).isdisjoint(shared):
+                reason = "shared"
+            else:
                 usable.add(g["definition"])
                 if grant is None or g["epoch"] > grant["epoch"]:
                     grant = g
+                reason = "eligible"
+            if reasons is not None:
+                reasons[g["definition"]] = reason
         return grant, status, shared, sorted(lost)
 
-    def review(self, scope, program, grant, examples, lost, result):
+    def review(self, scope, program, grant, examples, lost, result, opportunity):
         root = scope["root"]
         prior = grant["definition"] if grant else None
         if (any(self.sources[k]["proof"] != prior or k in lost for k in self.pending)
                 or self.edit and self.edit["proposal"]["definition"] in lost):
             self.pending.clear()
             self.edit = None
+        if opportunity is not None and opportunity["witness"] is None:
+            return dict(status="no_opportunity")
         self.sources[root] = dict(proof=prior, support=scope["support"], ids=[e["id"] for e in examples], body=examples)
         self.pending.append(root)
         stage = len(self.pending)
@@ -246,30 +326,56 @@ class ReadGenerationAudit:
         require(event not in self.events, "Duplicate generation transaction")
         self.events.add(event)
         self.order += 1
-        grant, status, shared, withdrawn = self.choice(scope, invalid)
+        reasons = {} if self.applications is not None else None
+        grant, status, shared, withdrawn = self.choice(scope, invalid, reasons=reasons)
         program = grant["program"] if grant else unedited()
         traces = [] if self.applications is not None and grant and routes else None
         execution = {} if self.factorized or "execution" in packet else None
         counts, examples = read_cases(program, scope, self.order, routes, ports=ports, traces=traces, execution=execution)
+        opportunity = None
         if status != "available":
             examples = []
             decision = dict(status=status)
         elif not examples:
             decision = dict(status="no_witness")
         else:
-            decision = self.review(scope, program, grant, examples, withdrawn, packet["decision"].get("result"))
+            if self.opportunity:
+                opportunity = read_opportunity(examples)
+            decision = self.review(scope, program, grant, examples, withdrawn,
+                                   packet["decision"].get("result"), opportunity)
         expected = dict(version=1, scope=scope, order=self.order, program=program["definition"],
                         proof=grant["definition"] if grant else None, epoch=grant["epoch"] if grant else 0,
                         shared=shared, withdrawn=withdrawn, questions=len(routes), counters=counts,
                         sources=[e["id"] for e in examples], decision=decision)
+        if opportunity is not None:
+            expected["opportunity"] = opportunity
         if execution and execution["reused"]:
             expected["execution"] = execution
         require(canonical(expected) == canonical(packet), "Changed generation authority, identity, costs or use")
+        if opportunity is not None:
+            self.stats.update({"opportunity_" + k: v for k, v in opportunity.items() if k != "witness"})
+            self.stats.update(opportunity_roots=int(opportunity["witness"] is not None))
         if self.factorized:
             self.stats.update(read_rounds=execution["rounds"], reused_rounds=len(execution["reused"]))
             self.stats.update({"executed_"+k: v for k, v in execution["executed"].items()})
+        work = None
         if traces is not None:
-            self.applications.append(compare_read_use(self.grants, grant, expected, routes, traces))
+            application = compare_read_use(self.grants, grant, expected, routes, traces)
+            self.applications.append(application)
+            work = actual_read_work(expected, application["pairs"], traces, execution is not None)
+        if reasons is not None:
+            selected = expected["proof"]
+            for identifier, reason in reasons.items():
+                if reason == "eligible":
+                    reasons[identifier] = ("no_question" if not routes else
+                                           "used" if identifier == selected else "lower_priority")
+            publication = self.grants[-1]["definition"] if decision["status"] == "verified" else None
+            self.last = dict(event=event, order=self.order, before=scope["prior"][-1], root=scope["root"],
+                             program=expected["program"],
+                             proof=selected, parent=grant["parent"] if grant else None, reasons=reasons,
+                             status=decision["status"], publication=publication, withdrawn=withdrawn,
+                             roots=self.grants[-1]["roots"] if publication else [],
+                             opportunity=opportunity, questions=len(routes), work=work)
         self.stats.update(counts)
         self.stats.update(transactions=1, questions=len(routes), roots=int(bool(examples)), examples=len(examples),
                           uses=len(routes) if grant else 0)

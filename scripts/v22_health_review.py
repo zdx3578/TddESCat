@@ -122,10 +122,15 @@ class PhaseReview:
         if not self.enabled:
             return {}
         from tests.bench.v22_phase_consumption import review
-        self.report = review(self.public, summary["game"], self.steps, summary["last_prefix"])
+        methods = {}
+        self.report = review(self.public, summary["game"], self.steps, summary["last_prefix"], methods=methods)
         index = phase_events(self.report, self.pending, self.width)
         require(index["counts"]["phase"] == totals["phase_pending"], "Unmatched phase readings")
-        return dict(phase_consumption=index)
+        result = dict(phase_consumption=index)
+        if methods:
+            from scripts.v22_read_health import match_methods
+            result["read_methods"] = match_methods(methods, self.steps, summary)
+        return result
 
 
 def phase_batch(rows):
@@ -231,10 +236,12 @@ class Review:
         if "native_traffic" in summary:
             require(totals["native_observed"] == totals["sealed"], "unobserved native snapshots")
             verified = verify_native(self.observer.sessions, summary["native_traffic"])
+        phases = self.phases.finish(summary, totals)
+        relations = self.relations.finish(summary, methods=phases.get("read_methods"))
         return dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
                     requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],
-                    **self.phases.finish(summary, totals), **self.relations.finish(summary))
+                    **phases, **relations)
 
 
 def batch_health(rows):

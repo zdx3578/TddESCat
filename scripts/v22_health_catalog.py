@@ -60,6 +60,13 @@ REVIEWED = {
     "source_reuse": ("source_reused", "source_eligible"),
     "source_comparison": ("source_reused_compared", "source_reused"),
     "source_not_slower": ("source_not_slower", "source_timed"),
+    "method_opportunity": ("method_opportunities", "method_assessed"),
+    "method_application": ("method_used", "method_question_events"),
+    "method_reduced": ("method_reduced", "method_comparable"),
+    "method_regressed": ("method_regressed", "method_comparable"),
+    "method_activation": ("method_activated", "method_eligible"),
+    "method_local_reuse": ("method_local_reuse", "method_used"),
+    "method_local_descendant": ("method_local_descendant_uses", "method_descendant_uses"),
 }
 
 

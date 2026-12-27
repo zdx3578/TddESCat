@@ -770,7 +770,15 @@ def reflection_report(public, terminal=None):
         raw = Path(terminal).read_bytes()
         report["receipt_chain_sha256"] = chain_digest(public, snap)
         report["verified_boundaries"] = indexed_boundaries(public,snap["confirmed_actions"])
-        progress.update(bind_terminal(json.loads(raw),report,windows,actions,report["verified_boundaries"]))
+        terminal_report = json.loads(raw)
+        progress.update(bind_terminal(terminal_report,report,windows,actions,report["verified_boundaries"]))
+        if "read_generation_health" in terminal_report:
+            from scripts.v22_health import identity
+            measured = terminal_report["read_generation_health"]
+            require(identity(terminal_report["read_generation_comparisons"]) == measured["prices"],
+                    "Changed read method comparisons")
+            report["read_generation_health"] = identity(measured)
+        del terminal_report
         report["terminal_sha256"] = digest(raw)
         if progress["independent_checks"] < len(actions) and status!="violated":
             report["status"] = ("violated" if any(w["terminal_residuals"]["violated"] for w in windows)

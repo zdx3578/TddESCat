@@ -84,11 +84,25 @@ def outcome_summary(audit, *, outcomes=True):
                 sampling_reliable=audit["sampling"]["reliable"], on_duty=audit["service"]["on_duty"])
 
 
-def review(public, checks, seal, receipts, output):
+def bind_read_methods(audit, health, receipts):
+    from scripts.v22_health import identity
+    from scripts.v22_read_health import method_counts
+    require(health and "read_methods" in health, "Missing independent read method replay")
+    methods = health["read_methods"]
+    require(methods["game"] == receipts["game"] and len(methods["events"]) == receipts["actions"]
+            and methods["last_prefix"] == receipts["last_prefix"]
+            and method_counts(methods) == methods["populations"], "Wrong read method receipt chain")
+    original = {k: v for k, v in methods.items() if k not in ("last_prefix", "populations")}
+    require(identity(original) == audit.get("read_generation_health"), "Different read method consumers or prices")
+
+
+def review(public, checks, seal, receipts, output, *, health=None):
     audit = reflection_report(public, checks/"verify-diagnostic.json")
     game = public.parent.parent if public.parent.name == "transport-retry" else public.parent
     require(audit["implementation"] == seal["commit"] and audit["ordinary"] == receipts["actions"]
             and game.name == receipts["game"], "Review used a different public prefix")
+    if seal.get("read_health_version") == 1:
+        bind_read_methods(audit, health, receipts)
     version = seal.get("review_verification")
     require(version is None or type(version) is int and version in (1, VERSION), "Unknown independent review version")
     result = outcome_summary(audit, outcomes=version is not None)
