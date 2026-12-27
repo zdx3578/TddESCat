@@ -754,3 +754,169 @@ ACSectionAlternatives := function(parts)
     od;
     return ACLocalSections(offset,facts);
 end;
+
+# A row is a sorted list of [variable, typed value, occurrence]. Zero is
+# an unread identity. Absence *of a column* leaves a free variable.
+# Numeric labels are request-local. Always give the consumer its original
+# occurrences, even when canonical representations coincide.
+ACBindingKey:=row->List(row,a->[a[1],a[2]]);
+
+ACFirstBindings:=function(rows)
+    local keys,domain,seen,out,i,j;
+    if Length(rows)<2 then return rows; fi;
+    keys:=List(rows,ACBindingKey);
+    domain:=Set(keys);
+    if Length(domain)=Length(rows) then return rows; fi;
+    seen:=BlistList([1..Length(domain)],[]);
+    out:=[];
+    for i in [1..Length(rows)] do
+        j:=PositionSorted(domain,keys[i]);
+        if not seen[j] then Add(out,rows[i]); seen[j]:=true; fi;
+    od;
+    return out;
+end;
+
+# Pull back the images of the common readable columns BEFORE expanding
+# matching pairs. Sparse columns and distinctness are checked on the
+# residual. A different value at an omitted column cannot remove a row.
+ACBindingFibres:=function(left,right)
+    local keys,row,rows,columns,projection,l,r,domain,target,right_ids,n,keep,images,
+          j,groups,first,common,miss;
+    if IsEmpty(left) or IsEmpty(right) then return fail; fi;
+    columns:=row->List(row,a->a[1]);
+    common:=columns(left[1]);
+    for rows in [left,right] do
+        for row in rows do
+            common:=Intersection(common,columns(row));
+            if IsEmpty(common) then return fail; fi;
+        od;
+    od;
+    projection:=row->List(Filtered(row,a->a[1] in common),a->a[2]);
+    l:=List(left,projection); r:=List(right,projection);
+    domain:=Set(l); target:=Set(r); n:=Length(domain);
+    right_ids:=[]; miss:=n;
+    for keys in target do
+        j:=PositionSorted(domain,keys);
+        if j>n or domain[j]<>keys then miss:=miss+1; j:=miss; fi;
+        Add(right_ids,j);
+    od;
+    keep:=ACJoinSupport(n,right_ids);
+    groups:=List(target,a->[]);
+    for j in [1..Length(r)] do
+        Add(groups[PositionSorted(target,r[j])],j);
+    od;
+    images:=List(domain,a->[]);
+    first:=QuoInt(Length(keep),2);
+    for j in [1..first] do images[keep[j]]:=groups[keep[first+j]]; od;
+    return List(l,a->images[PositionSorted(domain,a)]);
+end;
+
+ACJoinBindingRows:=function(prior,row,distinct)
+    local merged,edge,pair;
+    merged:=[];
+    for edge in prior do merged[edge[1]]:=edge; od;
+    for edge in row do
+        if edge[2]=0 or (IsBound(merged[edge[1]]) and merged[edge[1]][2]<>edge[2]) then
+            return fail;
+        fi;
+        merged[edge[1]]:=edge;
+    od;
+    for pair in distinct do
+        if IsBound(merged[pair[1]]) and IsBound(merged[pair[2]]) and
+           merged[pair[1]][2]=merged[pair[2]][2] then return fail; fi;
+    od;
+    return Compacted(merged);
+end;
+
+# One resumable natural join. Logical work follows the exact row order
+# exposed to checkpoints. Actual expansion counts only compatible fibres
+# visited during this slice. A partial input cannot certify a refutation.
+ACJointBindings:= function(factors,distinct,params,frontier,completed,required)
+    local limit,start,pstart,cstart,complete,conditional,work,expanded,
+          known,emit,i,f,rows,extended,j,k,fibres,indices,
+          lo,hi,prior,merged,answer,row,cols;
+    limit:=params[1]; start:=params[2]; pstart:=params[3]; cstart:=params[4];
+    complete:=true; conditional:=false; work:=0; expanded:=0;
+    known:=row->ForAll(row,e->e[2]<>0);
+    emit:=function(code,through,nextprior,nextrow,output,before,partial)
+        local reply,part,item,selected,kind;
+        kind:=0;
+        if not IsEmpty(required) then
+            selected:=Filtered(output,r->IsSubset(List(r,e->e[1]),required));
+            if Length(selected)<>Length(output) then
+                complete:=false;
+                if code=0 then code:=4; fi;
+            fi;
+            output:=selected;
+            # Two incomplete rows are already ambiguous. An unobserved
+            # remainder can never give a lone assignment exclusive rights.
+            if Length(output)>1 then kind:=5;
+            elif IsEmpty(output) then
+                if complete then kind:=1; else kind:=2; fi;
+            elif complete then kind:=3;
+            else kind:=4; fi;
+        fi;
+        reply:=[code,through,Position([false,true],complete)-1,work,expanded,nextprior,nextrow,kind];
+        for part in [output,before,partial] do
+            Add(reply,Length(part));
+            for item in part do
+                Add(reply,Length(item));
+                Append(reply,List(item,e->e[3]));
+            od;
+        od;
+        return reply;
+    end;
+    for i in [1..Length(factors)] do
+        f:=factors[i];
+        if f.guard=-1 and f.kind=1 then continue; fi;
+        if f.guard=0 then complete:=false;conditional:=true;continue; fi;
+        if f.guard=-1 then
+            if IsEmpty(f.query) then return [3,i]; fi;
+            rows:=[f.query];
+        else
+            rows:=f.rows;
+            complete:=complete and f.closed=1 and ForAll(rows,known);
+        fi;
+        if i<start then continue; fi;
+        if i=start then extended:=completed; else extended:=[]; fi;
+        if i=start then lo:=pstart; else lo:=1; fi;
+        fibres:=fail;
+        if work<limit and lo<=Length(frontier) and not IsEmpty(rows) then
+            fibres:=ACBindingFibres(frontier,rows);
+        fi;
+        for j in [lo..Length(frontier)] do
+            prior:=frontier[j];
+            if i=start and j=pstart then lo:=cstart; else lo:=1; fi;
+            hi:=Minimum(Length(rows),lo-1+limit-work);
+            if fibres=fail then indices:=[lo..hi]; else indices:=fibres[j]; fi;
+            if hi>=lo then
+                for k in indices do
+                    if k<lo then continue; fi;
+                    if k>hi then break; fi;
+                    expanded:=expanded+1;
+                    merged:=ACJoinBindingRows(prior,rows[k],distinct);
+                    if merged<>fail then Add(extended,merged); fi;
+                od;
+                work:=work+hi-lo+1;
+            fi;
+            if hi<Length(rows) then
+                answer:=[];
+                if i=Length(factors) and not conditional then
+                    answer:=ACFirstBindings(Filtered(extended,known));
+                fi;
+                complete:=false;
+                return emit(2,i,j,hi+1,answer,frontier,extended);
+            fi;
+        od;
+        if IsEmpty(extended) then return emit(1,i,0,0,[],[],[]); fi;
+        frontier:=ACFirstBindings(extended);
+    od;
+    answer:=[];
+    for row in frontier do
+        cols:=List(row,e->e[1]);
+        if ForAll(distinct,p->p[1] in cols and p[2] in cols) then
+            if not conditional then Add(answer,row); fi;
+        else complete:=false; fi;
+    od;
+    return emit(0,Length(factors),0,0,answer,[],[]);
+end;

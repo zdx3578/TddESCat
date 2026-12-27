@@ -341,11 +341,122 @@ function compose_relations(left::FiniteRelation{S,T},right::FiniteRelation{T,U};
     return (;relation,witnesses,blocked,unresolved,execution_complete=executable,complete,stop_reason=reason,work)
 end
 
+# Encode typed equality once on the unranked source rows. A label is
+# local to this question and never replaces a source occurrence. The
+# returned projections therefore also recover the original value type.
+function native_joint_bindings(worker,factors,distinct,limit,identity,start,first_prior,first_candidate,frontier,completed,selection)
+    columns=Dict{String,Int}()
+    labels=Dict{String,Int}()
+    sources=Pair{String,Any}[]
+    column(key)=get!(columns,key,length(columns)+1)
+    code(x)=isnothing(x) ? 0 : get!(labels,order_binding_key(x),length(labels)+1)
+    input=IOBuffer()
+    println(input,length(factors))
+    println(input,-1)
+    required=isnothing(selection) ? () : selection.required
+    println(input,join((limit,start,first_prior,first_candidate,length(distinct),length(frontier),
+        length(completed),length(required)),' '))
+    if !isempty(distinct)
+        for (a,b) in distinct
+            print(input,column(a),' ',column(b),' ')
+        end
+        println(input)
+    end
+    isempty(required) || println(input,join((column(port) for port in required),' '))
+    function sendrow(row)
+        println(input,length(row))
+        isempty(row) && return
+        entries=NTuple{3,Int}[]
+        for (name,value) in row
+            push!(sources,name=>value)
+            push!(entries,(column(name),code(value),length(sources)))
+        end
+        for (port,id,occurrence) in sort!(entries)
+            print(input,port,' ',id,' ',occurrence,' ')
+        end
+        println(input)
+    end
+    for f in factors
+        guard=get(f,:guard,proven)
+        kind=get(f,:kind,:sufficient)
+        kind in (:sufficient,:total) || throw(ArgumentError("Unknown conditional effect"))
+        query=get(f,:query,nothing)
+        println(input,guard==disproven ? -1 : guard==unknown_truth ? 0 : 1,' ',
+            kind==:total ? 2 : 1,' ',Int(f.complete),' ',length(f.rows),' ',Int(!isnothing(query)))
+        isnothing(query) || sendrow(Dict{String,Any}(query=>false))
+        foreach(sendrow,f.rows)
+    end
+    foreach(sendrow,frontier)
+    foreach(sendrow,completed)
+    raw=NativeActionCategory.exchange(worker,input,"join_support")
+    first(raw)==3 && throw(ArgumentError("A total conditional requires a scoped effect query"))
+    status,i,closed,work,expanded,j,k,class=raw[1:8]
+    status in (0,1,2,4) && 1<=i<=length(factors) && closed in 0:1 && 0<=expanded<=work<=limit ||
+        error("Broken native binding summary")
+    count_work!("joint_binding_logical_pairs",work)
+    count_work!("joint_binding_expanded_pairs",expanded)
+    reads=String[f.ref for f in factors[1:i]]
+    complete=closed==1
+    if isnothing(selection)
+        iszero(class) || error("Unrequested role licence")
+    else
+        selection.resolution[]=(:closed_empty,:open_empty,:closed_single,:open_single,:multiple)[class]
+    end
+    pos=9
+    function take_rows()
+        n=raw[pos]
+        0<=n<=length(raw)-pos || error("Broken binding row count")
+        pos+=1
+        result=Dict{String,Any}[]
+        for _ in 1:n
+            m=raw[pos]
+            0<=m<=length(raw)-pos || error("Broken binding arity")
+            pos+=1
+            row=Dict{String,Any}()
+            for h in pos:pos+m-1
+                name,value=sources[raw[h]]
+                haskey(row,name) && error("Repeated native role")
+                row[name]=value
+            end
+            push!(result,row)
+            pos+=m
+        end
+        return result
+    end
+    rows=take_rows()
+    prior=take_rows()
+    partial=take_rows()
+    pos==length(raw)+1 && all(bound_row,rows) || error("Broken joint binding projection")
+    cursor=nothing
+    conflict=nothing
+    remainder=nothing
+    if status==2
+        !complete && work==limit && 1<=j<=length(prior) && k>=1 || error("Broken binding continuation")
+        state=Dict("factor"=>i,"prior"=>j,"candidate"=>k,"frontier"=>prior,"rows"=>partial,"inputs"=>identity())
+        cursor=Dict("state"=>state,"stamp"=>semantic_hash(state))
+        remainder=(factor=i,reason=:work_limit)
+    elseif status==1
+        isempty(rows) || error("Empty binding with a witness")
+        if complete
+            conflict=(factor=factors[i].ref,inputs=copy(reads),
+                variables=sort!(unique!([String(c) for f in factors[1:i] for r in f.rows for c in keys(r)])))
+        else
+            remainder=(factor=i,reason=:open_domain)
+        end
+    elseif status==4
+        !complete && !isnothing(selection) || error("Invalid missing role")
+        remainder=(factor=i,reason=:missing_role)
+    elseif !complete
+        remainder=(factor=i,reason=:open_interface)
+    end
+    (;rows,complete,work,reads,conflict,cursor,remainder)
+end
+
 """A natural join on one assignment of every shared variable across all local factors.
 Each row is a possible assignment. A partial input or unvisited combination
 prevents the empty result from refuting the configuration.
 """
-function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax(Int),cursor=nothing)
+function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax(Int),cursor=nothing,selection=nothing)
     max_work >= 0 || throw(ArgumentError("Negative binding budget"))
     identity() = semantic_hash([[(f.ref,f.rows,f.complete,string(get(f,:guard,proven)),
         string(get(f,:kind,:sufficient)),get(f,:query,nothing)) for f in factors],distinct])
@@ -362,6 +473,13 @@ function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax
         frontier = [Dict{String,Any}(row) for row in saved["frontier"]]
         completed_rows = [Dict{String,Any}(row) for row in saved["rows"]]
     end
+    if !isempty(factors)
+        worker=NativeActionCategory.CHANNEL[]
+        isnothing(worker) || return native_joint_bindings(worker,factors,distinct,max_work,identity,
+            start,prior_start,candidate_start,frontier,completed_rows,selection)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live joint binding without GAP")
+    end
+    # Standalone comparison and frozen replays have no live service.
     reads = String[]
     complete,conditional = true,false
     work = 0

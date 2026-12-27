@@ -265,6 +265,7 @@ BRIDGES = (
     ((37,), "FiniteActions", "ACWireSchedule", "OpenRelationPrograms", 'input,"wire_schedule"'),
     ((65, 70, 73), "Transactions", "ACLineagePermission", "GeneratorLineage", "authority_request(31,"),
     ((17, 46), "Discovery", "ACJointSearch", "JointRefinements", 'input,"joint_search"'),
+    ((36, 44), "FiniteActions", "ACJointBindings", "RelationSemantics", 'input,"join_support"'),
     ((44,), "FiniteActions", "ACJoinSupport", "RelationExecution", 'input,"join_support"'),
     ((49,), "Programs", "ACIntegerExpressions", "Measurement", 'input,"integer_expressions",BigInt'),
     ((43, 61), "Transactions", "ACGroundPrograms", "ComputeCapabilities", "authority_request(29,"),
