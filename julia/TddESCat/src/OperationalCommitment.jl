@@ -16,6 +16,7 @@ function operational_claim(response,contract,frame,menu,previous)
         error("Changed response program")
     current=A.role_result(role,offer.origin,offer.command,offer.word,previous)
     !isnothing(current) && !isempty(current.targets) && current.group==offer.group &&
+        A.agreement_on_role(role,offer.origin,offer.command,offer.word,previous,current.answer) &&
         A.role_goals(role,offer.origin,current)==offer.targets && semantic_hash(offer.targets)==row.target ||
         error("Unlicensed response target")
     worker=A.ACTIVE_QUOTIENT[]

@@ -141,6 +141,10 @@ def check_program(p, history, patterns, by_event):
     program = {k: p[k] for k in ("pattern", "origins", "alternatives", "axes")}
     if "reader" in p:
         program["reader"] = p["reader"]
+    if "axis_agreement" in p:
+        require(type(p["axis_agreement"]) is int and p["axis_agreement"] == 1 and len(p["alternatives"]) > 1,
+                "invalid agreement version")
+        program["axis_agreement"] = p["axis_agreement"]
     if "membership" in p:
         program["membership"] = p["membership"]
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
@@ -223,6 +227,17 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
         current = generated_sections(p["reader"], pattern, points, values, (cmd[1]-origin[0], cmd[2]-origin[1]))
         require(current["answer"] is not None and current["answer"] == values[cls.index(group)],
                 "incomplete or contradictory reader family")
+    def agreement(point, expected):
+        if "axis_agreement" not in p:
+            return True
+        for key in p["alternatives"]:
+            at = projection(point, key)
+            results = {v for row, v in zip(inputs, values, strict=True) if projection(row, key) == at}
+            if results != {expected}:
+                return False
+        return True
+
+    require(agreement(f, values[cls.index(group)]), "incompatible sufficient readings")
     positive, negative = [], []
     ref = tuple(c for _, _, c in pattern)
     inverse = False
@@ -231,15 +246,17 @@ def check_offer(offer, p, proof, frame, menu, last, attempts):
         if cls[i] == group and a == cmd[0]:
             positive.append(i)
         same = ((x-site[0], y-site[1]) == (cmd[1]-origin[0], cmd[2]-origin[1])
-                if "generated" in axes else inputs[i]["offsets"] == f["offsets"])
+                if "generated" in axes or ("axis_agreement" in p and any("generated" in k for k in p["alternatives"]))
+                else inputs[i]["offsets"] == f["offsets"])
         if a == cmd[0] and same and values[i] != ref:
             inverse = True
         if values[i] != ref:
             continue
         alt = (a, x+origin[0]-site[0], y+origin[1]-site[1]) if a == 6 else (a, -1, -1)
-        if alt != cmd and legal(alt, frame, menu) and classes.get(
-                projection(features(pattern, origin, alt, prev, p.get("reader")), axes)) == cls[i]:
-            negative.append((i, alt))
+        if alt != cmd and legal(alt, frame, menu):
+            rival = features(pattern, origin, alt, prev, p.get("reader"))
+            if classes.get(projection(rival, axes)) == cls[i] and agreement(rival, ref):
+                negative.append((i, alt))
     require(inverse and positive and negative and offer["positive"] == len(positive)
             and offer["negative"] == len(negative), "missing preimage or rival")
     context = {rows[i][0]["before"] for i in positive}

@@ -194,8 +194,9 @@ class Checks:
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
-        for sample in ("admission", "transfer", "reader_runtime"):
-            if json.loads((out/(sample+".json")).read_bytes()) != json.loads(
+        for sample, source in (("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
+                               ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json")):
+            if json.loads((out/source).read_bytes()) != json.loads(
                     (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
                 raise ValueError("Stale "+sample+" fixture")
         expected = {"v21_native_projection": 84, "v21_service_projection": 33, "v21_recursive_quotient": 60}

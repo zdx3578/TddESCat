@@ -29,6 +29,17 @@ ACReadGroup := function(stream,width)
     return List([1..n],i->a{[width*(i-1)+1..width*i]});
 end;
 
+ACReadRole := function(stream,n,m)
+    local sites,raw,questions,rows,i;
+    if m<1 or m>n then Error("invalid role question count"); fi;
+    sites:=ACReadGroup(stream,2);
+    raw:=ACRead(stream,3*m);
+    questions:=List([1..m],i->Concatenation([1],raw{[3*i-2..3*i]}));
+    raw:=ACRead(stream,4*n);
+    rows:=List([1..n],i->raw{[4*i-3..4*i]});
+    return [sites,questions,rows];
+end;
+
 ACRequest := function(stream,op,n,state)
     local a,m,legs,answers,rows,revision,parameters,width,i;
     if n<0 or (n=0 and op<>8) then Error("empty action diagram"); fi;
@@ -486,13 +497,19 @@ ACRequest := function(stream,op,n,state)
         return ACConstructionSlice(n,ACRead(stream,2));
     elif op=74 then
         parameters:=ACRead(stream,2); m:=parameters[1];
-        if m<1 or m>n then Error("invalid role question count"); fi;
-        legs:=ACReadGroup(stream,2);
-        a:=ACRead(stream,3*m);
-        answers:=List([1..m],i->Concatenation([1],a{[3*i-2..3*i]}));
-        a:=ACRead(stream,4*n);
-        rows:=List([1..n],i->a{[4*i-3..4*i]});
-        return ACFitRole(legs,answers,rows,parameters[2]);
+        if parameters=[-1,1] then
+            revision:=ACRead(stream,9);
+            answers:=[];
+            for i in [1..n] do
+                parameters:=ACRead(stream,3);
+                legs:=ACReadRole(stream,parameters[1],parameters[2]);
+                rows:=ACBoundRole(legs[1],legs[2],legs[3],revision,ACReadGroup(stream,3),parameters[3]);
+                Add(answers,Length(rows)); Append(answers,rows);
+            od;
+            return answers;
+        fi;
+        legs:=ACReadRole(stream,n,m);
+        return ACFitRole(legs[1],legs[2],legs[3],parameters[2]).wire;
     fi;
     Error("unknown action operation");
 end;

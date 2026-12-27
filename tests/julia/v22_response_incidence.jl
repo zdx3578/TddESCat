@@ -192,8 +192,8 @@ with_test_kernel(ARGS[1]) do worker
             origin=only(mapping.origins)
             @test A.bound_sites(match.pattern,origin)==test.sites
             @test isempty(A.rebind_roles(worker,[match.pattern],zeros(UInt8,4,4))[1].origins)
-            proposals=Set((a,x+origin[1],y+origin[2]) for ((a,x,y),_) in
-                A.role_preimages(worker,match,0,[6]))
+            proposals=Set((6,e.command[2]-e.origin[1]+origin[1],e.command[3]-e.origin[2]+origin[2])
+                for e in match.examples if e.answer!=last.(match.pattern))
             @test length(proposals)==9
             plan=A.propose_roles(worker,train.history,test.grid,[6],Dict())
             matching=filter(o->o.role.pattern==match.pattern,plan.offers)

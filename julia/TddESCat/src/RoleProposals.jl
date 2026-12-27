@@ -72,41 +72,6 @@ function anchored_roles(worker,index,frame,plan,bind)
     jobs
 end
 
-# A contrast belongs to one fitted role, actual binding, menu, and pre-action
-# history. Share only within this enumeration. Offers still own their vectors.
-struct RoleWitnesses
-    positive::Dict{Tuple{Int,Int},Vector{Int}}
-    alternatives::Vector{Tuple{Int,Command}}
-end
-
-function contrast_basis(role,origin,previous,frame,menu)
-    ref=last.(role.pattern)
-    positive=Dict{Tuple{Int,Int},Vector{Int}}()
-    alternatives=Tuple{Int,Command}[]
-    for (i,e) in pairs(role.examples)
-        a,x,y=e.command
-        a in menu || continue
-        group=role.proof.classes[i]
-        group in role.conflict && continue
-        if e.answer!=ref
-            e.answer==role.examples[first(role.support[group])].answer || error("nonconstant observed action")
-            push!(get!(Vector{Int},positive,(group,a)),i)
-            continue
-        end
-        alt=a==6 ? (a,x+origin[1]-e.origin[1],y+origin[2]-e.origin[2]) : e.command
-        a==6 && !checkbounds(Bool,frame,alt[3]+1,alt[2]+1) && continue
-        key=role_key(role.axes,alt,origin,role.offsets[i],previous,relative_read(role.reader,alt,origin))
-        rebound=get(role.classes,key,0)
-        rebound==group && push!(alternatives,(i,alt))
-    end
-    RoleWitnesses(positive,alternatives)
-end
-
-function role_evidence(basis,group,command)
-    positive=copy(basis.positive[(group,command[1])])
-    positive,Int[i for (i,alt) in basis.alternatives if alt!=command]
-end
-
 # Re-evaluate against the current binding and menu, without using the
 # proposal's cache, sample count, chosen opponent, or list of witnesses.
 function review_role_evidence(worker,role,group,command,origin,previous,frame,menu)
@@ -122,7 +87,11 @@ function review_role_evidence(worker,role,group,command,origin,previous,frame,me
             alt=a==6 ? (a,x+origin[1]-e.origin[1],y+origin[2]-e.origin[2]) : e.command
             a==6 && !checkbounds(Bool,frame,alt[3]+1,alt[2]+1) && continue
             key=role_key(role.axes,alt,origin,role.offsets[i],previous,relative_read(role.reader,alt,origin))
-            push!(rows,(i,c,a,get(role.classes,key,0),Int(alt==command)))
+            rebound=get(role.classes,key,0)
+            if rebound==c && !agreement_on_role(role,origin,alt,role.offsets[i],previous,prior)
+                rebound=0
+            end
+            push!(rows,(i,c,a,rebound,Int(alt==command)))
         elseif c==group
             push!(rows,(i,c,a,-1,0))
         end
@@ -138,27 +107,74 @@ function review_role_evidence(worker,role,group,command,origin,previous,frame,me
     result[2:1+count],result[2+count:end]
 end
 
-function role_offer!(plan,pending,cache,index,role,origin,basis,command,word,previous,frame,menu,attempts)
-    a,x,y=command
-    count_offer!(plan,:preimages)
-    if a==6 && !checkbounds(Bool,frame,y+1,x+1)
-        count_offer!(plan,:outside)
+const ROLE_DECISIONS=(:preimages,:outside,:unresolved,:no_opponent,:unknown_reading,
+    :competing_readings,:unknown_and_competing,:same_control,:unsupported_command)
+
+function role_witness_pool(fields,at,n)
+    m=fields[at]; at+=1
+    0<=m<=n && at+m<=length(fields)+1 || error("Unbound intervention witnesses")
+    rows=fields[at:at+m-1]
+    issorted(rows) && allunique(rows) && all(i->1<=i<=n,rows) || error("Invalid intervention witnesses")
+    rows,at+m
+end
+
+function bound_role_offers!(worker,plan,pending,index,job,table,fields,previous,frame,menu,attempts)
+    n=fields[1]
+    if n<=0
+        n in (-1,0) && length(fields)==1 || error("Unknown role rejection")
+        count_offer!(plan,n==-1 ? :no_contrast : :no_action_read)
         return
     end
+    n+1+length(ROLE_DECISIONS)<length(fields) || error("Missing inverse")
+    fit=checked_role_plan(fields[2:n+1],table,true)
+    role=materialize_role(worker,table,fit)
+    count_offer!(plan,:fits)
+    isnothing(role.reader) || count_offer!(plan,:reader_solutions,length(role.reader.proof.policies))
+    :generated in role.axes && count_offer!(plan,:reader_uses)
+    count_offer!(plan,:disputed_rows,role.unresolved)
+    at=n+2
+    stats=fields[at:at+length(ROLE_DECISIONS)-1]
+    at+=length(stats)
+    all(>=(0),stats) && stats[3]==sum(stats[5:7])+stats[9] && stats[8]<=stats[6]+stats[7] ||
+        error("Incomplete intervention accounting")
+    for (name,value) in zip(ROLE_DECISIONS,stats)
+        value==0 || count_offer!(plan,name,value)
+    end
+    m=fields[at]; at+=1
+    0<=m<=length(role.examples) || error("Invalid action classes")
+    pools=Vector{Int}[]
+    for _ in 1:m
+        rows,at=role_witness_pool(fields,at,length(role.examples))
+        isempty(rows) && error("Unwitnessed command")
+        push!(pools,rows)
+    end
+    start=length(pending)
+    for origin in job.locations
+        negative,at=role_witness_pool(fields,at,length(role.examples))
+        count=fields[at]; at+=1
+        0<=count<=stats[1] && at+5count<=length(fields)+1 &&
+            (count==0 || !isempty(negative)) || error("Missing operational rivals")
+        for _ in 1:count
+            i,x,y,group,pool=fields[at:at+4]; at+=5
+            1<=i<=length(role.examples) && 1<=pool<=length(pools) || error("Foreign intervention")
+            a=role.examples[i].command[1]
+            command=a==6 ? (a,x+origin[1],y+origin[2]) : (a,x,y)
+            word=role.offsets[i]
+            a in menu && (a==6 ? checkbounds(Bool,frame,command[3]+1,command[2]+1) &&
+                verify_offset(word,role_geometry(role.pattern),(x,y)) : x==y==-1) ||
+                error("Native inverse escaped its binding")
+            role_offer!(pending,index,role,origin,job.basis,command,word,previous,attempts,group,pools[pool],negative)
+        end
+    end
+    at==length(fields)+1 && length(pending)-start==stats[1]-sum(stats[2:4]) ||
+        error("Lost inverse command")
+end
+
+function role_offer!(pending,index,role,origin,basis,command,word,previous,attempts,group,positive,negative)
     predicted=role_result(role,origin,command,word,previous)
-    if isnothing(predicted) || isempty(predicted.targets)
-        count_offer!(plan,:unresolved)
-        return
-    end
-    if isnothing(cache[])
-        cache[]=contrast_basis(role,origin,previous,frame,menu)
-    end
-    positive,negative=role_evidence(cache[],predicted.group,command)
-    isempty(positive) && error("unwitnessed role offer")
-    if isempty(negative)
-        count_offer!(plan,:no_opponent)
-        return
-    end
+    !isnothing(predicted) && !isempty(predicted.targets) && predicted.group==group &&
+        all(i->role.proof.classes[i]==group && role.examples[i].command[1]==command[1],positive) ||
+        error("Unwitnessed role offer")
     ids=unique(role.examples[i].id for i in positive)
     contexts=unique(index.records[i].change.before for i in ids)
     bindings=unique(role.examples[i].origin for i in positive)
@@ -193,7 +209,7 @@ function rank_role_offers!(plan,worker,admissible)
             priority[5:7]==(p.contexts,length(p.targets),-p.tries) || error("Invalid native trial weight")
         experiment=priority[2]==1 ? :local_repeat : :probe
         push!(plan.offers,RoleOffer(p.role,p.origin,p.basis,p.command,p.word,p.group,
-            p.targets,p.positive,p.negative,experiment,priority))
+            p.targets,copy(p.positive),copy(p.negative),experiment,priority))
     end
 end
 
@@ -251,33 +267,21 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
     count_offer!(plan,:scope_rows,length(index.records))
     work=ProjectionWork()
     jobs=anchored_roles(worker,index,frame,plan,bind)
-    for job in jobs
-        examples=projection_examples!(work,index,job.pattern,job.origins)
-        count_offer!(plan,:bound_examples,length(examples))
-        prior=last.(job.pattern)
-        if !any(x->x.command[1] in menu && x.answer==prior,examples) ||
-                !any(x->x.command[1] in menu && x.answer!=prior,examples)
-            count_offer!(plan,:no_contrast)
-            continue
+    if !isempty(jobs)
+        tables=map(jobs) do job
+            examples=projection_examples!(work,index,job.pattern,job.origins)
+            count_offer!(plan,:bound_examples,length(examples))
+            role_rows(job.pattern,job.origins,examples,length(index.records))
         end
-        role=fit_role(worker,job.pattern,job.origins,examples,length(index.records))
-        if isnothing(role) || isdisjoint(role.axes,(:command,:offsets,:radius,:generated))
-            count_offer!(plan,:no_action_read)
-            continue
+        response=bound_role_request(worker,tables,jobs,frame,menu,previous)
+        at=1
+        for (job,table) in zip(jobs,tables)
+            n=response[at]
+            n>0 && at+n<=length(response) || error("Truncated member response")
+            bound_role_offers!(worker,plan,pending,index,job,table,response[at+1:at+n],previous,frame,menu,attempts)
+            at+=n+1
         end
-        count_offer!(plan,:fits)
-        isnothing(role.reader) || count_offer!(plan,:reader_solutions,length(role.reader.proof.policies))
-        :generated in role.axes && count_offer!(plan,:reader_uses)
-        count_offer!(plan,:disputed_rows,role.unresolved)
-        candidates=role_preimages(worker,role,previous,menu)
-        for origin in job.locations
-            cache=Ref{Union{Nothing,RoleWitnesses}}(nothing)
-            for (relative,word) in candidates
-                a,x,y=relative
-                command=a==6 ? (a,x+origin[1],y+origin[2]) : relative
-                role_offer!(plan,pending,cache,index,role,origin,job.basis,command,word,previous,frame,menu,attempts)
-            end
-        end
+        at==length(response)+1 || error("Trailing member responses")
     end
     apply_projection_review!(worker,work,plan,jobs,pending)
     plan.projection=projection_diagnosis(index.work,work)

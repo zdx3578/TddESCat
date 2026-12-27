@@ -49,6 +49,7 @@ function role_supplier_record(index,role)
     atoms=[(index.records[e.id].change.event,e.origin) for e in role.examples]
     program=(;role.pattern,role.origins,alternatives=[string.(k) for k in role.alternatives],axes=string.(role.axes))
     isnothing(role.reader) || (program=merge(program,(reader=role.reader.proof,)))
+    length(role.alternatives)>1 && (program=merge(program,(axis_agreement=1,)))
     haskey(index.counters,:multi_window) && (program=merge(program,(membership=AdjacentEffects.role_membership(index,role),)))
     (;program...,version=semantic_hash((;program,atoms)),atoms,role.obstruction,role.deletions,
        role.unresolved,conflicts=collect(role.conflict))

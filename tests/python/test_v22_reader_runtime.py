@@ -23,6 +23,7 @@ class LivePolicy(unittest.TestCase):
         sample = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
         proof = audit_domain(**sample, before="u", menu=[1, 2, 5, 6, 7])
         self.assertEqual(len(proof), 1)
+        self.assertEqual(sample["report"]["programs"][0]["axis_agreement"], 1)
         supplier = next(iter(proof.values()))
         self.assertEqual(supplier["events"], ["e1", "e2"])
         self.assertEqual(supplier["negative"], [(1, (6, 2, 2))])
@@ -45,7 +46,7 @@ class LivePolicy(unittest.TestCase):
                 del p["reader"]
             # Recompute the outer seal so a rejection must come from the
             # program itself, not an unchanged version field.
-            program = {k: p[k] for k in ("pattern", "origins", "axes", "alternatives", "reader") if k in p}
+            program = {k: p[k] for k in ("pattern", "origins", "axes", "alternatives", "axis_agreement", "reader") if k in p}
             p["version"] = digest(dict(program=program, atoms=p["atoms"]))
             with self.assertRaisesRegex(ValueError, "unverified reader frontier"):
                 audit_domain(**changed, before="u", menu=[1, 2, 5, 6, 7])

@@ -121,19 +121,32 @@ const ROLE_AXES=(:command,:radius,:generated,:offsets,:preceding,:binding)
 
 # Send each distinct pre-action point once. Rows preserve the original
 # evidence order and bind only to the supplied relative questions.
-function role_request(worker,pattern,examples,questions,labels,invent)
+function role_rows(pattern,origins,examples,cutoff)
+    all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern) &&
+        0<=x.previous<=7,examples) || throw(ArgumentError("post-cutoff or unbound role example"))
+    allunique((x.id,x.origin) for x in examples) || throw(ArgumentError("duplicate role evidence"))
+    labels=quotient_codes([x.answer for x in examples])
+    questions=role_query.(examples)
     unique_questions=unique(questions)
     all(q->q[2] in 1:6,unique_questions) || throw(ArgumentError("not an ordinary command"))
     codes=quotient_codes(questions)
-    origins=quotient_codes([e.origin for e in examples])
-    request=IOBuffer()
-    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(examples))
-    println(request,length(unique_questions),' ',Int(invent))
+    bindings=Dict{Address,Int}()
+    for e in examples
+        get!(bindings,e.origin,length(bindings)+1)
+    end
+    (;pattern,origins,examples,cutoff,labels,questions,unique_questions,codes,bindings)
+end
+
+function send_role_rows(request,table)
+    (;pattern,examples,labels,unique_questions,codes,bindings)=table
     send_role_group(request,role_geometry(pattern))
     println(request,join(Iterators.flatten(q[2:4] for q in unique_questions),' '))
-    println(request,join(Iterators.flatten((codes[i],e.previous,origins[i],labels[i])
+    println(request,join(Iterators.flatten((codes[i],e.previous,bindings[e.origin],labels[i])
         for (i,e) in pairs(examples)),' '))
-    fields=action_exchange(worker,request,"fit_role")
+end
+
+function checked_role_plan(fields,table,invent)
+    (;labels,pattern,questions,unique_questions,codes)=table
     fields==[0] && return nothing
     length(fields)>=6 && fields[1]==1 || error("missing role response")
     obstruction=(fields[2],fields[3])
@@ -173,12 +186,18 @@ end
 
 function fit_role(worker,pattern,origins,examples,cutoff;invent=true)
     isempty(examples) && return nothing
-    all(x->1<=x.id<=cutoff && x.origin in origins && length(x.answer)==length(pattern) &&
-        0<=x.previous<=7,examples) || throw(ArgumentError("post-cutoff or unbound role example"))
-    allunique((x.id,x.origin) for x in examples) || throw(ArgumentError("duplicate role evidence"))
-    labels=quotient_codes([x.answer for x in examples])
-    plan=role_request(worker,pattern,examples,role_query.(examples),labels,invent)
-    isnothing(plan) && return nothing
+    table=role_rows(pattern,origins,examples,cutoff)
+    request=IOBuffer()
+    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(examples))
+    println(request,length(table.unique_questions),' ',Int(invent))
+    send_role_rows(request,table)
+    fields=action_exchange(worker,request,"fit_role")
+    plan=checked_role_plan(fields,table,invent)
+    isnothing(plan) ? nothing : materialize_role(worker,table,plan)
+end
+
+function materialize_role(worker,table,plan)
+    (;pattern,origins,examples,cutoff,labels)=table
     (;obstruction,failed,reader,offsets,alternatives,axes,deletions)=plan
     # Rebind only the selected observed image. No local search or ranking.
     purpose=isempty(failed) ? labels :
@@ -254,10 +273,12 @@ function apply_role(worker,role,frame,origin,command;previous=0)
         verdict.code>0 || return nothing
         result=role_result(role,origin,command,word,previous;generated=verdict.word)
         isnothing(result) && return nothing
-        role.labels[first(result.support)]==verdict.code || return nothing
+        role.labels[first(result.support)]==verdict.code &&
+            agreement_on_role(role,origin,command,word,previous,result.answer;generated=verdict.word) || return nothing
         return result
     end
-    role_result(role,origin,command,word,previous)
+    result=role_result(role,origin,command,word,previous)
+    !isnothing(result) && agreement_on_role(role,origin,command,word,previous,result.answer) ? result : nothing
 end
 
 # Ordered process, participation and endpoint classes can overlap.
@@ -321,53 +342,39 @@ function discover_roles(worker,index)
     roles
 end
 
-# Invert only observed whole-group actions. A zero-write example can
-# license an opponent prediction, never an intervention for a change.
-function role_preimages(worker,role,previous,menu)
-    prior=last.(role.pattern)
-    if :generated in role.axes
-        # Invert only the measured relative points. A novel point in a
-        # larger predicted fibre has no support for changing the command.
-        result=Tuple{Command,OffsetWord}[]
-        6 in menu || return result
-        seen=Set{Address}()
+# A single menu and history cut governs every projected member group.
+# Do not filter unpromising roles or supply an inverse list to the kernel.
+function bound_role_request(worker,tables,jobs,frame,menu,previous)
+    request=IOBuffer()
+    println(request,findfirst(==("fit_role"),ACTION_OPERATIONS),' ',length(jobs))
+    println(request,"-1 1")
+    println(request,join((size(frame,2),size(frame,1),previous,(Int(a in menu) for a in 1:6)...),' '))
+    for (table,job) in zip(tables,jobs)
+        prior=last.(table.pattern)
+        position=findfirst(x->x.answer==prior,table.examples)
+        hold=isnothing(position) ? 0 : table.labels[position]
+        println(request,length(table.examples),' ',length(table.unique_questions),' ',hold)
+        send_role_rows(request,table)
+        send_role_group(request,[(o...,get(table.bindings,o,0)) for o in job.locations])
+    end
+    action_exchange(worker,request,"fit_role")
+end
+
+function agreement_on_role(role,origin,command,word,previous,answer;
+                           generated=relative_read(role.reader,command,origin))
+    # This is a check on a returned or already proposed command. Unknown
+    # and disputed fibres cannot serve as a verified negative witness.
+    for axes in role.alternatives
+        axes==role.axes && continue
+        key=role_key(axes,command,origin,word,previous,generated)
+        observed=false
         for (i,e) in pairs(role.examples)
-            e.answer!=prior || continue
-            point=role_query(e)[3:4]
-            point in seen && continue
-            push!(seen,point)
-            push!(result,((6,point...),role.offsets[i]))
+            role_key(axes,e.command,e.origin,role.offsets[i],e.previous,
+                relative_read(role.reader,e.command,e.origin))==key || continue
+            e.answer==answer && role.proof.classes[i] ∉ role.conflict || return false
+            observed=true
         end
-        # The opponent is itself a prediction. Check it on the same
-        # evidence cut, even when only changed actions enter the inverse.
-        readings=read_role_points(worker,role.pattern,role.reader,collect(keys(role.reader.observed)))
-        for (i,(x,y,label)) in pairs(role.reader.training)
-            response=readings[(x,y)]
-            response.code==label && response.word==role.reader.observed[(x,y)] &&
-                all(k->insorted(i,response.pools[k]),response.refs) || error("Reader no longer binds")
-        end
-        return result
+        observed || return false
     end
-    words=OffsetWord[]
-    ordinary=Set{Command}()
-    for (i,row) in pairs(role.examples)
-        a=row.command[1]
-        a in menu && row.answer!=prior || continue
-        if a==6
-            push!(words,role.offsets[i])
-        else
-            push!(ordinary,row.command)
-        end
-    end
-    unique!(words)
-    inverses=inverse_offsets(worker,role_geometry(role.pattern),words)
-    # Several candidate positions can belong to the same tied fibre.
-    # The caller still checks screen visibility, menu and prior authority.
-    result=Tuple{Command,OffsetWord}[(key,Address[]) for key in sort!(collect(ordinary))]
-    for (word,inverse) in zip(words,inverses)
-        for (x,y) in inverse.points
-            push!(result,((6,x,y),word))
-        end
-    end
-    result
+    true
 end

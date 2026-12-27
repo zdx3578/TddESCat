@@ -844,7 +844,7 @@ ACRoleBasis := function(columns,names,answers)
         if IsEmpty(witness) then Error("missing role deletion witness"); fi;
         Append(wire,witness);
     od;
-    return wire;
+    return rec(wire:=wire,keys:=List(keys,t->t[5]));
 end;
 
 # Relative questions are unique. The evidence rows retain their own
@@ -852,7 +852,7 @@ end;
 # the search. Widen the vocabulary only at an actual collision.
 ACFitRole := function(sites,questions,rows,invent)
     local n,m,refs,labels,click,words,columns,names,distances,word,full,
-          obstruction,readout,points,policy,groups,failed,i,group,purpose,wire;
+          obstruction,readout,points,policy,groups,failed,i,group,purpose,wire,basis;
     n:=Length(rows); m:=Length(questions);
     refs:=List(rows,First); labels:=List(rows,Last);
     if n<1 or not invent in [0,1] or Set(refs)<>[1..m] or Length(Set(questions))<>m
@@ -895,13 +895,187 @@ ACFitRole := function(sites,questions,rows,invent)
     for group in groups do
         if ForAny(group,j->labels[j]<>labels[group[1]]) then Append(failed,group); fi;
     od;
-    if Length(failed)=n then return [0]; fi;
+    if Length(failed)=n then return rec(wire:=[0]); fi;
     purpose:=ShallowCopy(labels);
     for i in failed do purpose[i]:=0; od;
     if not IsEmpty(failed) then Sort(failed); purpose:=ACPartitionKey(purpose); fi;
     if IsEmpty(obstruction) then obstruction:=[0,0]; fi;
     wire:=Concatenation([1],obstruction,[Length(failed)],failed,[Length(readout)],readout,
                         ACRoleWordsWire(words));
-    Append(wire,ACRoleBasis(columns,names,purpose));
-    return wire;
+    basis:=ACRoleBasis(columns,names,purpose);
+    Append(wire,basis.wire);
+    return rec(wire:=wire,keys:=basis.keys,columns:=columns,words:=words,failed:=failed);
+end;
+
+# A joint answer is checked on every sufficient reading. The first name
+# addresses the frozen class only. Previous action and binding are inputs,
+# never extrapolated from the first explanation that happens to apply.
+ACRoleSections := function(fit,rows)
+    local sections,key,table,classes,values,i,k,v,n,axes;
+    n:=Length(rows); sections:=[];
+    for key in fit.keys do
+        table:=NewDictionary([],true);
+        classes:=[]; values:=[]; axes:=Filtered(key,j->j<=4);
+        for i in [1..n] do
+            k:=List(axes,j->fit.columns[j][i]);
+            if 5 in key then Add(k,rows[i][2]); fi;
+            if 6 in key then Add(k,rows[i][3]); fi;
+            v:=LookupDictionary(table,k);
+            if v=fail then
+                v:=Length(values)+1;
+                AddDictionary(table,k,v);
+                if i in fit.failed then Add(values,-1);
+                else Add(values,rows[i][4]); fi;
+            fi;
+            Add(classes,v);
+        od;
+        Add(sections,rec(axes:=axes,previous:=5 in key,binding:=6 in key,
+            table:=table,values:=values,classes:=classes));
+    od;
+    return sections;
+end;
+
+ACRoleAnswer := function(fit,sections,i,previous,binding,hold)
+    local group,unknown,conflict,values,key,s,v,code;
+    group:=0; unknown:=false; conflict:=false; values:=[];
+    for s in sections do
+        key:=List(s.axes,j->fit.columns[j][i]);
+        if s.previous then Add(key,previous); fi;
+        if s.binding then Add(key,binding); fi;
+        v:=LookupDictionary(s.table,key);
+        if v=fail then unknown:=true;
+        else
+            if IsIdenticalObj(s,sections[1]) then group:=v; fi;
+            if s.values[v]<0 then conflict:=true;
+            else AddSet(values,s.values[v]); fi;
+        fi;
+    od;
+    # 0 unanimous, 1 missing, 2 conflict, 3 both. Different images with
+    # a common change/hold decision still provide no exact write licence.
+    conflict:=conflict or Length(values)>1;
+    code:=ACDecisionBit(unknown)+2*ACDecisionBit(conflict);
+    if code=0 then return [0,group,values[1],0]; fi;
+    return [code,group,0,ACDecisionBit(Length(values)>1 and not hold in values)];
+end;
+
+# Invert distinct measured effects once per geometry. An observed word
+# is sufficient for every non-context coordinate. A generated reading
+# may distinguish two otherwise identical offsets, so keep its point.
+ACRoleInverse := function(sites,questions,rows,fit,legal,hold)
+    local generated,ordinary,points,classes,words,i,q,ref,word,result,inverse,at,n,j;
+    generated:=ForAny(fit.keys,k->3 in k);
+    ordinary:=[]; points:=[]; classes:=[]; words:=[];
+    for i in [1..Length(rows)] do
+        ref:=rows[i][1]; q:=questions[ref];
+        if legal[q[2]]=0 or rows[i][4]=hold or i in fit.failed then continue; fi;
+        if q[2]<>6 then
+            if not IsBound(ordinary[q[2]]) then ordinary[q[2]]:=[i,-1,-1]; fi;
+        elif generated then
+            if not IsBound(points[ref]) then points[ref]:=[i,q[3],q[4]]; fi;
+        else
+            word:=fit.words[ref];
+            if not word in words then Add(words,word); Add(classes,i); fi;
+        fi;
+    od;
+    result:=Compacted(ordinary);
+    if generated then Append(result,Compacted(points));
+    elif not IsEmpty(words) then
+        inverse:=ACInverseOffsets(sites,words); at:=1;
+        for i in classes do
+            n:=inverse[at]; at:=at+2;
+            for j in [1..n] do
+                Add(result,[i,inverse[at],inverse[at+1]]);
+                at:=at+2;
+            od;
+        od;
+        if at<>Length(inverse)+1 then Error("lost inverse extent"); fi;
+    fi;
+    return result;
+end;
+
+# Only raw rows, legal commands and visible bindings enter this routine.
+# Return one evidence pool per class and action, not a copied proof for
+# every point in an inverse fibre. All indices refer to pre-action rows.
+ACBoundRole := function(sites,questions,rows,scope,locations,hold)
+    local legal,previous,i,j,r,q,contrast,fit,sections,classes,inverse,
+          answer,totals,wire,origin,opponents,positive,bucket,
+          key,point,a,x,y,group,verdict,pools,located,n,neg,known,project;
+    legal:=scope{[4..9]}; previous:=scope[3]; n:=Length(rows);
+    if Minimum(scope{[1,2]})<1 or Maximum(scope{[1,2]})>64 or not previous in [0..7]
+       or not ForAll(legal,k->k in [0,1]) or hold<0 or hold>n
+       or not ForAll(questions,t->t[2] in [1..6]) or not ForAll(rows,t->t[1] in [1..Length(questions)])
+       or not ForAll(locations,t->t[1] in [0..scope[1]-1] and t[2] in [0..scope[2]-1] and t[3] in [0..n])
+       or Length(Set(List(locations,t->t{[1,2]})))<>Length(locations) then Error("invalid role scope"); fi;
+    contrast:=[false,false];
+    for r in rows do
+        if legal[questions[r[1]][2]]=1 then contrast[1+ACDecisionBit(r[4]<>hold)]:=true; fi;
+    od;
+    if contrast<>[true,true] then return [-1]; fi;
+    fit:=ACFitRole(sites,questions,rows,1);
+    if fit.wire=[0] or IsEmpty(Intersection(fit.keys[1],[1..4])) then return [0]; fi;
+    sections:=ACRoleSections(fit,rows);
+    classes:=sections[1].classes;
+    inverse:=ACRoleInverse(sites,questions,rows,fit,legal,hold);
+    positive:=[]; pools:=[]; opponents:=[];
+    for i in [1..n] do
+        r:=rows[i]; q:=questions[r[1]]; a:=q[2];
+        if i in fit.failed or legal[a]=0 then continue; fi;
+        if r[4]=hold then Add(opponents,i);
+        else
+            key:=6*(classes[i]-1)+a;
+            if not IsBound(positive[key]) then
+                Add(pools,[]); positive[key]:=Length(pools);
+            fi;
+            Add(pools[positive[key]],i);
+        fi;
+    od;
+    # preimages, outside, unresolved, no opponent, unknown, conflict,
+    # both, different answers with equal control, unmapped action.
+    totals:=List([1..9],i->0); wire:=[];
+    for origin in locations do
+        located:=[]; neg:=[];
+        # A translated input is just a join on the current context.
+        # Reuse it for all candidates, opponents and repeated word names.
+        known:=[];
+        project:=function(i)
+            local ref;
+            ref:=rows[i][1];
+            if not IsBound(known[ref]) then
+                known[ref]:=ACRoleAnswer(fit,sections,i,previous,origin[3],hold);
+            fi;
+            return known[ref];
+        end;
+        for i in opponents do
+            q:=questions[rows[i][1]];
+            if q[2]=6 and not (origin[1]+q[3] in [0..scope[1]-1] and
+                                origin[2]+q[4] in [0..scope[2]-1]) then continue; fi;
+            verdict:=project(i);
+            if verdict[1]=0 and verdict[2]=classes[i] and verdict[3]=hold then Add(neg,i); fi;
+        od;
+        for point in inverse do
+            totals[1]:=totals[1]+1;
+            i:=point[1]; a:=questions[rows[i][1]][2]; x:=point[2]; y:=point[3];
+            if a=6 and not (origin[1]+x in [0..scope[1]-1] and origin[2]+y in [0..scope[2]-1]) then
+                totals[2]:=totals[2]+1; continue;
+            fi;
+            verdict:=project(i); group:=verdict[2];
+            key:=6*(group-1)+a;
+            if verdict[1]<>0 or verdict[3]=hold or not IsBound(positive[key]) then
+                totals[3]:=totals[3]+1;
+                if verdict[1]<>0 then
+                    j:=4+verdict[1]; totals[j]:=totals[j]+1;
+                    totals[8]:=totals[8]+verdict[4];
+                else totals[9]:=totals[9]+1; fi;
+                continue;
+            fi;
+            if IsEmpty(neg) then totals[4]:=totals[4]+1; continue; fi;
+            Append(located,[i,x,y,group,positive[key]]);
+        od;
+        Add(wire,Length(neg)); Append(wire,neg);
+        Add(wire,Length(located)/5); Append(wire,located);
+    od;
+    answer:=Concatenation([Length(fit.wire)],fit.wire,totals,[Length(pools)]);
+    for bucket in pools do Add(answer,Length(bucket)); Append(answer,bucket); od;
+    Append(answer,wire);
+    return answer;
 end;
