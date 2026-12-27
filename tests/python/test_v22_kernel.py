@@ -92,6 +92,25 @@ class NativeKernel(unittest.TestCase):
             self.assertNotIn("gain_program 22 17 2 ", result.stdout)
             self.assertNotIn("finished", result.stdout)
 
+    def test_read_ahead_preserves_long_rows_and_exact_widths(self):
+        # A long row crosses several buffers and ends immediately before
+        # the next header. Both requests must retain their own sequence.
+        head = "22 17 1 5 3\n-2\n2 2 2\n"
+        tail = "3 3 1\n22 17 2 5 3\n-2\n2 2 2\n3 2 1\n3 3 1\n22 17 3 0 0\n"
+        padding = " \t" * 70000
+        proc = self.run_wire(head + "3" + padding + "2 1\r\n" + tail)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        _, first, second, done = proc.stdout.splitlines()
+        self.assertEqual(first.split()[:4], ["preimage", "22", "17", "1"])
+        self.assertEqual(second.split()[:4], ["preimage", "22", "17", "2"])
+        self.assertEqual(first.split()[4:], second.split()[4:])
+        self.assertEqual(done.split()[:4], ["finished", "22", "17", "3"])
+        for damaged in ("3 2" + padding + "1 1\n" + tail, "3 2" + padding + "1"):
+            failed = self.run_wire(head + damaged)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn("preimage 22", failed.stdout)
+            self.assertNotIn("finished 22", failed.stdout)
+
     def test_header_and_payload_split_across_pipe_writes(self):
         with subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
