@@ -192,21 +192,33 @@ function guard_role_proposal(index,query,role,rows)
     role in query.roles || error("Outside current public binding")
     addresses=Tuple{String,Pixel}[]
     witnesses=NamedTuple[]
+    grants=NamedTuple[]
     for r in rows
         r.game==query.game && r.root!=query.root && r.role.key==role.key &&
             r.action["id"]==query.action["id"] || error("Guard proposal crossed a source boundary")
-        push!(addresses,index_phase_role!(index,r))
-        push!(witnesses,(;r.event,r.before,r.action,r.role.site,r.role.shape))
+        address=index_phase_role!(index,r)
+        push!(addresses,address)
+        # Equivalent phases may share a score after another witness was
+        # revoked. Only this exact owner's still-live proof permits use.
+        proofs=index.entries[address].proofs
+        owner=(r.game,r.event)
+        push!(grants,(;proofs,owner,source=proofs[owner]))
+        push!(witnesses,(;r.event,r.before,action=copy(r.action),r.role.site,r.role.shape))
     end
     ranked=propose_phase_roles(index,role,addresses)
-    return (;witnesses,ranked.order,ranked.groups,ranked.scores,query.before)
+    return (;witnesses,grants,ranked.order,ranked.groups,ranked.scores,index.space.tolerance,query.before)
 end
 
 function apply_role_proposal(recalled,proposal)
     hasproperty(proposal,:positions) && return apply_phase_guard(recalled,proposal)
-    length(proposal.order)==length(recalled)==length(proposal.witnesses) && isperm(proposal.order) ||
+    length(proposal.order)==length(recalled)==length(proposal.witnesses)==length(proposal.grants) &&
+        isperm(proposal.order) ||
         error("Role proposal changed the guard domain")
-    for (e,w) in zip(recalled,proposal.witnesses)
+    ranked=phase_ranking(proposal.scores,proposal.tolerance)
+    ranked.order==proposal.order && ranked.groups==proposal.groups || error("Changed guard ranking")
+    for (e,w,grant) in zip(recalled,proposal.witnesses,proposal.grants)
+        get(grant.proofs,grant.owner,nothing)===grant.source && grant.owner[2]==w.event &&
+            (grant.owner[1],w.before) in grant.source || error("Withdrawn guard witness")
         s=e.sample
         event=s.event_id
         e.binding isa MotionBinding && !isnothing(e.binding.grouping) &&
@@ -258,6 +270,16 @@ function phase_guard_occurrence(scope,e)
     return (;game=scope[1],event=s.event_id,before=s.before_id,action,role,root)
 end
 
+# An omitted row can later supply the exact binding that closes the question.
+# Freeze the eligibility inputs of every occurrence separately. Verdicts
+# qualify the need for a comparison and never enter the phase features.
+function phase_guard_source(e)
+    s,b=e.sample,e.binding
+    member=b isa MotionBinding && isnothing(b.grouping) ? (b.anchor,copy(b.support)) : nothing
+    (;s.event_id,s.before_id,s.action,s.click,history=copy(s.previous_actions),
+        frame=(size(s.before),frame_key(s.before)),member,e.verdict)
+end
+
 function phase_guard_recall(scope,sources,current)
     GUARD_PHASE_RECOVERY[] && scope isa Tuple && length(scope)==3 && scope[1] isa String &&
         length(sources)>=3 || return nothing
@@ -293,13 +315,13 @@ function phase_guard_recall(scope,sources,current)
     proposal=guard_role_proposal(RolePhaseIndex(role_configuration()["symbols"]),
         (;q.game,q.before,q.root,q.action,roles=[q.role]),q.role,rows)
     issorted(proposal.order) && return nothing
-    return (;scope,query,focus=q,positions=active,proposal,roots=[r.root for r in rows],
-        events=[(e.sample.event_id,e.sample.before_id) for e in sources])
+    return (;scope,query,focus=q,positions=active,proposal,sources=phase_guard_source.(sources))
 end
 
 function apply_phase_guard(recalled,plan)
     active=plan.positions
-    plan.events==[(e.sample.event_id,e.sample.before_id) for e in recalled] &&
+    GUARD_PHASE_RECOVERY[] && length(plan.sources)==length(recalled) &&
+        all(i->plan.sources[i]==phase_guard_source(recalled[i]),eachindex(recalled)) &&
         issorted(active) && allunique(active) && all(i->1<=i<=length(recalled),active) &&
         1<=plan.query<=length(recalled) && plan.query ∉ active ||
         error("Changed local guard population")
@@ -307,14 +329,8 @@ function apply_phase_guard(recalled,plan)
     !isnothing(q) && q.root==plan.focus.root && q.role.key==plan.focus.role.key &&
         q.role.site==plan.focus.role.site && q.before==plan.proposal.before ||
         error("Changed local guard query")
-    length(active)==length(plan.roots)==length(plan.proposal.witnesses) ||
+    length(active)==length(plan.proposal.witnesses) ||
         error("Changed guard context domain")
-    for (i,root,witness) in zip(active,plan.roots,plan.proposal.witnesses)
-        s=recalled[i].sample
-        action=witness.action
-        semantic_hash((plan.scope,frame_key(s.before),s.previous_actions,action))==root ||
-            error("Changed guard context")
-    end
     ordered=copy(recalled)
     ordered[active]=apply_role_proposal(recalled[active],plan.proposal)
     return ordered
@@ -322,6 +338,6 @@ end
 
 function phase_guard_receipt(plan,first_valid)
     return Dict("query"=>plan.query,"positions"=>plan.positions,"order"=>plan.proposal.order,
-        "ties"=>plan.proposal.groups,"prior_events"=>first.(plan.events),
+        "ties"=>plan.proposal.groups,"prior_events"=>getproperty.(plan.sources,:event_id),
         "first_valid"=>first_valid,"control"=>false)
 end

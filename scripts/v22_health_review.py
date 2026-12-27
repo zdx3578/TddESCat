@@ -186,6 +186,10 @@ class Review:
                 (measured["event"], measured["step"], detail["decision"], measured["boundary"]),
                 "different receipt or action")
         self.phases.check(actual, measured, decision)
+        position = detail["role_recovery"]["position"]
+        witness = {key: value for key, value in position.items() if key != "state"}
+        require(identity(witness) == identity(actual.get("position_recovery", {})),
+                "different position request, source or feedback")
         prefix = detail.get("prefix") or detail.get("promotion_prefix")
         if prefix:
             plan = check["adjacent_effect"]["control"]

@@ -37,6 +37,8 @@
     "31": ["object_admission"],
     "32": ["changed_objects"],
     "35": ["retry_group"],
+    "40": ["vector_dispatch", "vector_members", "vector_binding", "vector_reuse"],
+    "41": ["position_read", "position_offer", "position_chosen", "position_dispatch", "position_feedback", "position_reuse"],
     "55": ["repeat_trace_agreement", "process_support", "process_reuse"],
     "66": ["repeat_repaired"],
     "76": ["receipt_comparability"],

@@ -7,9 +7,10 @@ import sys
 from scripts.v22_health import Monitor, identity, rate, require
 from scripts.v22_health_catalog import capture_native, catalog, coverage, live_rates
 from scripts.v22_operational import action
+from scripts.v22_role_health import RoleHealth
 from scripts.v22_step_readings import menu_reading, read_step, revisit_programs
 
-VERSION = 2
+VERSION = 3
 
 
 def root_for(public):
@@ -162,6 +163,7 @@ class LiveHealth:
         self.write = write
         self.verify = verify
         self.monitor = Monitor(game, width)
+        self.roles = RoleHealth(public)
         self.laws = {}
         self.programs = {}
         self.unresolved = {}
@@ -208,6 +210,7 @@ class LiveHealth:
             self.fail(error)
 
     def clear(self):
+        self.roles.clear()
         self.monitor.totals["censored_bindings"] += len(self.unresolved)
         self.unresolved.clear()
         self.laws.clear()
@@ -291,6 +294,7 @@ class LiveHealth:
                 detail["growth_review"] = review_growth(self.growth, self.monitor.width)
                 for name, finding in detail["growth_review"].items():
                     counts["growth_"+name+"_"+finding["status"]] = 1
+            detail["role_recovery"] = self.roles.consume(event, decision, prior, data, status, counts, signals)
             row = self.monitor.record(event["event_id"], cmd, prior["available_actions"], status, counts, signals, detail)
             row["feedback"] = feedback(row)
             self.last_check = dict(step=step, boundary=status, action=cmd, feedback=row["feedback"],

@@ -43,6 +43,16 @@ READINGS = {
     "repeat_trace_agreement": ("same_trace", "repeated_input"),
     "repeat_repaired": ("repeat_fixed", "repeat_miss_opportunity"),
     "receipt_comparability": ("continuous", "issued"),
+    "vector_dispatch": ("role_vector_issued", "role_vector_consumed"),
+    "vector_members": ("role_vector_intact_slots", "role_vector_checked_slots"),
+    "vector_binding": ("role_vector_complete", "role_vector_comparable"),
+    "vector_reuse": ("role_vector_reused", "role_vector_consumed"),
+    "position_read": ("role_position_consumed", "role_position_opportunity"),
+    "position_offer": ("role_position_proposed", "role_position_consumed"),
+    "position_chosen": ("role_position_chosen", "role_position_proposed"),
+    "position_dispatch": ("role_position_issued", "role_position_chosen"),
+    "position_feedback": ("role_position_answered", "role_position_issued"),
+    "position_reuse": ("role_position_reused", "role_position_consumed"),
 }
 
 

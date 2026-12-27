@@ -380,6 +380,40 @@ def evidence_file(root, relative, digest=None):
     return address, raw
 
 
+CHECKER_DIRS = {"benchmarks": "tests/bench", "scripts": "scripts", "observers": "python/src/tddesc_tools",
+                "configuration": "config"}
+
+
+def checker_inventory(commit):
+    """Discover the exact versioned checker inputs from committed blobs without importing that build."""
+    raw = git("show", commit+":scripts/v21_capture_identity.py")
+    if b"\nVERIFIER_SCOPE = 2\n" not in raw:
+        return None
+    paths = git("ls-tree", "-r", "-z", "--name-only", commit, "--", *CHECKER_DIRS.values())
+    files = set()
+    for path in paths.decode().split("\0"):
+        if re.fullmatch(r"(?:(?:scripts|tests/bench)/[^/]+\.(?:py|jl)|python/src/tddesc_tools/[^/]+\.py"
+                        r"|config/v2[12][^/]*\.(?:toml|json))", path):
+            files.add(path)
+    require({"scripts/v21_capture_identity.py", "scripts/v22_role_health.py", "config/v22_health_metrics.json",
+             "python/src/tddesc_tools/window_observer.py", "tests/bench/v22_phase_consumption.py"} <= files,
+            "Incomplete verifier sources")
+    return files
+
+
+def verifier_files(verifier):
+    files = checker_inventory(verifier["commit"])
+    names = {folder+"/"+key: value for label, folder in CHECKER_DIRS.items()
+             for key, value in verifier.get(label, {}).items()}
+    if files is not None:
+        require(verifier.get("scope_version") == 2 and names.keys() == files
+                and all(type(v) is str and re.fullmatch("[0-9a-f]{64}", v) for v in names.values()),
+                "Missing or invalid verifier inputs")
+    else:
+        require("scope_version" not in verifier, "Unsupported verifier version")
+    return names
+
+
 def stage(root):
     root = root.resolve(strict=True)
     status_digest, contents = evidence_file(root, "status.json")
@@ -393,8 +427,7 @@ def stage(root):
     require(re.fullmatch("[0-9a-f]{40}", commit) and verifier["dirty"] is False
             and identity["source_tree"] == git("rev-parse", commit+"^{tree}").decode().strip()
             and identity["stage"] == status["stage"], "different source or incomplete identity")
-    named = {folder+"/"+k: v for label, folder in (("benchmarks", "tests/bench"), ("scripts", "scripts"))
-             for k, v in verifier.get(label, {}).items()}
+    named = verifier_files(verifier)
     if status["stage"] == "regression":
         for suite in status["summary"]["julia"]:
             require(re.fullmatch("julia-[A-Za-z_0-9]+", suite), "unidentified suite")
@@ -435,6 +468,7 @@ PYTHON_PROBES = {
     "test_v22_transfer_sequences.": (62, 63),
     "test_v19_action_category.": (25, 75, 76), "test_v22_read_applications.": (71, 72, 73, 74),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
+    "test_v22_role_health.": (40, 41), "test_v22_guard_recovery.": (40,),
     "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),
     "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
     "test_v22_process_health.": (27, 55), "test_v22_phase_consumption.": (23, 76),

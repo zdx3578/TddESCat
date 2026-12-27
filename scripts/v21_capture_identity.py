@@ -42,26 +42,23 @@ def file_digest(path):
     return h.hexdigest()
 
 
+# Versioned with the verifier rather than a hand-maintained list of optional probes.
+VERIFIER_SCOPE = 2
+
+
 def verifier_identity():
+    def files(directory, patterns):
+        root = ROOT/directory
+        paths = {p for mask in patterns for p in root.glob(mask) if p.is_file()}
+        return {p.name: file_digest(p) for p in sorted(paths)}
+
     return dict(commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
-                benchmarks={p.name: file_digest(p) for p in sorted([*(ROOT/"tests/bench").glob("v22_*"),
-                    ROOT/"tests/bench/v21_probe_projection.py"])
-                            if p.is_file() and p.suffix in (".py", ".jl")},
-                scripts={f: file_digest(ROOT / "scripts" / f) for f in (
-                    "v21_capture_identity.py", "v21_public25.py", "v21_collect.py", "v21_native_report.py",
-                    "v14_public_validation.py", "v14_public_windows.py", "v21_action_category.py",
-                    "v22_window_archive.py", "v22_health.py", "v22_step_readings.py", "v22_live_health.py",
-                    "v22_health_review.py", "v22_health_catalog.py", "check_v13_process.py", "v21_scoped_claims.py",
-                    "v21_projection.py", "v21_process_audit.py", "v14_public_prefix.py",
-                    "v22_operational.py", "v22_reader_check.py", "v22_commitment.py", "v22_acceptance.py", "v22_regression.py",
-                    "v22_receipts.py", "v22_timing.py", "v22_forks.py", "v22_projection.py", "v22_object_history.py",
-                    "v22_fresh_readers.py", "v22_sdk_branches.py", "v22_cap_extensions.py", "v22_reader_receipts.py",
-                    "v21_question_readings.py", "v14_public_diagnosis_audit.py", "v18_scalar_work.py",
-                    "v22_scope_trials.py", "v22_agenda.py", "v22_authority.py", "v22_ranking.py",
-                    "v22_methods.py", "v22_method_trials.py", "v22_publish_gain.py", "v22_transfer_seal.py",
-                    "v22_transfer.py", "v22_transfer_seal.jl", "v22_notebook.py", "v22_notebook_bootstrap.py",
-                    "v22_protocol.py", "v22_capabilities.py", "v22_transfer_target.py", "v21_transport_audit.py", "v21_viewport_audit.py")})
+                scope_version=VERIFIER_SCOPE,
+                benchmarks=files("tests/bench", ("*.py", "*.jl")),
+                scripts=files("scripts", ("*.py", "*.jl")),
+                observers=files("python/src/tddesc_tools", ("*.py",)),
+                configuration=files("config", ("v21*.toml", "v22*.toml", "v21*.json", "v22*.json")))
 
 
 def action_category_identity(path=None, *, probe=False):

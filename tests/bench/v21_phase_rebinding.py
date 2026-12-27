@@ -119,7 +119,7 @@ def check_positions(raw, order, selected, source):
         require(np.isfinite(raw[key]) and raw[key] >= 0, "unpriced role order")
 
 
-def check_guard_phases(cert, events, observation):
+def check_guard_phases(cert, events, observation, *, root=None):
     """Reread each rebound component, independent of the Julia similarity and ranking."""
     from dataclasses import replace
     from scripts.v14_public_prefix import receipt_boundary
@@ -138,7 +138,7 @@ def check_guard_phases(cert, events, observation):
     def previous(ref):
         if ref not in history:
             codes, seen, key = [], set(), ref
-            while key is not None:
+            while key is not None and key != root:
                 require(key not in seen, "cyclic guard command history")
                 seen.add(key)
                 event = events[key]
@@ -155,32 +155,54 @@ def check_guard_phases(cert, events, observation):
             history[ref] = tuple(reversed(codes))
         return history[ref]
 
-    def features(pos):
+    def occurrence(pos):
         i = mapping[pos-1]
         operand, row = operands[i], cert["comparison"][i]
         eid, before = row["event_ref"], row["before_ref"]
         event = events[eid]
         require(event["before_ref"] == before == operand["before"] and eid == operand["event"]
-                and event["completion"] == "confirmed" and not operand.get("grouping"),
+                and event["completion"] == "confirmed",
                 "unverified guard occurrence")
-        action, prior = event["action"], observation(before)
+        return eid, before, event["action"], operand
+
+    def features(pos, *, optional=False):
+        _, before, action, operand = occurrence(pos)
+        prior = observation(before)
         frame, support = prior["frame"][-1], operand["support"]
-        roles = role_inputs(prior, action, previous(before), {})
+        require(not operand.get("grouping"), "grouped guard occurrence")
         cells = {(x, y) for x, y, _ in support}
-        require(cells and len(cells) == len(support) and min(cells) in roles
-                and cells == roles[min(cells)].cells and all(frame[y][x] == c for x, y, c in support),
-                "inexact guard members")
+        if optional and action["id"] == 6 and (action["x"], action["y"]) not in cells:
+            return None
+        roles = role_inputs(prior, action, previous(before), {})
+        if not (cells and len(cells) == len(support) and min(cells) in roles
+                and cells == roles[min(cells)].cells and all(frame[y][x] == c for x, y, c in support)):
+            require(optional, "inexact guard members")
+            return None
         role = roles[min(cells)]
         # The trial reader has no closed command menu or mechanism observation.
         role = replace(role, axes=(*role.axes[:2], None, role.axes[3], None, role.axes[5]))
         key = (prior["game_id"], prior["guid"], prior["levels_completed"], len(frame), len(frame[0]),
                action["id"], role.key)
-        return key, tokens(role, action), (tuple(sorted(map(tuple, support))), action)
+        return key, tokens(role, action), (frame, previous(before), action)
 
-    target, words, binding = features(report["query"])
-    others = [features(p) for p in report["positions"]]
-    require(all(key == target and identity != binding for key, _, identity in others), "foreign guard binding")
-    score = Phases(tomllib.loads(CONFIG.read_text())["symbols"]).score(words, [item[1] for item in others])
+    # A source ignored in the proposed permutation can close the exact
+    # binding or supply a competing match. Rebuild the full source domain.
+    query = report["query"]
+    target, words, reference = features(query)
+    eid, before, action, operand = occurrence(query)
+    binding = sorted(operand["support"])
+    others = {}
+    for pos in range(1, len(mapping)+1):
+        ref, prior, command, arg = occurrence(pos)
+        if (ref == eid or prior == before or command["id"] != action["id"] or arg.get("grouping")
+                or len(arg["support"]) != len(binding)):
+            continue
+        require(command != action or sorted(arg["support"]) != binding, "existing exact guard binding")
+        item = features(pos, optional=True)
+        if item is not None and item[0] == target and item[2] != reference:
+            others[pos] = item[1]
+    require(list(others) == report["positions"], "foreign or omitted guard binding")
+    score = Phases(tomllib.loads(CONFIG.read_text())["symbols"]).score(words, list(others.values()))
     require(score["order"] == report["order"] and score["ties"] == report["ties"], "inconsistent phase response")
     return dict(query=report["query"], inspected=len(others), first=report["first_valid"])
 

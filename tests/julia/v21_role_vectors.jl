@@ -97,6 +97,8 @@ end
     xs=[no.ex,yes.ex,no.ex]
     @test T.apply_role_proposal(xs,p)==xs[p.order]
     @test_throws ErrorException T.apply_role_proposal(xs,merge(p,(;order=[1,1,2])))
+    @test_throws ErrorException T.apply_role_proposal(xs,merge(p,(;order=reverse(p.order))))
+    @test_throws ErrorException T.apply_role_proposal(xs,merge(p,(;groups=Int[])))
     @test_throws ErrorException T.apply_role_proposal(reverse(xs[1:2]),T.guard_role_proposal(index,query,focus,rows[1:2]))
     base=T.construct_relation(xs;local_sources=xs)
     alternative=T.construct_relation(xs;local_sources=xs,role_proposal=p)
@@ -109,10 +111,14 @@ end
     address=T.index_phase_role!(index,extra)
     @test isempty(T.withdraw_phase_roles!(index,"scene","yes"))
     @test address in keys(index.entries)
+    @test_throws ErrorException T.apply_role_proposal(xs,p)
     @test T.withdraw_phase_roles!(index,"scene","second-copy")==Set([address])
     @test_throws ArgumentError T.propose_phase_roles(index,query.roles[1],[address])
     @test T.index_phase_role!(index,yes.paid)==address
-    @test T.guard_role_proposal(index,query,focus,rows)==p
+    restored=T.guard_role_proposal(index,query,focus,rows)
+    @test restored.witnesses==p.witnesses && restored.order==p.order && restored.scores==p.scores
+    @test_throws ErrorException T.apply_role_proposal(xs,p)
+    @test T.apply_role_proposal(xs,restored)==xs[p.order]
 end
 
 @testset "同域移位且缺原位证据，向量只重排精确成员" begin
@@ -161,9 +167,21 @@ end
         held=T.phase_guard_recall(scope,others,c)
         @test T.apply_role_proposal(others,held)==[b,extra,c,a]
         @test isnothing(T.phase_guard_recall(scope,[a,extra,c],c))
+        # Keep all public IDs in place. A formerly skipped occurrence can
+        # restore the exact binding, or a corrected verdict can end the split.
+        for revised in ([a,source("d",3,2),c,b],
+                        [source("a",2,2;left=false,positive=true),extra,c,b])
+            @test isnothing(T.phase_guard_recall(scope,revised,c))
+            @test_throws ErrorException T.apply_role_proposal(revised,held)
+        end
+        Base.ScopedValues.with(T.GUARD_PHASE_RECOVERY=>false) do
+            @test_throws ErrorException T.apply_role_proposal(others,held)
+        end
+        @test T.apply_role_proposal(others,held)==[b,extra,c,a]
         # No after-frame or verdict inferred by the similarity function.
         fill!(c.sample.after,8)
         @test T.phase_guard_recall(scope,xs,c).proposal.scores==p.proposal.scores
+        @test T.apply_role_proposal(xs,p)==[b,a,c]
         click=source("point",3,3;action=6,click=(0,0))
         @test isnothing(T.phase_guard_occurrence(scope,click))
         point=source("point",3,3;action=6,click=(3,2))

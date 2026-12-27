@@ -21,6 +21,13 @@ class CapabilityEvidence(unittest.TestCase):
     def suite(self, build):
         manifest = dict(stage="regression", verifier=dict(commit=build, dirty=False),
                         source_tree=C.git("rev-parse", build+"^{tree}").decode().strip())
+        files = C.checker_inventory(build)
+        if files:
+            blobs = C.snapshot(build, files)
+            manifest["verifier"]["scope_version"] = 2
+            for key, folder in C.CHECKER_DIRS.items():
+                manifest["verifier"][key] = {Path(f).name: sha256(v).hexdigest()
+                    for f, v in blobs.items() if str(Path(f).parent) == folder}
         name = "julia-v22_commitment"
         raw = b"title | 21 21 1.2s\n"
         (self.root/(name+".log")).write_bytes(raw)
@@ -32,6 +39,28 @@ class CapabilityEvidence(unittest.TestCase):
 
     def check(self, *roots, build="HEAD"):
         return C.verify(build, list(roots), None, self.root)
+
+    def test_full_monitor_build_pins_every_verifier_and_policy_input(self):
+        from unittest.mock import patch
+        from scripts.v21_capture_identity import verifier_identity
+
+        current = verifier_identity()
+        self.assertIn("v22_health_metrics.json", current["configuration"])
+        self.assertIn("window_observer.py", current["observers"])
+        self.assertIn("test_v21_read_generation.py", current["benchmarks"])
+        self.assertTrue({"v22_read_health.py", "v22_relation_review.py", "v22_role_health.py"}
+                        <= current["scripts"].keys())
+        # Also test a dirty development tree, where HEAD predates the new manifest.
+        paths = {d+"/"+n for group, d in C.CHECKER_DIRS.items() for n in current[group]}
+        with patch.object(C, "checker_inventory", return_value=paths):
+            self.assertEqual(set(C.verifier_files(current)), paths)
+            for group in C.CHECKER_DIRS:
+                missing = {**current, group: dict(current[group])}
+                name, _ = missing[group].popitem()
+                self.assertRaises(ValueError, C.verifier_files, missing)
+                missing[group][name] = None
+                self.assertRaises(ValueError, C.verifier_files, missing)
+            self.assertRaises(ValueError, C.verifier_files, dict(current, scope_version=1))
 
     def test_immutable_contract(self):
         original = C.git("show", C.PLAN+":"+C.INDEX)
