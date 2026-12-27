@@ -13,10 +13,33 @@ class ReadApplications(unittest.TestCase):
         self.counts, self.samples = read_cases(unedited(), dict(root="a"), 3, [self.route] * 2,
                                                ports=self.ports, traces=self.traces)
 
+    def test_paired_timing_retains_every_sample_and_separates_games(self):
+        from tests.bench.v22_read_timing import verdict
+        games = ["a", "b"]
+        events = []
+        for i in range(1, 13):
+            sides = ["parent", "child"] if i % 2 else ["child", "parent"]
+            for arm in sides:
+                for game in games:
+                    elapsed = 3 if arm == "parent" else 1 if game == "a" else 4
+                    events.append(dict(trial=i, arm=arm, game=game, time=elapsed, bytes=1, gctime=0, compile_time=0))
+        self.assertTrue(verdict(events, games, "total")["faster"])
+        self.assertFalse(verdict(events, games, "b")["faster"])
+        self.assertEqual(verdict(events, games, "a")["pairs_faster"], 12)
+        for broken in (events[:-1], events[2:4] + events[:2] + events[4:],
+                       [dict(events[0], trial=True), *events[1:]], [dict(events[0], time=float("nan")), *events[1:]]):
+            with self.assertRaisesRegex(ValueError, "timings"):
+                verdict(broken, games, "total")
+
     def test_transfer_reprices_every_cut_and_rejects_changed_answers(self):
         from tests.bench.v22_read_transfer import replay
         route = dict(self.route, work=1)
-        compared = replay(unedited(), unedited(), [route, route], ports=self.ports)
+        panel = []
+        compared = replay(unedited(), unedited(), [route, route], ports=self.ports, panel=panel)
+        self.assertEqual([r["position"] for r in panel], [1, 2])
+        self.assertEqual(panel[0]["rounds"], panel[1]["rounds"])
+        self.assertEqual([r["q"]["rows"] for r in panel[0]["rounds"]], [[], [[1, 2, 3]]])
+        self.assertTrue(all(r["parent"] == r["child"] for r in panel[0]["rounds"]))
         self.assertEqual(compared["status"], "equal")
         self.assertEqual(compared["child"]["rounds"], 2)
         self.assertEqual(compared["child"]["states"]*2, self.counts["states"])
