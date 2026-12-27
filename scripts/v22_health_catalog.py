@@ -7,12 +7,14 @@ from pathlib import Path
 
 from scripts.v21_action_category import ACTION_OPERATIONS
 from scripts.v22_capabilities import AUTHORITY_TASKS, TRAFFIC_TASKS, WORKPLAN
+from scripts.v22_foundation import READINGS as FOUNDATION
 from scripts.v22_health import identity, rate, rates, require
 
 CONFIG = Path(__file__).resolve().parents[1]/"config"
 
 # Each denominator is a single declared population. Absence yields no verdict.
 READINGS = {
+    **FOUNDATION,
     "first_action_multi": ("first_action_multi_exact", "first_action_multi"),
     "new_parameter_multi": ("new_parameter_multi_exact", "new_parameter_multi"),
     "known_command_new_input_multi": ("known_command_new_input_multi_exact", "known_command_new_input_multi"),

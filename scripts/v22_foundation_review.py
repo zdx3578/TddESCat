@@ -1,0 +1,171 @@
+"""Independent dense replay of the diagnostic chain from sealed edits and every returned frame."""
+from collections import Counter
+
+import numpy as np
+
+from scripts.v22_health import require
+
+
+def surfaces(before, ticket):
+    """Replay signed replacements over a concrete board, without using the live set algebra."""
+    generation = ticket["generation"]
+    board = before.copy()
+
+    def apply(edits, *, backwards=False):
+        for x, y, a, b in edits:
+            expected, target = (b, a) if backwards else (a, b)
+            require(0 <= x < board.shape[1] and 0 <= y < board.shape[0] and
+                    board[y, x] == expected and expected != target, "unreplayable layer")
+            board[y, x] = target
+
+    def net(edits):
+        return (row[1:] for row in edits if row[0] == 0)
+
+    apply(net(ticket["forecast"]["edits"]))
+    final = board.copy()
+    apply((ticket.get("transport") or {}).get("extra", ()), backwards=True)
+    registered = board.copy()
+    apply((ticket.get("registration") or {}).get("changes", ()), backwards=True)
+    members = board.copy()
+    apply((generation.get("operational") or {}).get("extra", ()), backwards=True)
+    generated = board.copy()
+    apply(net(generation["proposed"]), backwards=True)
+    apply(net(generation["removed"]))
+    return dict(local=board, generated=generated, members=members, registered=registered, final=final)
+
+
+def point(mask):
+    flat = np.flatnonzero(mask.T)
+    if len(flat):
+        return list(divmod(int(flat[0]), mask.shape[0]))
+
+
+def check_endpoints(scores, before, boards, after, detail):
+    labels = list(boards)
+    errors = np.array([board != after for board in boards.values()])
+    starts = errors.copy()
+    starts[1:] &= ~errors[:-1]
+    fixed = errors[:-1] & ~errors[1:]
+    retained = starts & np.logical_and.accumulate(errors[::-1])[::-1]
+    events, first, surviving = {}, {}, {}
+    actual = before != after
+    for idx, (name, board) in enumerate(boards.items()):
+        wrong = errors[idx]
+        changed = before != board
+        omitted, spurious = (~changed & actual).sum(), (changed & ~actual).sum()
+        values = (changed & actual & wrong).sum()
+        require(all(scores[name+"_"+key] == expected for key, expected in
+                    (("actual", actual.sum()), ("predicted", changed.sum()), ("omitted", omitted),
+                     ("spurious", spurious), ("wrong_value", values), ("hits", (changed & ~wrong).sum()))),
+                "independent layer totals "+name)
+        entry = dict(open=int(wrong.sum()), introduced=int(starts[idx].sum()),
+                     repaired=int(fixed[idx-1].sum()) if idx else 0)
+        if wrong.any():
+            x, y = point(wrong)
+            kind = "omitted" if not changed[y, x] else "spurious" if not actual[y, x] else "wrong_value"
+            entry["first"] = dict(x=x, y=y, before=int(before[y, x]), actual=int(after[y, x]),
+                                  forecast=int(board[y, x]), kind=kind)
+        events[name] = entry
+        if retained[idx].any():
+            first[name] = point(retained[idx])
+            surviving[name] = int(retained[idx].sum())
+        require(scores["surviving_"+name] == int(retained[idx].sum()) and
+                (not idx or scores["defects_opened_"+name] == entry["introduced"] and
+                 scores["defects_fixed_"+name] == entry["repaired"]), "incorrect layer attribution "+name)
+    require(detail == dict(stages=events, surviving=surviving, first_by_origin=first)
+            and set(events) == set(labels), "incorrect origin or first failure")
+    return dict(local_defects=errors[0].sum(), local_fixed=(errors[0] & ~retained[0]).sum(),
+                final_defects=errors[-1].sum(), new_final_defects=retained[1:].sum(),
+                upstream_failure=int(errors[:-1].any()), corrected_frame=int(errors[:-1].any() and not errors[-1].any()),
+                clean_compositions=int(actual.any() and not errors.any()),
+                tested_compositions=int(actual.any() or errors.any()))
+
+
+def check_order(before, frames, ticket, report, expected):
+    paths, issued = {}, {}
+    previous = before
+    for step, frame in enumerate(frames, 1):
+        for y, x in np.argwhere(previous != frame):
+            paths.setdefault((int(x), int(y)), {})[step] = int(previous[y, x]), int(frame[y, x])
+        previous = frame
+    returns = {pos for pos in paths if before[pos[::-1]] == previous[pos[::-1]]}
+    expected.update(restored=len(returns), participating=len(paths), phase_edits=sum(map(len, paths.values())))
+    windows = ticket["generation"]["ordered"]["windows"]
+    if not windows:
+        require(report == dict(status="unknown", reason="no_ordered_forecast"), "unobserved order")
+        return
+    for step, window in enumerate(windows, 1):
+        for x, y, a, b in window:
+            row = issued.setdefault((x, y), {})
+            require(step not in row and a != b, "duplicate phase coordinate")
+            row[step] = a, b
+    differences, right = [], 0
+    for pos in issued.keys() | paths.keys():
+        a, b = paths.get(pos, {}), issued.get(pos, {})
+        for step in a.keys() | b.keys():
+            if a.get(step) == b.get(step):
+                right += 1
+            else:
+                differences.append((step, *pos))
+    mismatch = min(differences, default=None)
+    same_length = len(frames) == len(windows)
+    exact = not mismatch and same_length
+    marks = ([mismatch[0]] if mismatch else []) + ([] if same_length else [min(len(frames), len(windows))+1])
+    pred = sum(map(len, windows))
+    require(report == dict(status="passed" if exact else "failed", first_phase=min(marks, default=None),
+                           first_site=list(mismatch[1:]) if mismatch else None,
+                           observed_only=expected["phase_edits"]-right, forecast_only=pred-right),
+            "different ordered changes")
+    assessed = bool(paths or issued or not exact)
+    expected.update(phase_writes=pred, phase_truth=expected["phase_edits"], phase_right=right,
+                    touch_writes=len(issued), touch_truth=len(paths), touch_right=len(issued.keys() & paths.keys()),
+                    return_truth=len(returns), return_right=sum(same_length and issued.get(s) == paths[s] for s in returns),
+                    trace_frame_trials=int(assessed), trace_frame_hits=int(assessed and exact and not expected["final_defects"]))
+
+
+def check_members(ticket, final, after, detail, expected):
+    groups, members = {}, set()
+    for claim in (ticket.get("operational") or {}).get("claims", ()):
+        if claim["kind"] != "operational":
+            continue
+        group = frozenset(map(tuple, claim["targets"]))
+        groups.setdefault(group, []).append(claim["supplier"])
+        members |= group
+    first = None
+    for group, suppliers in groups.items():
+        mixed = any(a == b for _, _, a, b in group) and any(a != b for _, _, a, b in group)
+        misses = {m for m in group if after[m[1], m[0]] != m[3]}
+        dropped = {m for m in group if final[m[1], m[0]] != m[3]}
+        expected["bound_sets"] += 1
+        expected["bound_intact"] += int(not misses)
+        expected["bound_composed"] += int(not dropped)
+        expected["bound_mixed"] += int(mixed)
+        expected["bound_mixed_right"] += int(mixed and not misses)
+        if first is None and (misses or dropped):
+            x, y, old, wanted = min(misses | dropped)
+            first = dict(suppliers=suppliers, x=x, y=y, before=old, promise=wanted, actual=int(after[y, x]),
+                         forecast=int(final[y, x]))
+    for key, same in (("hold", True), ("change", False)):
+        targets = [(x, y, b) for x, y, a, b in members if (a == b) is same]
+        expected["bound_"+key] = len(targets)
+        expected["bound_"+key+"_right"] = sum(int(after[y, x] == b) for x, y, b in targets)
+    result = dict(status="no_signed_group")
+    if groups:
+        result = dict(status="failed" if first else "passed", sets=len(groups), obligations=len(members), first=first)
+        expected["bound_steps"] = 1
+        if detail["order"]["status"] != "unknown":
+            expected["bound_order_known"] = 1
+            expected["bound_order_right"] = int(not first and detail["order"]["status"] == "passed")
+    require(detail["objects"] == result, "contradictory group obligation")
+
+
+def verify_foundation(prior, data, ticket, scores, detail):
+    before = np.asarray(prior["frame"][-1])
+    frames = [np.asarray(frame) for frame in data["frame"]]
+    boards = surfaces(before, ticket)
+    expected = Counter(check_endpoints(scores, before, boards, frames[-1], detail["endpoint"]))
+    check_order(before, frames, ticket, detail["order"], expected)
+    check_members(ticket, boards["final"], frames[-1], detail, expected)
+    from scripts.v22_foundation import READINGS
+    for field in set(expected) | {field for pair in READINGS.values() for field in pair}:
+        require(scores.get(field, 0) == expected[field], "independent foundation count "+field)

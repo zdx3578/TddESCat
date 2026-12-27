@@ -469,6 +469,7 @@ PYTHON_PROBES = {
     "test_v22_transfer_sequences.": (62, 63),
     "test_v19_action_category.": (25, 75, 76), "test_v22_read_applications.": (71, 72, 73, 74),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
+    "test_v22_foundation.": (7, 9, 23),
     "test_v22_guard_images.": (49, 58, 59),
     "test_v22_role_health.": (40, 41), "test_v22_guard_recovery.": (40,),
     "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),

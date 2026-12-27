@@ -4,13 +4,14 @@ from hashlib import sha256
 import json
 import sys
 
+from scripts.v22_foundation import FoundationWindows
 from scripts.v22_health import Monitor, identity, rate, require
 from scripts.v22_health_catalog import capture_native, catalog, coverage, live_rates
 from scripts.v22_operational import action
 from scripts.v22_role_health import RoleHealth
 from scripts.v22_step_readings import menu_reading, read_step, revisit_programs
 
-VERSION = 3
+VERSION = 4
 
 
 def root_for(public):
@@ -61,6 +62,9 @@ def feedback(row):
             output.append(dict(metric="growth_"+name, origin=finding["windows"][-1]["first"],
                                observed=row["step"], state="check_growth", trend=finding["status"],
                                attempts_failed=None))
+    for metric, finding in row["details"].get("foundation_alerts", {}).items():
+        output.append(dict(metric=metric, origin=finding["first_failure"], observed=row["step"],
+                           state="check_foundation", trend=finding["trend"], attempts_failed=None))
     return output
 
 
@@ -163,6 +167,7 @@ class LiveHealth:
         self.write = write
         self.verify = verify
         self.monitor = Monitor(game, width)
+        self.foundation = FoundationWindows(width)
         self.roles = RoleHealth(public)
         self.laws = {}
         self.programs = {}
@@ -211,6 +216,7 @@ class LiveHealth:
 
     def clear(self):
         self.roles.clear()
+        self.foundation.clear()
         self.monitor.totals["censored_bindings"] += len(self.unresolved)
         self.unresolved.clear()
         self.laws.clear()
@@ -259,6 +265,7 @@ class LiveHealth:
                 counts["distinct_click_coordinates"] = int(point not in self.clicks)
                 self.clicks.add(point)
             if status == "continuous":
+                detail["foundation_alerts"] = self.foundation.update(step, cmd[0], counts)
                 revisit_programs(detail["programs"], self.programs, counts, signals, step)
                 detail["binding_reviews"] = revisit_failures(self.unresolved, detail, counts, step)
                 scope = identity([prior["levels_completed"], sorted(prior["available_actions"]),
@@ -298,6 +305,7 @@ class LiveHealth:
             row = self.monitor.record(event["event_id"], cmd, prior["available_actions"], status, counts, signals, detail)
             row["feedback"] = feedback(row)
             self.last_check = dict(step=step, boundary=status, action=cmd, feedback=row["feedback"],
+                                   foundation=detail.get("foundation"), foundation_alerts=detail.get("foundation_alerts"),
                                    growth_review=detail.get("growth_review", {}),
                                    binding_reviews=detail.get("binding_reviews", []),
                                    capacity_watch=detail.get("capacity_watch"), capacity_delta=detail.get("capacity_delta"),
@@ -316,6 +324,7 @@ class LiveHealth:
                 warnings = [r["metric"] for r in row["feedback"] if "/" not in r["metric"] and
                             (r["state"] in ("first", "recovered", "check_growth") or r["trend"] == "worsening_twice"
                              or r["attempts_failed"] == self.monitor.width)]
+                warnings.extend(detail.get("foundation_alerts", {}))
                 if warnings:
                     print(f"逐步复核 {self.monitor.game} 第 {step} 步 {' '.join(warnings)} {path}", flush=True)
             self.chain = digest
@@ -363,7 +372,7 @@ class LiveHealth:
         value = dict(self.monitor.snapshot(), version=VERSION, last_receipt=self.previous,
                      status="observed_tail" if final else "observing", chain=self.chain,
                      latest_inventory=self.inventory, window=self.monitor.width, sequence=self.sequence,
-                     latest_check=self.last_check)
+                     latest_check=self.last_check, foundation=self.foundation.snapshot())
         value["rates"] = live_rates(self.monitor.totals)
         value["requests"] = dict(self.requests)
         value["open_bindings"] = list(self.unresolved.values())

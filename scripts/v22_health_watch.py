@@ -74,7 +74,12 @@ def describe(info, key=None):
                 lines.append("待实收后复算  " + "  ".join(current["reviewed"]))
         lines.append("内核调用  " + (str(current["requests"]) if current["requests"] else "未观察到"))
         return "  ".join(lines)
-    labels = [("局部多格", "local_multi"), ("最终多格", "final_multi"), ("稳定", "stable_group"),
+    labels = [("变化精确", "final_precision"), ("变化召回", "final_recall"),
+              ("过程精确", "phase_precision"), ("已预测过程召回", "phase_recall"), ("全部过程召回", "phase_all_recall"),
+              ("参与召回", "participation_recall"), ("返回召回", "return_recall"),
+              ("对象变化", "object_change"), ("对象保持", "object_hold"),
+              ("混合整组", "object_mixed"), ("对象及过程", "object_and_process"),
+              ("局部多格", "local_multi"), ("最终多格", "final_multi"), ("稳定", "stable_group"),
               ("初次动作多格", "first_action_multi"), ("新参数多格", "new_parameter_multi"),
               ("已用命令遇新输入多格", "known_command_new_input_multi"),
               ("换位", "translated"), ("算子", "programs"), ("控制", "control"),
@@ -94,6 +99,12 @@ def describe(info, key=None):
     if info["open_bindings"]:
         lines.append("待同一绑定复查 " + str(dict(Counter(x["metric"] for x in info["open_bindings"]))))
     recent = info.get("latest_check") or {}
+    foundation = recent.get("foundation") or {}
+    for name, point in foundation.get("endpoint", {}).get("first_by_origin", {}).items():
+        lines.append(f"{name} 残留首错 {tuple(point)}")
+    for key, alert in (recent.get("foundation_alerts") or {}).items():
+        spans = "→".join(f'{w["hits"]}/{w["trials"]}' for w in alert["windows"])
+        lines.append(f'{key} 恶化 {spans} 首错第 {alert["first_failure"]} 步')
     watch = recent.get("capacity_watch")
     if watch:
         lines.append(f'在库规则 {watch["active"]}  {watch["state"]}')

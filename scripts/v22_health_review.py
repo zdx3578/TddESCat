@@ -5,6 +5,7 @@ from pathlib import Path
 
 from scripts.v14_public_prefix import read_public_file
 from scripts.v21_scoped_claims import program_receipts
+from scripts.v22_foundation_review import verify_foundation
 from scripts.v22_health import History, identity, require
 from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
@@ -200,6 +201,7 @@ class Review:
                     "changed prefix obligation")
         if actual["boundary"] != "continuous":
             return
+        verify_foundation(prior, data, decision["adjacent_effect"], counts, detail["foundation"])
         prediction = actual["prediction"]
         for field, expected in (("actual", "actual"), ("final_predicted", "predicted"),
                                 ("final_hits", "hits"), ("false_empty", "false_empty")):

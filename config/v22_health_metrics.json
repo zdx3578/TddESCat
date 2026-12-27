@@ -29,7 +29,7 @@
     "20": ["repeat_group", "stable_group", "retry_group"],
     "21": ["programs", "program_reuse", "program_retry", "member_preservation"],
     "22": ["translated"],
-    "23": ["final_single", "final_multi", "final_nonempty", "final_precision", "final_recall", "local_preservation", "first_action_multi", "new_parameter_multi", "known_command_new_input_multi", "same_query_multi"],
+    "23": ["final_single", "final_multi", "final_nonempty", "final_precision", "final_recall", "local_preservation", "local_repaired", "exact_after_fault", "composition_clean", "composition_damage", "first_action_multi", "new_parameter_multi", "known_command_new_input_multi", "same_query_multi"],
     "24": ["explicit_hold"],
     "25": ["menu_reporting", "parameter_offering", "parameter_admission", "coverage_dispatch"],
     "27": ["process_retest"],
@@ -42,7 +42,7 @@
     "55": ["repeat_trace_agreement", "process_support", "process_reuse"],
     "66": ["repeat_repaired"],
     "76": ["receipt_comparability"],
-    "07": ["ordered", "ordered_coverage", "final_recall"],
-    "09": ["objects", "stable_group"]
+    "07": ["ordered", "ordered_coverage", "phase_precision", "phase_recall", "phase_change_coverage", "phase_all_recall", "participation_coverage", "participation_precision", "participation_recall", "return_coverage", "return_recall", "process_and_screen", "final_recall"],
+    "09": ["objects", "stable_group", "object_change", "object_hold", "object_joint", "object_mixed", "object_composed", "object_and_process", "object_process_coverage"]
   }
 }
