@@ -104,9 +104,45 @@ ACGainImage := function(table)
     return rec(values:=image,projection:=List(table,x->PositionSorted(image,x)));
 end;
 
-ACGenerateGain := function(code,group,readings,aliases,answer)
-    local n,program,i,r,op,table,maps,j;
+# The image of the four histogram obligations is known from their
+# producers. Construct it before expanding repeated (group) and
+# (group,answer) nodes. Order exactly as Set([[1,0],[3,i],[5,0],[7,i]]).
+ACGainTermImage := function(width)
+    local values,projection,i;
+    values:=[[1,0]]; projection:=[];
+    for i in [1..width] do
+        values[i+1]:=[3,i];
+        values[width+2+i]:=[7,i];
+        Append(projection,[1,i+1,width+2,width+2+i]);
+    od;
+    values[width+2]:=[5,0];
+    return rec(values:=values,projection:=projection);
+end;
+
+# An injective encoding of all three operands, not an authority or a
+# digest. Keep at most the last checked immutable definition per service.
+# Columns, coefficients, costs and evidence are never cached here.
+ACGainDefinition := function(state,key)
+    local value,code;
+    if not IsPosInt(key) or key>=2*16^30 then Error("oversized gain definition"); fi;
+    if IsBound(state.gainKey) and state.gainKey=key then return state.gainCode; fi;
+    value:=key; code:=[];
+    while value>1 do
+        Add(code,[QuoInt(value,256) mod 16,QuoInt(value,16) mod 16,value mod 16]);
+        value:=QuoInt(value,4096);
+    od;
+    if value<>1 then Error("truncated gain definition"); fi;
+    code:=Reversed(code);
     ACCheckGenerator(code);
+    state.gainCode:=Immutable(code);
+    state.gainKey:=key;
+    return state.gainCode;
+end;
+
+# Called only with a type-checked definition from the current request
+# or the release proof. Inputs are checked anew even on a definition hit.
+ACInstantiateGain := function(code,group,readings,aliases,answer)
+    local n,program,i,r,op,table,maps,j;
     n:=Length(group);
     if n=0 or IsEmpty(readings) or not ForAll(Concatenation([group,answer],readings),
        v->Length(v)=n and ForAll(v,x->IsInt(x) and x>0 and x<=n)) then
@@ -117,25 +153,39 @@ ACGenerateGain := function(code,group,readings,aliases,answer)
     maps:=[];
     for i in [1..Length(code)] do
         r:=code[i]; op:=r[1];
-        if op=1 then table:=List(readings,ACGainKey){aliases};
+        if op=1 then
+            table:=List(readings,ACGainKey);
+            # Image along an onto alias map has the very same values.
+            # Move only the projection through the map, never the labels.
+            if code[i+1][1]<>5 then table:=table{aliases}; fi;
         elif op=2 then
             program.readings:=table;
-            table:=[];
-            for j in [1..Length(program.readings)] do
-                Append(table,[[1,0],[3,j],[5,0],[7,j]]);
-            od;
+            if code[i+1][1]<>6 then
+                table:=[];
+                for j in [1..Length(program.readings)] do
+                    Append(table,[[1,0],[3,j],[5,0],[7,j]]);
+                od;
+            fi;
         elif op=3 then program.terms:=table;
         elif op=4 then program.signs:=[1,-1,-1,1];
-        elif op in [5,6] then
-            if (op=5 and Length(table)=1) or (op=6 and Length(table)=4) then
-                maps[i]:=rec(values:=table,projection:=[1..Length(table)]);
-            else maps[i]:=ACGainImage(table); fi;
+        elif op=5 then
+            if Length(table)=1 then maps[i]:=rec(values:=table,projection:=aliases);
+            else
+                maps[i]:=ACGainImage(table);
+                maps[i].projection:=maps[i].projection{aliases};
+            fi;
+        elif op=6 then maps[i]:=ACGainTermImage(Length(program.readings));
         elif op in [7,8] then table:=maps[r[2]].values;
         elif op=9 then program.readProjection:=maps[r[3]].projection;
         elif op=10 then program.termProjection:=maps[r[3]].projection;
         fi;
     od;
     return program;
+end;
+
+ACGenerateGain := function(code,group,readings,aliases,answer)
+    ACCheckGenerator(code);
+    return ACInstantiateGain(code,group,readings,aliases,answer);
 end;
 
 # Mixed radix is injective on this scope. Each histogram contributes
@@ -157,18 +207,31 @@ ACRunGain := function(p)
         else Error("unrecognized count projection"); fi;
         Add(counts,ACGainPairs(keys));
     od;
-    if IsEmpty(p.termProjection) then terms:=counts;
-    else terms:=counts{p.termProjection}; fi;
     gains:=[];
-    for i in [1..Length(p.readings)] do Add(gains,p.signs*terms{[4*i-3..4*i]}); od;
+    if IsEmpty(p.termProjection) then
+        for i in [1..Length(p.readings)] do Add(gains,p.signs*counts{[4*i-3..4*i]}); od;
+    else
+        # Pull back by index in place. The proof still exposes the whole
+        # ordered surjection, including each repeated signed occurrence.
+        terms:=p.termProjection;
+        for i in [1..Length(p.readings)] do
+            Add(gains,counts[terms[4*i-3]]-counts[terms[4*i-2]]
+                      -counts[terms[4*i-1]]+counts[terms[4*i]]);
+        od;
+    fi;
     if not IsEmpty(p.readProjection) then gains:=gains{p.readProjection}; fi;
     return rec(counts:=counts,gains:=gains);
 end;
 
-ACGainReport := function(code,group,readings,aliases,answer,verbose)
-    local start,compiled,ended,program,result,header,stats;
+ACGainReport := function(state,definition,group,readings,aliases,answer,verbose)
+    local start,compiled,ended,program,result,header,stats,code;
     start:=NanosecondsSinceEpoch();
-    program:=ACGenerateGain(code,group,readings,aliases,answer);
+    if IsInt(definition) then
+        code:=ACGainDefinition(state,definition);
+        program:=ACInstantiateGain(code,group,readings,aliases,answer);
+    else
+        program:=ACGenerateGain(definition,group,readings,aliases,answer);
+    fi;
     compiled:=NanosecondsSinceEpoch();
     result:=ACRunGain(program);
     ended:=NanosecondsSinceEpoch();
@@ -183,11 +246,11 @@ ACGainReport := function(code,group,readings,aliases,answer,verbose)
         Flat(program.terms),result.counts);
 end;
 
-ACPackedGain := function(code,group,keys,aliases,answer,verbose)
+ACPackedGain := function(state,code,group,keys,aliases,answer,verbose)
     if not verbose in [0,1] then
         Error("unknown gain mode");
     fi;
-    return ACGainReport(code,group,keys,aliases,answer,verbose=1);
+    return ACGainReport(state,code,group,keys,aliases,answer,verbose=1);
 end;
 
 ACModifierWire := function(code,profile)
@@ -223,7 +286,7 @@ BindGlobal("ACPublishedGain",Immutable(ACReleaseGain(StringFile(
 
 ACGainSelect := function(group,columns,aliases,answer)
     local p,result,best,winners;
-    p:=ACGenerateGain(ACPublishedGain,group,columns,aliases,answer);
+    p:=ACInstantiateGain(ACPublishedGain,group,columns,aliases,answer);
     result:=ACRunGain(p);
     best:=Maximum(result.gains);
     winners:=Positions(result.gains,best);

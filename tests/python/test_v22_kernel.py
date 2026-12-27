@@ -77,6 +77,21 @@ class NativeKernel(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, body)
             self.assertNotIn("finished", result.stdout)
 
+    def test_compact_generator_binds_every_operand_and_only_the_definition(self):
+        from scripts.v22_methods import ROOT_GRAPH, definition
+
+        def gain(sequence, key, origin=1):
+            return f"22 17 {sequence} 41 1\n1 2\n{key}\n1\n1\n1\n1\n{origin}\n"
+
+        valid = definition(ROOT_GRAPH)
+        first = gain(1, valid)
+        for key, origin in [(valid+1, 1), (valid, 2), (0, 1), (2*16**30, 1), (16**3-1, 1)]:
+            result = self.run_wire(first+gain(2, key, origin)+"22 17 3 0 0\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("gain_program 22 17 1 ", result.stdout)
+            self.assertNotIn("gain_program 22 17 2 ", result.stdout)
+            self.assertNotIn("finished", result.stdout)
+
     def test_header_and_payload_split_across_pipe_writes(self):
         with subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:

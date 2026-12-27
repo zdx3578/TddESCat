@@ -15,6 +15,19 @@ ACTestGainMethods := function()
         Error("failed to compose or terminate graph edits");
     fi;
     Add(generated,child.code);
+    for n in [1..32] do
+        cols:=[];
+        for i in [1..n] do Append(cols,[[1,0],[3,i],[5,0],[7,i]]); od;
+        if ACGainTermImage(n)<>ACGainImage(cols) then Error("wrong inverse of gain image"); fi;
+    od;
+    for code in generated do
+        cols:=[[2,1,1],[1,2,1],[1,2,2]];
+        q:=ACGenerateGain(code,[1,1,1],cols,[3,2,3,1,1,2],[1,2,2]);
+        v:=ACGenerateGain(code,[1,1,1],cols{[3,2,3,1,1,2]},[1..6],[1,2,2]);
+        if q<>v or ACRunGain(q)<>ACRunGain(v) then Error("alias order changed program"); fi;
+        q:=ACGenerateGain(code,[1],[[1]],[1,1,1],[1]);
+        if ACRunGain(q).gains<>[0,0,0] then Error("lost single-class aliases"); fi;
+    od;
     checks:=0;
     for n in [1..4] do
         rows:=Tuples([1..Minimum(n,2)],n);

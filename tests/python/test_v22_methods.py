@@ -3,7 +3,7 @@ from copy import deepcopy
 from itertools import product
 import unittest
 
-from scripts.v22_methods import ROOT_GRAPH, issue, modify
+from scripts.v22_methods import ROOT_GRAPH, definition, issue, modify
 from tddesc_tools.toolchain import runtime_config
 from tests.bench.v22_gain_tasks import bind, consume, Observation, problem
 from tests.bench.v22_method_audit import revision, verify
@@ -52,6 +52,24 @@ class GeneratedPrograms(unittest.TestCase):
             self.assertEqual(used["address"], 17)
             for goals in product([1, 2], repeat=4):
                 self.compute(graph, dict(self.q, answer=goals))
+
+    def test_compact_definition_is_lossless_and_does_not_cache_answers(self):
+        first = self.next_graph(ROOT_GRAPH)
+        graphs = [ROOT_GRAPH, first, self.next_graph(first)]
+        self.assertEqual(len({definition(g) for g in graphs}), 3)
+        for graph in [*graphs, *reversed(graphs)]:
+            for q in [self.q, dict(self.q, group=[1, 1, 1, 1], answer=[1, 2, 3, 4])]:
+                row = self.compute(graph, q)
+                body = [[len(q["origin"]), 1], [len(graph)], [v for row in graph for v in row], q["group"], q["answer"],
+                        [len(q["columns"])], [v for col in q["columns"] for v in col], q["origin"]]
+                old = type(self).ask(41, 4, "gain_program", body)
+                body[:3] = [[len(q["origin"]), 3], [definition(graph)]]
+                compact = type(self).ask(41, 4, "gain_program", body)
+                self.assertEqual(old[:2]+old[4:], compact[:2]+compact[4:])
+                self.assertEqual(old[4:8], row["gains"])
+        for malformed in ([], [[1, 2]], [[0, 0, 16]], [[-1, 0, 0]], [[1, 0, True]], ROOT_GRAPH*3):
+            with self.assertRaises(ValueError):
+                definition(malformed)
 
     def test_loss_of_definition_or_obligation_is_not_a_speedup(self):
         graph = self.next_graph(self.next_graph(ROOT_GRAPH))

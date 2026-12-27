@@ -285,10 +285,15 @@ ACRequest := function(stream,op,n,state)
     elif op=41 then
         parameters:=ACRead(stream,2); m:=parameters[1];
         if m<1 then Error("missing reading origins"); fi;
-        rows:=ACReadGroup(stream,3);
+        if parameters[2] in [2,3] then
+            rows:=ACRead(stream,1)[1];
+            parameters[2]:=parameters[2]-2;
+        else
+            rows:=ACReadGroup(stream,3);
+        fi;
         a:=ACRead(stream,n); answers:=ACRead(stream,n);
         legs:=ACReadGroup(stream,n);
-        return ACPackedGain(rows,a,legs,ACRead(stream,m),answers,parameters[2]);
+        return ACPackedGain(state,rows,a,legs,ACRead(stream,m),answers,parameters[2]);
     elif op=42 then
         rows:=ACReadGroup(stream,3);
         a:=ACRead(stream,5*n);

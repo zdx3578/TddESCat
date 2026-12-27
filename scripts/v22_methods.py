@@ -17,10 +17,22 @@ def matrix(values, width):
     return [values[i:i+width] for i in range(0, len(values), width)]
 
 
+def definition(graph):
+    """A nonzero prefix preserves leading zeroes. GAP still type-checks the graph."""
+    require(0 < len(graph) <= 10, "invalid gain definition size")
+    key = 1
+    for row in graph:
+        require(len(row) == 3, "invalid gain instruction")
+        for operand in row:
+            require(type(operand) is int and 0 <= operand < 16, "invalid gain operand")
+            key = (key << 4) | operand
+    return key
+
+
 def issue(ask, graph, q, *, proof):
     start = perf_counter_ns()
     cols, aliases, n = q["columns"], q["origin"], len(q["group"])
-    body = [[len(aliases), int(proof)], [len(graph)], flat(graph), q["group"], q["answer"],
+    body = [[len(aliases), 2+int(proof)], [definition(graph)], q["group"], q["answer"],
             [len(cols)], flat(cols), aliases]
     result = ask(41, n, "gain_program", body)
     width, terms, generation, execution = result[:4]
