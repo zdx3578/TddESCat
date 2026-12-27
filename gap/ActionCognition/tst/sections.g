@@ -95,3 +95,25 @@ ACTestFinalEnvelope:=function()
     Print("final endpoint decisions checked ",total," mixed and 10 boundary cases\n");
 end;
 ACTestFinalEnvelope();
+
+ACTestPublicDomain:=function()
+    local input, shape, raw, ring;
+    if ACPublicDomain([5,2,1,7],[1,4,1,0,0,0,0],[],[],[],[])<>[-5,-2,-1,-7] then
+        Error("changed public permissions");
+    fi;
+    ring:=[1,1,1,1,0,1,1,1,1];
+    shape:=ACFrameSections(3,3,ring,1);
+    if shape.count<>2 or shape.outlines<>[2,1] or shape.visible<>[3,4] then
+        Error("incorrect surround or midpoint tie");
+    fi;
+    input:=[0,0,0,0];
+    raw:=ACPublicDomain([7,6,3],[1,4,1,0,2,2,2],input,[1,1],[1,2],[3,2]);
+    if raw<>[1,1,0,4,-7,1,2,-3,1,0,2,1,2,2,3,2,3,0,1,2,2,3,0] then
+        Error("lost a required command, optional drop or excess");
+    fi;
+    if ACPublicDomain([6],[1,4,0,0,0,0,0],input,[],[],[])<>[1,0,0,0,1,0,0,0,0,1,0] then
+        Error("unlicensed optional position");
+    fi;
+    Print("public domains checked 4 including protected overflow\n");
+end;
+ACTestPublicDomain();

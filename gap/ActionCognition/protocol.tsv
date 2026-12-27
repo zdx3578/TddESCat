@@ -75,3 +75,4 @@ id	name	minimum	maximum	first_line
 72	window_review	1	1	8
 73	construction_slice	1	*	2
 74	fit_role	1	*	2
+75	public_domain	1	7	7

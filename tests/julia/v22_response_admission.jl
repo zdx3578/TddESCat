@@ -26,6 +26,42 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "unranked public frames, overlap, overflow and permission" begin
+        frames=Matrix{UInt8}[zeros(UInt8,1,1), UInt8[1 0 1; 0 1 0],
+            UInt8[0 1 2 0 1 3; 1 1 0 0 0 1; 1 1 1 0 1 0],
+            UInt8[1 1 1 4 4 4 4;1 3 1 4 3 3 4;1 1 1 4 4 4 4]]
+        ring=ones(UInt8,13,17)
+        ring[3:end-2,3:end-2].=2
+        ring[5:end-4,5:end-4].=3
+        push!(frames,ring)
+        push!(frames,permutedims(ring))
+        for n in 1:17
+            push!(frames,[UInt8(mod(x*x+y*n+x*y+div(y,n),2+mod(n,4))) for y in 1:n, x in 1:19])
+        end
+        for frame in frames
+            h,w=size(frame)
+            obs=(;frames=[frame],available_actions=[7,4,6,5,3,2,1])
+            for probe in (true,false), limit in (0,1,4,512)
+                options=(;object_probes=probe,required_points=[(w-1,0),(w-1,0)],
+                    program_points=_->[(0,0),(0,h-1)],role_points=[(w-1,0),(w-1,h-1),(w-1,h-1)])
+                reference=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                    T.public_action_candidates(obs,limit;options...)
+                end
+                real=T.public_action_candidates(obs,limit;options...)
+                @test real==reference
+                @test real.click_domain.excess==max(0,length(reference.click_domain.protected)-limit)
+            end
+            basic=T.public_action_candidates(obs,1;menu=[6])
+            @test length(basic.actions)==1
+            @test isempty(basic.click_domain.protected)
+            menu=[7,1,5]
+            noxy=T.public_action_candidates(obs,0;menu,program_points=_->error("unasked programme"))
+            @test getindex.(noxy.actions,"id")==menu && isnothing(noxy.click_domain)
+            @test_throws ArgumentError T.public_action_candidates(obs,1;role_points=[(w,0)])
+            @test_throws ArgumentError T.public_action_candidates(obs,1;program_points=_->[(0,h)])
+            @test_throws ArgumentError T.public_action_candidates(obs,1;menu=[7,7])
+        end
+    end
     @testset "same-prefix refresh, role preimage, full rank and protected step" begin
         k=T.OnlineKnowledge()
         m=A.Memory(solve=N.solve)
