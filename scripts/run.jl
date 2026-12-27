@@ -45,6 +45,7 @@ function resume_session(config,public_dir)
             error("Cannot resume a different confirmation source protocol")
         get(session,"scoped_use_version",nothing)===TddESCat.SCOPED_USE_VERSION ||
             error("Cannot resume a different scoped use protocol")
+        get(session,"quotient_path_version",nothing)===1 || error("Cannot resume different quotient paths")
         (get(session,"origin_derivations_version",0) in (2,TddESCat.ORIGIN_FORECAST_VERSION))===get(config.execution,"measure_origin_prices",false) ||
             error("Cannot change source pricing policy on resume")
         get(session,"withdraw_scoped_use",nothing)==get(config.execution,"withdraw_scoped_use",nothing) ||
@@ -347,6 +348,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>3,"construction_use_audit_version"=>1,
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,
+                "quotient_path_version"=>1,
                 "phase_partition_version"=>fitted_counts,"unclaimed_version"=>TddESCat.observation_version(config,frozen),
                 "open_program_version"=>fitted_counts,"role_resolution_version"=>fitted_counts,
                 "window_effect_reference_version"=>1,

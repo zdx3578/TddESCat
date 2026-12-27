@@ -175,6 +175,7 @@ class Checks:
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
+            ("v22_quotient_paths", self.gap, out/"quotient_paths.json"),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",), ("v22_scoped_programs", out/"programs.json"),
             ("v21_source_routes", out/"sources.json", out/"phases.json"),
             ("v21_dispatch_inventory", out/"inventory.json"),
@@ -195,6 +196,7 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         self.bench("v22_phase_branches", out/"phase_branches.json")
+        self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")
         for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),

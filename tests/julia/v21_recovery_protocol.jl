@@ -15,6 +15,12 @@ using Test,TddESCat
             "method_pair_version"=>T.METHOD_PAIR_VERSION,"generator_lineage_version"=>T.GENERATOR_LINEAGE_VERSION,
             "cover_modifier_version"=>T.COVER_MODIFIER_VERSION,"recursive_discovery_version"=>7,
             "window_effect_reference_version"=>1)
+        projected=merge(session,Dict("quotient_path_version"=>1))
+        @test T.cognitive_run_protocol(projected,frozen).quotient_path_version===1
+        for change in (Dict("scoped_use_version"=>4),Dict("quotient_path_version"=>true),
+                       Dict("quotient_path_version"=>2))
+            @test_throws ErrorException T.cognitive_run_protocol(merge(projected,change),frozen)
+        end
         member=merge(session,Dict("member_observer_version"=>1,"confirmation_source_version"=>T.CONFIRMATION_SOURCE_VERSION))
         if frozen
             @test_throws ErrorException T.cognitive_run_protocol(member,frozen)

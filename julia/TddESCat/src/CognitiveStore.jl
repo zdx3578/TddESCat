@@ -1901,6 +1901,9 @@ function cognitive_run_protocol(session,frozen)
     scoped=get(session,"scoped_use_version",0)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
+    paths=get(session,"quotient_path_version",0)
+    paths===0 || paths===1 && scoped==5 || error("Unknown quotient path protocol")
+    paths===1 && (fields=merge(fields,(quotient_path_version=paths,)))
     paid=get(session,"paid_check_version",0)
     paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
         error("Unknown paid check protocol")
@@ -2222,6 +2225,7 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     if get(protocol,:scoped_use_version,0)>=2
         verify_scoped_prefix(store,state,sources,entry.event["sequence"];frozen,version=protocol.scoped_use_version,
+            paths_version=get(protocol,:quotient_path_version,0),
             application_version=get(protocol,:motion_application_version,0),paid_version=get(protocol,:paid_check_version,0),
             exact_version=get(protocol,:exact_response_version,0),withdrawal=get(protocol,:withdraw_scoped_use,nothing))
         if !isnothing(ticket) && ticket.kind!=:reset
@@ -2231,6 +2235,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
             get(record,"paid_check_version",0)===get(protocol,:paid_check_version,0) ||
                 error("Missing payment ticket")
             get(record,"scoped_use_version",0)==protocol.scoped_use_version || error("Missing scoped ticket")
+            get(record,"quotient_path_version",0)===get(protocol,:quotient_path_version,0) ||
+                error("Missing quotient path ticket")
             check_effect_task_ticket(record,protocol)
             check_member_ticket(record,protocol)
             haskey(record,"effect_invention")==haskey(protocol,:effect_invention_version) ||

@@ -1897,6 +1897,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         if get(session_contract,"scoped_use_version",0)==SCOPED_USE_VERSION
             decision_record["scoped_use_version"]=SCOPED_USE_VERSION
+            get(session_contract,"quotient_path_version",0)===1 && (decision_record["quotient_path_version"]=1)
             decision_record["scoped_uses"]=freeze_scoped_uses(claims,contracts,decision_record["adopted_proofs"],
                 get(decision_record,"construction_use_lineage",()))
             attach_scoped_history!(decision_record,knowledge.dependencies)

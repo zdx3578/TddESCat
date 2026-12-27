@@ -177,32 +177,124 @@ function read_program_image(program)
     end
 end
 
-function paid_quotient_bindings(memory,forecast)
+# Freeze only the diagrams actually read by the chosen command. Several
+# definitions may share a numerical factor or a complete projection graph.
+# Neither their reader names nor their admission is shared by that fact.
+function paid_quotient_family(axis)
+    isempty(axis.steps) && return (;nodes=[[read_program_image(axis.program)]],arrows=Tuple[])
+    ids=Dict{Vector{Int},Int}()
+    nodes=Vector{Tuple}[]
+    arrows=Tuple[]
+    function node(column,names)
+        id=get!(ids,column) do
+            push!(nodes,names)
+            length(nodes)
+        end
+        nodes[id]==names || error("Inconsistent quotient aliases")
+        id
+    end
+    for step in axis.steps
+        source=node(step.parent,step.from)
+        target=node(step.child,step.to)
+        source!=target && step.table[step.parent]==step.child &&
+            maximum(step.child)<maximum(step.parent) || error("Unpaid quotient projection")
+        push!(arrows,(source,target,step.table))
+    end
+    sink=ids[axis.column]
+    last(arrows)[2]==sink && axis.program in nodes[sink] || error("Unbound quotient alias")
+    (;nodes=[map(read_program_image,row) for row in nodes],arrows)
+end
+
+function paid_quotient_group(kind,port,targets,items,samples)
+    active=NamedTuple[]
+    paths=NamedTuple[]
+    factors=NamedTuple[]
+    templates=NamedTuple[]
+    readers=Tuple[]
+    path_ids=IdDict{Vector{QuotientProjection},Int}()
+    roots=Dict{Tuple,Int}()
+    factor_ids=Dict{Tuple,Int}()
+    schemes=Dict{Tuple,Int}()
+    names=Dict{Tuple,Int}()
+    graphs=Dict{NamedTuple,Int}()
+    function read_id(axis,value)
+        # Equal terminal programs from distinct references can have
+        # different intermediate maps. Share only an identical graph.
+        steps=axis.steps
+        # Empty edge lists do not encode a root, even if the same list
+        # object is reused when instantiating several readers.
+        id=if isempty(steps)
+            get!(roots,axis.program) do
+                push!(paths,paid_quotient_family(axis))
+                length(paths)
+            end
+        else
+            get!(path_ids,steps) do
+                graph=paid_quotient_family(axis)
+                get!(graphs,graph) do
+                    push!(paths,graph)
+                    length(paths)
+                end
+            end
+        end
+        get!(names,(id,axis.program,value)) do
+            alias=isempty(steps) ? 1 : findfirst(==(axis.program),last(steps).to)
+            isnothing(alias) && error("Missing terminal reader")
+            push!(readers,(id,alias,value))
+            length(readers)
+        end
+    end
+    rows=isnothing(samples) ? nothing : [(x.before,x.event) for x in samples]
+    evidence=isnothing(rows) ? String[] : sort!(unique!(String[x for pair in rows for x in pair]))
+    verified=Base.IdSet{Vector{String}}()
+    for (identity,sources,rule) in items
+        scope,reference,axes,values,answer=identity
+        if isnothing(samples)
+            push!(active,(;scope,reference,axes=map(read_program_image,axes),values,answer,sources))
+            continue
+        end
+        in!(sources,verified) || sources==evidence || error("Changed quotient rows")
+        rule.dependencies==sources && rule.reference==reference &&
+            Tuple(a.program for a in rule.axes)==axes && length(axes)==length(values) &&
+            length(rule.proof.classes)==length(samples) || error("Stale quotient application")
+        proof=rule.proof
+        factor=get!(factor_ids,(proof.classes,proof.table,rule.unresolved)) do
+            push!(factors,(;proof.classes,proof.table,unresolved=collect(rule.unresolved)))
+            length(factors)
+        end
+        template=get!(schemes,(scope,reference,answer)) do
+            push!(templates,(;scope,reference,answer))
+            length(templates)
+        end
+        inputs=Int[read_id(axis,value) for (axis,value) in zip(rule.axes,values)]
+        push!(active,(;template,inputs,factor))
+    end
+    isempty(active) && error("Unwitnessed quotient use")
+    allunique(active) || error("Repeated quotient reader")
+    group=(;kind,port,targets,active)
+    isnothing(samples) && return group
+    merge(group,(;diagram=(;rows,paths,readers,templates,factors)))
+end
+
+function paid_quotient_bindings(memory,forecast;diagrams=false)
     q=get(forecast,:quotient,nothing)
     groups=NamedTuple[]
     (isnothing(q) || (!q.enabled && isempty(q.applied))) && return groups
     report=memory.quotient.predictions[forecast.command]
     report.admitted || !q.enabled || error("Unconfirmed endpoint read")
-    function programs(items)
-        definitions=NamedTuple[]
-        for (identity,sources) in items
-            scope,reference,axes,values,answer=identity
-            push!(definitions,(;scope,reference,axes=map(read_program_image,axes),values,answer,sources))
-        end
-        isempty(definitions) && error("Unwitnessed quotient use")
-        allunique(definitions) || error("Repeated quotient reader")
-        definitions
-    end
     if q.enabled
-        active=programs((x.identity,x.rule.dependencies) for x in report.confirmed)
-        push!(groups,(;kind="endpoint",port=nothing,targets=report.edits,active))
+        samples=diagrams ? memory.quotient.samples[first(first(report.confirmed).identity)] : nothing
+        items=((x.identity,x.rule.dependencies,x.rule) for x in report.confirmed)
+        push!(groups,paid_quotient_group("endpoint",nothing,report.edits,items,samples))
     end
     for i in q.applied
         m=report.members[i]
         m.value>=0 || error("Conflicting member use")
-        active=programs((x.reading,x.sources) for x in m.candidates if x.verified)
+        samples=diagrams ? memory.quotient.members.samples[m.scope] : nothing
+        items=((x.reading,x.sources,diagrams ? memory.quotient.members.rules[m.scope][x.ordinal] : nothing)
+               for x in m.candidates if x.verified)
         targets=Edit[(site...,m.observed,m.value) for site in m.sites]
-        push!(groups,(;kind="member",port=m.scope,targets,active))
+        push!(groups,paid_quotient_group("member",m.scope,targets,items,samples))
     end
     groups
 end
