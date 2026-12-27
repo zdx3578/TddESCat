@@ -180,6 +180,7 @@ def routes(public, windows):
         items = {r["event"]: r for r in body["interventions"]}
         require(len(items) == window["end"]-window["start"]+1 == len(body["interventions"]),
                 "Missing intervention in settled window")
+        positions = {key: step for step, key in enumerate(items, window["start"])}
         for item in items.values():
             wait = item.get("history_wait")
             if not wait:
@@ -214,6 +215,8 @@ def routes(public, windows):
                         "ordinary_slice_already_due", "construction_slice_reordered"}:
                     attempts[key] = (response, row["sequence"])
                 if request.get("source", {}).get("version") == 3:
+                    require(request["source"]["segment"] == row["sequence"] - positions[row["event"]],
+                            "Construction crossed a public reset")
                     item["demand"] = dict(question=request["question"], source=request["source"])
                 if "continuation" in request:
                     item["continuation"] = request["continuation"]
@@ -243,6 +246,11 @@ def routes(public, windows):
         for retired in body.get("construction_superseded", ()):
             prior = retired["prior"]
             require(prior in asked and asked[prior]["owner"] == "construction", "Unknown superseded construction")
+            if retired.get("replacement") is None:
+                require(asked[prior]["source"]["version"] == 3 and asked[prior]["source"]["segment"]
+                        < retired["segment"] == body["source_sequence"] - window["end"],
+                        "Invalid construction reset retirement")
+                counts["reset_retirements"] += 1
             attempts.pop(prior, None)
             if prior not in consumed:
                 inactive.add(prior)
@@ -258,6 +266,9 @@ def routes(public, windows):
             if "continuation" in request and key not in asked:
                 retry = request["continuation"]
                 earlier, sequence = attempts.pop(retry["parent"], (None, None))
+                if earlier is not None and request.get("source", {}).get("version") == 3:
+                    require(request["source"]["segment"] == asked[retry["parent"]]["source"].get("segment"),
+                            "Construction retry crossed a public reset")
                 require(earlier is not None and all(earlier[f] == retry[f] for f in ("event", "proof", "status"))
                         and request["question"] == asked[retry["parent"]]["question"],
                         "Construction retry borrowed a different attempt")

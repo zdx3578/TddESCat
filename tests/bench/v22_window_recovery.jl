@@ -32,11 +32,14 @@ function replay(public,i)
     idx=k.dependencies
     facts=idx.owners[T.scoped_claim_key(offer["source"]["id"])].origin.facts
     @test T.active_window_construction_request(requests,k,obs)==offer
-    witnesses=[(;event=e) for e in offer["source"]["events"]]
-    generate()=T.diagnosis_construction_requests((;knowledge=k),witnesses,offer["window"];verify_sources=true)
+    segment=m["sequence"]-m["cognitive_progress"]["counts"]["N"]
+    prior=T.parse_json(String(T.read_blob(store,m["self_diagnosis"]["record"])))
+    witnesses=[(;event=r["event"],check=r["check"]) for r in prior["interventions"]
+        if r["event"] in offer["source"]["events"]]
+    generate()=T.diagnosis_construction_requests((;knowledge=k),witnesses,offer["window"];verify_sources=true,segment)
     current=only(r for r in generate() if r.question==offer["question"])
     guarded=T.parse_json(T.JSON.json(current))
-    @test guarded["source"]==merge(offer["source"],Dict("version"=>3))
+    @test guarded["source"]==merge(offer["source"],Dict("version"=>3,"segment"=>segment))
     @test T.active_window_construction_request([guarded],k,obs)==guarded
 
     function consume()
@@ -57,7 +60,7 @@ function replay(public,i)
     @test isnothing(T.active_window_construction_request([guarded],k,obs))
     after=consume()
     @test after.status=="stale_construction_scope" && after.selected==first(k.constructions.queue)
-    println("evidence ",T.JSON.json((;command,digest,event,receipt=check["event_ref"],
+    println("evidence ",T.JSON.json((;command,digest,event,segment,receipt=check["event_ref"],
         cause=current.source.revision.cause,origin=current.source.events,
         previous=offer["id"],trial=current.id,cut,observed=receipt["status"],
         admitted=before.status,withdrawn=after.status)))

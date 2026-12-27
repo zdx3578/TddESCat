@@ -38,11 +38,27 @@ def review(public, trace):
     by_command = {r["command"]: r for r in trace}
     require(len(by_command) == len(trace), "Duplicate probe")
     counts = Counter()
+    prior_event = previous_request = None
     for window in windows:
         body = json.loads(public_blob(public, window["record"]))
-        for row in body["interventions"]:
+        for step, row in enumerate(body["interventions"], window["start"]):
             event, command = row["event"], row["command"]
             raw = read(f"events/{event}.json")
+            if prior_event and raw["before_ref"] != prior_event:
+                cursor, sequence = raw["before_ref"], raw["sequence"] - 1
+                while cursor != prior_event:
+                    boundary = read(f"events/{cursor}.json")
+                    require(boundary["event_id"] == cursor and boundary["action"]["id"] == 0
+                            and boundary["completion"] == "confirmed" and boundary["sequence"] == sequence,
+                            "Gap not justified by a confirmed reset")
+                    cursor, sequence = boundary["before_ref"], sequence - 1
+                    counts["resets"] += 1
+                require(sequence == events[prior_event]["sequence"], "Missing reset predecessor")
+                if previous_request:
+                    check_reset_counterfactual(body, *previous_request)
+                    counts["reset_counterfactuals"] += 1
+                previous_request = None
+            prior_event = event
             decision = read_public_file(public, Path(f"decisions/{command}.json"))[0]
             check = read_public_file(public, Path(f"checks/{command}.json"))[0]
             require(sha256(decision).hexdigest() == raw["dispatch"]["decision_sha256"]
@@ -60,6 +76,7 @@ def review(public, trace):
                 require(request == original[request["id"]], "Unissued request")
                 check_window_comparison(request, row, dict(reply, comparison=check["window_comparisons"]["construction"]))
                 sources.verify(request)
+                previous_request = request, row["sequence"] - step
                 counts[request["source"]["revision"]["cause"]] += 1
                 if trace:
                     result = by_command.pop(command)
@@ -78,13 +95,37 @@ def review(public, trace):
     return dict(head=head, windows=len(windows), ordinary=len(events), observed=actual["counts"], review=dict(counts))
 
 
+def check_reset_counterfactual(body, request, previous_segment):
+    """Keep a real earlier request pending hypothetically over a real reset."""
+    source = dict(request["source"], version=3, segment=previous_segment)
+    key = digest([request["question"], request["catalog"], request["scope"], source])
+    old = dict(request, id=key, source=source)
+    segment = body["source_sequence"] - body["end_step"]
+    require(segment > previous_segment, "Missing separator at the public reset")
+    retired = dict(prior=key, replacement=None, segment=segment)
+    trial = dict(body, proposals=[], pending_requests=[], construction_superseded=[retired])
+
+    def verify(replay):
+        return checked_construction_attempts(replay, {key: old}, {}, set(), {}, {}, verify_sources=True)
+
+    require(verify(trial) == ({}, {}), "Pre-reset construction still active")
+    try:
+        verify(dict(trial, pending_requests=[old], construction_superseded=[]))
+    except ValueError:
+        return
+    raise ValueError("Earlier priority was restored after reset")
+
+
 def compare_probe(public, row, request, reply, result, sources):
     before = row["before"]
     pointer = json.loads(read_public_file(public, Path(f"learning/cognitive-journal/{before}-settled.json"))[0])
     source = request["source"]
     required = {fact["id"] for fact in sources.live[source["id"]].values() if fact["event"] in source["events"]}
-    identity = digest([request["question"], request["catalog"], request["scope"], dict(source, version=3)])
-    require(result["digest"] == pointer["manifest"] and result["event"] == before
+    header = json.loads(public_blob(public, pointer["manifest"]))
+    segment = header["sequence"] - header["cognitive_progress"]["counts"]["N"]
+    identity = digest([request["question"], request["catalog"], request["scope"],
+                       dict(source, version=3, segment=segment)])
+    require(result["segment"] == segment and result["digest"] == pointer["manifest"] and result["event"] == before
             and result["receipt"] == row["event"] and result["cause"] == source["revision"]["cause"]
             and result["origin"] == source["events"] and result["previous"] == request["id"]
             and result["trial"] == identity and required and sorted(result["cut"]) == sorted(required)

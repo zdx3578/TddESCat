@@ -224,7 +224,40 @@ end
             original=(),feedback=(),bases=Dict()).proposals)
         witness(k,"later","alpha","e8",8,:refuted)
         fresh=only(propose(k,["e8"],"w10"))
+        @test isempty(T.diagnosis_construction_requests((;knowledge=k),[(event="e8",check=nothing)],"w10";
+            verify_sources=true))
         @test isempty(resume([fresh],["e8","e6"]).proposals)
+        # A reset between ordinary actions six and seven cannot be used to
+        # return a previous priority, even at the same level and frame size.
+        split=[merge(evidence(event),(;sequence=seq)) for (event,seq) in [("e6",6),("e8",8)]]
+        active=T.construction_segment_rows(split,5,1)
+        @test getproperty.(active,:event)==["e8"]
+        after=only(T.diagnosis_construction_requests((;knowledge=k),active,"w10";
+            verify_sources=true,segment=1))
+        @test after.id!=fresh.id && after.source.segment==1
+        restart(p,w)=T.construction_attempts([after],(),w,Dict(),(),p,active,"w10","game";
+            verify_sources=true,segment=1)
+        for interrupted in (restart([old],Dict()),restart((),raw(cold.waiting)))
+            @test only(interrupted.proposals)==after && isempty(interrupted.inherited)
+            @test isempty(interrupted.waiting) && only(interrupted.superseded)==
+                (;prior=root.id,replacement=nothing,segment=1)
+        end
+        @test_throws ErrorException restart([raw(merge(after,(source=merge(after.source,(segment=2,)),)))],Dict())
+        rows_after=T.route_window_requests((pending_requests=[after],),active,T.diagnosis_pressure(split),
+            Dict("e1"=>"old","e8"=>"present"),"w10";previous=Dict())
+        @test only(last(rows_after).evidence).groups==["present"]
+        mktempdir() do directory
+            store=T.RunStore(directory)
+            history=(id="history",owner="history")
+            function manifest(sequence)
+                diagnosis=(pending_requests=[old,history],construction_segment=0)
+                progress=(counts=Dict("N"=>6),open=Dict())
+                T.write_blob(store,T.JSON.json(Vector{UInt8},
+                    (;sequence,self_diagnosis=diagnosis,cognitive_progress=progress)))
+            end
+            @test T.available_window_requests(store,manifest(6),true)==[old,raw(history)]
+            @test T.available_window_requests(store,manifest(7),true)==[raw(history)]
+        end
         again=resume([fresh],["e7","e8"];previous=raw(cold.waiting),original=(),feedback=(),bases=Dict())
         retry=only(again.proposals)
         @test retry.source.revision==old["source"]["revision"]

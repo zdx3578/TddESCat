@@ -676,9 +676,14 @@ def committed_action_verdicts(public, head, *, observations=None):
         if stable and current is not None:
             if current["record"] != prev_ref:
                 prev_ref, later = current["record"], None
-                original = json.loads(public_blob(public, prev_ref))["pending_requests"]
+                record = json.loads(public_blob(public, prev_ref))
+                original = record["pending_requests"]
                 basis = current.get("construction_evidence")
                 waiting = current.get("construction_waiting")
+                segment = record["source_sequence"] - record["end_step"] if carry == 3 else None
+            if carry == 3 and (type(current.get("construction_segment")) is not int
+                               or current["construction_segment"] != segment):
+                raise ValueError("Changed construction segment within a diagnosis window")
             if carry >= 2 and (not isinstance(waiting, dict) or current.get("construction_waiting") != waiting):
                 raise ValueError("Changed blocked construction within a diagnosis window")
             if carry and (not isinstance(basis, dict) or current.get("construction_evidence") != basis):
