@@ -1,0 +1,18 @@
+{
+  "base_config": "transformer_scale.json",
+  "new_units": 16,
+  "axes": 32,
+  "ridge": 0.02,
+  "relative_update": 0.05,
+  "seed": 202,
+  "variants": [
+    "random",
+    "random_selected",
+    "permuted",
+    "learned"
+  ],
+  "additional_seeds": [
+    919,
+    1709
+  ]
+}

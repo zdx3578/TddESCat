@@ -1,0 +1,23 @@
+{
+  "width": 768,
+  "layers": 12,
+  "heads": 12,
+  "units": 2048,
+  "vocabulary": 32768,
+  "context": 2048,
+  "attention_chunk": 128,
+  "decoder_chunk": 128,
+  "rotary_base": 10000.0,
+  "norm_epsilon": 0.00001,
+  "learning_rate": 0.0003,
+  "first_moment": 0.9,
+  "second_moment": 0.95,
+  "adam_epsilon": 1e-8,
+  "seed": 202,
+  "steps": 1,
+  "train_span": [0,262145],
+  "validation_span": [900000,950000],
+  "test_span": [270000,400000],
+  "source_format": "bytes",
+  "sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
+}

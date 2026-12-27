@@ -1,0 +1,542 @@
+{
+  "runs": 63,
+  "total_fit_seconds": 246.32687774899387,
+  "worst_growth_change": 7.152557373046875e-07,
+  "32768": {
+    "dense": {
+      "bits": 3.8817363672717713,
+      "validation_bits": 3.806874840276827,
+      "fit_seconds": 1.3759105529995093,
+      "cpu_fit_seconds": 1.374264390666667,
+      "training_seconds": 0.8428236066683894,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.25779817133358546,
+      "params": 17472,
+      "bits_by_seed": [
+        3.882909093696591,
+        3.869197662018947,
+        3.8931023460997762
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        4.375973884082166,
+        4.0217554999209115,
+        3.9049194835080825,
+        3.844741366171853,
+        3.806874840276827
+      ],
+      "training_core_macs": 7046430720
+    },
+    "narrow": {
+      "bits": 3.8976535757228294,
+      "validation_bits": 3.8370516192619393,
+      "fit_seconds": 1.1909455716662098,
+      "cpu_fit_seconds": 1.1901525276666667,
+      "training_seconds": 0.7364573533329045,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.2535455723324655,
+      "params": 15392,
+      "bits_by_seed": [
+        3.917767761568153,
+        3.873713031123347,
+        3.9014799344769884
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        4.444337458312927,
+        4.059699478788958,
+        3.931821849897291,
+        3.8728080120050046,
+        3.8370516192619393
+      ],
+      "training_core_macs": 6039797760
+    },
+    "random": {
+      "bits": 3.8915604322930437,
+      "validation_bits": 3.835680960168194,
+      "fit_seconds": 1.3002342326666014,
+      "cpu_fit_seconds": 1.299372875,
+      "training_seconds": 0.7700468923352067,
+      "growth_seconds": 0.05815566433375352,
+      "score_seconds": 0.24524953566651675,
+      "params": 17472,
+      "bits_by_seed": [
+        3.906688516965469,
+        3.873252700405852,
+        3.89474007950781
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        4.444337458312927,
+        4.043238044673263,
+        3.9225247218367842,
+        3.861226792190093,
+        3.835680960168194
+      ],
+      "training_core_macs": 6744440832,
+      "independent_gradient_norm": 0.05532695477207502
+    },
+    "permuted": {
+      "bits": 3.8842605473316314,
+      "validation_bits": 3.8237608735294875,
+      "fit_seconds": 1.4294096846667042,
+      "cpu_fit_seconds": 1.4283573753333336,
+      "training_seconds": 0.7970644116673308,
+      "growth_seconds": 0.11249334166617093,
+      "score_seconds": 0.25219772933329904,
+      "params": 17472,
+      "bits_by_seed": [
+        3.902784384280751,
+        3.86331582828488,
+        3.886681429429263
+      ],
+      "beats_dense_seeds": 2,
+      "validation_curve": [
+        4.444337458312927,
+        4.040656390724934,
+        3.917809985076274,
+        3.8613790474634335,
+        3.8237608735294875
+      ],
+      "training_core_macs": 6744440832,
+      "independent_gradient_norm": 0.061019180342555046
+    },
+    "gradient": {
+      "bits": 3.8920669737394906,
+      "validation_bits": 3.834729893313131,
+      "fit_seconds": 1.4664140093336755,
+      "cpu_fit_seconds": 1.4654577523333332,
+      "training_seconds": 0.8059953176671115,
+      "growth_seconds": 0.1399099510005423,
+      "score_seconds": 0.24381402366695207,
+      "params": 17472,
+      "bits_by_seed": [
+        3.909438742191782,
+        3.8722098187787366,
+        3.8945523602479537
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        4.444337458312927,
+        4.036333709835616,
+        3.914776515102306,
+        3.861844748455953,
+        3.834729893313131
+      ],
+      "training_core_macs": 6744440832,
+      "independent_gradient_norm": 0.060357592379053436
+    },
+    "nonlinear": {
+      "bits": 3.8769048142102926,
+      "validation_bits": 3.8175935366461995,
+      "fit_seconds": 1.4480117886663113,
+      "cpu_fit_seconds": 1.4472169936666666,
+      "training_seconds": 0.7790510849990824,
+      "growth_seconds": 0.1987150309990587,
+      "score_seconds": 0.26179718066729646,
+      "params": 17472,
+      "bits_by_seed": [
+        3.8950134168745776,
+        3.8600569696907945,
+        3.8756440560655054
+      ],
+      "beats_dense_seeds": 2,
+      "validation_curve": [
+        4.444337458312927,
+        4.024456048130138,
+        3.909452915934326,
+        3.855970246618025,
+        3.8175935366461995
+      ],
+      "training_core_macs": 6744440832,
+      "independent_gradient_norm": 0.07548222007850806,
+      "mean_second_order_units": 14.666666666666666,
+      "mean_positive_units": 16
+    },
+    "nonlinear_permuted": {
+      "bits": 3.8820226528374273,
+      "validation_bits": 3.8263729251731204,
+      "fit_seconds": 1.4513826283334008,
+      "cpu_fit_seconds": 1.4502812269999996,
+      "training_seconds": 0.7450661636661001,
+      "growth_seconds": 0.23280156800016508,
+      "score_seconds": 0.2553589813329988,
+      "params": 17472,
+      "bits_by_seed": [
+        3.9031327841865076,
+        3.8689156409689254,
+        3.8740195333568495
+      ],
+      "beats_dense_seeds": 2,
+      "validation_curve": [
+        4.444337458312927,
+        4.03435957322346,
+        3.9135779159510524,
+        3.8606236779968888,
+        3.8263729251731204
+      ],
+      "training_core_macs": 6744440832,
+      "independent_gradient_norm": 0.06435578999420007,
+      "mean_second_order_units": 9.333333333333334,
+      "mean_positive_units": 16
+    }
+  },
+  "131072": {
+    "dense": {
+      "bits": 3.5861557597601283,
+      "validation_bits": 3.454428487257929,
+      "fit_seconds": 3.800559692333991,
+      "cpu_fit_seconds": 3.7980509043333357,
+      "training_seconds": 3.2654846779999693,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.2658402956676582,
+      "params": 17472,
+      "bits_by_seed": [
+        3.6271127559163134,
+        3.5732040249745527,
+        3.5581504983895185
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.8430896690577376,
+        3.6615163500786267,
+        3.550602933860058,
+        3.4997612186229032,
+        3.454428487257929
+      ],
+      "training_core_macs": 28185722880
+    },
+    "narrow": {
+      "bits": 3.6698348278602198,
+      "validation_bits": 3.55958863653494,
+      "fit_seconds": 3.304054972999438,
+      "cpu_fit_seconds": 3.2993790753333325,
+      "training_seconds": 2.870896535333183,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.22139686066657305,
+      "params": 15392,
+      "bits_by_seed": [
+        3.693187895774324,
+        3.635146836276795,
+        3.6811697515295405
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.8683927541631165,
+        3.7033838875677447,
+        3.621587134215713,
+        3.6061433228276933,
+        3.55958863653494
+      ],
+      "training_core_macs": 24159191040
+    },
+    "random": {
+      "bits": 3.623294870707734,
+      "validation_bits": 3.5138710573665293,
+      "fit_seconds": 3.74245604133345,
+      "cpu_fit_seconds": 3.7394590303333346,
+      "training_seconds": 3.1919205889989826,
+      "growth_seconds": 0.0578118966659531,
+      "score_seconds": 0.2414914203339625,
+      "params": 17472,
+      "bits_by_seed": [
+        3.654522448010033,
+        3.5899430101031435,
+        3.625419154010025
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.8683927541631165,
+        3.6970072888621432,
+        3.6089756099278776,
+        3.5814673600790763,
+        3.5138710573665293
+      ],
+      "training_core_macs": 26977763328,
+      "independent_gradient_norm": 0.07427604434390862
+    },
+    "permuted": {
+      "bits": 3.615244606511428,
+      "validation_bits": 3.5141924596373686,
+      "fit_seconds": 3.6956891833336463,
+      "cpu_fit_seconds": 3.695407985666666,
+      "training_seconds": 3.086506323666375,
+      "growth_seconds": 0.12029519599976386,
+      "score_seconds": 0.25799599566623027,
+      "params": 17472,
+      "bits_by_seed": [
+        3.650614215414421,
+        3.567488354043415,
+        3.6276312500764476
+      ],
+      "beats_dense_seeds": 1,
+      "validation_curve": [
+        3.8683927541631165,
+        3.701025549699569,
+        3.6146592812354648,
+        3.5715251152049685,
+        3.5141924596373686
+      ],
+      "training_core_macs": 26977763328,
+      "independent_gradient_norm": 0.07264283299446106
+    },
+    "gradient": {
+      "bits": 3.60768420358704,
+      "validation_bits": 3.4976353748749753,
+      "fit_seconds": 3.775200223666616,
+      "cpu_fit_seconds": 3.768170073666665,
+      "training_seconds": 3.1301029793309376,
+      "growth_seconds": 0.13282527433390592,
+      "score_seconds": 0.2599996193336362,
+      "params": 17472,
+      "bits_by_seed": [
+        3.6391125734543714,
+        3.558449432367281,
+        3.625490604939468
+      ],
+      "beats_dense_seeds": 1,
+      "validation_curve": [
+        3.8683927541631165,
+        3.6990456386208574,
+        3.609370233399763,
+        3.5637304403487358,
+        3.4976353748749753
+      ],
+      "training_core_macs": 26977763328,
+      "independent_gradient_norm": 0.07373087418576081
+    },
+    "nonlinear": {
+      "bits": 3.5942489771596935,
+      "validation_bits": 3.5018335714858098,
+      "fit_seconds": 3.780738259999756,
+      "cpu_fit_seconds": 3.778593730666667,
+      "training_seconds": 3.1034644473353787,
+      "growth_seconds": 0.19217172033313545,
+      "score_seconds": 0.25684950733375445,
+      "params": 17472,
+      "bits_by_seed": [
+        3.6402797673988054,
+        3.545519982409412,
+        3.5969471816708625
+      ],
+      "beats_dense_seeds": 1,
+      "validation_curve": [
+        3.8683927541631165,
+        3.701395277524552,
+        3.606524280364713,
+        3.5529715980192544,
+        3.5018335714858098
+      ],
+      "training_core_macs": 26977763328,
+      "independent_gradient_norm": 0.08044533679882686,
+      "mean_second_order_units": 13.666666666666666,
+      "mean_positive_units": 16
+    },
+    "nonlinear_permuted": {
+      "bits": 3.598534167049225,
+      "validation_bits": 3.5019529946208374,
+      "fit_seconds": 3.8768903183330017,
+      "cpu_fit_seconds": 3.8650226800000005,
+      "training_seconds": 3.1588096213351187,
+      "growth_seconds": 0.21456421366686604,
+      "score_seconds": 0.2549553486678633,
+      "params": 17472,
+      "bits_by_seed": [
+        3.6278865253518395,
+        3.5732403333080365,
+        3.594475642487799
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.8683927541631165,
+        3.6973074014151948,
+        3.5993525218581355,
+        3.5679909726597963,
+        3.5019529946208374
+      ],
+      "training_core_macs": 26977763328,
+      "independent_gradient_norm": 0.070828581849734,
+      "mean_second_order_units": 11.833333333333334,
+      "mean_positive_units": 16
+    }
+  },
+  "262144": {
+    "dense": {
+      "bits": 3.140931791646319,
+      "validation_bits": 3.2717371589414403,
+      "fit_seconds": 6.508121958666986,
+      "cpu_fit_seconds": 6.499017673333334,
+      "training_seconds": 6.042393829666859,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.24085796733318907,
+      "params": 17472,
+      "bits_by_seed": [
+        3.1503757505671817,
+        3.1421034660089653,
+        3.13031615836281
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.5549184607502666,
+        3.3651694863567405,
+        3.3099546560191473,
+        3.2871699844357343,
+        3.275159846562707
+      ],
+      "training_core_macs": 56371445760
+    },
+    "narrow": {
+      "bits": 3.2079882987812267,
+      "validation_bits": 3.3400793743531234,
+      "fit_seconds": 6.182658532999388,
+      "cpu_fit_seconds": 6.176421764666666,
+      "training_seconds": 5.722112780000316,
+      "growth_seconds": 0.0,
+      "score_seconds": 0.25667784900057694,
+      "params": 15392,
+      "bits_by_seed": [
+        3.228576075658266,
+        3.162008976373124,
+        3.2333798443122896
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.5931837369085655,
+        3.458060518639017,
+        3.3813262920902236,
+        3.346882229081355,
+        3.343790559581157
+      ],
+      "training_core_macs": 48318382080
+    },
+    "random": {
+      "bits": 3.168422238046679,
+      "validation_bits": 3.291509336835584,
+      "fit_seconds": 6.884442930332928,
+      "cpu_fit_seconds": 6.873356842,
+      "training_seconds": 6.316621030331589,
+      "growth_seconds": 0.0554279863335978,
+      "score_seconds": 0.2657853496669607,
+      "params": 17472,
+      "bits_by_seed": [
+        3.200766467255388,
+        3.135601183610084,
+        3.1688990632745653
+      ],
+      "beats_dense_seeds": 1,
+      "validation_curve": [
+        3.5931837369085655,
+        3.44911458302678,
+        3.3500162704250287,
+        3.3160718494895884,
+        3.291509336835584
+      ],
+      "training_core_macs": 53955526656,
+      "independent_gradient_norm": 0.09477939705053966
+    },
+    "permuted": {
+      "bits": 3.1625544164821853,
+      "validation_bits": 3.288445413266021,
+      "fit_seconds": 6.679588500333314,
+      "cpu_fit_seconds": 6.6662845816666705,
+      "training_seconds": 6.1192199493319395,
+      "growth_seconds": 0.09925144200072585,
+      "score_seconds": 0.2373283676667294,
+      "params": 17472,
+      "bits_by_seed": [
+        3.1747560863057616,
+        3.1444194400223786,
+        3.1684877231184156
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.5931837369085655,
+        3.4466524897977777,
+        3.355365036515565,
+        3.2994513424534233,
+        3.288445413266021
+      ],
+      "training_core_macs": 53955526656,
+      "independent_gradient_norm": 0.09258067856232326
+    },
+    "gradient": {
+      "bits": 3.181124755890196,
+      "validation_bits": 3.2854617346131376,
+      "fit_seconds": 7.033862279332728,
+      "cpu_fit_seconds": 7.017858407000001,
+      "training_seconds": 6.400873020333772,
+      "growth_seconds": 0.13444242666688902,
+      "score_seconds": 0.24287414900027215,
+      "params": 17472,
+      "bits_by_seed": [
+        3.174355749722018,
+        3.178060547501001,
+        3.190957970447569
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.5931837369085655,
+        3.44732891665542,
+        3.353237936885417,
+        3.293884846283155,
+        3.3031916732534654
+      ],
+      "training_core_macs": 53955526656,
+      "independent_gradient_norm": 0.0915040411055088
+    },
+    "nonlinear": {
+      "bits": 3.177817473137346,
+      "validation_bits": 3.31910791582395,
+      "fit_seconds": 6.618340592000095,
+      "cpu_fit_seconds": 6.614128780666667,
+      "training_seconds": 5.951769523668797,
+      "growth_seconds": 0.18389971666692873,
+      "score_seconds": 0.2492758366667355,
+      "params": 17472,
+      "bits_by_seed": [
+        3.181834607910407,
+        3.188269058059019,
+        3.163348753442612
+      ],
+      "beats_dense_seeds": 0,
+      "validation_curve": [
+        3.5931837369085655,
+        3.432922130381142,
+        3.3498123466337537,
+        3.3300674832727166,
+        3.321231089250635
+      ],
+      "training_core_macs": 53955526656,
+      "independent_gradient_norm": 0.09996103743712108,
+      "mean_second_order_units": 14.5,
+      "mean_positive_units": 16
+    },
+    "nonlinear_permuted": {
+      "bits": 3.1578104795128015,
+      "validation_bits": 3.2937729152111523,
+      "fit_seconds": 6.564047295666872,
+      "cpu_fit_seconds": 6.561420847333334,
+      "training_seconds": 5.8662540309978795,
+      "growth_seconds": 0.23164417866731432,
+      "score_seconds": 0.2497871796670855,
+      "params": 17472,
+      "bits_by_seed": [
+        3.1665033948956247,
+        3.1245076745305234,
+        3.182420369112257
+      ],
+      "beats_dense_seeds": 1,
+      "validation_curve": [
+        3.5931837369085655,
+        3.4319647118979666,
+        3.342415069163339,
+        3.306037899714864,
+        3.295813693339703
+      ],
+      "training_core_macs": 53955526656,
+      "independent_gradient_norm": 0.08543612932165463,
+      "mean_second_order_units": 9.5,
+      "mean_positive_units": 16
+    }
+  }
+}

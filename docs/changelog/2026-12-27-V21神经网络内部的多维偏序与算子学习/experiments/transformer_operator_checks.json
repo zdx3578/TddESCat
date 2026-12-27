@@ -1,0 +1,1 @@
+{"random": {"zero_change": 0.0, "gradient_error": 3.125348070620593e-11}, "random_selected": {"zero_change": 0.0, "gradient_error": 1.997179852053499e-11}, "permuted": {"zero_change": 0.0, "gradient_error": 5.104010894485533e-10}, "learned": {"zero_change": 0.0, "gradient_error": 2.3787068148539703e-10}}

@@ -1,0 +1,83 @@
+{
+  "seeds": [
+    202,
+    919,
+    1709
+  ],
+  "zero_max": 4.76837158203125e-07,
+  "decomposition_max": 9.834766387939453e-07,
+  "by_method": {
+    "initial": {
+      "training": 13.086829576937506,
+      "validation": 13.168693300161534,
+      "test": 13.300054003268862,
+      "test_by_seed": [
+        13.151465941343483,
+        13.663550118261481,
+        13.085145950201623
+      ],
+      "learned_wins_test": 3,
+      "learned_wins_validation": 3
+    },
+    "random": {
+      "training": 12.771133845293887,
+      "validation": 12.92738852765979,
+      "test": 13.018062779216518,
+      "test_by_seed": [
+        12.908450913906618,
+        13.352384155250585,
+        12.79335326849235
+      ],
+      "learned_wins_test": 2,
+      "learned_wins_validation": 3,
+      "mean_test_relative_shift": 0.07016166656726068,
+      "mean_proposal_seconds": 0.020881219332901917,
+      "mean_gradient_norm": 0.2177506536245346
+    },
+    "random_selected": {
+      "training": 12.746625424714129,
+      "validation": 12.88952683494174,
+      "test": 13.05094366474799,
+      "test_by_seed": [
+        12.909675974376666,
+        13.443277050053267,
+        12.799877969814036
+      ],
+      "learned_wins_test": 3,
+      "learned_wins_validation": 3,
+      "mean_test_relative_shift": 0.07719390010912243,
+      "mean_proposal_seconds": 0.042634970333286525,
+      "mean_gradient_norm": 0.24541425704956055
+    },
+    "permuted": {
+      "training": 12.745902341573435,
+      "validation": 12.885508047814692,
+      "test": 13.007104480482496,
+      "test_by_seed": [
+        12.906285221032014,
+        13.323228894446924,
+        12.791799325968551
+      ],
+      "learned_wins_test": 2,
+      "learned_wins_validation": 3,
+      "mean_test_relative_shift": 0.05583326586294412,
+      "mean_proposal_seconds": 0.5342471486668122,
+      "mean_gradient_norm": 0.2553287446498871
+    },
+    "learned": {
+      "training": 12.70591504439771,
+      "validation": 12.840137888603024,
+      "test": 12.97924618765156,
+      "test_by_seed": [
+        12.859569577944896,
+        13.360139335671484,
+        12.718029649338302
+      ],
+      "learned_wins_test": 0,
+      "learned_wins_validation": 0,
+      "mean_test_relative_shift": 0.056716536382920985,
+      "mean_proposal_seconds": 0.5117087026646914,
+      "mean_gradient_norm": 0.28357307116190594
+    }
+  }
+}
