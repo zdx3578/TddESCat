@@ -694,12 +694,21 @@ function propose_condition_plan(item,command)
     return (; command,target,model,policy=planned.policy)
 end
 
+# Recheck the grant even while the retired model is still waiting for the
+# next construction pass to remove its entry from the active vector.
+planning_withdrawals(knowledge)=hasproperty(knowledge,:dependencies) ? knowledge.dependencies.invalid : ()
+planning_model_live(knowledge,model)=model.rule.id ∉ planning_withdrawals(knowledge) && joint_model_live(knowledge,model)
+
+function live_planning_versions(knowledge)
+    Dict{String,String}(m.rule.id=>active_id(m) for m in knowledge.active if planning_model_live(knowledge,m))
+end
+
 function recheck_condition_plan(knowledge,prior,current)
     successor = findfirst(item->item.action == prior.target.action &&
         !isnothing(item.chosen) && item.chosen.model.rule.id == prior.target.model.rule.id &&
         item.chosen.expected == prior.target.expected,current)
     isnothing(successor) && return (status="live_binding_unproved",item=nothing)
-    versions = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
+    versions = live_planning_versions(knowledge)
     all(get(versions,key,nothing)==value for (key,value) in prior.policy.dependencies) ||
         return (status="dependency_changed",item=nothing)
     fresh = PlanningModel(prior.model.states,prior.model.enabled,prior.model.effects,

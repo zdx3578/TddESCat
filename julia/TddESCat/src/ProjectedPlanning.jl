@@ -565,6 +565,18 @@ function covered_receipt_partition(partition,outcomes)
     return length(expected)==length(partition) && expected==Set(key(o) for o in outcomes)
 end
 
+# A cached ranking can refer to a withdrawn proof even when the board,
+# action, prediction and the saved projection still agree exactly.
+function projection_inputs_live(knowledge,contract)
+    invalid=planning_withdrawals(knowledge)
+    isempty(invalid) && return true
+    get(contract,:rule,nothing) in invalid && return false
+    get(contract,:training,nothing) in invalid && return false
+    isdisjoint(get(contract,:reads,()),invalid) &&
+        isdisjoint(get(contract.coverage,:reads,()),invalid) &&
+        isdisjoint(projection_review_reads(get(contract,:successor_review,nothing)),invalid)
+end
+
 """Check whole joint bindings before reducing the action to a prediction.
 A forecast must be accounted for by one entire binding. Values from different
 sources may not be spliced together to close an unresolved forecast."""
@@ -580,12 +592,16 @@ function projected_alternatives(knowledge,item,obs,history;state_history=nothing
     partition=nothing
     for choice in choices
         rule=choice.model.rule.id
+        if !planning_model_live(knowledge,choice.model)
+            push!(unresolved,rule)
+            continue
+        end
         projections=hasproperty(choice,:receipt_branches) ?
             (merge(choice,(receipt_projection=c,)) for c in choice.receipt_branches) : (choice,)
         for bound in projections
             contract=projected_contract(memory,bound,state.frame,history;
                 action=item.action,public_input=obs,conflicts)
-            if !projection_allowed(contract;require_actions=true)
+            if !projection_allowed(contract;require_actions=true) || !projection_inputs_live(knowledge,contract)
                 push!(unresolved,rule)
                 continue
             end
@@ -597,7 +613,7 @@ function projected_alternatives(knowledge,item,obs,history;state_history=nothing
             event=disproved_projection(memory,obs,state,command,rule,contract.mechanism,contract.frame;
                 next_actions=contract.coverage.next_actions,state_history,verified=get(item,:review_successors,false))
             if !isnothing(event)
-                if isnothing(witnessed)
+                if isnothing(witnessed) && event ∉ planning_withdrawals(knowledge)
                     push!(refuted,(;rule,contract.mechanism,event))
                 else
                     # A refuted member cannot remove a whole empirical class.
@@ -720,7 +736,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     depths=Int[0]
     histories=Union{Nothing,NamedTuple}[state_history]
     ids = Dict{Tuple,Vector{Int}}((state_key(initial),planning_history_version(state_history))=>[1])
-    model_versions = Dict(rule.rule.id=>active_id(rule) for rule in knowledge.active)
+    model_versions = live_planning_versions(knowledge)
     enabled = Dict{Int,Set{ConcreteAction}}()
     effects = Dict{Tuple{Int,ConcreteAction},SuccessorScope{Int}}()
     edges = Dict{Tuple{Int,ConcreteAction},Vector{ProjectedEdge}}()
@@ -1171,7 +1187,7 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
             end
         end
     end
-    active = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
+    active = live_planning_versions(knowledge)
     evidence=Set(ref for scope in values(knowledge.projections.scopes) for trial in scope.trials
         for ref in (trial.before_ref,trial.event))
     effect_evidence=get(decision,:projected_effect_evidence,(;))
@@ -1179,8 +1195,13 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     observed=recheck_receipt_successors(cursor,obs,read_successor)
     isnothing(observed.change) || return (reason="projected_receipt_successor_changed",item=nothing,receipt_change=observed.change)
     union!(evidence,observed.evidence)
+    invalid=planning_withdrawals(knowledge)
     for ref in keys(cursor.node.dependencies)
         event=projected_refutation_event(ref)
+        if ref in invalid || (!isnothing(event) && event in invalid)
+            delete!(active,ref)
+            continue
+        end
         if !isnothing(event)
             current=projected_refutation_version(knowledge.projections,event)
             isnothing(current) || (active[ref]=current)
@@ -1189,7 +1210,7 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
         ref in evidence && (active[ref]=ref)
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
         if !isnothing(fact)
-            if ref in knowledge.dependencies.invalid || !scene_source_live(fact,knowledge.dependencies.invalid)
+            if !scene_source_live(fact,invalid)
                 delete!(active,ref)
             else
                 active[ref]=semantic_hash(fact)
@@ -2167,16 +2188,24 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
     return result
 end
 
-function live_distinction_projection(knowledge,item,obs,history)
+function live_distinction_projection(knowledge,item,obs,history,active=live_planning_versions(knowledge))
     contract=get(item,:projection_contract,nothing)
-    isnothing(contract) || return contract
     chosen=get(item,:chosen,nothing)
     supports=get(item,:effect_sources,())
-    isnothing(chosen) && return nothing
+    all(c->planning_model_live(knowledge,c.model),supports) || return nothing
+    if !isnothing(contract)
+        projection_inputs_live(knowledge,contract) || return nothing
+        if hasproperty(contract,:rule)
+            haskey(active,contract.rule) && active[contract.rule]==get(contract,:mechanism,nothing) || return nothing
+        end
+        return contract
+    end
+    (isnothing(chosen) || !planning_model_live(knowledge,chosen.model)) && return nothing
     all(other->issubset(keys(other.expected),keys(chosen.expected)),supports) || return nothing
-    return compatible_frame_projection(supports,chosen.expected,last(obs.frames);memory=knowledge.projections,
+    inferred=compatible_frame_projection(supports,chosen.expected,last(obs.frames);memory=knowledge.projections,
         history,action=item.action,public_input=obs,forecasts=get(item,:forecasts,()),
         review_successors=get(item,:review_successors,false),state_history=get(item,:state_history,nothing)).contract
+    return !isnothing(inferred) && projection_inputs_live(knowledge,inferred) ? inferred : nothing
 end
 
 function prepared_bindings_current(knowledge,item,obs,history,state_history,node)
@@ -2231,14 +2260,17 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
         preparing || (node["belief"]==comparison["belief"] && Tuple(original["command"])==Tuple(comparison["action"])) ||
             return nothing
     end
-    active=Dict(a.rule.id=>active_id(a) for a in knowledge.active)
+    active=live_planning_versions(knowledge)
+    invalid=planning_withdrawals(knowledge)
     refutations=Dict{String,Union{Nothing,String}}()
     function valid_versions(versions)
         for (ref,version) in versions
+            ref in invalid && return false
             event=projected_refutation_event(ref)
             if isnothing(event)
                 ref==version || get(active,ref,nothing)==version || return false
             else
+                event in invalid && return false
                 current=get!(() -> projected_refutation_version(memory,event),refutations,event)
                 current==version || return false
             end
@@ -2263,6 +2295,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
             sources=receipt_census(obs.game_id,proof["level"],edge["source"],edge["action"],[edge["target"]])
             (isnothing(sources) || isempty(sources)) && return nothing
             for source in sources
+                (source.before in invalid || source.event in invalid) && return nothing
                 union!(note["event_reads"],[source.before,source.event])
             end
         end
@@ -2285,6 +2318,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
                     [states[t] for t in transition["targets"]])
                 isnothing(sources) && return nothing
                 for source in sources
+                    (source.before in invalid || source.event in invalid) && return nothing
                     union!(note["event_reads"],[source.before,source.event])
                 end
             end
@@ -2296,6 +2330,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
             isempty(allowed) || push!(pending,(next,allowed))
         end
     end
+    (before_ref in invalid || note["preparation_origin"] in invalid) && return nothing
     command=Tuple(preparing ? node["action"] : original["command"])
     selected=findfirst(it->action_key(it.action)==command,decision.ranked)
     isnothing(selected) && return nothing
@@ -2307,7 +2342,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
         prepared_bindings_current(knowledge,decision.ranked[selected],obs,prefix,state_history,node) || return nothing
     elseif preparing
         width=maximum(s->length(states[s]["history"]),possible)
-        contract=live_distinction_projection(knowledge,decision.ranked[selected],obs,last(history,min(width,length(history))))
+        contract=live_distinction_projection(knowledge,decision.ranked[selected],obs,last(history,min(width,length(history))),active)
         projection_allowed(contract;require_actions=true) || return nothing
         next=preparation_targets(node,conditioned ? inputs : possible)
         any(s->frame_key(contract.frame)==states[s]["frame"] && size(contract.frame)==Tuple(states[s]["shape"]) &&

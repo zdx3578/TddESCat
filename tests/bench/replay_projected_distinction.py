@@ -425,8 +425,72 @@ def projection_roster_cases(packet):
     return dict(successor_receipts=3, mutations_rejected=3)
 
 
+def goal_plan_cases(packet):
+    """Recover the original, repeated and withdrawn preparation from raw outcomes."""
+    from scripts.v14_control_qualification import checked_goal_plan_step, checked_goal_recheck
+
+    def verify(data):
+        seen, resumed, statuses = {}, [], []
+        for row in data["packets"]:
+            event, decision = row["event"], row["decision"]
+            ref, before = event["event_id"], event["before_ref"]
+            record, prior = data["records"][ref], data["records"][before]
+            response, action = record["response"], event["action"]
+            if (ref in seen or event != record["event"] or prior["event"]["event_id"] != before
+                    or prior["event"]["sequence"] + 1 != event["sequence"] or event["completion"] != "confirmed"
+                    or action["id"] not in prior["response"]["available_actions"]
+                    or action != response["action_input"] or action != decision["task_arbitration"]["choice"]["action"]):
+                raise ValueError("Changed the action, its predecessor or its receipt")
+            previous = seen.get(before, {})
+            linked = checked_goal_recheck(decision, row["prediction"], event, prior["event"],
+                                          previous.get("decision", {}), previous.get("check", {}))
+            if linked is not None:
+                resumed.append(linked["reason"])
+            plan = decision.get("policy") or {}
+            if "goal_plan" in plan:
+                head = checked_goal_plan_step(plan, decision["projection"], action, prior["response"], event)
+                control = row["check"]["control_qualification"]
+                actual = dict(observable_successor(response), level=response["levels_completed"])
+                matches = all(head[key] == value for key, value in actual.items())
+                status = "supported" if matches else "refuted"
+                observed = control["result"]["successor"]
+                if (any(observed[key] != value for key, value in actual.items())
+                        or observed["state"] != response["state"] or status != control["status"]
+                        or matches != (control.get("withdrawal") is None)):
+                    raise ValueError("Projected successor or withdrawal disagrees with the public outcome")
+                statuses.append(status)
+            seen[ref] = row
+
+        if (len(seen) != 6 or statuses != ["supported"] * 3 + ["refuted"]
+                or resumed != ["offer_next_step", "offer_goal_action", "refuted"]):
+            raise ValueError("Missing actual use, repeat or withdrawal of a public goal")
+        return dict(actions=len(seen), preparations=len(statuses), rechecks=len(resumed))
+
+    result = verify(packet)
+    corruptions = (
+        lambda rows: rows[1]["decision"]["public_goal_recheck"]["link"].update(event="unrelated"),
+        lambda rows: rows[2]["decision"]["public_goal_recheck"]["link"].update(status="refuted"),
+        lambda rows: rows[0]["decision"]["projection"]["coverage"].update(next_actions=[1]),
+        lambda rows: rows[-2]["check"]["control_qualification"].update(withdrawal=None),
+        lambda rows: rows[-2]["check"]["control_qualification"]["result"]["successor"].update(actions=[1, 2]),
+        lambda rows: rows[-1]["decision"]["public_goal_recheck"].update(reason="offer_next_step"),
+    )
+    for edit in corruptions:
+        damaged = deepcopy(packet)
+        edit(damaged["packets"])
+        try:
+            verify(damaged)
+        except ValueError:
+            continue
+        raise AssertionError("A changed public preparation or revoked step survived revalidation")
+    return dict(result, mutations_rejected=len(corruptions))
+
+
 def main(path):
     packet = json.loads(Path(path).read_text())
+    if isinstance(packet, dict) and "records" in packet and "packets" in packet:
+        print(json.dumps(goal_plan_cases(packet)))
+        return
     if isinstance(packet, dict) and packet.get("observable"):
         print(json.dumps(observable_successor_cases(packet)))
         return

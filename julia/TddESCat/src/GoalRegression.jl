@@ -81,7 +81,7 @@ end
 
 function goal_history_width(knowledge)
     width = maximum((guard_history_width(atom)
-        for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)))
+        for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))) if planning_model_live(knowledge,model)
         for term in model.condition.atoms for atom in guard_leaves(term));init=1)
     width=maximum((projection_history_width(row.feature) for scope in values(knowledge.projections.scopes)
         for row in scope.conditions);init=width)
@@ -191,6 +191,30 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
     return only(goal_producer_batch(knowledge,(goal,),observation,history,coordinates,meters;state_history)).needs
 end
 
+# A queued need may outlive the particular supporting publication. Never
+# substitute a different proof based on a shared definition or effect.
+function live_goal_producer(knowledge,id)
+    # A current goal batch has already built the producer postings. A
+    # restored or partially refreshed batch may have no current postings.
+    active=knowledge.active
+    if hasproperty(knowledge,:access)
+        access=knowledge.access
+        if access.active_owner===active && length(active)==length(access.producers)
+            slot=get(access.producers,id,0)
+            checkbounds(Bool,active,slot) || return nothing
+            current=active[slot]
+            return current.rule.id==id && planning_model_live(knowledge,current) ? current : nothing
+        end
+    end
+    found=nothing
+    for model in active
+        model.rule.id==id && planning_model_live(knowledge,model) || continue
+        isnothing(found) || return nothing
+        found=model
+    end
+    found
+end
+
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs;
                                   initial,state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing,ranking_root=nothing)
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
@@ -219,7 +243,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 id = need.action["id"]
                 id in after.available_actions || continue
                 id == 6 && !checkbounds(Bool,after.frame,need.action["y"]+1,need.action["x"]+1) && continue
-                active = only(model for model in knowledge.active if model.rule.id == need.rule)
+                active = live_goal_producer(knowledge,need.rule)
+                isnothing(active) && continue
                 hasproperty(need,:contract) && active_id(active)!=need.contract.version && continue
                 result = candidate_evaluation(active,after.frame,groups,enclosure,need.action,after.history;meters)
                 result.truth == proven || continue
