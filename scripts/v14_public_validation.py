@@ -8445,6 +8445,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_legacy_contact(c,row,decision,check,prediction,event,prior,response,receipt)
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
+        elif (source == "public_goal" and c["reason"] == "observe_program_binding" and legal
+              and all(v is not None for v in (prediction, receipt, decision_at, check_at))):
+            from scripts.v21_revisit_proofs import pending_program_port
+            expected = pending_program_port(c, decision, check, prediction, event, receipt, decision_at, check_at)
         elif trial := c.get("program_validation"):
             if interface_confirmation and any(interface_confirmation[k]!=v for k,v in trial.items()):
                 raise ValueError("A program question replaced the interface it was supposed to verify")

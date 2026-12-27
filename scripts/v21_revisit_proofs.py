@@ -141,6 +141,99 @@ def interrupted_revisit(contract, decision, check, event, receipt, decision_at, 
     return "pending", "needs_observation"
 
 
+def pending_program_port(contract, decision, check, prediction, event, receipt, decision_at, check_at):
+    """Rebuild an experiment caused by competing predicates, without awarding a role.
+
+    The program asked for information about its next input. A disagreement
+    is sufficient to ask. A confirmed click without a command-role query
+    cannot identify that input, even if its other predictions were measured.
+    """
+    from scripts.v14_public_validation import semantic_digest
+    from scripts.v18_revision_readings import query_disagreement
+
+    task = decision["task_arbitration"]
+    note = decision.get("policy") or {}
+    question, action = contract["question"], event["action"]
+    if (task["choice"].get("question") != question or note.get("operation") != "observe_program_binding"
+            or note.get("observes_selection") is not False or "command_role_query" in note
+            or contract.get("program_binding") or contract.get("queries") or contract.get("model") is not None):
+        return None
+    status = check.get("policy") or {}
+    observation = status.get("observation_receipt")
+    goal = semantic_digest([note["program"], note["origin"], note["step"], "required_port_binding"])
+    subject = [goal, note["operation"], [action["id"], action.get("x", -1), action.get("y", -1)]]
+    choice = task["choice"]
+    if (note.get("status") != "experimental" or note["goal"] != dict(definition=goal, relation="required_program_binding")
+            or contract["source"] != "public_goal" or contract["subject"] != subject
+            or contract["reason"] != note["operation"] or contract["action"] != action
+            or contract["before_ref"] != event["before_ref"] or decision["before_ref"] != event["before_ref"]
+            or decision["action"] != action or event["completion"] != "confirmed" or check["event_ref"] != event["event_id"]
+            or question != semantic_digest(["public_goal", subject]) or question not in task["served"]
+            or choice.get("control") is not False or choice.get("contrast") is not True
+            or any(choice.get(k) != contract[k] for k in ("source", "subject", "reason", "action"))
+            or choice.get("program_binding_scope") is not None or question in task.get("program_binding_questions", ())
+            or any(r["question"] == question for r in check.get("program_binding_observations", ()))
+            or prediction["predicted_values"].get("question-"+question) != contract
+            or observation is None or status != dict(note, observation_receipt=observation)
+            or any(k in note for k in ("command_role_receipt", "public_goal_feedback", "observation_receipt"))):
+        raise ValueError("Retargeted pending program port")
+    reads = set(note["event_reads"])
+    if (len(reads) != len(note["event_reads"]) or not reads <= set(prediction["event_reads"])
+            or any(receipt(ref)[0]["event_id"] != ref or receipt(ref)[0]["sequence"] >= event["sequence"] for ref in reads)):
+        raise ValueError("Unfrozen or future program source")
+    starts = [ref for ref in reads if semantic_digest([note["publication"], note["program"], ref]) == note["origin"]]
+    if len(starts) != 1 or type(note["step"]) is not int or note["step"] <= 1:
+        raise ValueError("Unbound program observation")
+    start, = starts
+    index = 1
+    for ref in sorted(reads):
+        if ref < start:
+            continue
+        prior = decision_at(ref)
+        issued = prior.get("program")
+        if not issued or issued.get("definition") != note["program"] or issued.get("publication") != note["publication"]:
+            continue
+        source = receipt(ref)[0]
+        settled = check_at(ref)
+        result = settled.get("program") or {}
+        # The ordinary action is the alternative. A program can be served
+        # jointly with a different primary experiment on the issued action.
+        service = issued["service_question"]
+        matches = {r["question"] for r in prior["question_contracts"] if r["source"] == "program"
+                   and r["subject"] and r["subject"][0] == service and r["action"] == source["action"]
+                   and r["before_ref"] == source["before_ref"] and r["question"] in prior["task_arbitration"]["served"]}
+        paid = [r for r in settled["question_settlement"]["questions"] if r["question"] in matches
+                and r["source"] == "program" and r["event"] == ref and r["before_ref"] == source["before_ref"]
+                and r["action"] == source["action"] and r["attempted"] is True and r["status"] == "resolved"]
+        if (source["completion"] != "confirmed" or source["action"] != prior["action"] or len(paid) != 1
+                or service[:2] != [note["publication"], note["program"]] or service[3] != index
+                or index == 1 and ref != start or issued["index"] != index or note["step"] > issued["length"]
+                or not set(issued["training_events"]) <= reads or settled["event_ref"] != ref
+                or result.get("feedback") != "advance" or any(result.get(k) != v for k, v in issued.items())):
+            raise ValueError("Missing confirmed predecessor of program observation")
+        index += 1
+        if index == note["step"]:
+            break
+    if index != note["step"]:
+        raise ValueError("Missing program step before binding request")
+    definitions = set(note["definitions"])
+    claims = [q for q in decision["effect_declarations"] if q["definition"] in definitions]
+    if (note["definitions"] != sorted({q["definition"] for q in claims})
+            or any(q["action"] != action or q["before_ref"] != event["before_ref"] or not set(q["reads"]) <= reads
+                   for q in claims)):
+        raise ValueError("Foreign program observation declaration")
+    if not query_disagreement(dict(q, definition=(q["definition"], q["context"])) for q in claims)["separation"]:
+        raise ValueError("No competing definitions in program observation")
+    judgments = [r for r in check["effect_query_checks"] if r["definition"] in definitions]
+    if (len(claims) != len(judgments)
+            or any(r["event"] != event["event_id"] or any(q[k] != r[k] for k in (
+                "query_ref", "definition", "definition_version", "context", "qualification", "semantic_digest", "channel"))
+                for q, r in zip(claims, judgments, strict=True))
+            or observation != dict(event=event["event_id"], action=action, judgments=judgments, selections=[])):
+        raise ValueError("Changed audience of program observation")
+    return "pending", "needs_observation"
+
+
 def _visible_trace(evidence, prior, response):
     frames = [prior["frame"][-1], *response["frame"]]
     if len(frames) <= 2:
