@@ -100,6 +100,19 @@ end
         view=(;history=[2],transients=nothing,reads=_ -> ["both"])
         s=T.candidate_evaluation(m,f,gs,T.enclosure_pairs(gs),cmd,[2];relative_transfer=true)
         c=T.rejected_condition(m,s,cmd,f,view)
+        computed=Ref(0)
+        versions=IdDict()
+        identify(model)=get!(versions,model) do
+            computed[]+=1
+            T.active_id(model)
+        end
+        shared=merge(view,(;version=identify))
+        @test T.rejected_condition(m,s,cmd,f,shared)==c
+        different=T.rejected_condition(m,s,Dict("id"=>2),f,merge(shared,(reads=_ -> ["other"],)))
+        @test different==(;version=c.version,reads=["other"])
+        @test computed[]==1
+        empty!(versions)
+        @test T.rejected_condition(m,s,cmd,f,shared)==c && computed[]==2
         @test isempty(T.port_forecasts(m,s,Dict("id"=>2),f,view))
         return (;s,c)
     end

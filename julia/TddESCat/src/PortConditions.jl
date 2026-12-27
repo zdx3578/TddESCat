@@ -161,7 +161,10 @@ function port_forecasts(model,selected,action,frame,view)
 end
 
 function rejected_condition(model,result,action,frame,view)
-    basic=(;version=active_id(model),reads=view.reads(model))
+    # Use the same observation-scoped identity as an accepted binding.
+    # Command applicability, evidence and port forecasts are evaluated anew.
+    version=get(view,:version,active_id)
+    basic=(;version=version(model),reads=view.reads(model))
     records=port_forecasts(model,result,action,frame,view)
     isempty(records) && return basic
     reads=copy(basic.reads)
