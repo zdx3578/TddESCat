@@ -8,6 +8,13 @@
     "封存迁移": [34, 62, 63],
     "独立方法试验与父代撤回": [71, 72, 73, 74]
   },
+  "reviewed": {
+    "33": ["order_separation", "order_reordered", "order_changed_first"],
+    "36": ["role_attempt", "role_available"],
+    "37": ["role_shared_reads", "role_reordered"],
+    "59": ["source_reuse", "source_comparison", "source_not_slower"],
+    "64": ["source_shared", "source_comparison"]
+  },
   "readings": {
     "01": ["menu_reporting"],
     "10": ["translated", "prefix_intact", "prefix_members"],

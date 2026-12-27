@@ -1,6 +1,7 @@
 """Freeze the first confirmed public actions with exactly their causal dependencies."""
 
 from collections import defaultdict
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -17,7 +18,8 @@ import shutil
 import zlib
 
 
-def read_public_file(public, name, *, digest=False):
+@contextmanager
+def open_public_file(public, name):
     relative = Path(name)
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
         raise ValueError("Invalid public evidence path")
@@ -32,10 +34,15 @@ def read_public_file(public, name, *, digest=False):
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Public evidence must be a regular file")
-            contents = hashlib.file_digest(stream, "sha256").hexdigest() if digest else stream.read()
-            return contents, info
+            yield stream, info
     finally:
         os.close(directory)
+
+
+def read_public_file(public, name, *, digest=False):
+    with open_public_file(public, name) as (stream, info):
+        contents = hashlib.file_digest(stream, "sha256").hexdigest() if digest else stream.read()
+        return contents, info
 
 
 def checked_payment_index(public, session, paid_commands):

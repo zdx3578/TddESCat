@@ -8,6 +8,7 @@ from scripts.v21_scoped_claims import program_receipts
 from scripts.v22_health import History, identity, require
 from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
+from scripts.v22_relation_review import RelationReview, relation_batch
 
 
 def verify_process_readings(detail, actual, commitment, counts):
@@ -157,11 +158,13 @@ class Review:
         self.observer = None
         self.settlements = Counter()
         self.phases = PhaseReview(public, width)
+        self.relations = RelationReview(public, width)
 
     def check(self, event, decision, check, prior, data, ledger):
         if self.observer is None:
             self.observer = LiveHealth(self.public, None, data["game_id"], self.width, verify=True)
         measured = self.observer.consume(event, decision, prior, data)
+        self.relations.check(event, decision, check, prior, data, ledger.rows[-1] if measured else None)
         if measured is None:
             return
         actual = ledger.rows[-1]
@@ -231,7 +234,7 @@ class Review:
         return dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
                     requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],
-                    **self.phases.finish(summary, totals))
+                    **self.phases.finish(summary, totals), **self.relations.finish(summary))
 
 
 def batch_health(rows):
@@ -251,6 +254,8 @@ def batch_health(rows):
                                     multi=health["rates"].get("final_multi"), objects=health["rates"]["objects"],
                                     control=health["rates"]["control"])
     scores = live_rates(totals)
+    relations = relation_batch(rows)
+    extra = relations.get("relations", {}).get("rates")
     return dict(version=VERSION, games=per_game, totals=dict(totals), programs=dict(programs),
-                rates=scores, requests=dict(requests), capabilities=coverage(scores, requests, expanded=True),
-                independent_intervention_required=True, **phase_batch(rows))
+                rates=scores, requests=dict(requests), capabilities=coverage(scores, requests, expanded=True, reviewed=extra),
+                independent_intervention_required=True, **phase_batch(rows), **relations)

@@ -46,6 +46,33 @@ READINGS = {
 }
 
 
+# These require the settled witness, the independently replayed computation or a closed job.
+# Keep them separate from what was observable when the action arrived.
+REVIEWED = {
+    "order_separation": ("order_separated", "order_compared"),
+    "order_reordered": ("order_reordered", "order_verified"),
+    "order_changed_first": ("order_changed_first", "order_verified"),
+    "role_attempt": ("role_attempted", "role_opportunities"),
+    "role_available": ("role_consumed", "role_attempted"),
+    "role_shared_reads": ("role_repeated_reads", "role_reads"),
+    "role_reordered": ("role_wire_reordered", "role_wire_occurrences"),
+    "source_shared": ("source_shared_proofs", "source_proofs"),
+    "source_reuse": ("source_reused", "source_eligible"),
+    "source_comparison": ("source_reused_compared", "source_reused"),
+    "source_not_slower": ("source_not_slower", "source_timed"),
+}
+
+
+def reviewed_rates(counts):
+    result = {}
+    for key, (hit, trials) in REVIEWED.items():
+        numerator, denominator = counts.get(hit, 0), counts.get(trials, 0)
+        require(type(numerator) is int and type(denominator) is int and 0 <= numerator <= denominator,
+                "invalid independent population "+key)
+        result[key] = rate(numerator, denominator)
+    return result
+
+
 def live_rates(counts):
     result = rates(counts)
     for key, (hit, trials) in READINGS.items():
@@ -63,6 +90,10 @@ def bind(plan, configuration):
             assignments[key] = review
     require(configuration["version"] == 1 and assignments.keys() == tasks.keys()
             and configuration["readings"].keys() <= tasks.keys(), "unmonitored capability")
+    after = configuration.get("reviewed", {})
+    require(after.keys() <= tasks.keys() and {k for names in after.values() for k in names} == REVIEWED.keys()
+            and all(names and len(set(names)) == len(names) for names in after.values()),
+            "missing or unknown independent reading")
     known = live_rates(Counter(final_actual=0))
     operations = defaultdict(list)
     for name, numbers in [*TRAFFIC_TASKS.items(), *(("authority."+str(mode), group)
@@ -76,12 +107,12 @@ def bind(plan, configuration):
         require(task["check"] and task["owner"] and set(metrics) <= known.keys()
                 and len(set(metrics)) == len(metrics), "invalid opportunity measure")
         table[key] = dict(name=task["name"], owner=task["owner"], check=task["check"],
-                          review=assignments[key], rates=metrics, kernel=sorted(operations[key]))
+                          review=assignments[key], rates=metrics, reviewed=after.get(key, []), kernel=sorted(operations[key]))
     categories = plan["categories"]
     require(len({item["id"] for item in categories}) == len(categories) == 20
             and all(item["check"] and item["tasks"] and all(f"{n:02d}" in table for n in item["tasks"])
                     for item in categories), "unbound category check")
-    return dict(digest=identity([plan, configuration, table, READINGS]), tasks=table, categories=categories)
+    return dict(digest=identity([plan, configuration, table, READINGS, REVIEWED]), tasks=table, categories=categories)
 
 
 def load_catalog():
@@ -93,19 +124,20 @@ def load_catalog():
 catalog = lru_cache(maxsize=1)(load_catalog)
 
 
-def coverage(scores, requests, *, expanded=False):
+def coverage(scores, requests, *, expanded=False, reviewed=None):
     """Compact live index references the exact fractions in rates. Never sum overlapping tasks."""
     inventory = catalog()
     groups = defaultdict(list)
     rows = {}
     for key, task in inventory["tasks"].items():
         readings = {name: scores[name] for name in task["rates"] if name in scores and scores[name]["trials"]}
+        checks = {name: reviewed[name] for name in task["reviewed"] if reviewed and reviewed[name]["trials"]}
         activity = {name: requests[name] for name in task["kernel"] if requests.get(name)}
-        state = ("reading" if readings else "kernel_only" if activity else
+        state = ("reading" if readings else "reviewed" if checks else "kernel_only" if activity else
                  "waiting" if task["rates"] or task["kernel"] else "separate_check")
         groups[state].append(key)
         if expanded:
-            rows[key] = dict(task, state=state, measured=readings, requests=activity)
+            rows[key] = dict(task, state=state, measured=readings, reconciled=checks, requests=activity)
     result = dict(contract=inventory["digest"], groups=dict(groups))
     if expanded:
         result.update(tasks=rows, categories=inventory["categories"])

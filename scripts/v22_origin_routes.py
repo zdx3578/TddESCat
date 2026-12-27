@@ -8,7 +8,7 @@ from scripts.v19_source_capability import check_source_capability
 from scripts.v22_health import History, require
 
 
-def _measure(record, histories, step):
+def _measure(record, histories, step, width=5):
     """One row per actually executed proof, regardless of the number of consumers."""
     claims = Counter()
     for slot, n in record["runs"]:
@@ -58,7 +58,7 @@ def _measure(record, histories, step):
                 if record["group"] == record["event"] and shape not in measured:
                     measured.add(shape)
                     if shape not in histories:
-                        histories[shape] = History(5)
+                        histories[shape] = History(width)
                     state = histories[shape].update(step, elapsed <= removed)
                     sample["trend"] = state["trend"]
                     sample["first_slower"] = state["first_failure"]
@@ -73,7 +73,8 @@ def _measure(record, histories, step):
 class OriginRouteReview:
     """Only a confirmation group survives the receipt. Slots always start at one."""
 
-    def __init__(self, public):
+    def __init__(self, public, *, width=5):
+        self.width = width
         self.public = public
         session = json.loads(read_public_file(public, "learning/session.json")[0])
         self.groups = confirmation_groups(session)
@@ -112,7 +113,7 @@ class OriginRouteReview:
                 decision = dict(decision, effect_declarations=claims)
             checked = check_source_capability(self.version, self.groups, ref, decision, check, derivations=self.routes)
             if checked is not None:
-                counts, slots = _measure(check["source_independence"], self.histories, row["step"])
+                counts, slots = _measure(check["source_independence"], self.histories, row["step"], self.width)
                 row.update(counts=counts, slots=slots)
                 self.counts.update(counts)
         except (ValueError, KeyError, TypeError, IndexError, AssertionError) as exc:

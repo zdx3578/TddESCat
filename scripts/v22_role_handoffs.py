@@ -114,7 +114,7 @@ def reading(event, evidence, attempts, bindings, failures):
     status = ("verified" if proofs else "unresolved" if failures else "pending" if eligible else
               "ineligible" if eligible is not None else "unknown")
     return dict(event=ref, before=event["before_ref"], action=event["action"], status=status,
-                receipt=event.get("response_blob"), command=event.get("command_ref"), attempts=attempts,
+                receipt=event.get("response_blob"), command=event.get("command_ref"), attempts=[list(item) for item in attempts],
                 eligible=eligible, attempted=bool(bindings or failures), unused=failures,
                 consumed=bool(proofs), outputs=len(wires)//2, reads=len(wires), inputs=inputs,
                 repeated_reads=len(wires)-inputs, wire_occurrences=occurrences, wire_reordered=reordered,
@@ -137,68 +137,84 @@ def verify_members(evidence, prior, response):
     return pixels
 
 
+class RoleHandoffReview:
+    """Use the receipt audit's frame stream. Never feed the result back as an observation."""
+    def __init__(self, public, width, session):
+        from scripts.v21_open_programs import RoleProgramAudit
+
+        require(type(width) is int and width > 0, "bad role monitoring width")
+        require(session.get("role_resolution_version") == 1, "missing role observations")
+        self.source = RoleProgramAudit(public, session, True, verify_inputs=True)
+        self.width = width
+        self.rows, self.segments = [], []
+        self.totals = Counter(opportunities=0, pending=0, attempted=0, unresolved=0, consumed=0,
+                              outputs=0, reads=0, inputs=0, repeated_reads=0, member_pixels=0,
+                              wire_occurrences=0, wire_reordered=0)
+        self.last = self.monitor = None
+
+    def observe(self, event, check, prior, response, *, isolated=False):
+        ref = event["event_id"]
+        require(event["completion"] == "confirmed", "unconfirmed role source")
+        before, self.last = self.last, ref
+        if event["action"]["id"] == 0:
+            self.monitor = None
+            return None
+        require(before and before == event["before_ref"], "detached role predecessor")
+        boundary = receipt_boundary(event, prior, response)
+        split = isolated or boundary != "continuous" or event["action"]["id"] == 7
+        if split:
+            self.monitor = None
+        try:
+            pixels = verify_members(check["evidence"], prior, response)
+            row = self.source.observe(event, check)
+        except (KeyError, IndexError, ValueError, TypeError) as exc:
+            raise ValueError(f"role handoff {ref}: {exc}") from exc
+        require(row["eligible"] is not None, "unverified role opportunity")
+        step = len(self.rows)+1
+        row.update(step=step, boundary=boundary, member_pixels=pixels)
+        if row["eligible"]:
+            self.totals["opportunities"] += 1
+            if self.monitor is None:
+                self.monitor = History(self.width), History(self.width)
+                self.segments.append(dict(start=step))
+            self.segments[-1]["attempts"] = self.monitor[0].update(step, row["attempted"])
+            if row["attempted"]:
+                self.totals["attempted"] += 1
+                self.totals["unresolved"] += int(not row["consumed"])
+                # An unresolved join affects availability. It is not a wrong forecast.
+                self.segments[-1]["availability"] = self.monitor[1].update(step, row["consumed"])
+            else:
+                self.totals["pending"] += 1
+        self.totals.update(member_pixels=pixels, consumed=int(row["consumed"]), outputs=row["outputs"],
+                           reads=row["reads"], inputs=row["inputs"], repeated_reads=row["repeated_reads"],
+                           wire_occurrences=row["wire_occurrences"], wire_reordered=row["wire_reordered"])
+        self.rows.append(row)
+        if split:
+            self.monitor = None
+        return row
+
+    def finish(self):
+        return dict(version=1, totals=dict(self.totals, actions=len(self.rows)), rows=self.rows,
+                    segments=self.segments, verification=self.source.report())
+
+
 def read_handoffs(public, width=5):
     """Audit one completed public directory. No writes, decisions or predictions."""
-    from scripts.v21_open_programs import RoleProgramAudit
-
     root = Path(public)
-    require(type(width) is int and width > 0, "bad role monitoring width")
 
     def load(name):
         return json.loads(read_public_file(root, name)[0])
 
-    session = load("learning/session.json")
-    require(session.get("role_resolution_version") == 1, "missing role observations")
-    source = RoleProgramAudit(root, session, True, verify_inputs=True)
-    rows, segments = [], []
-    totals = Counter(opportunities=0, pending=0, attempted=0, unresolved=0, consumed=0,
-                     outputs=0, reads=0, inputs=0, repeated_reads=0, member_pixels=0,
-                     wire_occurrences=0, wire_reordered=0)
-    last = prior = monitor = None
+    review = RoleHandoffReview(root, width, load("learning/session.json"))
+    prior = None
     for path in ordered_event_paths(root):
         event = load(path.relative_to(root))
-        ref = event["event_id"]
-        require(path.stem == ref and event["completion"] == "confirmed", "unconfirmed role source")
+        require(path.stem == event["event_id"], "unconfirmed role source")
         response = json.loads(public_blob(root, event["response_blob"]))
-        boundary = receipt_boundary(event, prior, response)
-        previous, prior = prior, response
-        before, last = last, ref
-        if event["action"]["id"] == 0:
-            monitor = None
-            continue
-        require(before and before == event["before_ref"], "detached role predecessor")
-        if boundary != "continuous" or event["action"]["id"] == 7:
-            monitor = None
-        check = load(Path("checks") / (event["command_ref"]+".json"))
-        try:
-            pixels = verify_members(check["evidence"], previous, response)
-            row = source.observe(event, check)
-        except (KeyError, IndexError, ValueError, TypeError) as exc:
-            raise ValueError(f"role handoff {ref}: {exc}") from exc
-        require(row["eligible"] is not None, "unverified role opportunity")
-        step = len(rows)+1
-        row.update(step=step, boundary=boundary, member_pixels=pixels)
-        if row["eligible"]:
-            totals["opportunities"] += 1
-            if monitor is None:
-                monitor = History(width), History(width)
-                segments.append(dict(start=step))
-            segments[-1]["attempts"] = monitor[0].update(step, row["attempted"])
-            if row["attempted"]:
-                totals["attempted"] += 1
-                totals["unresolved"] += int(not row["consumed"])
-                # Availability only. An unresolved join is not a false answer.
-                segments[-1]["availability"] = monitor[1].update(step, row["consumed"])
-            else:
-                totals["pending"] += 1
-        totals.update(member_pixels=pixels, consumed=int(row["consumed"]), outputs=row["outputs"], reads=row["reads"],
-                      inputs=row["inputs"], repeated_reads=row["repeated_reads"],
-                      wire_occurrences=row["wire_occurrences"], wire_reordered=row["wire_reordered"])
-        rows.append(row)
-        if boundary != "continuous" or event["action"]["id"] == 7:
-            monitor = None
-    return dict(version=1, totals=dict(totals, actions=len(rows)), rows=rows, segments=segments,
-                verification=source.report())
+        check = load(Path("checks")/(event["command_ref"]+".json")) if event["action"]["id"] else None
+        review.observe(event, check, prior, response, isolated=bool(check and check.get("isolated_probe")))
+        prior = response
+    return review.finish()
 
 
 if __name__ == "__main__":

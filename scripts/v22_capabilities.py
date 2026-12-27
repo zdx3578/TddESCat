@@ -432,6 +432,7 @@ PYTHON_PROBES = {
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
     "test_v22_circuit_audit.": (52, 76), "test_v22_notebook.": (75,),
     "test_v22_transfer_sequences.": (62, 63),
+    "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
     "test_v21_order_replay.": (33,), "test_v21_origin_derivations.": (43, 60),
     "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
     "test_v22_process_health.": (27, 55), "test_v22_phase_consumption.": (23, 76),
@@ -1153,6 +1154,8 @@ def public_batch(root, kind, status, record, destination):
         "show", launch["commit"]+":scripts/v22_acceptance.py")
     phase_observed = observed and b"class PhaseReview:" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
+    relation_observed = observed and b"self.relations = RelationReview(" in git(
+        "show", launch["commit"]+":scripts/v22_health_review.py")
     require(observed == ("step_health" in summary) and launch.get("step_health_version") ==
             (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),
@@ -1174,6 +1177,10 @@ def public_batch(root, kind, status, record, destination):
                          **(dict(health_review=health) if observed else {}))
         if observed:
             verified = health.finish(actual)
+            if relation_observed:
+                require("relations" in verified, "Missing relation review")
+            else:
+                verified.pop("relations", None)
             if not phase_observed:
                 # Collections predating the paid phase join retain their original contract.
                 verified.pop("phase_consumption", None)
@@ -1388,7 +1395,7 @@ def verify(build, roots, document, destination):
     for row in items:
         contract = monitoring["tasks"][row["id"]]
         row["monitoring"] = dict(review=contract["review"], rates=contract["rates"],
-                                 kernel=contract["kernel"])
+                                 kernel=contract["kernel"], reviewed=contract["reviewed"])
     report = dict(schema=22, plan=PLAN, contract=PIN, baseline=START, build=commit, items=items, workplan=workplan,
                   stages=[], evidence=[], object_paths=[])
     seen = set()

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from time import sleep
 
-from scripts.v22_health_catalog import catalog, coverage
+from scripts.v22_health_catalog import catalog, coverage, reviewed_rates
 from scripts.v22_live_health import VERSION
 
 
@@ -17,6 +17,8 @@ def snapshots(path):
     # A full run has captures/game/game[/transport-retry]/grade. Do not recurse through public blobs.
     for depth in range(4):
         yield from base.glob("*/"*depth+"grade/step-health/latest.json")
+    if base != path:
+        yield from (path/"checks").glob("*/health.json")
     if path.name == "step-health" and (path/"latest.json").is_file():
         yield path/"latest.json"
 
@@ -28,20 +30,48 @@ def fraction(scores, key):
     return f'{value["hits"]}/{value["trials"]}'
 
 
+def reviewed_snapshot(file, report):
+    """A retry or another build must never settle a different attempt's live readings."""
+    game = file.parent.name
+    if game != report["game"] or file.parent.parent.name != "checks":
+        raise ValueError("独立报告游戏标识不一致")
+    collection = file.parents[2]/"captures"/game/game
+    matches = []
+    for path in snapshots(collection):
+        live = json.loads(path.read_bytes())
+        if (live.get("status") == "observed_tail" and live.get("steps") == report["actions"]
+                and all(live[k] == report[k] for k in ("game", "version", "chain", "totals", "requests",
+                                                        "capabilities", "rates"))):
+            matches.append(live)
+    if len(matches) != 1:
+        raise ValueError("独立报告缺少匹配的唯一末步快照")
+    reading = report.get("relations")
+    if reading and (reading["game"] != game or reading["rates"] != reviewed_rates(reading["counts"])):
+        raise ValueError("独立报告读数与分母不符")
+    return dict(matches[0], status="reviewed", relations=reading)
+
+
 def describe(info, key=None):
     if info.get("status") == "monitor_gap":
         return "监控中断，最后确认 " + str(info["sequence"]) + "，" + info["reason"]
     if info["version"] != VERSION or info["capabilities"]["contract"] != catalog()["digest"]:
         raise ValueError("监控版本或验收目录不匹配")
     scores = info["rates"]
+    stage = {"observed_tail": "已读至末尾，待独立验收", "reviewed": "已逐步复核"}
     lines = [f'{info["game"]} 第 {info["steps"]} 步 ' +
-             ("已读至末尾，待独立验收" if info["status"] == "observed_tail" else "观察中")]
+             stage.get(info["status"], "观察中")]
     if key:
         current = coverage(scores, info["requests"], expanded=True)["tasks"][key]
         lines.append(current["name"] + "，" + current["review"])
         lines.append(current["check"])
         lines.append("  ".join(name+" "+fraction(scores, name) for name in current["rates"])
                      or "本项无单步比率")
+        if current["reviewed"]:
+            if info["status"] == "reviewed" and info.get("relations"):
+                rates = info["relations"]["rates"]
+                lines.append("实收后复算  " + "  ".join(name+" "+fraction(rates, name) for name in current["reviewed"]))
+            else:
+                lines.append("待实收后复算  " + "  ".join(current["reviewed"]))
         lines.append("内核调用  " + (str(current["requests"]) if current["requests"] else "未观察到"))
         return "  ".join(lines)
     labels = [("局部多格", "local_multi"), ("最终多格", "final_multi"), ("稳定", "stable_group"),
@@ -84,7 +114,11 @@ def follow(path, key, watching):
                 if signature == seen.get(file):
                     continue
                 info = json.loads(file.read_bytes())
-                attempt = "重试" if "transport-retry" in file.parts else "初次"
+                if file.name == "health.json":
+                    info = reviewed_snapshot(file, info)
+                    attempt = "独立复算"
+                else:
+                    attempt = "重试" if "transport-retry" in file.parts else "初次"
                 print(attempt, describe(info, key), file, flush=True)
                 seen[file] = signature
             except (OSError, KeyError, TypeError, ValueError) as error:
