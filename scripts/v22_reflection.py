@@ -1,0 +1,101 @@
+"""Count independent checks, queue promotions and actual followups per sealed launch."""
+from collections import Counter
+from hashlib import sha256
+import json
+
+from scripts.v19_reflection_audit import reflection_report, require
+from scripts.v21_collect import save
+
+VERSION = 1
+
+
+def outcome_summary(audit, *, outcomes=True):
+    """A moved ticket without a subsequent physical reply has no execution credit."""
+    n = audit["ordinary"]
+    windows = audit["windows"]
+    keys = [f"window/{i}/{min(i+4, n)}" for i in range(1, n+1, 5)]
+    require([f'window/{w["start"]}/{w["end"]}' for w in windows] == keys
+            and all(w["tail"] is (w["end"]-w["start"] < 4) for w in windows), "Missing five-step or tail check")
+    delivery = audit["review_delivery"]
+    focus = {r["window"]: r for r in audit["computation_windows"]}
+    require(len(focus) == len(audit["computation_windows"]) and focus.keys() <= set(keys),
+            "Repeated or foreign computation window")
+    reasons, replies = Counter(), Counter()
+    followups = delivery.get("followups")
+    require((followups is not None) == outcomes, "Unbound review outcome contract")
+    completed = {}
+    for hit in delivery["triggered"]:
+        key = hit["manifest"]
+        require(key not in completed, "Repeated window recheck")
+        completed[key] = hit
+        replies[hit["disposition"]] += 1
+    advanced = sum(item["moved_forward"] for item in completed.values())
+    if outcomes:
+        seen = set()
+        for follow in followups:
+            key = follow["window"]
+            if follow["status"] == "window_superseded":
+                continue
+            require(key in focus and key not in seen and focus[key]["selected"] == follow["selected"],
+                    "Window recheck changed selected work")
+            seen.add(key)
+            reasons[follow["reason"]] += 1
+            hit = completed.get(follow["manifest"])
+            require((hit is not None) == (follow["status"] == "rechecked")
+                    and focus[key].get("subsequent_recheck", False) is (hit is not None),
+                    "Recommendation lost its physical recheck")
+            if hit is not None:
+                require((hit["obligation"], hit["attempt"], hit["disposition"], hit["moved_forward"]) ==
+                        (follow["selected"], follow["attempt"], follow["disposition"], follow["reason"] == "advanced"),
+                        "Window review changed completion or advancement")
+        require(seen == focus.keys() and delivery["advanced_rechecks"] == advanced
+                and len(completed) == sum(f["status"] == "rechecked" for f in followups)
+                and delivery["outcome_counts"] == Counter(f["status"] for f in followups),
+                "Missing review outcomes")
+    results = Counter()
+    for w in windows:
+        results.update(w["terminal_residuals"])
+    require(results["due"] == 3*n == sum(results[k] for k in ("verified", "violated", "inconclusive")),
+            "Residual review coverage changed")
+    return dict(actions=n, windows=len(keys), tails=sum(w["tail"] for w in windows),
+                computed=len(focus), missing_windows=[k for k in keys if k not in focus],
+                recommendations=sum(r["selected"] is not None for r in focus.values()),
+                outcomes=delivery.get("outcome_counts"), reasons=dict(reasons) if outcomes else None,
+                physical_rechecks=len(completed), advanced_rechecks=advanced, disposition=dict(replies),
+                residuals=dict(results), attempts=delivery["attempts"], replies=delivery["completions"],
+                effective=delivery["dispositions"].get("effective", 0), first_reads=delivery["first_reads"],
+                unread=len(delivery["unread"]), active_unread=len(delivery["currently_unread"]),
+                unread_reset_dispatches=len(delivery["unread_reset_dispatches"]),
+                peak_outstanding=audit["backlog"]["peak_outstanding"],
+                terminal_pending=len(audit["backlog"]["pending"]), continuous=audit["continuous"],
+                structural=audit["structural"], rechecked=audit["rechecked"], status=audit["status"],
+                sampling_reliable=audit["sampling"]["reliable"], on_duty=audit["service"]["on_duty"])
+
+
+def review(public, checks, seal, receipts, output):
+    audit = reflection_report(public, checks/"verify-diagnostic.json")
+    game = public.parent.parent if public.parent.name == "transport-retry" else public.parent
+    require(audit["implementation"] == seal["commit"] and audit["ordinary"] == receipts["actions"]
+            and game.name == receipts["game"], "Review used a different public prefix")
+    version = seal.get("review_verification")
+    require(version is None or type(version) is int and version == VERSION, "Unknown independent review version")
+    result = outcome_summary(audit, outcomes=version is not None)
+    save(output, audit)
+    return dict(result, terminal=audit["terminal_sha256"], chain=audit["receipt_chain_sha256"],
+                ledger=audit["ledger_sha256"], sampler=audit["sampler_sha256"],
+                recheck=audit["recheck_version"], report=sha256(json.dumps(audit, sort_keys=True, allow_nan=False).encode()).hexdigest())
+
+
+def aggregate(rows):
+    counts = Counter()
+    outcomes, statuses = Counter(), Counter()
+    for row in rows:
+        statuses[row["status"]] += 1
+        counts.update({k: row[k] for k in ("actions", "windows", "tails", "computed", "recommendations",
+                                           "physical_rechecks", "advanced_rechecks", "attempts", "replies",
+                                           "effective", "first_reads", "unread", "active_unread", "unread_reset_dispatches",
+                                           "terminal_pending")})
+        counts["missing_windows"] += len(row["missing_windows"])
+        if row["outcomes"] is not None:
+            outcomes.update(row["outcomes"])
+    return dict(games=len(rows), counts=dict(counts), outcomes=dict(outcomes), statuses=dict(statuses))

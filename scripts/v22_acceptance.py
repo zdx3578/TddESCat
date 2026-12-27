@@ -25,6 +25,7 @@ from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
 from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
+from scripts import v22_reflection
 from scripts.v22_receipts import aggregate, inspect
 from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.run import runtime_paths
@@ -148,6 +149,8 @@ class Context:
                     "Launch differs from verified implementation")
             launch.update(profile=data["profile"], budget=self.config["stages"][self.stage], window_storage=WINDOW_STORAGE,
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
+            if self.stage in PUBLIC:
+                launch["review_verification"] = v22_reflection.VERSION
             data["launch"] = launch
         return data
 
@@ -169,6 +172,13 @@ def run_game(work):
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)
+    if row.get("status") == "audited" and "receipts" in row:
+        try:
+            row["reflection"] = v22_reflection.review(Path(row["public"]), report/game, seal,
+                                                       row["receipts"], report/game/"reflection.json")
+        except Exception:
+            row["reflection_error"] = traceback.format_exc()
+            print(game, "reflection_error", row["reflection_error"], flush=True)
     save(report/game/"status.json", row)
     return row
 
@@ -206,14 +216,21 @@ def public(context, seal):
         totals.update(summarize_laws(report, audited))
     save(report/"receipts.json", dict(planned=planned, verified=totals,
                                      unverified=[r["game"] for r in rows if "receipts" not in r]))
-    if not passed or len(audited) != len(rows):
+    reviewed = [r["reflection"] for r in rows if "reflection" in r]
+    overview = v22_reflection.aggregate(reviewed)
+    save(report/"reflection.json", dict(summary=overview, missing=[r["game"] for r in rows if "reflection" not in r],
+                                        games={r["game"]: r["reflection"] for r in rows if "reflection" in r}))
+    if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
-    require(totals["actions"] == original["actions"] and totals["peak_levels"] == original["peak_levels"],
+    require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
+            and not overview["counts"]["terminal_pending"], "Unresolved review violations or missing checks")
+    require(totals["actions"] == original["actions"] == overview["counts"]["actions"]
+            and totals["peak_levels"] == original["peak_levels"],
             "The two audits disagree on recorded results")
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=original["charged_actions"] == planned, opportunities=totals["plans"],
-                comparison="checks/receipts.json", window_archives=original["window_archives"])
+                comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"])
 
 
 def run(args):

@@ -183,6 +183,9 @@ class CapabilityEvidence(unittest.TestCase):
         # Only test accounting and dispatch to the mandatory verifier.
         games = [f"fixture{i}" for i in range(25)]
         launch = dict(commit=self.older, budget=50)
+        accounting = patch("scripts.v22_capabilities.launch_accounting", return_value=(False, False))
+        accounting.start()
+        self.addCleanup(accounting.stop)
         self.save("manifest.json", dict(verifier=dict(commit=self.older), games=games, launch=launch))
         (self.root/"checks").mkdir()
         (self.root/"captures").mkdir()
