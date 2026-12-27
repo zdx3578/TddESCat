@@ -1,12 +1,74 @@
 from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import json
 from unittest import TestCase
 
 from scripts.v14_public_prefix import expand_effect_verdicts, expand_revision_terms, read_public_check
-from scripts.v14_public_validation import semantic_digest
+from scripts.v14_public_validation import materialized_revisions, revision_ledger, revision_witnesses, semantic_digest
 
 
 class RevisionTerms(TestCase):
+    def test_ledger_reopens_the_exact_numeric_receipt_once_per_event(self):
+        term = dict(code="y", ports=["n"], guard=[])
+        meaning = dict(numeric=[[term]*601])
+        key = semantic_digest(meaning)
+        ref = dict(numeric=dict(slots=[[1]*601]))
+        original = [dict(event_ref="event", domain_continuous=True, withdrawn="prior", replacement="next",
+                         refuted_queries=[q], parent_meaning=ref, replacement_meaning=ref,
+                         parent_semantics=key, replacement_semantics=key) for q in ("a", "b")]
+        raw = json.dumps(dict(revisions=original,
+                              revision_terms=dict(format="mechanism-numeric-terms/v1", count=2404,
+                                                  terms=[term]))).encode()
+        expanded = read_public_check(None, "unused", raw=raw)["revisions"]
+        ports = [dict(version="prior", semantics=key, port=1, status="refuted", ref=x, adopted=True)
+                 for x in ("a", "b")]
+        extra = [dict(domain_continuous=False, reason="endpoint", parent_meaning={}, replacement_meaning={})]
+        literal = dict(event="event", command="cmd", verified_ports=ports,
+                       **revision_ledger(expanded, None, extra))
+        entry = dict(event="event", command="cmd", verified_ports=ports,
+                     **revision_ledger(expanded, sha256(raw).hexdigest(), extra))
+        self.assertEqual(literal["revisions"], expanded+extra)
+        self.assertLess(len(json.dumps(entry)), len(json.dumps(literal)))
+        with TemporaryDirectory() as path:
+            public = Path(path)
+            (public/"events").mkdir()
+            (public/"checks").mkdir()
+            origin = public/"events/event.json"
+            origin.write_text(json.dumps(dict(event_id="event", command_ref="cmd")))
+            file = public/"checks/cmd.json"
+            file.write_bytes(raw)
+            recovered = materialized_revisions(public, entry)
+            self.assertEqual(recovered, literal["revisions"])
+            recovered[0]["parent_meaning"]["numeric"][0][0]["code"] = "new"
+            self.assertEqual(recovered[0]["replacement_meaning"], meaning)
+            with patch("scripts.v14_public_validation.read_public_check", wraps=read_public_check) as opened:
+                self.assertEqual(revision_witnesses([entry], public=public), revision_witnesses([literal]))
+                self.assertEqual(opened.call_count, 1)
+            for mutation in ("order", "omit", "action", "count", "identity", "alias"):
+                damaged = deepcopy(entry)
+                if mutation == "order":
+                    damaged["revisions"][:2] = reversed(damaged["revisions"][:2])
+                elif mutation == "omit":
+                    del damaged["revisions"][1]
+                elif mutation == "action":
+                    damaged["command"] = "foreign"
+                elif mutation == "count":
+                    damaged["revision_source"]["count"] = True
+                elif mutation == "identity":
+                    damaged["revisions"][0]["parent_semantics"] = "0"*64
+                else:
+                    damaged["revisions"][0]["refuted_queries"] = ["b"]
+                with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                    materialized_revisions(public, damaged)
+            file.write_bytes(raw+b" ")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                revision_witnesses([entry], public=public)
+            with self.assertRaises(ValueError):
+                revision_witnesses([entry])
+
     def test_shared_syntax_preserves_positions_across_ports_and_lineages(self):
         terms = [dict(code=str(i), ports=["v"], guard=[["test", i]]) for i in range(2)]
         meaning = dict(effect="a", numeric=[terms * 1025, [], terms[:1]])
