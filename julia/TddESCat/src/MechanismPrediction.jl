@@ -1349,6 +1349,7 @@ function enabled_condition(knowledge, item, current, history; meters=(),numeric_
     groups = public_components(result)
     enclosures = enclosure_pairs(groups)
     for other in knowledge.active
+        joint_model_live(knowledge,other) || continue
         isempty(other.condition.atoms) && continue
         for action in current.actions
             other.rule.action_id == action["id"] || continue
@@ -1435,10 +1436,12 @@ function public_model_catalog(knowledge)
     conditions=Dict{String,Int}()
     index(k)=get!(conditions,k,length(conditions)+1)
     for model in knowledge.active
+        joint_model_live(knowledge,model) || continue
         push!(models,model)
         push!(rows,(model.rule.action_id,0,index(relation_condition_key(model.rule))))
     end
     for (key,model) in knowledge.observed_conditions
+        joint_model_live(knowledge,model) || continue
         push!(models,model)
         push!(rows,(model.rule.action_id,index(key),index(relation_condition_key(model.rule))))
     end
@@ -2149,9 +2152,11 @@ end
 function relation_condition_view(knowledge,rec,history,obs)
     models = Dict{String,Vector{ActiveMechanism}}()
     for model in knowledge.active
+        joint_model_live(knowledge,model) || continue
         push!(get!(Vector{ActiveMechanism},models,relation_condition_key(model.rule)),model)
     end
     for (key,model) in knowledge.observed_conditions
+        joint_model_live(knowledge,model) || continue
         haskey(models,key) || (models[key] = [model])
     end
     receipts = IdDict{ActiveMechanism,Vector{String}}()
@@ -2277,6 +2282,7 @@ end
 
 function qualified_control_claims(rule,claims,feedback;confirmation_groups=nothing,index=nothing)
     any(m->!isnothing(m.output_relation),rule.effects) || return claims
+    joint_publication_live(index,rule) || return NamedTuple[]
     candidates=NamedTuple[]
     joint=Dict(i=>Set{String}() for (i,m) in enumerate(rule.effects) if !isnothing(typed_joint_proof(m)))
     for claim in claims

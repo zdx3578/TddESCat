@@ -1220,6 +1220,16 @@ function program_port_maps(cursor,item;applications=nothing,interface_cache=noth
     step["action"]["id"] == 6 && (isnothing(command) || command.action != item.action) && return Vector{Int}[]
     choice = program_choice(item)
     syntax=cursor.program.parameters[cursor.next_step]
+    links=cursor.next_step==1 ? () : cursor.program.shared[cursor.next_step-1]
+    if !isempty(links)
+        support=isnothing(command) ? nothing : command.support
+        match_command_interface(links,cursor.outputs,support,length(raw)) || return Vector{Int}[]
+    end
+    effect_pairs=filter(p->p[2]!=length(raw),links)
+    # Test the entire shared boundary as soon as its last input is known.
+    # A split or a union may be valid even if the individual links are not.
+    boundary=isempty(effect_pairs) ? 0 : maximum(last,effect_pairs)+1
+    boundary<=length(raw) || return Vector{Int}[]
     domains = map(eachindex(raw)) do port
         required=raw[port]
         findall(eachindex(choice.fragments)) do i
@@ -1229,19 +1239,16 @@ function program_port_maps(cursor,item;applications=nothing,interface_cache=noth
         end
     end
     answers = Vector{Int}[]
+    any(isempty,domains) && return answers
     function extend!(mapping)
         length(answers) >= 2 && return
+        if length(mapping)==boundary && !isempty(effect_pairs)
+            inputs=program_input.(choice.fragments[mapping])
+            program_interfaces_match(effect_pairs,cursor.outputs,inputs) || return
+        end
         if length(mapping) == length(domains)
             application = program_application(cursor,item,mapping;interface_cache)
             isnothing(application) && return
-            inputs = program_input.(choice.fragments[mapping])
-            if cursor.next_step > 1
-                pairs = cursor.program.shared[cursor.next_step-1]
-                effect_pairs = filter(p->p[2] != length(raw),pairs)
-                program_interfaces_match(effect_pairs,cursor.outputs,inputs) || return
-                support = isnothing(command) ? nothing : command.support
-                match_command_interface(pairs,cursor.outputs,support,length(raw)) || return
-            end
             push!(answers,copy(mapping))
             isnothing(applications) || push!(applications,application)
             return
@@ -1431,11 +1438,12 @@ function current_program_step(cursor, decision;inspect_interface=false)
             item.action == only(hits).action || continue
             item = merge(item,(program_command=only(hits),))
         end
-        mappings = program_port_maps(cursor,item)
+        applications=NamedTuple[]
+        mappings = program_port_maps(cursor,item;applications)
         isempty(mappings) && continue
         length(mappings) == 1 && isnothing(selected) || return nothing
         ports=only(mappings)
-        application=program_application(cursor,item,ports)
+        application=only(applications)
         revision=program_interface_view(cursor,application,decision,item)
         !isnothing(revision) && !inspect_interface && !revision.qualified && continue
         selected = merge(item,(reason="revalidated_learned_program",program_ports=ports,
@@ -1453,7 +1461,7 @@ function program_interface_probe(cursor,decision,knowledge)
     cursor.next_step > 1 && !isempty(cursor.outputs) || return nothing
     step = cursor.program.steps[cursor.next_step]
     isempty(cursor.program.shared[cursor.next_step-1]) && return nothing
-    published = Dict(m.rule.id=>m for m in knowledge.active if program_accepts_action(cursor,m.rule.action_id))
+    published = Dict(m.rule.id=>m for m in knowledge.active if program_accepts_action(cursor,m.rule.action_id) && joint_model_live(knowledge,m))
     click = step["action"]["id"] == 6
     hits = click ? qualified_program_commands(cursor,decision) : ()
     click && length(hits) != 1 && return nothing
@@ -1474,7 +1482,8 @@ function program_interface_probe(cursor,decision,knowledge)
             isnothing(active) && continue
             choice = (model=active,fragments=raw.fragments)
             candidate = merge(row,(program_choice=choice,program_probe=probe,reason="test_program_interface"))
-            maps = program_port_maps(cursor,candidate)
+            applications=NamedTuple[]
+            maps = program_port_maps(cursor,candidate;applications)
             isempty(maps) && continue
             length(maps) == 1 || return nothing
             ports = only(maps)
@@ -1488,7 +1497,7 @@ function program_interface_probe(cursor,decision,knowledge)
             binding = (row.action,[(scope_key(raw.fragments[i]),program_input(raw.fragments[i]),raw.fragments[i].expected) for i in ports])
             isnothing(identity) || binding == identity || return nothing
             if isnothing(selected)
-                application=program_application(cursor,candidate,ports)
+                application=only(applications)
                 interface=program_interface_view(cursor,application,decision,candidate)
                 !isnothing(interface) && !interface.ready && continue
                 selected,identity = merge(candidate,(program_ports=ports,program_application=application,program_interface=interface)),binding
@@ -1514,7 +1523,7 @@ function program_numeric_probes(cursor,decision,knowledge,meters;
     observation isa PublicObservation && 6 in observation.available_actions || return NamedTuple[]
     training = cursor.program.sources[stage]
     models = [m for m in knowledge.active if m.rule.training_event==training &&
-        m.rule.action_id==6 && m.condition.feasible && !isempty(m.rule.effects) &&
+        m.rule.action_id==6 && joint_model_live(knowledge,m) && m.condition.feasible && !isempty(m.rule.effects) &&
         all(e->e.family==:measurement && !isnothing(e.numeric),m.rule.effects)]
     isempty(models) && return NamedTuple[]
     groups = decision.groups

@@ -191,6 +191,19 @@ end
     next_choice = merge(choice,(fragments=next_parts,))
     next = T.current_program_step(cursor,(ranked=[(action=action,chosen=next_choice)],))
     @test !isnothing(next)
+    # The current boundary can be rebound after an intervening observation.
+    # A new position cannot claim the old output as a confirmed input.
+    rebound=deepcopy(cursor)
+    moved=[(x+2,y,c) for (x,y,c) in after_agent]
+    rebound.outputs[1]=moved
+    applications=NamedTuple[]
+    @test isempty(T.program_port_maps(rebound,(action=action,chosen=next_choice);applications))
+    @test isempty(applications)
+    shifted=merge(next_choice,(fragments=[fragment(after_other),fragment(moved)],))
+    displaced=T.current_program_step(rebound,(ranked=[(action=action,chosen=shifted)],))
+    @test !isnothing(displaced) && displaced.program_ports==[2]
+    @test isempty(get(displaced.program_application,:shared_roles,()))
+    @test only(next.program_application.shared_roles).event=="e1"
     probe_cursor = deepcopy(cursor)
     uncertain = T.program_receipt!(cursor,next,(actual=Dict(),assessments=Dict()),receipt("e2",T.LocalEffect[],[(3,4)]))
     @test uncertain.response == "effect_query_unknown" && cursor.next_step == 2

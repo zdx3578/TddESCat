@@ -196,7 +196,59 @@ def replay(directory):
     return dict(scope="synthetic_quantity_regression", fixtures=reports, total=total)
 
 
+def quantity_semantics(packet):
+    """Compare the same frozen choices. Independently audited proof ids may differ."""
+    def project(trace):
+        rows = trace["decision"]["effect_declarations"]
+        forecasts = [{k: q.get(k) for k in ("action", "before_ref", "channel", "operand", "binding",
+                                             "port", "phase", "value", "holds")} |
+                     dict(joint_row=(q.get("joint_prediction") or {}).get("row")) for q in rows]
+        actual = [{k: q.get(k) for k in ("channel", "phase", "observable", "actual", "raw_value",
+                                          "agreement", "status", "joint_status", "joint_row")}
+                  for q in trace["check"]["effect_query_checks"]]
+        return dict(event=trace["event"], action=trace["check"]["action"], forecasts=forecasts,
+                    actual=actual, adoptions=len(trace["decision"]["adopted_proofs"]))
+
+    control = packet.get("joint_control", {})
+    result = dict(receipts=index_packets(packet["packets"]), controls=index_packets(control.get("packets", [])))
+    if "proof" in packet:
+        goal = packet["goal_use"]
+        result["successors"] = [(packet["dispatch"], goal["decision"]["action"], goal["actual"])]
+        return result
+    for key in ("traces", "alternatives"):
+        result[key] = [project(trace) for trace in packet.get(key, [])]
+    result["validation"] = [project(trace) for trace in control.get("traces", [])]
+    if "refinement" in packet:
+        result["repair"] = [project(packet["refinement"]["trace"])]
+    if "frozen_joint" in packet:
+        result["frozen"] = [project(packet["frozen_joint"])]
+    return result
+
+
+def compare_quantities(directory, reference):
+    # Revalidate the original and the new artifacts before dropping any
+    # bookkeeping fields. Never compare just the totals across cases.
+    left, right = replay(reference), replay(directory)
+    checks = Counter()
+    for name, parts in FIXTURES.items():
+        old, new = (json.loads((root/(name+".json")).read_bytes()) for root in (reference, directory))
+        for part in parts or (None,):
+            def values(data):
+                return quantity_semantics(data[part] if part is not None else data)
+
+            a, b = values(old), values(new)
+            require(a.keys() == b.keys(), f"Changed test arms in {name}/{part}")
+            for key in a:
+                require(json.dumps(a[key], sort_keys=True) == json.dumps(b[key], sort_keys=True),
+                        f"Changed quantity semantics in {name}/{part}/{key}")
+                checks[key] += len(a[key])
+    return dict(reference=left, current=right, matched=checks)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
-    print(json.dumps(replay(parser.parse_args().directory), sort_keys=True))
+    parser.add_argument("--against", type=Path, help="Revalidate both releases and compare by event and port")
+    args = parser.parse_args()
+    report = compare_quantities(args.directory, args.against) if args.against else replay(args.directory)
+    print(json.dumps(report, sort_keys=True))

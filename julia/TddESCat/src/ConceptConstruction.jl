@@ -591,7 +591,9 @@ function typed_joint_port_key(effect)
     return (string(family),role)
 end
 
-const TYPED_JOINT_IMAGE_VERSION=2
+const TYPED_JOINT_IMAGE_VERSION=3
+
+include("TypedJointSources.jl")
 
 """Remember all ports of one jointly observed action until their typed predictors are available."""
 function register_typed_joint_sources!(bank,compiled,events)
@@ -612,9 +614,11 @@ function register_typed_joint_sources!(bank,compiled,events)
         key=semantic_hash([domain,output.action,ports])
         owner=get!(bank.joint_problems,key) do
             (;model,domain,action=output.action,ports,sources=Dict{String,Tuple}(),
-                order=String[],tried=Set{Tuple}(),dirty=false,image_version=TYPED_JOINT_IMAGE_VERSION)
+                order=String[],roles=Dict{String,Tuple}(),tried=Set{Tuple}(),dirty=false,image_version=TYPED_JOINT_IMAGE_VERSION)
         end
         haskey(owner.sources,output.event_id) && continue
+        hasproperty(owner,:roles) || (owner=merge(owner,(roles=Dict{String,Tuple}(),)))
+        owner.roles[output.event_id]=Tuple(row.roles)
         owner.sources[output.event_id]=source_ports
         push!(owner.order,output.event_id)
         empty!(owner.tried)
@@ -699,7 +703,13 @@ end
 function advance_typed_joint_sources!(knowledge,directory,limits,work;published=false)
     problems=knowledge.constructions.joint_problems
     isempty(problems) && return
-    published || any(p->p.dirty || get(p,:image_version,0)!=TYPED_JOINT_IMAGE_VERSION,values(problems)) || return
+    withdraw_joint_publications!(knowledge)
+    invalid=knowledge.dependencies.invalid
+    requested(p)=published || p.dirty || get(p,:image_version,0)!=TYPED_JOINT_IMAGE_VERSION ||
+        !isempty(invalid) && !isdisjoint(invalid,get(p,:joint_reads,())) ||
+        !isempty(get(p,:joint_invalid,())) && !issubset(p.joint_invalid,invalid)
+    any(requested,values(problems)) || return
+    requested_ports=Set((p.model.action_id,port) for p in values(problems) if requested(p) && length(p.order)>=2 for port in p.ports)
     candidates=Dict{Any,Vector{NamedTuple}}()
     seen=Set()
     for rule in knowledge.rules
@@ -708,16 +718,18 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
         definition=typed_output_interface(effect)
         isnothing(definition) && continue
         key=(rule.action_id,typed_joint_port_key(effect))
+        key in requested_ports || continue
         relation=effect.output_relation
-        binding=semantic_hash([definition,relation.structure.selectors,relation.structure.role_layout])
-        (key,binding) in seen && continue
-        push!(seen,(key,binding))
-        push!(get!(Vector{NamedTuple},candidates,key),(;definition,binding,relation))
+        parent=joint_parent(definition,relation,rule.id;references=unique([rule.training_event;rule.references]))
+        (key,parent.occurrence) in seen && continue
+        push!(seen,(key,parent.occurrence))
+        push!(get!(Vector{NamedTuple},candidates,key),parent)
     end
     by_domain=Dict()
     installed=Set(getproperty.(knowledge.rules,:id))
     schemas=NamedTuple[]
     pending=ActiveMechanism[]
+    registrations=NamedTuple[]
     signature=nothing
     for key in sort!(collect(keys(problems)))
         owner=problems[key]
@@ -725,36 +737,55 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             empty!(owner.tried)
             owner=merge(owner,(;dirty=true,image_version=TYPED_JOINT_IMAGE_VERSION))
         end
-        owner.dirty || published || continue
+        requested(owner) || continue
         if work==0
             problems[key]=merge(owner,(;dirty=true))
             continue
         end
-        problems[key]=merge(owner,(;dirty=false))
-        trials=get!(by_domain,owner.domain) do
+        if key!=get(owner,:joint_key,nothing)
+            owner=merge(owner,(joint_key=key,joint_consumers=Set{String}(),joint_retired=Dict{Tuple,NamedTuple}()))
+        end
+        previous=get(owner,:joint_cursor,nothing)
+        oldstamp=get(owner,:joint_stamp,nothing)
+        owner=merge(owner,(dirty=false,joint_cursor=nothing,joint_stamp=nothing,joint_review=nothing))
+        problems[key]=owner
+        trials,domain_trials,removed=get!(by_domain,owner.domain) do
             rows=isnothing(knowledge.trial_scope) || owner.domain==knowledge.trial_scope ?
                 knowledge.trials : get(knowledge.trial_archive,owner.domain,PublicTrial[])
-            Dict(t.sample.event_id=>t for t in rows)
+            live=isempty(invalid) ? rows : filter(t->t.sample.event_id ∉ invalid && t.sample.before_id ∉ invalid,rows)
+            removed=Dict{Int,Vector{String}}()
+            if length(rows)!=length(live)
+                for t in rows, ref in (t.sample.event_id,t.sample.before_id)
+                    ref in invalid && push!(get!(Vector{String},removed,t.action["id"]),ref)
+                end
+            end
+            Dict(t.sample.event_id=>t for t in live),live,removed
         end
         events=filter(in(keys(trials)),owner.order)
+        blocked=intersect(get(owner,:joint_invalid,String[]),invalid)
+        retired=get(removed,owner.model.action_id,String[])
+        owner=merge(owner,(joint_reads=events,joint_invalid=union(blocked,retired,intersect(owner.order,invalid))))
+        problems[key]=owner
         length(events)>=2 || continue
         model=owner.model
         refinement=get(owner,:refinement,nothing)
         choices=[get(candidates,(model.action_id,port),()) for port in owner.ports]
         if !isnothing(refinement)
-            origin=only(r for r in knowledge.rules if r.id==refinement.rule)
+            origins=filter(r->r.id==refinement.rule,knowledge.rules)
+            isempty(origins) && continue
+            origin=only(origins)
             choices=map(eachindex(choices)) do i
                 parent=refinement.parents[i]
                 if !isnothing(parent.task)
-                    allowed=knowledge.constructions.tasks[parent.task].accepted
+                    task=get(knowledge.constructions.tasks,parent.task,nothing)
+                    isnothing(task) && return NamedTuple[]
+                    allowed=task.accepted
                     return [p for p in choices[i] if p.definition in allowed]
                 end
                 relation=origin.effects[i].output_relation
                 structure=Base.structdiff(relation.structure,(joint_output=nothing,))
                 relation=merge(relation,(;structure))
-                definition=parent.definition
-                binding=semantic_hash([definition,structure.selectors,structure.role_layout])
-                return [(;definition,binding,relation)]
+                return [joint_parent(parent.definition,relation,origin.id;references=unique([origin.training_event;origin.references]))]
             end
         end
         # Necessary conditions of typed_joint_source, independent of the
@@ -772,42 +803,84 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             count_work!("joint_domains_without_witnesses")
             continue
         end
-        for parents in Iterators.product(choices...)
-            ids=Tuple(p.binding for p in parents)
-            ids in owner.tried && continue
+        comparison=[(t.sample.before_id,t.sample.event_id) for t in domain_trials if t.action["id"]==model.action_id]
+        reads=String[owner.order...]
+        append!(reads,Iterators.flatten(comparison))
+        for port in choices, p in port
+            append!(reads,joint_parent_reads(p))
+        end
+        unique!(reads)
+        seen_invalid=union(owner.joint_invalid,intersect(reads,invalid))
+        choices=[filter(p->live_joint_parent(p,invalid),port) for port in choices]
+        owner=merge(owner,(joint_reads=setdiff(reads,seen_invalid),joint_invalid=seen_invalid))
+        problems[key]=merge(owner,(dirty=false,joint_cursor=nothing))
+        any(isempty,choices) && continue
+        classes=joint_compiler_classes(choices)
+        profiles=joint_parent_profiles(owner,choices,eligible,trials,observed,classes)
+        review=(;eligible,profiles.identities,profiles.negative,profiles.pending,profiles.unbound,
+            profiles.conflict,profiles.remainder)
+        if !profiles.complete
+            problems[key]=merge(owner,(joint_review=merge(review,(cut=nothing,)),))
+            continue
+        end
+        needed=isnothing(refinement) ? 2 : length(owner.order)
+        stamp=semantic_hash([profiles.stamp,needed,seen_invalid,comparison])
+        profiles=merge(profiles,(;stamp))
+        oldstamp==stamp || empty!(owner.tried)
+        compilers=Dict{Tuple,Any}()
+        reusable=any(port->!allunique(p.definition for p in port),choices)
+        search=visit_joint_parents!(profiles,needed;cursor=previous) do slots
+            parents=Tuple(choices[i][j] for (i,j) in pairs(slots))
+            ids=Tuple(p.occurrence for p in parents)
+            ids in owner.tried && return true
             role_slots=joint_role_slots([p.relation.structure for p in parents])
             version=role_slots==0 ? 2 : 3
-            id="constructed-joint-"*semantic_hash([key,ids,version-1])
-            id in installed && continue
-            if work==0
-                problems[key]=merge(owner,(;dirty=true))
-                break
-            end
+            replaces=get(owner.joint_retired,ids,nothing)
+            id=joint_publication_name(key,ids,version,replaces)
+            (id in installed || id in invalid) && return true
+            work==0 && return false
             push!(owner.tried,ids)
             work-=1
             effects=[bind_open_output(m,p.relation) for (m,p) in zip(model.effects,parents)]
-            image=compile_joint_output(effects;role_slots)
-            isnothing(image) && continue
+            definitions=Tuple(p.definition for p in parents)
+            function compile()
+                count_work!("joint_parent_compilations")
+                compile_joint_output(effects;role_slots)
+            end
+            image=if reusable
+                get!(compile,compilers,(role_slots,Tuple(classes[p.occurrence] for p in parents)))
+            else
+                compile()
+            end
+            isnothing(image) && return true
             effects=[bind_open_output(e,merge(e.output_relation,(;joint_image=image))) for e in effects]
             draft=replace_open_outputs(model,effects)
             sources=NamedTuple[]
             joint_compiler=JointCompiler()
-            for event in eligible
+            for (i,event) in pairs(eligible)
                 observation=get(observed,event,nothing)
                 source=typed_joint_source(draft,trials[event],get(owner.sources,event,()),owner.action;observation,joint_compiler)
-                isnothing(source) || push!(sources,source)
-                isnothing(refinement) && length(sources)==2 && break
+                if !isnothing(source) && all(i in profiles.masks[k][slots[k]] for k in eachindex(slots))
+                    push!(sources,source)
+                end
+                count_work!("joint_parent_receipt_checks")
             end
-            length(sources)>=2 || continue
-            !isnothing(refinement) && length(sources)!=length(owner.order) && continue
-            definitions=Tuple(p.definition for p in parents)
+            length(sources)>=needed || return true
+            # Keep the historical minimum certificate and separately bind the
+            # complete comparison domain. Extra positives are not new credits.
+            compared=getproperty.(sources,:event)
+            resize!(sources,needed)
+            lineage=[(;port=i,p.origin,p.occurrence,p.binding,p.authority,p.sources,p.references,reads=p.relation.reads,
+                refuted=eligible[profiles.negative[i][slots[i]]],
+                pending=eligible[profiles.pending[i][slots[i]]]) for (i,p) in pairs(parents)]
+            selection=(;version=1,stamp,problem=key,owner.ports,eligible,compared,lineage,replaces)
             def=image.definition
             symbol=def["definition"]["body"]["operator"]
             operator=only(o for o in image.signature["operators"] if o["symbol"]==symbol)
             sort=only(s for s in image.signature["sorts"] if s["id"]==operator["output"])
             constant=operator["descriptor"]["layout"]["constraint"]["operator"]
             condition=only(o for o in image.signature["operators"] if o["symbol"]==constant)
-            proof=(;version,owner=id,owner.domain,owner.action,definitions,sources,
+            proof=(;version,owner=id,owner.domain,owner.action,definitions,sources,selection,
                 compiled=(;definition=def,operator,sort,condition,image.widths),
                 expressions=[e.output_relation.structure for e in effects])
             isnothing(refinement) || (proof=merge(proof,(;refinement)))
@@ -818,12 +891,26 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             effects=map(effects) do effect
                 relation=effect.output_relation
                 structure=merge(relation.structure,(;joint_output=reference))
-                reads=union(relation.reads,[ref for source in sources for ref in (source.before,source.event)])
-                bind_open_output(effect,merge(relation,(;structure,reads)))
+                dependencies=union(relation.reads,eligible,[trials[event].sample.before_id for event in eligible])
+                bind_open_output(effect,merge(relation,(;structure,reads=dependencies)))
             end
             rule=JointMechanism(id,model.action_id,effects,[definition;collect(definitions)],model.training_event,model.anchors,
                 model.spacing,model.entry_colors,model.parent,nothing,model.click)
-            active=fit_joint_condition(rule,knowledge.trials,limits;knowledge,joint_compiler)
+            # Check all applicable trials (including trials outside the
+            # support intersection) in the very domain that provided the ports.
+            active=fit_joint_condition(rule,domain_trials,limits;knowledge,joint_compiler,association_scope=owner.domain)
+            joint_condition_covers(active) || return true
+            roots=String[definition,certificate,model.training_event]
+            for p in parents
+                append!(roots,joint_parent_reads(p))
+            end
+            guard_sources=union(eligible,active.condition.support,active.condition.excluded,
+                Iterators.flatten(values(active.condition.local_support)))
+            append!(roots,guard_sources)
+            append!(roots,(trials[event].sample.before_id for event in guard_sources if haskey(trials,event)))
+            isdisjoint(roots,invalid) || return true
+            origin=(;kind=:typed_joint,key,ids,certificate)
+            push!(registrations,(;id,origin,reads=unique!(roots)))
             path=joinpath(directory,"joint-compositions",certificate*".json")
             isfile(path) || atomic_json(path,proof)
             evidence=(;certificate,definitions,samples=[(;s.event,s.before,s.inputs,s.row) for s in sources])
@@ -833,10 +920,17 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             signature=isnothing(signature) ? deepcopy(image.signature) : merge_semantic_signature!(signature,image.signature)
             push!(pending,active)
             push!(installed,id)
+            true
         end
+        problems[key]=merge(owner,(dirty=!search.complete,joint_cursor=search.next,joint_stamp=stamp,
+            joint_review=merge(review,(;search.cut))))
     end
     isempty(schemas) && return
     publish_constructed_definitions!(directory,schemas,signature)
+    for (;id,origin,reads) in registrations
+        register_consumer!(knowledge.dependencies,id,origin;reads)
+        push!(problems[origin.key].joint_consumers,id)
+    end
     append!(knowledge.rules,getproperty.(pending,:rule))
     append!(knowledge.active,pending)
 end

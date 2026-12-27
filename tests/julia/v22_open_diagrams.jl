@@ -105,12 +105,18 @@ function assert_clicks(worker)
     end
 end
 
+include("v22_joint_parents.jl")
+
 @testset "端口读写、顺序与资源许可" begin
+    joint_parent_products(MersenneTwister(784))
+    joint_parent_scenarios()
     assert_contract()
     N.with_backend(N.contract()) do
         assert_contract()
         rng=MersenneTwister(591)
         worker=N.CHANNEL[]
+        joint_parent_scenarios()
+        joint_parent_projection()
         assert_interfaces(worker)
         assert_clicks(worker)
         for _ in 1:180

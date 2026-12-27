@@ -2030,11 +2030,11 @@ function extend_joint_output_construction!(knowledge,rule,probe,observations,dir
     retained=Dict{String,NamedTuple}(ref=>previous[ref] for ref in order if haskey(previous,ref))
     all(ref->haskey(sources,ref) || haskey(retained,ref),order) || error("Joint refinement lost its published sources")
     library=current_learning_library(directory)
+    reopened=joint_reopened_ports(probe.ports,observations)
     parents=map(probe.ports) do port
         i=port.port
         tasks=[o.samples[i] for o in observations]
-        changed=any(o->o.values[i]!=o.expected[i],observations)
-        task=if changed
+        task=if i in reopened
             scoped=merge(port,(scope=semantic_hash([probe.scope,i]),))
             extend_output_construction!(knowledge,scoped,rule.effects[i].output_relation,tasks,library)
         end
