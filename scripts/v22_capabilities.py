@@ -94,6 +94,11 @@ def inventory(data, build):
 SPECIALIST = {
     "compute": (52,),
     "julia-v13_exact": (44, 47, 50),
+    "julia-stitch_rounds": (57,),
+    "julia-v22_plan_replay": (48,),
+    "julia-finite_policy": (48,),
+    "julia-v21_planning_mechanisms": (48,),
+    "julia-v21_planning_partitions": (48,),
     "julia-v21_response_clocks": (8,),
     "julia-v21_stroke_clocks": (8,),
     "julia-v21_role_interfaces": (36,),

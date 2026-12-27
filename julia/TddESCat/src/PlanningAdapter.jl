@@ -13,10 +13,29 @@ function deterministic_fragment(model,belief)
             target in model.states || throw(ArgumentError("A planning successor escaped its domain"))
             labels = get(model.observations,target,nothing)
             !isnothing(labels) && length(labels) == 1 || return nothing
-            push!(edges,(;source,action,target,label=only(labels),reads=scope.dependencies))
+            push!(edges,(;source,action,target,label=only(labels),reads=copy(scope.dependencies)))
         end
     end
     return edges
+end
+
+# Re-read the original finite relation after the external planner has
+# returned. A syntactically valid PDDL plan need not still be executable.
+function replay_deterministic_path(model,belief,goals,path)
+    length(belief)==1 || return false
+    cursor=only(belief)
+    cursor in model.states || return false
+    for edge in path
+        edge.source==cursor || return false
+        scope=transition_view(model,cursor,edge.action)
+        length(scope.states)==1 && only(scope.states)==edge.target &&
+            effect_preimage(scope,model.states).guaranteed==proven || return false
+        labels=get(model.observations,edge.target,nothing)
+        !isnothing(labels) && length(labels)==1 && only(labels)==edge.label || return false
+        scope.dependencies==edge.reads && all(ref->haskey(model.versions,ref),edge.reads) || return false
+        cursor=edge.target
+    end
+    return cursor in goals
 end
 
 function deterministic_pddl_plan(model,belief,goals)
@@ -62,6 +81,7 @@ function deterministic_pddl_plan(model,belief,goals)
     end
     cursor in goals && PDDL.satisfy(domain,state,PDDL.get_goal(problem)) ||
         error("Planner path did not establish its declared goal")
+    replay_deterministic_path(model,belief,goals,path) || error("Planned path no longer satisfies the original relation")
     return (;status=:success,path)
 end
 
