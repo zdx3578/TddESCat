@@ -57,6 +57,16 @@ using Test,TddESCat
             proof=T.cognitive_run_record(live,state,nothing,nothing,nothing)
             @test live.effect_transport_version===1
             @test T.checked_recovery_protocol(motion,proof,false)==live
+            branches=merge(motion,Dict("phase_branch_version"=>1))
+            branch_protocol=T.cognitive_run_protocol(branches,false)
+            @test branch_protocol.phase_branch_version===1
+            cert=T.cognitive_run_record(branch_protocol,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(branches,cert,false)==branch_protocol
+            @test_throws ErrorException T.checked_recovery_protocol(motion,cert,false)
+            @test_throws ErrorException T.checked_recovery_protocol(branches,proof,false)
+            for version in (true,2)
+                @test_throws ErrorException T.cognitive_run_protocol(merge(branches,Dict("phase_branch_version"=>version)),false)
+            end
             @test_throws ErrorException T.checked_recovery_protocol(edit,proof,false)
             @test_throws ErrorException T.checked_recovery_protocol(motion,grant,false)
             changed=merge(motion,Dict("effect_transport_version"=>2))

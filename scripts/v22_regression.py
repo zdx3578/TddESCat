@@ -166,7 +166,7 @@ class Checks:
             ("v22_role_review",), ("v22_role_service",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
-            ("v22_gain_selection", self.gap),
+            ("v22_gain_selection", self.gap), ("v22_phase_branches", out/"phase_branches.json"),
             ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
             ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",), ("v177_training_components",),
@@ -194,6 +194,7 @@ class Checks:
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
+        self.bench("v22_phase_branches", out/"phase_branches.json")
         for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),

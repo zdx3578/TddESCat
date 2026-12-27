@@ -113,12 +113,12 @@ function read_release(input,image,cells,history)
     return (;h.sources,h.inspected,reads,fit)
 end
 
-function contribute_release!(rows,cells,image,reading)
+function contribute_release!(rows,part,reading)
     reading.fit.status=="blocked" && return
     reading.fit.status=="competing" || return
-    for ((x,y,_),(depth,prior)) in zip(cells,reading.reads)
-        depth>0 && prior!=image.program.value || continue
-        source=string(image.definition,"/history/",reading.sources[depth])
+    for ((x,y,_),(depth,prior)) in zip(part.cells,reading.reads)
+        depth>0 && prior!=part.value || continue
+        source=string(part.definition,"/history/",reading.sources[depth])
         push!(rows,(x,y,prior,source))
     end
 end
@@ -128,20 +128,33 @@ release_open(p)=haskey(p,:release) && p.release.fit.status in ("blocked","compet
 # An interrupted ticket can outlive the authority of an intermediate
 # event. Rebuild the affected calls against the current archive, including
 # the direction, original cells, both options, and every intervening link.
-function check_release_calls(knowledge,entry,menu)
-    records=Dict(r.image.definition=>r for r in values(knowledge.constructions.effect_images))
+function check_release_calls(knowledge,entry,menu;admitted_only=false)
+    rows=knowledge.constructions.effect_images
+    records=Dict((r.image.binding.command,r.image.definition)=>r for r in values(rows))
+    length(rows)==length(records) || error("Ambiguous effect binding")
     index=knowledge.dependencies
     history=(;knowledge.trials,index.invalid)
     for call in menu.calls
         parts=call.response.trace.parts
-        selected=[records[p.definition] for p in parts]
-        any(r->release_program(r.image.program),selected) || continue
+        selected=[records[(call.command,p.definition)] for p in parts]
+        allunique(p.definition for p in parts) || error("Repeated effect charge")
         all(r->effect_method_current(index,r),selected) || error("Stale release sources")
+        all(p.admission==(isnothing(r.admission) ? nothing : r.admission.id)
+            for (p,r) in zip(parts,selected)) || error("Effect permission changed after binding")
+        timed=any(r->release_program(r.image.program),selected)
+        timed || admitted_only || continue
         a,x,y=call.command
         action=a==6 ? Dict("id"=>a,"x"=>x,"y"=>y) : Dict("id"=>a)
         input=freeze_effect_input(entry,action)
-        frozen=freeze_invented_response(input,selected;history)
+        if !timed
+            all(effect_surface(p)==effect_surface(r.image.program) && !haskey(p,:release)
+                for (p,r) in zip(parts,selected)) || error("Changed effect surface")
+            call.response.relations==phase_relations(input,parts,admitted_only) ||
+                error("Unpaid phase contribution")
+            continue
+        end
+        frozen=freeze_invented_response(input,selected;history,admitted_only)
         frozen==call.response || error("Changed release history or permissions")
-        call.proposed && any(release_open,parts) && error("Offering an unresolved release")
+        call.proposed && any(p->phase_bids(p,admitted_only) && release_open(p),parts) && error("Offering an unresolved release")
     end
 end

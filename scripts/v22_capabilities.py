@@ -207,6 +207,8 @@ SPECIALIST = {
     "julia-v22_live_round": (31, 32),
     "julia-v22_operational_round": (31, 32),
     "julia-v22_response_admission": (12, 14, 18, 25),
+    "julia-v22_phase_branches": (12, 18, 25),
+    "v22_phase_branches": (12, 18, 25),
     "julia-v22_response_incidence": (9, 12, 20),
     "julia-v22_response_sources": (4, 18, 42),
     "julia-v22_role_contrasts": (12, 18, 26),

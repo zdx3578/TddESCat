@@ -209,7 +209,7 @@ def emitted_rows(frame, phase_index, entries):
                 writes=writes, holds=[], conflicts=conflicts, proofs=proofs)
 
 
-def interpret(images, admitted, command, previous, history=None):
+def interpret(images, admitted, command, previous, history=None, *, admitted_only=False):
     event, prior = previous
     frame = prior["frame"][-1]
     pixels = bytes(frame[y][x] for x, y in points(frame))
@@ -217,6 +217,8 @@ def interpret(images, admitted, command, previous, history=None):
                  command=list(command), extent=[len(frame), len(frame[0])], frame=sha256(pixels).hexdigest(),
                  purpose="public_phase", version=1)
     parts, by_phase = [], defaultdict(list)
+    # The reference still reads raw public pixels, once per distinct read program.
+    observed = {}
     for definition, image in sorted(images.items()):
         p = image["program"]
         boundary = {}
@@ -239,7 +241,11 @@ def interpret(images, admitted, command, previous, history=None):
             cells = [[x, y, index] for x, y in sorted(seen)] if index else []
             projected = transport.work(frame, p["old"], p["value"], r["direction"])[k]
         else:
-            sites, vectors = columns(frame, p["old"], p["readers"])
+            key = p["old"], canonical(p["readers"])
+            if key not in observed:
+                sites, vectors = columns(frame, p["old"], p["readers"])
+                observed[key] = sites, tuple(vectors)
+            sites, vectors = observed[key]
             guards = {tuple(g["g"]): i for i, g in enumerate(p["guards"], 1)}
             cells = [[x, y, guards[v]] for (x, y), v in zip(sites, vectors, strict=True) if v in guards]
             projected = len(sites) * len(p["readers"])
@@ -253,7 +259,8 @@ def interpret(images, admitted, command, previous, history=None):
             result["release"] = history.expect(image, cells)
         parts.append(result)
         by_phase[p["phase"]["index"]].append(result)
-    relations = [emitted_rows(frame, i, by_phase[i]) for i in sorted(by_phase)]
+    relations = [emitted_rows(frame, i, [p for p in by_phase[i] if p["admission"] or not admitted_only])
+                 for i in sorted(by_phase)]
     base = dict(scope=scope, end_count=None, relations=relations, trace=dict(parts=parts))
     return dict(**base, seal=digest(base))
 
@@ -302,7 +309,7 @@ class InventionAudit:
         older = self.domain_trials[trial_domain(previous[1])] > len(self.history)
         return temporal.History(self.history, previous, interrupted=older)
 
-    def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False):
+    def prepare(self, decision, command, previous, frozen, arbitration=None, *, release=False, admitted_only=False):
         menu = decision["menu"]
         legal = sorted(set(previous[1]["available_actions"]) & set(range(1, 7)))
         commands = list(map(tuple, menu["commands"]))
@@ -334,15 +341,18 @@ class InventionAudit:
             if release and any(temporal.applies(im["program"]) for group in relevant.values() for im in group.values()):
                 history = self.release_history(previous)
             for key, images in sorted(relevant.items()):
-                response = interpret(images, self.admitted, key, previous, history)
+                response = interpret(images, self.admitted, key, previous, history, admitted_only=admitted_only)
                 defs = [p["definition"] for p in response["trace"]["parts"] if p["admission"] and p["cells"]]
                 proposed = bool(experiment and defs and key in commands
-                                and all(not r["conflicts"] for r in response["relations"]))
+                                and all(not r["conflicts"] for r in response["relations"])
+                                and not any(temporal.unresolved(p) for p in response["trace"]["parts"]
+                                            if p["admission"] or not admitted_only))
                 calls.append(dict(command=list(key), response=response, proposed=proposed))
                 if proposed:
                     refs = {s for d in defs for s in images[d]["path"]["sources"]}
                     refs |= {self.admitted[d][s] for d in defs for s in ("before", "event")}
                     refs.update(source for part in response["trace"]["parts"] if "release" in part
+                                if part["admission"] or not admitted_only
                                 for source in part["release"]["sources"])
                     offers.append(dict(before=previous[0]["event_id"], command=list(key), seal=response["seal"],
                                        definitions=defs, reads=sorted(refs)))
@@ -417,7 +427,7 @@ class InventionAudit:
                 self.counts[k] += len(v["score"][k])
         return dict(parts=parts, seal=selected["seal"], judgment=graded)
 
-    def graduate(self, event, parts, frame=None, frames=None):
+    def graduate(self, event, parts, frame=None, frames=None, *, branches=False):
         decisions = []
         for result in parts:
             definition = result["definition"]
@@ -430,6 +440,8 @@ class InventionAudit:
                 after = frames[-1 if i is None else i]
                 new = any(frame[y][x] == p["old"] and after[y][x] == p["value"] for x, y in points(frame))
                 outcome = "new_obligation" if new else "awaiting_recurrence"
+            elif branches and outcome == "no_targets" and definition not in self.admitted:
+                outcome = "awaiting_recurrence"
             if outcome in ("refuted", "new_obligation") or (outcome == "no_targets" and definition not in self.admitted):
                 del self.live[definition]
                 self.admitted.pop(definition, None)
@@ -467,7 +479,8 @@ class InventionAudit:
             decisions.append(dict(**decision, status=outcome))
         return decisions
 
-    def validate_generation(self, generation, command, *, read_version=0, transport_version=0):
+    def validate_generation(self, generation, command, *, read_version=0, transport_version=0, audience=None):
+        branches = audience is not None
         rows = [t for t in self.history if t[0] == command]
         require(generation["missing"] == [], "Missing production grammar")
         require(("read_generation" in generation) == bool(read_version and len(rows) >= 2),
@@ -475,6 +488,15 @@ class InventionAudit:
         routes = []
         accepted = {i["definition"]: i for i in generation["accepted"]}
         require(len(accepted) == len(generation["accepted"]), "Duplicate program version")
+        if branches and len(rows) >= 2:
+            expected = []
+            for item in generation["accepted"]:
+                method = item["program"]
+                program = digest(dict(method, guards=[g["g"] for g in method["guards"]]))
+                expected.append(dict(program=program, definition=item["definition"]))
+            require(generation.get("instances") == expected, "Changed executable or binding")
+        else:
+            require("instances" not in generation, "Unregistered phase instances")
         if len(rows) < 2:
             require(not accepted and not generation["paths"], "No grounded training yet")
             return
@@ -493,6 +515,12 @@ class InventionAudit:
                 self.admitted.pop(d, None)
             else:
                 held.add((index, p["old"], p["value"]))
+        covered = defaultdict(set)
+        for part in audience or ():
+            if (part["definition"] in self.live and
+                    part.get("release", {}).get("fit", {}).get("status") != "blocked"):
+                k = (part["phase"]["index"], part["old"], part["value"])
+                covered[k].update((x, y) for x, y, _ in part["cells"])
         paths = iter(generation["paths"])
         for index in range(lengths.pop()) if fixed else [None]:
             frequency = Counter()
@@ -502,8 +530,16 @@ class InventionAudit:
                                   if frame[y][x] != final[y][x]})
             by_old, by_value, attempted = {}, {}, set()
             for (old, value), count in sorted(frequency.items()):
-                if count < 2 or (index, old, value) in held:
+                if count < 2:
                     continue
+                uncovered = None
+                if (index, old, value) in held:
+                    if not branches:
+                        continue
+                    uncovered = {(x, y) for x, y in points(frame)
+                                 if frame[y][x] == old and final[y][x] == value} - covered[index, old, value]
+                    if not uncovered:
+                        continue
                 path = next(paths, None)
                 require(path and (path["phase"], path["old"], path["value"]) == (phase(index), old, value),
                         "Missing repeated output path")
@@ -567,16 +603,35 @@ class InventionAudit:
                 if not guards:
                     require(not image and path["status"] == "unconfirmed_guard", "Unsupported emitted guard")
                     continue
-                require(image and path["status"] == "candidate", "Skipped answer")
-                check_image(image, rows, command, binding, route, guards)
-                definition = image["definition"]
-                require(definition not in self.generated, "Repeated training version")
-                self.generated[definition] = self.live[definition] = image
-                self.counts["versions"] += 1
-                if shifted:
-                    self.counts["transport_versions"] += 1
+                groups = [guards]
+                if branches and not shifted:
+                    if uncovered is not None:
+                        readers = [PORTS[k-1]["p"] for k in route["selected"]]
+                        sites, vectors = columns(rows[-1][2], old, readers)
+                        needed = {tuple(v) for xy, v in zip(sites, vectors, strict=True) if xy in uncovered}
+                        guards = [g for g in guards if tuple(g["g"]) in needed]
+                        if not guards:
+                            require(not image and path["status"] == "outside_residual",
+                                    "Bound a guard outside the uncovered sites")
+                            continue
+                    groups = [[g] for g in guards]
+                    require(isinstance(path.get("siblings"), list)
+                            and len(path["siblings"]) == len(groups)-1, "Omitted sibling guards")
                 else:
-                    self.counts["recursive_versions"] += bool(image["program"]["paths"])
+                    require("siblings" not in path, "Foreign phase bindings")
+                require(image and path["status"] == "candidate", "Skipped answer")
+                siblings = [image] + [accepted.pop(s, None) for s in path.get("siblings", ())]
+                for item, signatures in zip(siblings, groups, strict=True):
+                    require(item is not None, "Unregistered phase binding")
+                    check_image(item, rows, command, binding, route, signatures)
+                    definition = item["definition"]
+                    require(definition not in self.generated, "Repeated training version")
+                    self.generated[definition] = self.live[definition] = item
+                    self.counts["versions"] += 1
+                    if shifted:
+                        self.counts["transport_versions"] += 1
+                    else:
+                        self.counts["recursive_versions"] += bool(item["program"]["paths"])
         require(next(paths, None) is None and not accepted, "Extra training or hidden rows")
         if read_version:
             self.reader.verify(generation["read_generation"], [r[1] for r in rows], self.groups, routes)
@@ -584,6 +639,10 @@ class InventionAudit:
     def verify(self, session, decision, check, event, previous, response, *, confirmed_groups=None):
         key = "effect_invention"
         version = session.get(key + "_version", 0)
+        branches = session.get("phase_branch_version", 0)
+        require(type(branches) is int and branches in (0, 1) and (not branches or version == 1)
+                and type(decision.get("phase_branch_version", 0)) is int
+                and decision.get("phase_branch_version", 0) == branches, "Changed phase branch version")
         transport_version = session.get("effect_transport_version", 0)
         require(type(transport_version) is int and transport_version in (0, 1, 2, 3, 4, 5, 6)
                 and (not transport_version or version and session["frozen"] is False
@@ -609,10 +668,23 @@ class InventionAudit:
         a, prior, frozen = event["action"], previous[1], session["frozen"]
         command = (a["id"], a.get("x", -1), a.get("y", -1))
         selected = self.prepare(decision[key], command, previous, frozen, decision.get("task_arbitration"),
-                                release=transport_version == 6)
+                                release=transport_version == 6, admitted_only=bool(branches))
         frame, frames = prior["frame"][-1], response["frame"]
         boundary = receipt_boundary(event, prior, response)
         observed = self.judge(selected, event, frame, frames, boundary)
+        if branches and selected:
+            # Reconstruct all trials too. Promotion can never erase an
+            # error by moving a failing cell out of the published image.
+            by_phase = defaultdict(list)
+            for part in selected["trace"]["parts"]:
+                by_phase[part["phase"]["index"]].append(part)
+            union = [emitted_rows(frame, i, rows) for i, rows in by_phase.items()]
+            graded, _ = grade(frame, union, frames, boundary, None, False)
+            for verdict in graded["verdicts"]:
+                if (score := verdict["score"]) is not None:
+                    for field in ("correct", "predicted", "extra", "wrong"):
+                        self.counts["all_trials_" + field] += (len(score[field]) if field in ("extra", "wrong")
+                                                              else score[field])
         row = check[key]
         require(canonical({k: row[k] for k in observed}) == canonical(observed), "Wrong generated relation receipt")
         self.counts["actions"] += 1
@@ -648,10 +720,12 @@ class InventionAudit:
             self.reset(anchor=ref, group=group)
             return
         self.groups[ref] = group
-        expected = self.graduate(event, observed["parts"], frame, frames)
+        expected = self.graduate(event, observed["parts"], frame, frames, branches=branches)
         require(generation["decisions"] == expected, "Unpaid or overlapping admission")
         self.history.append((command, dict(before=event["before_ref"], event=event["event_id"]), frame, frames))
-        self.validate_generation(generation, command, read_version=read_version, transport_version=transport_version)
+        audience = (selected["trace"]["parts"] if selected else []) if branches else None
+        self.validate_generation(generation, command, read_version=read_version, transport_version=transport_version,
+                                 audience=audience)
 
     def report(self):
         summary = dict(self.counts, outside=self.counts["changed"] - self.counts["correct"] - self.counts["wrong"])

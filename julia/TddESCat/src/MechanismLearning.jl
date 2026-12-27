@@ -2188,11 +2188,23 @@ end
 # Phase relations share the construction bank and the ordinary dependency
 # graph. They are not scalar ExpectedRows seeds. They graduate only after a
 # later paid, separately confirmed, nonempty prediction at the same binding.
+# A surface is an index for finding potentially relevant programs. A
+# concrete definition also seals this binding, training suffix and proof.
+effect_surface(p)=(p.phase.index,p.old,p.value)
+function effect_program_id(p)
+    # More confirmation rows do not change an executable guard.
+    semantic_hash(merge(p,(;guards=[g.g for g in p.guards])))
+end
+effect_instance_key(image)=(image.binding.command,effect_surface(image.program)...,
+    effect_program_id(image.program),image.definition)
+
 function queue_output_seeds!(bank::RelationConstructionBank,images)
     for image in images
-        p=image.program
-        key=(image.binding.command,p.phase.index,p.old,p.value)
-        haskey(bank.effect_images,key) && error("A live image cannot be replaced implicitly")
+        key=effect_instance_key(image)
+        if haskey(bank.effect_images,key)
+            bank.effect_images[key].image==image || error("Changed live effect binding")
+            continue
+        end
         get!(bank.effect_seeds,key,image)==image || error("Conflicting effect seed")
     end
 end
@@ -2204,31 +2216,42 @@ function effect_method_current(index,row)
         row.admission.before ∉ index.invalid && row.admission.event ∉ index.invalid)
 end
 
-function stage_effect_images!(knowledge,command,rows,d;groups=nothing,read_generation=nothing)
+function stage_effect_images!(knowledge,command,rows,d;groups=nothing,read_generation=nothing,parts=())
     bank=knowledge.constructions
     index=knowledge.dependencies
-    held=Set{Tuple}()
     fixed=all(r->length(r.views)==length(first(rows).views),rows)
+    coverage=Dict{Tuple,Set{Pixel}}()
+    active=Set{String}()
     for (key,row) in collect(bank.effect_images)
         key[1]==command || continue
         if effect_method_current(index,row) && (fixed != isnothing(key[2]))
-            push!(held,Base.tail(key))
+            push!(active,row.image.definition)
+            get!(Set{Pixel},coverage,effect_surface(row.image.program))
         else
             delete!(bank.effect_images,key)
         end
     end
+    for part in parts
+        part.definition in active || continue
+        haskey(part,:release) && part.release.fit.status=="blocked" && continue
+        closed=coverage[effect_surface(part)]
+        for (x,y,_) in part.cells
+            push!(closed,(x,y))
+        end
+    end
     run=isnothing(read_generation) ? nothing : begin_read_generation(read_generation,rows,groups,index.invalid)
-    generated=effect_invention_images(rows,command;decomposition=d,skip=held,
+    generated=effect_invention_images(rows,command;decomposition=d,coverage,
         generator=isnothing(run) ? nothing : run.pass)
     # This pass has already consumed its parent. A new grant can affect
     # only a later request from an independent source.
     generation=isnothing(run) ? nothing : settle_read_generation!(read_generation,run,index.invalid)
     queue_output_seeds!(bank,generated.images)
     accepted=NamedTuple[]
+    catalog=isempty(bank.effect_seeds) ? nothing : effect_catalog(d)
     for key in sort!(collect(keys(bank.effect_seeds));by=semantic_hash)
         key[1]==command || continue
         image=pop!(bank.effect_seeds,key)
-        check_effect_image(image,d)
+        check_effect_image(image,d,catalog)
         if image.definition in index.invalid || !isdisjoint(index.invalid,image.path.sources)
             continue
         end
@@ -2239,14 +2262,15 @@ function stage_effect_images!(knowledge,command,rows,d;groups=nothing,read_gener
         bank.effect_images[key]=(;image,admission=nothing)
         push!(accepted,image)
     end
-    batch=(;generated.paths,generated.missing,accepted)
+    instances=[(;definition=image.definition,program=effect_program_id(image.program)) for image in accepted]
+    batch=(;generated.paths,generated.missing,accepted,instances)
     return isnothing(generation) ? batch : merge(batch,(;read_generation=generation))
 end
 
 # A separate invocation for this output sort prevents scalar admission or
 # supersession from accidentally qualifying a relation. No held-out result
 # contributes to the generation that it assesses.
-function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups;read_generation=nothing)
+function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups;read_generation=nothing,parts=())
     bank,index=knowledge.constructions,knowledge.dependencies
     event=entry.event["event_id"]
     command=action_key(entry.event["action"])
@@ -2317,13 +2341,12 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
                 status="awaiting_recurrence"
             end
         elseif status=="no_targets" && isnothing(row.admission)
-            # Complete absence of coverage is a new obligation, not a
-            # counterexample to the guards which did not fire.
-            delete!(bank.effect_images,key)
+            # A guard outside its domain has supplied no negative example.
+            status="awaiting_recurrence"
         end
         push!(decisions,(;definition=id,status))
     end
     length(rows)>=2 || return empty_batch
-    next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions();groups,read_generation)
+    next=stage_effect_images!(knowledge,command,rows,derive_effect_decompositions();groups,read_generation,parts)
     return (;decisions,next...)
 end

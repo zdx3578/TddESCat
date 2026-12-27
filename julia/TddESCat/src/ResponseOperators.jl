@@ -644,23 +644,54 @@ function measured_response_operator(trials,before,frame,action,index;previous_re
     return work.value
 end
 
+# Group all trials for settlement. Only pre-existing permissions may
+# contribute to a committed relation or a controlling offer.
+phase_bids(p,admitted_only)=!admitted_only || !isnothing(p.admission)
+function phase_relations(input,parts,admitted_only)
+    grouped=Dict{Int,Vector{Tuple{Int,Int,Int,String}}}()
+    for p in parts
+        contributions=get!(Vector{Tuple{Int,Int,Int,String}},grouped,something(p.phase.index,-1))
+        phase_bids(p,admitted_only) || continue
+        release=get(p,:release,nothing)
+        !isnothing(release) && release.fit.status=="blocked" && continue
+        for (x,y,proof) in p.cells
+            push!(contributions,(x,y,p.value,string(p.definition,"/",proof)))
+        end
+        isnothing(release) || contribute_release!(contributions,p,release)
+    end
+    return [phase_write_relation(input,effect_phase(i==-1 ? nothing : i),grouped[i])
+        for i in sort!(collect(keys(grouped)))]
+end
+
 # A speculative consumer of an effect relation never sends actions. The
 # dispatcher issues one command even when several definitions agree.
-function freeze_invented_response(input,records;verify=false,d=derive_effect_decompositions(),history=nothing)
+function freeze_invented_response(input,records;verify=false,d=derive_effect_decompositions(),history=nothing,admitted_only=false)
     parts=NamedTuple[]
-    grouped=Dict{Int,Vector{Tuple{Int,Int,Int,String}}}()
-    for row in sort!(collect(records);by=r->r.image.definition)
+    ordered=sort!(collect(records);by=r->r.image.definition)
+    counts=Dict{Tuple,Int}()
+    for r in ordered
+        p=r.image.program
+        haskey(p,:transport_version) && continue
+        key=effect_columns_key(p)
+        counts[key]=get(counts,key,0)+1
+    end
+    folds=Dict{Tuple,NamedTuple}()
+    direct=Dict{Tuple,NamedTuple}()
+    catalog=isempty(ordered) ? nothing : effect_catalog(d)
+    for row in ordered
         (;image,admission)=row
-        out=evaluate_effect_image(input,image;d)
+        p=image.program
+        check_effect_image(image,d,catalog)
+        reusable=!haskey(p,:transport_version) && counts[effect_columns_key(p)]>1
+        out=run_checked_effect(input,image,d;shared=reusable ? folds : nothing)
         if verify
-            reference=evaluate_effect_image(input,image;direct=true,d)
+            reference=run_checked_effect(input,image,d;direct=true,shared=reusable ? direct : nothing)
             same_relation(reference.table,out.table) &&
                 output_verdict(out.table,EffectRelationTarget(keys(reference.table.rows)))==:supported ||
                 error("Generated relation changed during lowering")
         end
         p=image.program
         cells=Tuple{Int,Int,Int}[]
-        contributions=get!(Vector{Tuple{Int,Int,Int,String}},grouped,something(p.phase.index,-1))
         for ((x,y,value),proof) in sort!(collect(out.table.rows);by=first)
             push!(cells,(x,y,parse(Int,proof)))
             value==p.value || error("Unbound generated value")
@@ -668,23 +699,16 @@ function freeze_invented_response(input,records;verify=false,d=derive_effect_dec
         release=if !isnothing(history) && !isempty(cells) && release_program(p)
             read_release(input,image,cells,history)
         end
-        if isnothing(release) || release.fit.status!="blocked"
-            for (x,y,proof) in cells
-                push!(contributions,(x,y,p.value,string(image.definition,"/",proof)))
-            end
-            isnothing(release) || contribute_release!(contributions,cells,image,release)
-        end
         occurrence=(;image.definition,admission=isnothing(admission) ? nothing : admission.id,
             p.phase,p.old,p.value,cells,out.filtered,out.projected,out.updates)
         isnothing(release) || (occurrence=(;occurrence...,release))
         push!(parts,haskey(out,:boundary) ? (;occurrence...,out.boundary) : occurrence)
     end
-    relations=[phase_write_relation(input,effect_phase(i==-1 ? nothing : i),grouped[i])
-        for i in sort!(collect(keys(grouped)))]
+    relations=phase_relations(input,parts,admitted_only)
     return freeze_effect_contract(input,relations;trace=(;parts))
 end
 
-function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true,release=false)
+function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment=true,release=false,admitted_only=false)
     bank=knowledge.constructions
     index=knowledge.dependencies
     offers=NamedTuple[]
@@ -722,10 +746,10 @@ function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment
             action=actions[command]
             input=freeze_effect_input(prior,action)
             history=release ? (;knowledge.trials,index.invalid) : nothing
-            response=freeze_invented_response(input,relevant[command];verify,d,history)
+            response=freeze_invented_response(input,relevant[command];verify,d,history,admitted_only)
             definitions=[p.definition for p in response.trace.parts if !isnothing(p.admission) && !isempty(p.cells)]
             proposed=experiment && !isempty(definitions) && all(r->isempty(r.conflicts),response.relations) &&
-                command in commands && !any(release_open,response.trace.parts)
+                command in commands && !any(p->phase_bids(p,admitted_only) && release_open(p),response.trace.parts)
             push!(calls,(;command,response,proposed))
             proposed || continue
             reads=String[]
@@ -734,7 +758,7 @@ function effect_menu(knowledge,prior,ranked;frozen=false,verify=false,experiment
                 union!(reads,r.image.path.sources,[r.admission.before,r.admission.event])
             end
             for part in response.trace.parts
-                haskey(part,:release) && union!(reads,part.release.sources)
+                phase_bids(part,admitted_only) && haskey(part,:release) && union!(reads,part.release.sources)
             end
             probe=(;before=input.scope.before,command,response.seal,definitions,reads=sort!(reads))
             push!(offers,(;action,probe))
@@ -790,7 +814,9 @@ function settle_invented_response!(knowledge,decision,prior,entry,pattern,groups
             push!(parts,(;p.definition,status,wrong))
         end
     end
-    generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups;read_generation)
+    audience=isnothing(call) ? () : contract.trace.parts
+    generation=frozen ? nothing : advance_output_constructions!(knowledge,Val(:phase_writes),entry,pattern,parts,groups;
+        read_generation,parts=audience)
     return (;seal,judgment,parts,generation)
 end
 
@@ -802,7 +828,8 @@ function check_effect_permissions(index,record,action,before;context=nothing)
     if release && !isempty(decision.menu.calls)
         isnothing(context) && error("Missing release archive")
         context.knowledge.dependencies===index || error("Unbound release dependency graph")
-        check_release_calls(context.knowledge,context.entry,decision.menu)
+        check_release_calls(context.knowledge,context.entry,decision.menu;
+            admitted_only=get(record,"phase_branch_version",0)===1)
     end
     for call in decision.menu.calls
         contract=call.response

@@ -216,7 +216,7 @@ function compiled_effect_columns(frame,old,readers;chunk=length(frame))
     return (;points,columns,updates)
 end
 
-function effect_column_rows(rows,phase,old,ports)
+function effect_column_rows(rows,phase,old,ports;current=nothing)
     readers=getproperty.(ports,:p)
     # Equal feature vectors share one constraint. Preserve *all* outcomes,
     # so neither a rare counterexample nor a withdrawn source disappears.
@@ -229,6 +229,9 @@ function effect_column_rows(rows,phase,old,ports)
         delta=effect_cell_changes(row.views[ordinal].from_before)
         for (i,(x,y)) in pairs(columns.points)
             values=Tuple(c[i] for c in columns.columns)
+            if !isnothing(current) && n==lastindex(rows) && haskey(delta,(x,y))
+                current[(x,y)]=values
+            end
             k=get!(seen,values,length(examples)+1)
             if k>length(examples)
                 push!(examples,(;values,first=(n,x,y),sources=Dict{Int,BitSet}()))
@@ -319,11 +322,11 @@ function effect_frontier(rows,command,d)
     sources=NamedTuple[(;before=r.before_id,event=r.event_id) for r in rows]
     binding=(;command,extent=size(first(rows).before),purpose="public_phase")
     question=semantic_hash((;binding,sources))
-    catalog=semantic_hash((;version=EFFECT_CONSTRUCTION_VERSION,d.ports,d.alternatives))
+    catalog=effect_catalog(d)
     return EffectConstructionFrontier(question,catalog,sources,binding)
 end
 
-function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set(),generator=nothing,transport=EFFECT_TRANSPORT[])
+function effect_invention_images(rows,command;decomposition=derive_effect_decompositions(),skip=Set(),generator=nothing,transport=EFFECT_TRANSPORT[],coverage=nothing)
     d=decomposition
     images=NamedTuple[]
     paths=NamedTuple[]
@@ -337,9 +340,11 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
     for phase in phases
         observed=Dict{Tuple{Int,Int},BitSet}()
         deltas=Dict{Pixel,Int}[]
+        latest=nothing
         for (k,r) in pairs(rows)
             v=isnothing(phase.index) ? last(r.views) : r.views[phase.index+1]
             delta=effect_cell_changes(v.from_before)
+            k==lastindex(rows) && (latest=delta)
             transport && push!(deltas,delta)
             for ((x,y),value) in delta
                 old=Int(r.before[y+1,x+1])
@@ -349,9 +354,25 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
         task=transport ? transport_phase(rows,phase,deltas) : nothing
         last_old=-1
         columns=nothing
+        current=nothing
         for ((old,value),events) in sort!(collect(observed);by=first)
             (phase.index,old,value) in skip && continue
             length(events)>=2 || continue
+            # Existing declarations cover individual phase sites only. A
+            # successful write elsewhere is no reason to discard a new one.
+            closed=isnothing(coverage) ? nothing : get(coverage,(phase.index,old,value),nothing)
+            wanted=nothing
+            if !isnothing(closed)
+                lastindex(rows) in events || continue
+                wanted=Set{Pixel}()
+                for (xy,v) in latest
+                    x,y=xy
+                    if v==value && last(rows).before[y+1,x+1]==old && xy ∉ closed
+                        push!(wanted,xy)
+                    end
+                end
+                isempty(wanted) && continue
+            end
             witness=transport ? infer_effect_transport(task,old,value) : nothing
             if transport && witness.status=="candidate"
                 trace=(;phase,old,value,transport=witness,status="candidate")
@@ -361,7 +382,8 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
                 continue
             end
             if last_old!=old
-                columns=effect_column_rows(rows,phase,old,d.ports)
+                current=isnothing(coverage) || isempty(coverage) ? nothing : Dict{Pixel,Tuple}()
+                columns=effect_column_rows(rows,phase,old,d.ports;current)
                 last_old=old
             end
             result=synthesize_effect_fold(rows,phase,old,value,columns,d;generator)
@@ -370,15 +392,40 @@ function effect_invention_images(rows,command;decomposition=derive_effect_decomp
                 push!(paths,trace)
                 continue
             end
-            image=construction_image(f,result.program,trace)
-            push!(images,image)
-            push!(paths,(;phase,old,value,status="candidate",image.definition))
+            if isnothing(coverage)
+                image=construction_image(f,result.program,trace)
+                push!(images,image)
+                push!(paths,(;phase,old,value,status="candidate",image.definition))
+                continue
+            end
+            # The read selection and negative examples are shared. Keep
+            # one independently refutable binding per sufficient guard.
+            guards=result.program.guards
+            if !isnothing(wanted)
+                project(v)=Tuple(v[i] for i in trace.selected)
+                needed=Set(project(current[xy]) for xy in wanted)
+                guards=filter(g->g.g in needed,guards)
+            end
+            if isempty(guards)
+                push!(paths,merge(trace,(;status="outside_residual")))
+                continue
+            end
+            names=String[]
+            for g in guards
+                isolated=merge(result.program,(;guards=[g]))
+                image=construction_image(f,isolated,trace)
+                push!(images,image)
+                push!(names,image.definition)
+            end
+            push!(paths,(;phase,old,value,status="candidate",definition=first(names),siblings=names[2:end]))
         end
     end
     return (;paths,images,missing=d.missing)
 end
 
-function check_effect_image(image,d)
+effect_catalog(d)=semantic_hash((;version=EFFECT_CONSTRUCTION_VERSION,d.ports,d.alternatives))
+
+function check_effect_image(image,d,catalog=effect_catalog(d))
     p=image.program
     core=(;image.binding,program=p,image.interface,image.lowering)
     f=EffectConstructionFrontier(semantic_hash((;image.binding,image.sources)),image.path.catalog,
@@ -399,7 +446,7 @@ function check_effect_image(image,d)
             p.readers==getproperty.(d.ports[route.selected],:p)
     end
     bound && p.version===EFFECT_CONSTRUCTION_VERSION && image.interface=="before_to_phase_writes" &&
-        image.path.catalog==semantic_hash((;version=EFFECT_CONSTRUCTION_VERSION,d.ports,d.alternatives)) &&
+        image.path.catalog==catalog &&
         Base.structdiff(path,(;program=nothing))==image.path && image.definition==semantic_hash((;core...,path=path.definition)) &&
         all(g->length(g.g)==length(p.readers) && length(unique(g.origins))>=2,p.guards) ||
         error("Unbound generated effect program")
@@ -425,17 +472,61 @@ function effect_write_table(input,image,rows)
     return RelationTable(header,scope,rows,true,true,true,input.scope.source,:prediction)
 end
 
+# Cache only the common read of a single frozen frame. The guard, proof,
+# binding, output sort and admission are still evaluated per image.
+effect_columns_key(p)=(p.old,p.readers)
+
+function indexed_effect_columns(frame,p,chunk)
+    cols=compiled_effect_columns(frame,p.old,p.readers;chunk)
+    by_guard=Dict{Tuple,Vector{Pixel}}()
+    for k in eachindex(cols.points)
+        push!(get!(Vector{Pixel},by_guard,effect_guard(cols.columns,k)),cols.points[k])
+    end
+    (;by_guard,filtered=length(cols.points),cols.updates)
+end
+
+function indexed_effect_output(input,image,cols)
+    p=image.program
+    rows=Dict{Tuple,String}()
+    for (i,g) in pairs(p.guards)
+        proof=string(i)
+        for (x,y) in get(cols.by_guard,g.g,())
+            rows[(x,y,p.value)]=proof
+        end
+    end
+    table=effect_write_table(input,image,rows)
+    return (;table,cols.filtered,projected=cols.filtered*length(p.readers),cols.updates)
+end
+
 """A binding can only be reused at its original sort, command and extent.
 The generated table denotes the emitted relation, not a complete movie."""
 function evaluate_effect_image(input,image;direct=false,chunk=length(input.pixels),d=derive_effect_decompositions())
     check_effect_image(image,d)
+    run_checked_effect(input,image,d;direct,chunk)
+end
+
+function run_checked_effect(input,image,d;direct=false,chunk=length(input.pixels),shared=nothing)
     image.binding==(;input.scope.command,input.scope.extent,input.scope.purpose) ||
         error("Effect binding changed")
     frame=reshape(codeunits(input.pixels),input.scope.extent)
     p=image.program
     haskey(p,:transport_version) && return transport_table(input,image,frame,d;direct,chunk)
-    columns=direct ? reference_effect_columns(frame,p.old,p.readers;decomposition=d) :
+    if !direct && !isnothing(shared)
+        cols=get!(shared,effect_columns_key(p)) do
+            indexed_effect_columns(frame,p,chunk)
+        end
+        return indexed_effect_output(input,image,cols)
+    end
+    columns=if !direct
         compiled_effect_columns(frame,p.old,p.readers;chunk)
+    elseif isnothing(shared)
+        reference_effect_columns(frame,p.old,p.readers;decomposition=d)
+    else
+        # Do not mix the scalar witness with the compiled index.
+        get!(shared,effect_columns_key(p)) do
+            reference_effect_columns(frame,p.old,p.readers;decomposition=d)
+        end
+    end
     table=effect_output_table(input,image,columns)
     return (;table,filtered=length(columns.points),projected=length(columns.points)*length(p.readers),
         updates=get(columns,:updates,nothing))
