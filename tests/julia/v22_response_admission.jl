@@ -57,6 +57,30 @@ N.with_backend(N.contract()) do
         @test_throws ErrorException T.public_proof_demand([(x=1,)],Bool[],1,false)
     end
 
+    @testset "同令供应者逐一核对证明，重复图仅共享请求" begin
+        ports(mask)=Dict(string(i)=>i for i in 0:3 if !iszero(mask & (1<<i)))
+        pending=[(expected=ports(a),proofs=ports(b)) for a in 0:15 for b in 0:15]
+        expected=Int[(a&b)==a for a in 0:15 for b in 0:15]
+        @test T.public_proof_coverage(pending,6)==expected
+        @test T.public_proof_coverage(reverse(pending),1)==reverse(expected)
+        @test Base.ScopedValues.with(()->T.public_proof_coverage(pending,6),N.CHANNEL=>nothing)==expected
+        @test T.public_proof_coverage([(expected=ports(0),proofs=ports(0))],7)==[1]
+        @test isempty(T.public_proof_coverage(NamedTuple[],1))
+        @test T.public_proof_coverage([(expected=ports(3),proofs=ports(1)),
+            (expected=ports(3),proofs=ports(2))],3)==[0,0]
+        cache=T.PublicSourceDiagram()
+        requests=[(2,5,1,1,0,0,0,0),(5,0,-1,1,1,0,0,0)]
+        seq=N.CHANNEL[].kernel.sequence
+        @test T.public_demand_codes(requests,6,false,cache)==[1,0,-3,-1]
+        @test T.public_demand_codes(copy(requests),6,false,cache)==[1,0,-3,-1]
+        @test N.CHANNEL[].kernel.sequence==seq+1
+        @test T.public_demand_codes(requests[1:1],6,false,cache)==[0,0,1]
+        @test T.public_demand_codes(reverse(requests),6,false,cache)==[1,0,-1,-3]
+        @test T.public_demand_codes(requests,6,true,cache)==[1,0,-3,-1]
+        @test T.public_demand_codes(requests,2,true,cache)==[1,0,-3,-1]
+        @test length(cache)==5
+    end
+
     @testset "同一通道的冲突与总预测缺口并存，删源后重新选择" begin
         offer(id,pairs...)= (model=id,expected=Dict{String,Int}(pairs...))
         choices=[offer("late","y"=>3),offer("wide","x"=>1,"y"=>3),
@@ -78,6 +102,7 @@ N.with_backend(N.contract()) do
             original=copy(rows)
             decision=T.public_support!(original,forecasts,identity,compose,6)
             @test decision.chosen==reference.chosen && original==localcopy
+            @test decision.covers==reference.covers
             disputes=T.disputed_control_channels(rows,forecasts)
             @test Set(k for (k,c) in decision.sections if c<=0)==disputes
             decision

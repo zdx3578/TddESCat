@@ -861,6 +861,23 @@ ACPublicSources := function(command,rows,compose)
     return flags;
 end;
 
+# Compare each required domain against the retained proof ports of
+# that occurrence. Two occurrences can never complete one another.
+ACProofPorts := function(n,rows)
+    local required,proved,r,s,i;
+    if n<1 then Error("missing source occurrence"); fi;
+    required:=List([1..n],i->[]); proved:=List([1..n],i->[]);
+    for r in rows do
+        if Length(r)<>3 or not r[1] in [1..n] or r[2]<1 or not r[3] in [0,1] then
+            Error("unbound proof port");
+        fi;
+        if r[3]=0 then s:=required[r[1]]; else s:=proved[r[1]]; fi;
+        if r[2] in s then Error("duplicate proof port"); fi;
+        Add(s,r[2]);
+    od;
+    return List([1..n],i->ACDecisionBit(ACOrderWithin(Set(required[i]),Set(proved[i]),0)));
+end;
+
 # Projection of the public action's competing effects. A position is one
 # required observation. Its source remains the original offer/forecast,
 # irrespective of other sources reporting the same value. An abstaining
@@ -911,7 +928,8 @@ ACPublicSupport := function(versions,width,groups,positive,claims,compose)
             if ForAll(domains[i],j->sections[j]>0) then winner:=i; break; fi;
         od;
     fi;
-    return Concatenation([winner],order,sections);
+    return Concatenation([winner],order,sections,
+        [ACDecisionBit(winner<>0 and ACOrderWithin([1..width],Set(domains[winner]),0))]);
 end;
 
 # Each row retains its own public source index, including commands with
