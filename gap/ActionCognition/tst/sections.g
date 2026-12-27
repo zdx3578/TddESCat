@@ -53,3 +53,45 @@ ACTestSections := function()
     Print("rooted sections checked ",cases," mixed ",mixed," withdrawals ",retractions,"\n");
 end;
 ACTestSections();
+
+ACTestFinalEnvelope:=function()
+    local header,sources,claim,goal,writes,rows,promoted,result,total,
+        visible,assigned,expected,code,bad,item,i;
+    header:=[0,2,0,1,0,0,1];
+    sources:=[[1,17,31,51,0,0,0],[1,19,33,59,0,0,0]];
+    claim:=[3,17,31,51,1,2,0];
+    total:=0;
+    for visible in Tuples([0,1],2) do
+        for assigned in Tuples([0..2],2) do
+            writes:=[]; expected:=[];
+            for i in [1..2] do
+                if assigned[i]>0 then Add(writes,[2,i,0,1,assigned[i]+1,0,0]); fi;
+                if visible[i]=0 then code:=1;
+                elif i=2 then code:=3*ACDecisionBit(assigned[i]>0);
+                elif assigned[i]=0 then code:=2;
+                elif assigned[i]=1 then code:=0;
+                else code:=3; fi;
+                Add(expected,code);
+            od;
+            header[3]:=Length(writes);
+            goal:=[[4,1,0,1,2,visible[1],1],[4,2,0,1,1,visible[2],1]];
+            rows:=Concatenation([header],sources,writes,[claim],goal);
+            result:=ACTransaction(fail,7,rows);
+            if expected=[0,0] then
+                if result<>[7,1,0,0,0] then Error("lost mixed goal"); fi;
+            elif result<>Concatenation([7,2,1,2],expected) then
+                Error("invalid mixed decision");
+            fi;
+            total:=total+1;
+        od;
+    od;
+    promoted:=Concatenation([[0,2,0,1,1,0,1]],sources,[[3,21,53,63,2,1,0],[4,3,1,2,3,1,1]]);
+    if ACTransaction(fail,7,promoted)<>[7,3,2,1,2,2] then Error("lost baseline"); fi;
+    for item in [[1,5,0],[1,6,1],[2,5,1],[3,2,17],[4,7,1],[5,7,2],[5,5,2],[4,2,19]] do
+        bad:=StructuralCopy(promoted); bad[item[1]][item[2]]:=item[3];
+        if ACTransaction(fail,7,bad)[1]<>0 then Error("escaped final authorization"); fi;
+    od;
+    if ACTransaction(fail,7,[[0,0,0,0,0,0,1]])<>[7,1,0] then Error("lost empty round"); fi;
+    Print("final endpoint decisions checked ",total," mixed and 10 boundary cases\n");
+end;
+ACTestFinalEnvelope();

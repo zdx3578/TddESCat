@@ -119,8 +119,6 @@ end
 function obligation_failures(worker,claims,forecast,blocked)
     isempty(claims) && return NamedTuple[]
     writes=AdjacentEffects.Edit[Base.tail(e) for e in forecast.edits if e[1]==0]
-    bysite=Dict(e[1:2]=>e for e in writes)
-    length(bysite)==length(writes) || error("Duplicate final assignment")
     request=IOBuffer()
     println(request,length(claims))
     println(request,length(writes))
@@ -131,7 +129,13 @@ function obligation_failures(worker,claims,forecast,blocked)
         AdjacentEffects.send_role_group(request,[(e...,Int(e[1:2] ∉ blocked)) for e in claim.targets])
     end
     codes=AdjacentEffects.action_exchange(worker,request,"obligations")
-    length(codes)==sum(c->length(c.targets),claims) || error("Missing native obligation verdict")
+    response_failures(claims,writes,codes)
+end
+
+function response_failures(claims,writes,codes)
+    length(codes)==sum(c->length(c.targets),claims;init=0) || error("Missing native obligation verdict")
+    bysite=Dict(e[1:2]=>e for e in writes)
+    length(bysite)==length(writes) || error("Duplicate final assignment")
     position=0
     failures=NamedTuple[]
     for c in claims
@@ -162,43 +166,44 @@ function response_blocked(adjacent,frame,claims)
     blocked
 end
 
-# Request a fresh eligible set only after all postprocessors and the
-# obligation check. Preserve even the unclaimed original alternatives.
-function remaining_response_suppliers(active,trial,removed,base,fallback)
-    claims=Dict(c.supplier=>c for c in trial.claims)
-    failures=Dict(f.supplier=>f for f in trial.failures)
-    length(claims)==length(trial.claims) && length(failures)==length(trial.failures) ||
-        error("Repeated operational obligation")
-    rows=Tuple[]
-    function addrow(supplier,kind)
-        c=pop!(claims,supplier,nothing)
-        f=pop!(failures,supplier,nothing)
-        if !isnothing(c)
-            c.kind===kind && !isempty(c.targets) || error("Mismatched response claim")
-        end
-        if !isnothing(f)
-            !isnothing(c) && f.kind===kind && c.question==f.question && !isempty(f.missing) ||
-                error("Foreign response failure")
-        end
-        push!(rows,(kind===:operational ? 1 : 2,authority_id(supplier),
-            isnothing(c) ? 0 : length(c.targets),isnothing(f) ? 0 : length(f.missing),
-            Int(supplier in removed),Int(base),Int(fallback)))
-    end
+# Bind the complete supplier table to the actual endpoint. GAP sees every
+# target, including protected and unchanged members, before choosing a retry.
+function final_response_decision(active,claims,writes,blocked,removed,base,fallback)
+    rows=Tuple[(0,length(active),length(writes),length(claims),Int(base),Int(fallback),1)]
     for a in active
-        addrow(a.row.supplier,:operational)
+        r=a.row
+        push!(rows,(1,authority_id(r.supplier),authority_id(r.question),authority_id(r.target),
+            Int(r.supplier in removed),0,0))
     end
-    for c in trial.claims
-        c.kind===:adjacent && addrow(c.supplier,:adjacent)
+    for e in writes
+        push!(rows,(2,e...,0,0))
     end
-    isempty(claims) && isempty(failures) || error("No active supplier for claim")
+    for (j,c) in pairs(claims)
+        kind=c.kind===:operational ? 1 : c.kind===:adjacent ? 2 : 0
+        c.target==semantic_hash(c.targets) || error("Changed final target")
+        push!(rows,(3,authority_id(c.supplier),authority_id(c.question),authority_id(c.target),
+            kind,length(c.targets),Int(c.supplier in removed)))
+        for e in c.targets
+            push!(rows,(4,e...,Int(e[1:2] ∉ blocked),j))
+        end
+    end
     verdict=authority_request(7,rows).reply
-    length(verdict)>=2 && verdict[1]==7 && verdict[2] in (0,1) ||
+    length(verdict)>=3 && verdict[1]==7 && verdict[2] in 1:3 && 0<=verdict[3]<=length(active) ||
         error("Invalid native supplier decision")
-    indices=verdict[3:end]
+    n=verdict[3]
+    codes=@view verdict[4+n:end]
+    failures=response_failures(claims,writes,codes)
+    committed=verdict[2]==1
+    restore=verdict[2]==3
+    committed==isempty(failures) || error("Unaccounted response failure")
+    if committed
+        n==0 || error("Unexpected alternative after commit")
+        return (;committed,restore,active,failures)
+    end
+    indices=verdict[4:3+n]
     issorted(indices) && allunique(indices) && all(in(eachindex(active)),indices) &&
-        length(active)-length(indices)+verdict[2]==length(trial.failures) ||
-        error("Invalid native supplier selection")
-    active[indices],Bool(verdict[2])
+        length(active)-n+Int(restore)==length(failures) || error("Invalid native supplier selection")
+    return (;committed,restore,active=active[indices],failures)
 end
 
 function operational_grades(proof,claims,observed)
@@ -239,32 +244,39 @@ function resolve_response_round(decide,preview,initial,proposal,allowed,baseline
         isnothing(ar) && error("No authorized supplier after withdrawal")
         selected=ar.choice
         trial=preview(ar,active,local_offer)
-        if isempty(trial.failures)
+        writes=AdjacentEffects.Edit[]
+        if !isempty(trial.claims)
+            forecast=trial.adjacent.forecast
+            forecast.command==action_key(selected.action) && all(c->c.command==forecast.command,trial.claims) ||
+                error("Changed command in response round")
+            append!(writes,(Base.tail(e) for e in forecast.edits if e[1]==0))
+        end
+        verdict=final_response_decision(active,trial.claims,writes,trial.blocked,removed,selected.source===:base,fallback)
+        if verdict.committed
             return (;ar,item,proposal=local_offer,attempts,claims=trial.claims,preview=trial.adjacent)
         end
-        active,local_failure=remaining_response_suppliers(active,trial,removed,selected.source===:base,fallback)
-        if local_failure
+        active=verdict.active
+        if verdict.restore
             item,local_offer=baseline()
             fallback=true
         end
-        union!(removed,(r.supplier for r in trial.failures))
+        union!(removed,(r.supplier for r in verdict.failures))
         decision=(;selected.source,selected.action,selected.question)
-        push!(attempts,(;decision,ar.served,trial.claims,trial.failures,blocked=sort!(collect(trial.blocked)),
-            endpoint=[Base.tail(e) for e in trial.adjacent.forecast.edits if e[1]==0]))
+        push!(attempts,(;decision,ar.served,trial.claims,verdict.failures,blocked=sort!(collect(trial.blocked)),
+            endpoint=writes))
     end
     error("Nonterminating authorization loop")
 end
 
 function preview_operational(memory,knowledge,entry,ar,allowed,proposal,common_offer)
     claims=response_claims(memory,entry,ar,allowed,proposal)
-    isempty(claims) && return (;claims,failures=NamedTuple[],adjacent=nothing)
+    isempty(claims) && return (;claims,blocked=Set{Pixel}(),adjacent=nothing)
     choice=ar.choice
     control=CommonControl.commitment(common_offer,choice,action_key(choice.action))
     adjacent=adjacent_commitment(memory,entry,choice.action,proposal,choice.source;
         archive=knowledge,control,claims)
     blocked=response_blocked(adjacent,last(entry.observation.frames),claims)
-    failures=obligation_failures(memory.quotient.worker,claims,adjacent.forecast,blocked)
-    (;adjacent,claims,failures,blocked)
+    (;adjacent,claims,blocked)
 end
 
 function evidence_scope(memory,knowledge)
@@ -362,19 +374,22 @@ function check_operational_permissions(index,obs,before,action,record,ar;context
     else
         error("Unconsumed operational evidence")
     end
-    endpoint=Set(Base.tail(e) for e in ticket.forecast.edits if e[1]==0)
-    assigned=Set(e[1:2] for e in endpoint)
-    length(assigned)==length(endpoint) && all(e->e[3]!=e[4],endpoint) || error("Nonfunctional final response")
     blocked=response_blocked(ticket,frame,proof.claims)
+    if isempty(proof.claims)
+        writes=[e for e in ticket.forecast.edits if e[1]==0]
+        allunique(e->e[2:3],writes) && all(e->e[4]!=e[5],writes) || error("Nonfunctional final response")
+    else
+        worker=AdjacentEffects.ACTIVE_QUOTIENT[]
+        !isnothing(worker) && isempty(obligation_failures(worker,proof.claims,ticket.forecast,blocked)) ||
+            error("Invalidated final target")
+    end
     count(c->c.kind===:adjacent,proof.claims)==Int(ticket.adopted && !isempty(ticket.route.target)) ||
         error("Missing adjacent authorization")
     primary=nothing
     for claim in proof.claims
         claim.supplier ∉ failures && claim.command==key && !isempty(claim.targets) &&
             semantic_hash(claim.targets)==claim.target &&
-            any(e->e[3]!=e[4],claim.targets) && allunique(e->e[1:2],claim.targets) &&
-            all(e->e[1:2] ∉ blocked && frame[e[2]+1,e[1]+1]==e[3] &&
-                (e[3]==e[4] ? claim.kind===:operational && e[1:2] ∉ assigned : e in endpoint),claim.targets) ||
+            all(e->frame[e[2]+1,e[1]+1]==e[3] && (claim.kind===:operational || e[3]!=e[4]),claim.targets) ||
             error("Invalidated final target")
         if claim.kind===:operational
             c=pop!(paid,claim.question,nothing)

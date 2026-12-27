@@ -97,8 +97,7 @@ function exercise(worker)
             # Fault injected after the complete postprocessor chain.
             edits=filter(e->first(e)!=0 || !(drop===:all || e[2]==3),p.edits)
             forecast=merge(p,(;edits,predicted=count(e->first(e)==0,edits)))
-            failures=T.obligation_failures(worker,trial.claims,forecast,trial.blocked)
-            merge(trial,(;failures,adjacent=merge(trial.adjacent,(;forecast))))
+            merge(trial,(;adjacent=merge(trial.adjacent,(;forecast))))
         end
         T.resolve_response_round(choose,predict,first(ranked),proposal,allowed,()->error("illegal base retry"))
     end
@@ -117,16 +116,26 @@ function exercise(worker)
     revoked=resolve(:first)
     @test length(revoked.attempts)==1 && length(only(revoked.attempts).failures)==2
     failed=only(revoked.attempts)
-    survivors,local_retry=T.remaining_response_suppliers(allowed,failed,Set{String}(),false,false)
-    @test !local_retry && only(survivors).row.supplier==only(revoked.claims).supplier
-    @test_throws ErrorException T.remaining_response_suppliers(allowed,failed,
-        Set([first(failed.failures).supplier]),false,false)
-    @test_throws ErrorException T.remaining_response_suppliers(survivors,failed,Set{String}(),false,false)
-    rival=(;kind=:adjacent,supplier="adjacent",question="local",targets=[(1,2,3,4)])
-    lost_local=(;claims=[rival],failures=[(;rival.kind,rival.supplier,rival.question,missing=[1])])
-    @test T.remaining_response_suppliers(allowed,lost_local,Set{String}(),true,false)==(allowed,true)
-    @test_throws ErrorException T.remaining_response_suppliers(allowed,lost_local,Set{String}(),false,false)
-    @test_throws ErrorException T.remaining_response_suppliers(allowed,lost_local,Set{String}(),true,true)
+    rerun(live,removed=Set{String}())=T.final_response_decision(live,failed.claims,
+        failed.endpoint,failed.blocked,removed,false,false)
+    verdict=rerun(allowed)
+    survivors=verdict.active
+    @test !verdict.committed && !verdict.restore && only(survivors).row.supplier==only(revoked.claims).supplier
+    @test verdict.failures==failed.failures
+    @test_throws ErrorException rerun(allowed,Set([first(failed.failures).supplier]))
+    @test_throws ErrorException rerun(survivors)
+    targets=[(1,2,3,4)]
+    rival=(;kind=:adjacent,supplier="adjacent",question="local",targets,target=T.semantic_hash(targets))
+    local_decision(base,used)=T.final_response_decision(allowed,[rival],A.Edit[],Set(),Set{String}(),base,used)
+    retry=local_decision(true,false)
+    @test retry.active==allowed && retry.restore && !retry.committed
+    @test_throws ErrorException local_decision(false,false)
+    @test_throws ErrorException local_decision(true,true)
+    @test_throws ErrorException rerun([allowed;first(allowed)])
+    changed=copy(failed.claims)
+    changed[1]=merge(first(changed),(;question="wrong"))
+    @test_throws ErrorException T.final_response_decision(allowed,changed,failed.endpoint,
+        failed.blocked,Set{String}(),false,false)
     @test length(revoked.claims)==1 && revoked.ar.choice.action==complete.ar.choice.action
     @test length(revoked.ar.served)==1
     @test only(revoked.claims).targets==[(5,2,2,3),(5,3,2,3)]
@@ -268,8 +277,7 @@ function mixed_obligation(worker)
             p=trial.adjacent.forecast
             edits=sort!(vcat(p.edits,[(0,3,3,1,4)]))
             forecast=merge(p,(;edits,predicted=count(e->first(e)==0,edits)))
-            failures=T.obligation_failures(worker,trial.claims,forecast,trial.blocked)
-            merge(trial,(;failures,adjacent=merge(trial.adjacent,(;forecast))))
+            merge(trial,(;adjacent=merge(trial.adjacent,(;forecast))))
         end
         T.resolve_response_round(choose,predict,first(ranked),proposal,admission.allowed,()->error("illegal base retry"))
     end
