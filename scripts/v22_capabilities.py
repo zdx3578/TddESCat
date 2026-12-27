@@ -655,6 +655,21 @@ def handoff_index(report, game):
                 file=digest(report), counts=report["counts"])
 
 
+def index_ablation(public, game, steps, uses, out, record):
+    from types import SimpleNamespace
+    from scripts.v21_collect import save
+    from tests.bench.v22_role_ablation import response_ablation
+    report = response_ablation(public, game, SimpleNamespace(rows=steps, uses=uses))
+    require(report["game"] == game and report["fixed_members"] and report["causal_authority"] is False,
+            "unbound response intervention")
+    save(out/"response_ablation.json", report)
+    file = digest(report)
+    for number, item in enumerate(report["paths"], 1):
+        record((20, 23, 35, 78), [], game=game, ablation=file, row=number,
+               source_issue=item["source"], consumer_issue=item["consumer"])
+    return dict(counts=report["counts"], file=file)
+
+
 def index_followups(report, game, record, **details):
     from tests.bench.v22_object_closure import followup_paths
     index = handoff_index(report, game)
@@ -1074,6 +1089,7 @@ def public_batch(root, kind, status, record, destination):
             handoffs[game] = index_followups(links, game, record, prefix=actual["last_prefix"])
             require(links["counts"]["actions"] == len(steps) and len(links["paths"]) == len(uses),
                     "handoff action or supplier denominator")
+            handoffs[game]["ablation"] = index_ablation(public, game, steps, uses, out, record)
             details["handoffs"] = handoffs[game]["file"]
             ledgers.append(actual["by_action"])
             usages.extend(uses)
@@ -1408,6 +1424,14 @@ def render(report):
                     f"{fresh['corrected_selected_only']} 条，去重为 {fresh['unique_corrected_selected_events']} 个实发事件、"
                     f"{fresh['unique_corrected_selected_pairs']} 个双路计划。"
                     "此对照评估该次决策，单独移除某条知识的贡献仍需另验。"]
+        if source["handoffs"] and all("ablation" in item for item in source["handoffs"].values()):
+            cut = sum((Counter(item["ablation"]["counts"]) for item in source["handoffs"].values()), Counter())
+            out += [f"固定对象与绑定，逐份撤去原响应并重算读数。{cut['sources']} 次被反驳签发进入了"
+                    f"{cut['consumers']} 次后续签发的输入，共 {cut['edges']} 条关系。"
+                    f"撤源后在原问题上重现旧错误的有 {cut['restored_sources']} 次来源签发，"
+                    f"按游戏和实发事件去重为 {cut['restored_events']} 步。"
+                    f"在后续实签问题上，答案改变 {cut['consumer_changed']} 条。"
+                    "这项对照限于局部回答，未重跑仲裁或实发。"]
     if "integration" in report:
         local = report["integration"]
         out += ["", "## 启动时未封存构建的专项日志", "",
