@@ -60,9 +60,45 @@ function bounded_glue_matches(left, right, interface; distinct=Tuple{String,Stri
     return (; rows, complete=true, work)
 end
 
+include("RolePushout.jl")
+
+function catlab_role_vertices(contracts)
+    graph = Catlab.Graph(0)
+    vertices = Dict{String,Int}()
+    for c in contracts
+        refs = unique(String[p.ref for p in c.ports])
+        local_ids = Dict(ref=>i for (i,ref) in enumerate(refs))
+        piece = Catlab.Graph(length(refs))
+        for (from,to) in c.incidence
+            Catlab.add_edge!(piece,local_ids[from],local_ids[to])
+        end
+        shared = filter(ref->haskey(vertices,ref),refs)
+        interface = Catlab.Graph(length(shared))
+        left = Catlab.ACSetTransformation(interface,graph;V=[vertices[ref] for ref in shared],cat=SUPPORT_CATEGORY)
+        right = Catlab.ACSetTransformation(interface,piece;V=[local_ids[ref] for ref in shared],cat=SUPPORT_CATEGORY)
+        all(check_schema_map(m).natural for m in (left,right)) || error("Unnatural effect interface")
+        joined = glue_patterns(left,right)
+        prior,mapped = Catlab.legs(joined)
+        graph = Catlab.ob(joined)
+        for (ref,i) in vertices
+            vertices[ref] = prior[:V](i)
+        end
+        for (ref,i) in local_ids
+            id = mapped[:V](i)
+            get!(vertices,ref,id) == id || error("The colimit changed a shared variable")
+        end
+    end
+    common = "witnessed-effect-incidence"
+    lifted = [(vertices[u],vertices[v]) for contract in contracts for (u,v) in contract.incidence]
+    mapped = [(graph[e,:src],graph[e,:tgt]) for e in Catlab.parts(graph,:E)]
+    order_truth(order_value(:object,common,lifted),order_value(:object,common,mapped)) == proven ||
+        error("Role pushout lost declared incidence")
+    return vertices
+end
+
 """Compute the pushout of witnessed event, state, action and effect interfaces.
 Vertex identity is a semantic variable reference. A pixel binding is a value
-checked by the independent joint assignment after the structural colimit.
+checked by the independent joint assignment before the structural colimit.
 """
 function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,String}[],max_work=typemax(Int),cursor=nothing)
     isempty(contracts) && throw(ArgumentError("An effect span must be nonempty"))
@@ -90,49 +126,18 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
             name in refs || return role_interface_conflict(c,name,:undeclared_role)
         end
     end
-    graph = Catlab.Graph(0)
-    vertices = Dict{String,Int}()
     types = Dict{String,Tuple{String,String}}()
-    roles = Tuple{Int,Int}[]
     factors = NamedTuple[]
     for c in contracts
-        refs = unique(String[p.ref for p in c.ports])
-        local_ids = Dict(ref=>i for (i,ref) in enumerate(refs))
-        piece = Catlab.Graph(length(refs))
         for p in c.ports
             meaning = (p.sort,p.phase)
             if get!(types,p.ref,meaning) != meaning
                 return role_interface_conflict(c,p.ref,:sort_or_phase)
             end
         end
-        for (from,to) in c.incidence
-            Catlab.add_edge!(piece,local_ids[from],local_ids[to])
-        end
-        shared = filter(ref->haskey(vertices,ref),refs)
-        interface = Catlab.Graph(length(shared))
-        left = Catlab.ACSetTransformation(interface,graph;V=[vertices[ref] for ref in shared],cat=SUPPORT_CATEGORY)
-        right = Catlab.ACSetTransformation(interface,piece;V=[local_ids[ref] for ref in shared],cat=SUPPORT_CATEGORY)
-        all(check_schema_map(m).natural for m in (left,right)) || error("Unnatural effect interface")
-        joined = glue_patterns(left,right)
-        prior,mapped = Catlab.legs(joined)
-        graph = Catlab.ob(joined)
-        for (ref,i) in vertices
-            vertices[ref] = prior[:V](i)
-        end
-        roles = [(prior[:V](l),prior[:V](r)) for (l,r) in roles]
-        for (ref,i) in local_ids
-            id = mapped[:V](i)
-            get!(vertices,ref,id) == id || error("The colimit changed a shared variable")
-        end
-        push!(roles,(vertices[c.before],vertices[c.after]))
         push!(factors,merge((;ref=c.ref,rows=c.rows,complete=c.complete),
             (;guard=get(c,:guard,proven),kind=get(c,:kind,:sufficient),query=get(c,:query,nothing))))
     end
-    common = "witnessed-effect-incidence"
-    lifted = [(vertices[u],vertices[v]) for contract in contracts for (u,v) in contract.incidence]
-    mapped = [(graph[e,:src],graph[e,:tgt]) for e in Catlab.parts(graph,:E)]
-    order_truth(order_value(:object,common,lifted),order_value(:object,common,mapped)) == proven ||
-        error("Role pushout lost declared incidence")
     declarations = unique([collect(distinct);[(a,b) for c in contracts for (a,b) in get(c,:distinct,())]])
     # The join's own cursor covers row data. The envelope also pins the
     # types, interfaces and time roles, even when all row values coincide.
@@ -156,6 +161,19 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
         (complete ? :closed_single : :open_single)
     status=resolution==:closed_single ? :bound : resolution==:closed_empty ? :conflict :
         resolution==:multiple ? :ambiguous : :unknown
+    worker=NativeActionCategory.CHANNEL[]
+    vertices=if isempty(rows)
+        # Keep the original names for explanations and cursor recovery.
+        # No pushout is constructed for a conflict or a missing joint row.
+        refs=unique(String[p.ref for c in contracts for p in c.ports])
+        Dict(name=>i for (i,name) in pairs(refs))
+    elseif isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing native role pushout")
+        catlab_role_vertices(contracts)
+    else
+        native_role_vertices(worker,contracts,types)
+    end
+    roles=[(vertices[c.before],vertices[c.after]) for c in contracts]
     return (;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
 end
 
