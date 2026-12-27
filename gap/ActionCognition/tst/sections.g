@@ -139,13 +139,19 @@ ACTestPublicDomain:=function()
         <>[-1,1,1,0,1,1] then Error("lost catalogue owner"); fi;
     if ACPublicSources(6,[[1,5,1,1,0,0,0,42],[2,6,1,1,0,0,0,42],[5,0,-1,1,1,1,42,0]],1)
         <>[1,1,-3,-4,-1] then Error("premature public proof"); fi;
+    if ACProofPorts(4,[[1,1,0],[2,1,1],[3,1,0],[3,1,1],[3,2,1]])<>[0,1,1,1] then
+        Error("crossed source obligations");
+    fi;
+    if ACPublicSupport([[3],[2]],2,0,[[1,1,2],[2,1,2],[2,2,1]],[],1)<>[2,2,1,2,1,1] then
+        Error("joint support lost a port");
+    fi;
     if ACPublicSupport([[2],[1],[3]],2,3,
         [[1,1,1],[1,2,3],[2,2,3],[3,1,1]],
-        [[1,1,2,1,0],[2,1,0,-1,1],[3,2,0,-1,0]],0)<>[2,1,2,3,-2,3] then
+        [[1,1,2,1,0],[2,1,0,-1,1],[3,2,0,-1,0]],0)<>[2,1,2,3,-2,3,0] then
         Error("unresolved total hid a public counterexample");
     fi;
     if ACPublicSupport([[1],[2]],1,1,[[1,1,1],[2,1,1]],
-        [[1,1,0,-1,1]],1)<>[0,1,2,0] then Error("public coverage gap"); fi;
+        [[1,1,0,-1,1]],1)<>[0,1,2,0,0] then Error("public coverage gap"); fi;
     if ACPublicRanking([6,2],[-1,5,0,0,0,0,0],[
         [6,0,0,1,1,0,0],[2,1,1,0,0,1,1],[2,1,1,0,0,0,1],
         [6,0,1,0,0,0,0],[6,1,0,1,0,0,0]])<>

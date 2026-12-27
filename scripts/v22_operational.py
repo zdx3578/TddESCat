@@ -155,6 +155,45 @@ def conflict(inputs, answers, names):
     return [0, 0]
 
 
+def response_frontier(pattern, rows, by_event):
+    """Rebuild all minimal readings, including after deletion of a response."""
+    inputs, outputs = [], []
+    for r, origin in rows:
+        previous = by_event.get(r["before"])
+        inputs.append(features(pattern, origin, r["command"], previous["command"][0] if previous else 0))
+        outputs.append(tuple(int(r["after"][y+origin[1], x+origin[0]]) for x, y, _ in pattern))
+    names = ["command"]
+    if any(row["command"] == 6 for row in inputs):
+        names.append("radius")
+    obstruction = conflict(inputs, outputs, names)
+    reader = None
+    if len(names) == 2 and obstruction != [0, 0]:
+        if all(f["command"] == 6 for f in inputs):
+            points = [(r["command"][1]-o[0], r["command"][2]-o[1]) for r, o in rows]
+            reader = reader_policy(pattern, points, outputs)
+            if reader:
+                names.append("generated")
+                for f, point in zip(inputs, points, strict=True):
+                    f["generated"] = generated_word(reader, pattern, point)
+        names.append("offsets")
+    if conflict(inputs, outputs, names) != [0, 0]:
+        names.extend(["preceding", "binding"])
+    full = defaultdict(set)
+    for f, out in zip(inputs, outputs):
+        full[projection(f, names)].add(out)
+    values = [out if len(full[projection(f, names)]) == 1 else None for f, out in zip(inputs, outputs)]
+    # The production learner refines at witnesses. Exhaust all subsets of
+    # the actual readings here, including equivalent names.
+    minima = []
+    for size in range(len(names)+1):
+        for key in combinations(names, size):
+            if not any(set(s) <= set(key) for s in minima) and conflict(inputs, values, key) == [0, 0]:
+                minima.append(key)
+    minima.sort(key=lambda k: ("binding" in k, len(k), "preceding" in k,
+                               len({projection(f, k) for f in inputs}), tuple(map(names.index, k))))
+    return inputs, values, obstruction, reader, minima
+
+
 def check_program(p, history, patterns, by_event, *, translated_frame=None):
     pattern = tuple(map(tuple, p["pattern"]))
     origins = list(map(tuple, p["origins"]))
@@ -181,52 +220,22 @@ def check_program(p, history, patterns, by_event, *, translated_frame=None):
     if "membership" in p:
         program["membership"] = p["membership"]
     require(p["version"] == digest(dict(program=program, atoms=p["atoms"])), "program version")
-    rows, inputs, outputs = [], [], []
+    rows = []
     for r in history:
         for origin in (sorted([*origins, site]) if r["event"] in exposed else origins):
             if match(r["prior"], pattern, origin):
                 rows.append((r, origin))
-                previous = by_event.get(r["before"])
-                inputs.append(features(pattern, origin, r["command"], previous["command"][0] if previous else 0))
-                outputs.append(tuple(int(r["after"][y+origin[1], x+origin[0]]) for x, y, _ in pattern))
     require(rows and [[r["event"], list(o)] for r, o in rows] == p["atoms"], "incomplete response source")
     if "membership" in p:
         require(p["membership"] == membership_proof(origins, patterns[pattern], rows), "unproven member sources")
-    names = ["command"]
-    if any(row["command"] == 6 for row in inputs):
-        names.append("radius")
-    require(p["obstruction"] == conflict(inputs, outputs, names), "wrong initial conflict")
-    reader = None
-    if len(names) == 2 and p["obstruction"] != [0, 0]:
-        if all(f["command"] == 6 for f in inputs):
-            points = [(r["command"][1]-o[0], r["command"][2]-o[1]) for r, o in rows]
-            reader = reader_policy(pattern, points, outputs)
-            if reader:
-                names.append("generated")
-                for f, point in zip(inputs, points, strict=True):
-                    f["generated"] = generated_word(reader, pattern, point)
-        names.append("offsets")
+    inputs, values, obstruction, reader, minima = response_frontier(pattern, rows, by_event)
+    require(p["obstruction"] == obstruction, "wrong initial conflict")
     if reader is not None and "agreement" in p.get("reader", {}):
         require(type(p["reader"]["agreement"]) is int, "invalid reader agreement")
         reader["agreement"] = 1
     require(reader == p.get("reader") and (reader is not None) == ("reader" in p),
             "unverified reader frontier")
-    if conflict(inputs, outputs, names) != [0, 0]:
-        names.extend(["preceding", "binding"])
-    full = defaultdict(set)
-    for f, out in zip(inputs, outputs):
-        full[projection(f, names)].add(out)
-    values = [out if len(full[projection(f, names)]) == 1 else None for f, out in zip(inputs, outputs)]
     require(values.count(None) == p["unresolved"], "unresolved evidence")
-    # The production learner refines at witnesses. Exhaust all subsets of
-    # the actual readings here, including equivalent names.
-    minima = []
-    for size in range(len(names)+1):
-        for key in combinations(names, size):
-            if not any(set(s) <= set(key) for s in minima) and conflict(inputs, values, key) == [0, 0]:
-                minima.append(key)
-    minima.sort(key=lambda k: ("binding" in k, len(k), "preceding" in k,
-                               len({projection(f, k) for f in inputs}), tuple(map(names.index, k))))
     axes = p["axes"]
     require(list(map(list, minima)) == p["alternatives"] and axes == p["alternatives"][0]
             and set(axes) & {"command", "radius", "offsets", "generated"}, "not minimal or missing alternatives")

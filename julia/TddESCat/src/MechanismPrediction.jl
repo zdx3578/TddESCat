@@ -1454,7 +1454,44 @@ function public_model_catalog(knowledge)
     by_action,licensed
 end
 
-function public_proof_demand(sources,licensed,id,composing)
+# The memo is scoped to a single frozen ranking. Its keys contain the
+# entire equality diagram and every truth value, its answers only the
+# ordered flags for requesting proofs. Never store the proofs themselves.
+const PublicSourceDiagram=Dict{Tuple{Int,Bool,Vector{NTuple{8,Int}}},Vector{Int}}
+function public_demand_codes(rows,id,composing,diagrams)
+    isnothing(diagrams) && return public_sources(rows,id,composing)
+    get!(diagrams,(id,composing,rows)) do
+        public_sources(rows,id,composing)
+    end
+end
+
+# This check precedes successor lookup. In particular, an occurrence
+# with no proof must not invoke the qualified receipt reader.
+function public_proof_coverage(pending,id)
+    isempty(pending) && return Int[]
+    worker=NativeActionCategory.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live proof coverage without GAP")
+        return Int[issubset(keys(s.expected),keys(s.proofs)) for s in pending]
+    end
+    request=IOBuffer()
+    n=sum(s->length(s.expected)+length(s.proofs),pending)
+    println(request,1)
+    println(request,"-4 ",length(pending)," 0 1 ",n," 0 0")
+    println(request,id)
+    channels=Dict{String,Int}()
+    for (i,item) in pairs(pending)
+        for (kind,table) in enumerate((item.expected,item.proofs)), channel in keys(table)
+            port=get!(channels,channel,length(channels)+1)
+            println(request,i,' ',port,' ',kind-1)
+        end
+    end
+    fields=NativeActionCategory.exchange(worker,request,"public_domain")
+    length(fields)==length(pending) && all(x->x in (0,1),fields) || error("Invalid proof coverage")
+    fields
+end
+
+function public_proof_demand(sources,licensed,id,composing,diagrams=nothing)
     length(sources)==length(licensed) || error("Misaligned public sources")
     ids=Dict{String,Int}()
     scopes=Dict{Tuple,Int}()
@@ -1477,14 +1514,14 @@ function public_proof_demand(sources,licensed,id,composing)
         push!(rows,(identify(rule.id),identify(rule.parent),truth,Int(licensed[i]),cause,
             Int(consumes),number(anchored),number(scope)))
     end
-    public_sources(rows,id,composing)
+    public_demand_codes(rows,id,composing,diagrams)
 end
 
 # Marshal equality classes only inside the union of offered channels.
 # Preserve every offer and every forecast occurrence on this domain,
 # including known negatives and unresolved total observations.
 function public_support!(supports,forecasts,version,composing,id)
-    isempty(supports) && return (;chosen=nothing,sections=Dict{String,Int}())
+    isempty(supports) && return (;chosen=nothing,sections=Dict{String,Int}(),covers=false)
     worker=NativeActionCategory.CHANNEL[]
     if isnothing(worker)
         isnothing(LIVE_AUTHORITY[]) || LIVE_AUTHORITY[].frozen || error("Live public support without GAP")
@@ -1492,7 +1529,8 @@ function public_support!(supports,forecasts,version,composing,id)
         disputed=disputed_control_channels(supports,forecasts)
         eligible=isempty(disputed) ? supports : filter(s->isdisjoint(keys(s.expected),disputed),supports)
         chosen=!isempty(eligible) && (!composing || isempty(disputed)) ? first(eligible) : nothing
-        return (;chosen,sections=nothing)
+        covers=!isnothing(chosen) && all(s->issubset(keys(s.expected),keys(chosen.expected)),supports)
+        return (;chosen,sections=nothing,covers)
     end
     channels=Dict{String,Int}()
     labels=Dict{Any,Int}()
@@ -1530,7 +1568,7 @@ function public_support!(supports,forecasts,version,composing,id)
     end
     result=NativeActionCategory.exchange(worker,request,"public_domain")
     n=length(supports)
-    length(result)==1+n+length(channels) || error("Incomplete public support")
+    length(result)==2+n+length(channels) && last(result) in (0,1) || error("Incomplete public support")
     winner=first(result)
     order=result[2:n+1]
     isperm(order) && 0<=winner<=n || error("Invalid public source order")
@@ -1538,7 +1576,7 @@ function public_support!(supports,forecasts,version,composing,id)
     all(c->-2<=c<=length(labels),values(sections)) || error("Invalid public section")
     chosen=iszero(winner) ? nothing : supports[winner]
     supports[:]=supports[order]
-    (;chosen,sections)
+    (;chosen,sections,covers=last(result)==1)
 end
 
 # An open relation's rank factorization is a prediction witness, not a
@@ -1816,7 +1854,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     prior_feedback=scalar_work_version==2 ? EffectFeedbackDomain(knowledge.query_feedback) : knowledge.query_feedback
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
-                             guard_components=frame_regions,identity_table=nothing)
+                             guard_components=frame_regions,identity_table=nothing,diagrams=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1923,7 +1961,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             push!(reasons,selected.reason)
             push!(sources,(;model,selected,claims,retired,count_bases))
         end
-        proof_codes=public_proof_demand(sources,get(licenses,action["id"],()),action["id"],composing)
+        proof_codes=public_proof_demand(sources,get(licenses,action["id"],()),action["id"],composing,diagrams)
+        obligations=NamedTuple[]
         rejected=proof_codes[1]==1
         proof_codes[2]==1 && push!(reasons,"shared_resource_binding_unproved")
         for (i,item) in pairs(sources)
@@ -1936,7 +1975,12 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
             candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups,index=hasproperty(knowledge,:dependencies) ? knowledge.dependencies : nothing)
             proofs = surviving_control_proofs(expected,candidates,retired,prefix,sequence_by_event)
-            issubset(keys(expected),keys(proofs)) || continue
+            push!(obligations,(;model,selected,expected,proofs,count_bases))
+        end
+        coverage=public_proof_coverage(obligations,action["id"])
+        for (i,item) in pairs(obligations)
+            coverage[i]==1 || continue
+            (;model,selected,expected,proofs,count_bases)=item
             if !isnothing(count_bases) && !isempty(count_bases)
                 # Control uses consensus, so its proof retains the whole input.
                 for (key,q) in proofs
@@ -1959,7 +2003,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         successor_review = nothing
         projection_conflicts = NamedTuple[]
         if (composing || key in refuted_actions) && !isnothing(chosen)
-            if all(other->issubset(keys(other.expected),keys(chosen.expected)),supports)
+            if ruling.covers
                 evaluated = compatible_frame_projection(supports,chosen.expected,values.frame;
                     memory=knowledge.projections,history,action,public_input=observation,forecasts,
                     review_successors=key in refuted_actions,state_history)
@@ -2043,7 +2087,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     work=proposal_work()
     judged = try
-        [project_action(action,numeric_cache,work,false,partition,identities) for action in values.actions]
+        diagrams=PublicSourceDiagram()
+        [project_action(action,numeric_cache,work,false,partition,identities,diagrams) for action in values.actions]
     finally
         partition isa GuardPartition && close(partition)
     end
