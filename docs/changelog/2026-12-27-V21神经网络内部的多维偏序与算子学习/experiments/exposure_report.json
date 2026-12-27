@@ -1,0 +1,1038 @@
+{
+  "shakespeare": {
+    "runs": 30,
+    "targets": 245760,
+    "replayed_records": 17,
+    "arms": {
+      "literal_49152": {
+        "bits": 3.5705882616428446,
+        "cpu": 1.7916082431999985,
+        "growth_cpu": 0.49357452080000036,
+        "comparisons": {
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.041614638682172876,
+            "smallest_change": 0.01855913355158334,
+            "largest_change": 0.06557713585680114,
+            "relative_cpu": 0.15924913835570909
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.06925228647332923,
+            "smallest_change": 0.024917294997601314,
+            "largest_change": 0.10089072769320939,
+            "relative_cpu": 0.11504132372428533
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.07268807326800282,
+            "smallest_change": 0.0348056932671823,
+            "largest_change": 0.09539038689238621,
+            "relative_cpu": 0.2989108238719824
+          },
+          "dense_49152": {
+            "better": 3,
+            "mean_change": -0.0171897160456707,
+            "smallest_change": -0.07300833675551477,
+            "largest_change": 0.04097815230080304,
+            "relative_cpu": 0.426962621795991
+          },
+          "dense_61440": {
+            "better": 0,
+            "mean_change": 0.05396899337681225,
+            "smallest_change": 0.016074173619778254,
+            "largest_change": 0.09151172339773828,
+            "relative_cpu": 0.5072786297366298
+          }
+        }
+      },
+      "individual_49152": {
+        "bits": 3.5289736229606716,
+        "cpu": 1.5454902522000007,
+        "growth_cpu": 0.30598950519999873,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.041614638682172876,
+            "smallest_change": -0.06557713585680114,
+            "largest_change": -0.01855913355158334,
+            "relative_cpu": -0.1373726605323078
+          },
+          "checked_49152": {
+            "better": 1,
+            "mean_change": 0.02763764779115636,
+            "smallest_change": -0.00018856067349926064,
+            "largest_change": 0.06919393952480091,
+            "relative_cpu": -0.0381348695191861
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.03107343458582994,
+            "smallest_change": 0.01621679747454241,
+            "largest_change": 0.053431926171029875,
+            "relative_cpu": 0.12047598820247618
+          },
+          "dense_49152": {
+            "better": 4,
+            "mean_change": -0.05880435472784358,
+            "smallest_change": -0.12789088177441954,
+            "largest_change": 0.007821453643988008,
+            "relative_cpu": 0.23093696995971835
+          },
+          "dense_61440": {
+            "better": 2,
+            "mean_change": 0.012354354694639368,
+            "smallest_change": -0.02113109548322889,
+            "largest_change": 0.03959319894409585,
+            "relative_cpu": 0.3002197542062177
+          }
+        }
+      },
+      "checked_49152": {
+        "bits": 3.5013359751695154,
+        "cpu": 1.6067639872,
+        "growth_cpu": 0.3099027868000014,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.06925228647332923,
+            "smallest_change": -0.10089072769320939,
+            "largest_change": -0.024917294997601314,
+            "relative_cpu": -0.10317225135660657
+          },
+          "individual_49152": {
+            "better": 4,
+            "mean_change": -0.02763764779115636,
+            "smallest_change": -0.06919393952480091,
+            "largest_change": 0.00018856067349926064,
+            "relative_cpu": 0.039646794868344326
+          },
+          "online_49152": {
+            "better": 2,
+            "mean_change": 0.003435786794673579,
+            "smallest_change": -0.019096794361865843,
+            "largest_change": 0.02915260836799627,
+            "relative_cpu": 0.16489926986164516
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.08644200251899994,
+            "smallest_change": -0.15540198859647347,
+            "largest_change": -0.05991257539240635,
+            "relative_cpu": 0.2797396755035726
+          },
+          "dense_61440": {
+            "better": 4,
+            "mean_change": -0.015283293096516992,
+            "smallest_change": -0.04864220230528282,
+            "largest_change": 0.02004860307669709,
+            "relative_cpu": 0.3517693000850006
+          }
+        }
+      },
+      "online_49152": {
+        "bits": 3.4979001883748415,
+        "cpu": 1.3793158162000005,
+        "growth_cpu": 0.11504147539999962,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.07268807326800282,
+            "smallest_change": -0.09539038689238621,
+            "largest_change": -0.0348056932671823,
+            "relative_cpu": -0.2301242074347687
+          },
+          "individual_49152": {
+            "better": 5,
+            "mean_change": -0.03107343458582994,
+            "smallest_change": -0.053431926171029875,
+            "largest_change": -0.01621679747454241,
+            "relative_cpu": -0.1075221508278369
+          },
+          "checked_49152": {
+            "better": 3,
+            "mean_change": -0.003435786794673579,
+            "smallest_change": -0.02915260836799627,
+            "largest_change": 0.019096794361865843,
+            "relative_cpu": -0.14155667715478115
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.08987778931367352,
+            "smallest_change": -0.16839872364790098,
+            "largest_change": -0.04081578103054051,
+            "relative_cpu": 0.09858397941614894
+          },
+          "dense_61440": {
+            "better": 4,
+            "mean_change": -0.018719079891190572,
+            "smallest_change": -0.06163893735671033,
+            "largest_change": 0.009717790066394727,
+            "relative_cpu": 0.16041732968512368
+          }
+        }
+      },
+      "dense_49152": {
+        "bits": 3.587777977688515,
+        "cpu": 1.2555397147999998,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 2,
+            "mean_change": 0.0171897160456707,
+            "smallest_change": -0.04097815230080304,
+            "largest_change": 0.07300833675551477,
+            "relative_cpu": -0.29921079590621025
+          },
+          "individual_49152": {
+            "better": 1,
+            "mean_change": 0.05880435472784358,
+            "smallest_change": -0.007821453643988008,
+            "largest_change": 0.12789088177441954,
+            "relative_cpu": -0.18761071898529103
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.08644200251899994,
+            "smallest_change": 0.05991257539240635,
+            "largest_change": 0.15540198859647347,
+            "relative_cpu": -0.21859107821557233
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.08987778931367352,
+            "smallest_change": 0.04081578103054051,
+            "largest_change": 0.16839872364790098,
+            "relative_cpu": -0.08973731754994474
+          },
+          "dense_61440": {
+            "better": 0,
+            "mean_change": 0.07115870942248295,
+            "smallest_change": 0.031771745300107845,
+            "largest_change": 0.10675978629119065,
+            "relative_cpu": 0.05628459128071084
+          }
+        }
+      },
+      "dense_61440": {
+        "bits": 3.5166192682660324,
+        "cpu": 1.1886377261999994,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.05396899337681225,
+            "smallest_change": -0.09151172339773828,
+            "largest_change": -0.016074173619778254,
+            "relative_cpu": -0.3365526583663352
+          },
+          "individual_49152": {
+            "better": 3,
+            "mean_change": -0.012354354694639368,
+            "smallest_change": -0.03959319894409585,
+            "largest_change": 0.02113109548322889,
+            "relative_cpu": -0.23089924086678826
+          },
+          "checked_49152": {
+            "better": 1,
+            "mean_change": 0.015283293096516992,
+            "smallest_change": -0.02004860307669709,
+            "largest_change": 0.04864220230528282,
+            "relative_cpu": -0.26022879796344023
+          },
+          "online_49152": {
+            "better": 1,
+            "mean_change": 0.018719079891190572,
+            "smallest_change": -0.009717790066394727,
+            "largest_change": 0.06163893735671033,
+            "relative_cpu": -0.1382410668829399
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.07115870942248295,
+            "smallest_change": -0.10675978629119065,
+            "largest_change": -0.031771745300107845,
+            "relative_cpu": -0.053285441958845214
+          }
+        }
+      }
+    }
+  },
+  "book": {
+    "runs": 30,
+    "targets": 245760,
+    "replayed_records": 20,
+    "arms": {
+      "literal_49152": {
+        "bits": 3.2520082473736744,
+        "cpu": 1.9224408392,
+        "growth_cpu": 0.519497374399997,
+        "comparisons": {
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.060529179348475994,
+            "smallest_change": 0.020204710680365334,
+            "largest_change": 0.07510928300302888,
+            "relative_cpu": 0.07401837489996188
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.14301369955417148,
+            "smallest_change": 0.11684085093157481,
+            "largest_change": 0.16494488409938546,
+            "relative_cpu": 0.05060665239290718
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.10712809514869584,
+            "smallest_change": 0.07607256773819016,
+            "largest_change": 0.13770638716656203,
+            "relative_cpu": 0.22217353125166683
+          },
+          "dense_49152": {
+            "better": 4,
+            "mean_change": -0.046393530144509844,
+            "smallest_change": -0.11753996500668418,
+            "largest_change": 0.01898751231691609,
+            "relative_cpu": 0.30420693824898426
+          },
+          "dense_61440": {
+            "better": 4,
+            "mean_change": -0.04248185292922999,
+            "smallest_change": -0.11704824473488351,
+            "largest_change": 0.017019194644618096,
+            "relative_cpu": 0.454862859822424
+          }
+        }
+      },
+      "individual_49152": {
+        "bits": 3.1914790680251985,
+        "cpu": 1.7899515354000006,
+        "growth_cpu": 0.3501136389999996,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.060529179348475994,
+            "smallest_change": -0.07510928300302888,
+            "largest_change": -0.020204710680365334,
+            "relative_cpu": -0.06891723328928723
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.0824845202056955,
+            "smallest_change": 0.050321032426363654,
+            "largest_change": 0.1415575262792923,
+            "relative_cpu": -0.021798251365331978
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.04659891580021984,
+            "smallest_change": 0.021440697577441714,
+            "largest_change": 0.06259710416353315,
+            "relative_cpu": 0.1379447128784037
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.10692270949298584,
+            "smallest_change": -0.16633547248855063,
+            "largest_change": -0.05373459361239252,
+            "relative_cpu": 0.21432460442817214
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.10301103227770599,
+            "smallest_change": -0.14023046422956753,
+            "largest_change": -0.055702911284690515,
+            "relative_cpu": 0.35459773670812234
+          }
+        }
+      },
+      "checked_49152": {
+        "bits": 3.108994547819503,
+        "cpu": 1.8298388219999995,
+        "growth_cpu": 0.36576054160000054,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.14301369955417148,
+            "smallest_change": -0.16494488409938546,
+            "largest_change": -0.11684085093157481,
+            "relative_cpu": -0.0481689814904972
+          },
+          "individual_49152": {
+            "better": 5,
+            "mean_change": -0.0824845202056955,
+            "smallest_change": -0.1415575262792923,
+            "largest_change": -0.050321032426363654,
+            "relative_cpu": 0.02228400367895178
+          },
+          "online_49152": {
+            "better": 5,
+            "mean_change": -0.035885604405475655,
+            "smallest_change": -0.08568966922146748,
+            "largest_change": -8.940746835461866e-05,
+            "relative_cpu": 0.1633026770466297
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.18940722969868135,
+            "smallest_change": -0.2793022019663418,
+            "largest_change": -0.13853278388102108,
+            "relative_cpu": 0.24138461838069092
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.1854955524834015,
+            "smallest_change": -0.27881048169454115,
+            "largest_change": -0.1419198583955712,
+            "relative_cpu": 0.3847835976564258
+          }
+        }
+      },
+      "online_49152": {
+        "bits": 3.1448801522249785,
+        "cpu": 1.5729688052000008,
+        "growth_cpu": 0.11845723679999906,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.10712809514869584,
+            "smallest_change": -0.13770638716656203,
+            "largest_change": -0.07607256773819016,
+            "relative_cpu": -0.1817855857376749
+          },
+          "individual_49152": {
+            "better": 5,
+            "mean_change": -0.04659891580021984,
+            "smallest_change": -0.06259710416353315,
+            "largest_change": -0.021440697577441714,
+            "relative_cpu": -0.12122268447425344
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.035885604405475655,
+            "smallest_change": 8.940746835461866e-05,
+            "largest_change": 0.08568966922146748,
+            "relative_cpu": -0.14037849329223528
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.15352162529320568,
+            "smallest_change": -0.20495934742020694,
+            "largest_change": -0.09433872893760586,
+            "relative_cpu": 0.06712091605625314
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.14960994807792583,
+            "smallest_change": -0.19312081247307367,
+            "largest_change": -0.09772580345215598,
+            "relative_cpu": 0.19038976268161578
+          }
+        }
+      },
+      "dense_49152": {
+        "bits": 3.298401777518184,
+        "cpu": 1.4740305260000002,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 1,
+            "mean_change": 0.046393530144509844,
+            "smallest_change": -0.01898751231691609,
+            "largest_change": 0.11753996500668418,
+            "relative_cpu": -0.23325051364732774
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.10692270949298584,
+            "smallest_change": 0.05373459361239252,
+            "largest_change": 0.16633547248855063,
+            "relative_cpu": -0.17649696271212256
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.18940722969868135,
+            "smallest_change": 0.13853278388102108,
+            "largest_change": 0.2793022019663418,
+            "relative_cpu": -0.19444788891903808
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.15352162529320568,
+            "smallest_change": 0.09433872893760586,
+            "largest_change": 0.20495934742020694,
+            "relative_cpu": -0.062899072678953
+          },
+          "dense_61440": {
+            "better": 3,
+            "mean_change": 0.003911677215279852,
+            "smallest_change": -0.0033870745145501147,
+            "largest_change": 0.026105008258983098,
+            "relative_cpu": 0.11551535048242334
+          }
+        }
+      },
+      "dense_61440": {
+        "bits": 3.2944901003029043,
+        "cpu": 1.3213897284,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 1,
+            "mean_change": 0.04248185292922999,
+            "smallest_change": -0.017019194644618096,
+            "largest_change": 0.11704824473488351,
+            "relative_cpu": -0.31264999085751843
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.10301103227770599,
+            "smallest_change": 0.055702911284690515,
+            "largest_change": 0.14023046422956753,
+            "relative_cpu": -0.26177346019331804
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.1854955524834015,
+            "smallest_change": 0.1419198583955712,
+            "largest_change": 0.27881048169454115,
+            "relative_cpu": -0.27786550787258335
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.14960994807792583,
+            "smallest_change": 0.09772580345215598,
+            "largest_change": 0.19312081247307367,
+            "relative_cpu": -0.1599390121204679
+          },
+          "dense_49152": {
+            "better": 2,
+            "mean_change": -0.003911677215279852,
+            "smallest_change": -0.026105008258983098,
+            "largest_change": 0.0033870745145501147,
+            "relative_cpu": -0.10355334907087277
+          }
+        }
+      }
+    }
+  },
+  "source": {
+    "runs": 30,
+    "targets": 245760,
+    "replayed_records": 17,
+    "arms": {
+      "literal_49152": {
+        "bits": 3.4370767626993453,
+        "cpu": 1.9698229491999986,
+        "growth_cpu": 0.4935080487999993,
+        "comparisons": {
+          "individual_49152": {
+            "better": 1,
+            "mean_change": 0.023532996203726952,
+            "smallest_change": -0.013943600072927165,
+            "largest_change": 0.07067259288254624,
+            "relative_cpu": 0.049173064612600736
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.0692667666925181,
+            "smallest_change": 0.017809709981301047,
+            "largest_change": 0.10943552798541001,
+            "relative_cpu": 0.04817000509480507
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.05102143483893133,
+            "smallest_change": 0.023383241229854246,
+            "largest_change": 0.07890695988962504,
+            "relative_cpu": 0.21540408389277887
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.03770628164207128,
+            "smallest_change": -0.057598828332905416,
+            "largest_change": -0.012729486121472622,
+            "relative_cpu": 0.4072514563524088
+          },
+          "dense_61440": {
+            "better": 1,
+            "mean_change": 0.010241434194389054,
+            "smallest_change": -0.0011121338768362854,
+            "largest_change": 0.02011652472637726,
+            "relative_cpu": 0.4251895273534039
+          }
+        }
+      },
+      "individual_49152": {
+        "bits": 3.4135437664956183,
+        "cpu": 1.8775004960000008,
+        "growth_cpu": 0.40406995379999666,
+        "comparisons": {
+          "literal_49152": {
+            "better": 4,
+            "mean_change": -0.023532996203726952,
+            "smallest_change": -0.07067259288254624,
+            "largest_change": 0.013943600072927165,
+            "relative_cpu": -0.046868401669039605
+          },
+          "checked_49152": {
+            "better": 1,
+            "mean_change": 0.045733770488791146,
+            "smallest_change": -0.0021115777084723675,
+            "largest_change": 0.08514960091798374,
+            "relative_cpu": -0.0009560477214176633
+          },
+          "online_49152": {
+            "better": 1,
+            "mean_change": 0.027488438635204383,
+            "smallest_change": -0.029419050262451396,
+            "largest_change": 0.05462103282219877,
+            "relative_cpu": 0.15844003709870091
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.06123927784579823,
+            "smallest_change": -0.10590956407447472,
+            "largest_change": -0.03786312478647158,
+            "relative_cpu": 0.341295829846743
+          },
+          "dense_61440": {
+            "better": 4,
+            "mean_change": -0.013291562009337898,
+            "smallest_change": -0.05961606690962551,
+            "largest_change": 0.01283146619609088,
+            "relative_cpu": 0.3583931721308957
+          }
+        }
+      },
+      "checked_49152": {
+        "bits": 3.367809996006827,
+        "cpu": 1.8792971937999998,
+        "growth_cpu": 0.3743611809999989,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.0692667666925181,
+            "smallest_change": -0.10943552798541001,
+            "largest_change": -0.017809709981301047,
+            "relative_cpu": -0.045956290354300044
+          },
+          "individual_49152": {
+            "better": 4,
+            "mean_change": -0.045733770488791146,
+            "smallest_change": -0.08514960091798374,
+            "largest_change": 0.0021115777084723675,
+            "relative_cpu": 0.000956962623353208
+          },
+          "online_49152": {
+            "better": 4,
+            "mean_change": -0.018245331853586767,
+            "smallest_change": -0.03451230889219925,
+            "largest_change": 0.0055735312485531985,
+            "relative_cpu": 0.1595486209156003
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.10697304833458939,
+            "smallest_change": -0.15960024137323758,
+            "largest_change": -0.07540853831420646,
+            "relative_cpu": 0.34257939982276575
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.059025332498129045,
+            "smallest_change": -0.08931900325903275,
+            "largest_change": -0.018921843858137333,
+            "relative_cpu": 0.35969310362444307
+          }
+        }
+      },
+      "online_49152": {
+        "bits": 3.3860553278604137,
+        "cpu": 1.6207144400000004,
+        "growth_cpu": 0.144989112599999,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.05102143483893133,
+            "smallest_change": -0.07890695988962504,
+            "largest_change": -0.023383241229854246,
+            "relative_cpu": -0.17722836935257613
+          },
+          "individual_49152": {
+            "better": 4,
+            "mean_change": -0.027488438635204383,
+            "smallest_change": -0.05462103282219877,
+            "largest_change": 0.029419050262451396,
+            "relative_cpu": -0.13677016679733556
+          },
+          "checked_49152": {
+            "better": 1,
+            "mean_change": 0.018245331853586767,
+            "smallest_change": -0.0055735312485531985,
+            "largest_change": 0.03451230889219925,
+            "relative_cpu": -0.1375954557124287
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.08872771648100261,
+            "smallest_change": -0.12907167327745261,
+            "largest_change": -0.07100269144557236,
+            "relative_cpu": 0.15784657547403325
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.04078000064454228,
+            "smallest_change": -0.05879043516324778,
+            "largest_change": -0.02449537510669053,
+            "relative_cpu": 0.17260551140219138
+          }
+        }
+      },
+      "dense_49152": {
+        "bits": 3.4747830443414167,
+        "cpu": 1.399766147199999,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 0,
+            "mean_change": 0.03770628164207128,
+            "smallest_change": 0.012729486121472622,
+            "largest_change": 0.057598828332905416,
+            "relative_cpu": -0.28939494396261145
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.06123927784579823,
+            "smallest_change": 0.03786312478647158,
+            "largest_change": 0.10590956407447472,
+            "relative_cpu": -0.25445231562804427
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.10697304833458939,
+            "smallest_change": 0.07540853831420646,
+            "largest_change": 0.15960024137323758,
+            "relative_cpu": -0.2551650947928963
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.08872771648100261,
+            "smallest_change": 0.07100269144557236,
+            "largest_change": 0.12907167327745261,
+            "relative_cpu": -0.13632771285730105
+          },
+          "dense_61440": {
+            "better": 0,
+            "mean_change": 0.04794771583646033,
+            "smallest_change": 0.02568325916507952,
+            "largest_change": 0.07028123811420484,
+            "relative_cpu": 0.012746883948864696
+          }
+        }
+      },
+      "dense_61440": {
+        "bits": 3.426835328504956,
+        "cpu": 1.3821480661999996,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 4,
+            "mean_change": -0.010241434194389054,
+            "smallest_change": -0.02011652472637726,
+            "largest_change": 0.0011121338768362854,
+            "relative_cpu": -0.29833893611538564
+          },
+          "individual_49152": {
+            "better": 1,
+            "mean_change": 0.013291562009337898,
+            "smallest_change": -0.01283146619609088,
+            "largest_change": 0.05961606690962551,
+            "relative_cpu": -0.2638361112848414
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.059025332498129045,
+            "smallest_change": 0.018921843858137333,
+            "largest_change": 0.08931900325903275,
+            "relative_cpu": -0.2645399190932375
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.04078000064454228,
+            "smallest_change": 0.02449537510669053,
+            "largest_change": 0.05879043516324778,
+            "relative_cpu": -0.1471982774460877
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.04794771583646033,
+            "smallest_change": -0.07028123811420484,
+            "largest_change": -0.02568325916507952,
+            "relative_cpu": -0.01258644598259595
+          }
+        }
+      }
+    }
+  },
+  "zh": {
+    "runs": 30,
+    "targets": 245760,
+    "replayed_records": 20,
+    "arms": {
+      "literal_49152": {
+        "bits": 3.6461631381428026,
+        "cpu": 1.9806514214000017,
+        "growth_cpu": 0.5601756370000001,
+        "comparisons": {
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.08663729187974774,
+            "smallest_change": 0.050683074823894,
+            "largest_change": 0.11221549762003535,
+            "relative_cpu": 0.10528738977980212
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.07090082500410899,
+            "smallest_change": 0.0540431489281481,
+            "largest_change": 0.0877942009344923,
+            "relative_cpu": 0.06373599278066044
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.06247956507116159,
+            "smallest_change": 0.03566439751130934,
+            "largest_change": 0.08504841311544986,
+            "relative_cpu": 0.23505024192314572
+          },
+          "dense_49152": {
+            "better": 3,
+            "mean_change": -0.008074084924750213,
+            "smallest_change": -0.029290542138610487,
+            "largest_change": 0.011665359627355265,
+            "relative_cpu": 0.43600113860928325
+          },
+          "dense_61440": {
+            "better": 2,
+            "mean_change": 0.01117621592596807,
+            "smallest_change": -0.012756558205251789,
+            "largest_change": 0.0384339869167456,
+            "relative_cpu": 0.44591180862047075
+          }
+        }
+      },
+      "individual_49152": {
+        "bits": 3.559525846263055,
+        "cpu": 1.7919786651999998,
+        "growth_cpu": 0.3585799975999976,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.08663729187974774,
+            "smallest_change": -0.11221549762003535,
+            "largest_change": -0.050683074823894,
+            "relative_cpu": -0.09525793088146761
+          },
+          "checked_49152": {
+            "better": 4,
+            "mean_change": -0.015736466875638743,
+            "smallest_change": -0.029397415546414063,
+            "largest_change": 0.003360074104254096,
+            "relative_cpu": -0.03759329689576907
+          },
+          "online_49152": {
+            "better": 5,
+            "mean_change": -0.024157726808586143,
+            "smallest_change": -0.033356099366120606,
+            "largest_change": -0.012598223580960521,
+            "relative_cpu": 0.11740191134289102
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.09471137680449795,
+            "smallest_change": -0.12054094907573587,
+            "largest_change": -0.0692979808601426,
+            "relative_cpu": 0.2992106414019313
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.07546107595377967,
+            "smallest_change": -0.10060959341638753,
+            "largest_change": -0.03902440312950528,
+            "relative_cpu": 0.3081772414942041
+          }
+        }
+      },
+      "checked_49152": {
+        "bits": 3.5752623131386936,
+        "cpu": 1.8619765006000009,
+        "growth_cpu": 0.3614895641999995,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.07090082500410899,
+            "smallest_change": -0.0877942009344923,
+            "largest_change": -0.0540431489281481,
+            "relative_cpu": -0.0599171159133679
+          },
+          "individual_49152": {
+            "better": 1,
+            "mean_change": 0.015736466875638743,
+            "smallest_change": -0.003360074104254096,
+            "largest_change": 0.029397415546414063,
+            "relative_cpu": 0.039061757128781904
+          },
+          "online_49152": {
+            "better": 3,
+            "mean_change": -0.0084212599329474,
+            "smallest_change": -0.018378751416838757,
+            "largest_change": 0.004102483129029277,
+            "relative_cpu": 0.1610495934190035
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.07897490992885921,
+            "smallest_change": -0.09167120959092578,
+            "largest_change": -0.052597274150152806,
+            "relative_cpu": 0.34996009193550237
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.05972460907814092,
+            "smallest_change": -0.08184756795327397,
+            "largest_change": -0.022323696419515482,
+            "relative_cpu": 0.3592769431828504
+          }
+        }
+      },
+      "online_49152": {
+        "bits": 3.583683573071641,
+        "cpu": 1.603701091799999,
+        "growth_cpu": 0.12454440139999949,
+        "comparisons": {
+          "literal_49152": {
+            "better": 5,
+            "mean_change": -0.06247956507116159,
+            "smallest_change": -0.08504841311544986,
+            "largest_change": -0.03566439751130934,
+            "relative_cpu": -0.19031634013296472
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.024157726808586143,
+            "smallest_change": 0.012598223580960521,
+            "largest_change": 0.033356099366120606,
+            "relative_cpu": -0.1050668610382074
+          },
+          "checked_49152": {
+            "better": 2,
+            "mean_change": 0.0084212599329474,
+            "smallest_change": -0.004102483129029277,
+            "largest_change": 0.018378751416838757,
+            "relative_cpu": -0.13871034823306072
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.07055364999591181,
+            "smallest_change": -0.09337386457115038,
+            "largest_change": -0.056699757279182084,
+            "relative_cpu": 0.16270665748239432
+          },
+          "dense_61440": {
+            "better": 5,
+            "mean_change": -0.05130334914519352,
+            "smallest_change": -0.07070546056734983,
+            "largest_change": -0.02642617954854476,
+            "relative_cpu": 0.17073116504878705
+          }
+        }
+      },
+      "dense_49152": {
+        "bits": 3.6542372230675526,
+        "cpu": 1.3792826259999997,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 2,
+            "mean_change": 0.008074084924750213,
+            "smallest_change": -0.011665359627355265,
+            "largest_change": 0.029290542138610487,
+            "relative_cpu": -0.3036217220771392
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.09471137680449795,
+            "smallest_change": 0.0692979808601426,
+            "largest_change": 0.12054094907573587,
+            "relative_cpu": -0.23030187089528753
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.07897490992885921,
+            "smallest_change": 0.052597274150152806,
+            "largest_change": 0.09167120959092578,
+            "relative_cpu": -0.259237361182839
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.07055364999591181,
+            "smallest_change": 0.056699757279182084,
+            "largest_change": 0.09337386457115038,
+            "relative_cpu": -0.13993783938134707
+          },
+          "dense_61440": {
+            "better": 0,
+            "mean_change": 0.019250300850718282,
+            "smallest_change": 0.009823641637651814,
+            "largest_change": 0.030273577730637324,
+            "relative_cpu": 0.006901575315452435
+          }
+        }
+      },
+      "dense_61440": {
+        "bits": 3.6349869222168345,
+        "cpu": 1.3698286503999995,
+        "growth_cpu": 0,
+        "comparisons": {
+          "literal_49152": {
+            "better": 3,
+            "mean_change": -0.01117621592596807,
+            "smallest_change": -0.0384339869167456,
+            "largest_change": 0.012756558205251789,
+            "relative_cpu": -0.3083948868540679
+          },
+          "individual_49152": {
+            "better": 0,
+            "mean_change": 0.07546107595377967,
+            "smallest_change": 0.03902440312950528,
+            "largest_change": 0.10060959341638753,
+            "relative_cpu": -0.23557758973256804
+          },
+          "checked_49152": {
+            "better": 0,
+            "mean_change": 0.05972460907814092,
+            "smallest_change": 0.022323696419515482,
+            "largest_change": 0.08184756795327397,
+            "relative_cpu": -0.2643147483555309
+          },
+          "online_49152": {
+            "better": 0,
+            "mean_change": 0.05130334914519352,
+            "smallest_change": 0.02642617954854476,
+            "largest_change": 0.07070546056734983,
+            "relative_cpu": -0.145832937693832
+          },
+          "dense_49152": {
+            "better": 5,
+            "mean_change": -0.019250300850718282,
+            "smallest_change": -0.030273577730637324,
+            "largest_change": -0.009823641637651814,
+            "relative_cpu": -0.006854270054439393
+          }
+        }
+      }
+    }
+  }
+}
