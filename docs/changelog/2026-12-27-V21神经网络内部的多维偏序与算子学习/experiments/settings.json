@@ -1,0 +1,33 @@
+{
+  "data_sha256": "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed",
+  "alphabet": 128,
+  "history": 6,
+  "examples": [
+    16384,
+    65536,
+    262144
+  ],
+  "validation": [
+    900000,
+    950000
+  ],
+  "test": [
+    1000000,
+    1115394
+  ],
+  "width": 24,
+  "bank_size": 512,
+  "clusters": [
+    8,
+    16
+  ],
+  "epochs": 10,
+  "batch": 512,
+  "learning_rate": 0.02,
+  "seeds": [
+    202,
+    919,
+    1709
+  ],
+  "smooth": 8
+}

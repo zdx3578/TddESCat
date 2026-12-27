@@ -1,0 +1,78 @@
+{
+  "attention": {
+    "classes": 11,
+    "max_error": 5.551115123125783e-16,
+    "prefixes": 257,
+    "without_log_count": 0.6070067799358156
+  },
+  "capacity": {
+    "added_axes": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "axes": 20,
+    "contexts": 1048576,
+    "errors_after_update": 0,
+    "errors_fourth_order": 65536,
+    "exact_unseen": 1047225,
+    "extra_deletion_tests": 20,
+    "ratio": 776.1480384900074,
+    "training": 1351
+  },
+  "gradient": {
+    "hierarchy": {
+      "512": {
+        "batches": 32,
+        "direct_seconds": 0.0015858799997658934,
+        "first_float64_error": 6.938893903907228e-17,
+        "grouped_seconds": 0.0015737984995212173,
+        "unique_fraction": 0.846923828125,
+        "worst_float32_error": 1.1920928955078125e-07
+      },
+      "4096": {
+        "batches": 32,
+        "direct_seconds": 0.01187851450049493,
+        "first_float64_error": 2.0816681711721685e-16,
+        "grouped_seconds": 0.005652693001138687,
+        "unique_fraction": 0.4056549072265625,
+        "worst_float32_error": 3.725290298461914e-07
+      },
+      "16384": {
+        "batches": 16,
+        "direct_seconds": 0.050862708499153086,
+        "first_float64_error": 7.355227538141662e-16,
+        "grouped_seconds": 0.008856313000251248,
+        "unique_fraction": 0.13629531860351562,
+        "worst_float32_error": 7.450580596923828e-07
+      }
+    },
+    "literal": {
+      "512": {
+        "batches": 32,
+        "direct_seconds": 0.0016010489998734556,
+        "first_float64_error": 1.1102230246251565e-16,
+        "grouped_seconds": 0.0015509294998992118,
+        "unique_fraction": 0.817626953125,
+        "worst_float32_error": 1.341104507446289e-07
+      },
+      "4096": {
+        "batches": 32,
+        "direct_seconds": 0.012371918001008453,
+        "first_float64_error": 2.0816681711721685e-16,
+        "grouped_seconds": 0.005566426500081434,
+        "unique_fraction": 0.3777923583984375,
+        "worst_float32_error": 4.76837158203125e-07
+      },
+      "16384": {
+        "batches": 16,
+        "direct_seconds": 0.05011242299951846,
+        "first_float64_error": 1.0685896612017132e-15,
+        "grouped_seconds": 0.00873264149959141,
+        "unique_fraction": 0.1299896240234375,
+        "worst_float32_error": 1.087784767150879e-06
+      }
+    }
+  }
+}
