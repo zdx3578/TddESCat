@@ -22,6 +22,40 @@ function component_extent(group)
     return (xs[1],ys[1],xs[2],ys[2])
 end
 
+# The public lattice has unit one. Keep absolute and relative observations
+# bound to the same source, without assigning a value to missing phases.
+function interval_readings(rows)
+    isempty(rows) && return NamedTuple[]
+    worker=NativeActionCategory.CHANNEL[]
+    missing=isnothing(worker)
+    missing && !isnothing(LIVE_AUTHORITY[]) && error("Missing interval solver")
+    buf=IOBuffer()
+    println(buf,"68 ",length(rows))
+    for (axis,unit,box,ref) in rows
+        axis in (1,2) && strict_integer(axis) && strict_integer(unit) && unit>0 &&
+            length(box)==length(ref)==4 && all(r->all(strict_integer,r) &&
+                r[1]<=r[3] && r[2]<=r[4],(box,ref)) || throw(ArgumentError("Invalid numeric support"))
+        missing || println(buf,join((axis,unit,box...,ref...),' '))
+    end
+    raw=missing ? Int[] : NativeActionCategory.exchange(worker,buf,"measure_intervals")
+    missing || length(raw)==6length(rows) || error("Missing interval result")
+    return map(eachindex(rows)) do i
+        axis,unit,box,ref=rows[i]
+        if missing
+            k=3-axis
+            side=relative_side(box,ref,axis)
+            gap=max(ref[k]-box[k+2],box[k]-ref[k+2])-unit
+            dx,dy=box[1]-ref[1],box[2]-ref[2]
+            width,height=box[3]-box[1]+unit,box[4]-box[2]+unit
+        else
+            side,gap,dx,dy,width,height=@view raw[6i-5:6i]
+            side in (-1,0,1) && width>=unit && height>=unit || error("Invalid interval result")
+        end
+        (;axis,unit,box,ref,side,clearance=side==0 ? gap : nothing,
+           position=(box[1],box[2]),offset=(dx,dy),extent=(width,height))
+    end
+end
+
 # The relative side of a finite visible reference is a separate query from
 # occupancy between frames. Screen reference stability requires the exact same
 # coloured component at all sampled phases, not just the same bounding box.
@@ -71,11 +105,13 @@ function occupation_program(query,frame,responses,phases,boundary)
     references=NamedTuple[]
     for c in candidates
         stationary=[c.identity in v for v in visible]
-        sides=[fixed ? relative_side(b,c.box,c.axis) : nothing for (b,fixed) in zip(sequence,stationary)]
-        transverse=3-c.axis
-        clearance=map(sequence,stationary,sides) do b,fixed,side
-            !fixed || isnothing(b) || side!=0 ? nothing :
-                max(c.box[transverse]-b[transverse+2],b[transverse]-c.box[transverse+2])-1
+        bound=findall(i->stationary[i] && !isnothing(sequence[i]),eachindex(sequence))
+        measured=interval_readings([(c.axis,1,sequence[i],c.box) for i in bound])
+        sides=Union{Nothing,Int}[nothing for _ in sequence]
+        clearance=copy(sides)
+        for (i,m) in zip(bound,measured)
+            sides[i]=m.side
+            clearance[i]=m.clearance
         end
         # An unseen or ambiguous role breaks the chain. Endpoints still
         # establish a change of side relative to an unchanged reference.

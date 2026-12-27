@@ -144,6 +144,11 @@ function additional_numeric_roles(existing,language;deduplicate=true)
         end
     end
     names=deduplicate ? sort!(collect(keys(language))) : keys(language)
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing numeric role solver")
+    candidates=String[]
+    labels=Int[]
+    shapes=Dict{MotionShape,Int}()
     for name in names
         role=language[name]
         numeric_role_definition(name,role) || continue
@@ -152,11 +157,28 @@ function additional_numeric_roles(existing,language;deduplicate=true)
                 error("A numeric role changed its definition without a revision")
             continue
         end
-        if deduplicate
+        if deduplicate && !isnothing(worker)
+            id=get!(shapes,role.template,length(shapes)+1)
+            push!(labels,role.template in templates ? -id : id)
+            push!(candidates,name)
+            continue
+        elseif deduplicate
             role.template in templates && continue
             push!(templates,role.template)
         end
         additions[name]=role
+    end
+    if !isempty(labels) && any(>(0),labels)
+        buf=IOBuffer()
+        println(buf,"70 ",length(labels))
+        println(buf,join(labels,' '))
+        ids=NativeActionCategory.exchange(worker,buf,"numeric_roles")
+        issorted(ids) && allunique(ids) && all(i->1<=i<=length(labels) && labels[i]>0,ids) ||
+            error("Invalid numeric readout owners")
+        for i in ids
+            name=candidates[i]
+            additions[name]=language[name]
+        end
     end
     return additions
 end

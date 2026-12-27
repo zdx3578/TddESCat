@@ -76,6 +76,28 @@ function crossing_lines(group,axis)
 end
 
 function crossing_clearance(lines,axis,form,point)
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker)
+        onlines=Dict{Int,Vector{Int}}()
+        for p in form
+            k=p[axis]+point[axis]
+            haskey(lines,k) && !isempty(lines[k]) || continue
+            push!(get!(Vector{Int},onlines,k),p[3-axis]+point[3-axis])
+        end
+        isempty(onlines) && return nothing
+        buf=IOBuffer()
+        println(buf,"69 ",length(onlines))
+        for k in sort!(collect(keys(onlines)))
+            a,b=onlines[k],lines[k]
+            println(buf,length(a),' ',length(b))
+            println(buf,join(a,' '))
+            println(buf,join(b,' '))
+        end
+        gap=only(NativeActionCategory.exchange(worker,buf,"occupied_gap"))
+        gap>=-1 || error("Invalid occupied separation")
+        return gap
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Missing occupied gap solver")
     gap=typemax(Int)
     for p in form
         column=get(lines,p[axis]+point[axis],nothing)

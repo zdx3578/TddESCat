@@ -912,3 +912,54 @@ ACOrderCovers := function(kind,rows)
     od;
     return answer;
 end;
+
+# Inclusive intervals use the declared distance unit. Keep signed gaps even
+# for overlapping boxes. A negative gap alone proves no occupied-cell contact.
+ACMeasureIntervals := function(rows)
+    local result,r,a,b,u,axis,side,k,gap;
+    result:=[];
+    for r in rows do
+        axis:=r[1]; u:=r[2]; a:=r{[3..6]}; b:=r{[7..10]};
+        if not axis in [1,2] or u<1 or ForAny([1,2],k->a[k]>a[k+2] or b[k]>b[k+2]) then
+            Error("invalid spatial observation");
+        fi;
+        side:=0;
+        if a[axis+2]<b[axis] then side:=-1;
+        elif a[axis]>b[axis+2] then side:=1; fi;
+        k:=3-axis;
+        gap:=Maximum(b[k]-a[k+2],a[k]-b[k+2])-u;
+        Append(result,[side,gap,a[1]-b[1],a[2]-b[2],a[3]-a[1]+u,a[4]-a[2]+u]);
+    od;
+    return result;
+end;
+
+# Only occupied coordinates sharing a line are relevant. Sweep both sorted
+# supports once. Never form the Cartesian product of pixels.
+ACOccupiedGap := function(rows)
+    local gap,a,b,i,j,r;
+    gap:=fail;
+    for r in rows do
+        a:=Set(r[1]); b:=Set(r[2]); i:=1; j:=1;
+        while i<=Length(a) and j<=Length(b) do
+            if a[i]=b[j] then return [-1]; fi;
+            if gap=fail or AbsInt(a[i]-b[j])-1<gap then gap:=AbsInt(a[i]-b[j])-1; fi;
+            if a[i]<b[j] then i:=i+1; else j:=j+1; fi;
+        od;
+    od;
+    if gap=fail then Error("missing common line"); fi;
+    return [gap];
+end;
+
+# A negative ordinal is already observed by the active frontier. Repeated
+# positive ordinals share one readout but never share owners or evidence.
+ACNumericRoles := function(labels)
+    local result,seen,i,x;
+    result:=[]; seen:=[];
+    for i in [1..Length(labels)] do
+        x:=labels[i];
+        if x=0 or AbsInt(x)>Length(labels) then Error("unknown scalar template"); fi;
+        if x>0 and not IsBound(seen[x]) then Add(result,i); fi;
+        seen[AbsInt(x)]:=true;
+    od;
+    return result;
+end;
