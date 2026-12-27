@@ -9,8 +9,8 @@ from scripts.v21_effect_invention import InventionAudit, validate_route
 from scripts.v21_read_generation import ReadGenerationAudit, source_scope, read_cases, unedited
 
 
-def verify_cycles(records, *, comparisons=None):
-    audit = ReadGenerationAudit(compare_uses=comparisons is not None)
+def verify_cycles(records, *, comparisons=None, factorized=False):
+    audit = ReadGenerationAudit(compare_uses=comparisons is not None, factorized=factorized)
     for row in records:
         audit.verify(row["packet"], row["source"], row["groups"], row["routes"],
                      invalid=set(row["invalid"]), ports=row["ports"])
@@ -48,6 +48,12 @@ class ReadGenerationTests(unittest.TestCase):
             read_cases(unedited(), dict(root="a"), 1, [dict(route, work=8)], ports=ports)
 
     def test_contract_precedes_loading_frames(self):
+        for factor, claimed in ((1, 0), (0, 1), (True, 1), (1, True), (2, 2)):
+            session = dict(effect_invention_version=1, read_generation_version=1,
+                           confirmation_source_version=2, frozen=False, read_factor_version=factor)
+            decision = dict(read_generation_version=1, read_factor_version=claimed)
+            with self.assertRaisesRegex(ValueError, "read factor protocol"):
+                InventionAudit().verify(session, decision, {}, {}, None, None)
         for options in (dict(frozen=True), dict(frozen=False, read_generation_version=True),
                         dict(frozen=False, confirmation_source_version=1), dict(frozen=False)):
             session = dict(effect_invention_version=1, read_generation_version=1,
@@ -62,6 +68,28 @@ if __name__ == "__main__":
     report = verify_cycles(emitted, comparisons=costs)
     assert report == verify_cycles(emitted)
     assert len(report["grants"]) == 2
+    first = emitted[0]["packet"]
+    if "execution" in first:
+        verified = verify_cycles(emitted, factorized=True)
+        assert verified["grants"] == report["grants"]
+        assert first["questions"] == 2 and len(first["sources"]) == 1
+        assert first["execution"]["reused"] and verified["counts"]["reused_rounds"] > 0
+        for field in ("missing", "representative", "charge", "order"):
+            changed = deepcopy(emitted)
+            current = changed[0]["packet"]
+            if field == "missing":
+                current.pop("execution")
+            elif field == "representative":
+                current["execution"]["reused"][0][1] += 1
+            elif field == "charge":
+                current["execution"]["executed"]["states"] += 1
+            else:
+                current["execution"]["reused"].reverse()
+            try:
+                verify_cycles(changed, factorized=True)
+            except ValueError:
+                continue
+            raise AssertionError("Forged execution "+field)
     parent, child = costs["publications"]
     assert child["prior"] == parent["definition"] and child["parent"] == parent["child"]
     used = {row["order"]: row for row in costs["applications"]}

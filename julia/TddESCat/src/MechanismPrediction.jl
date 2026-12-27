@@ -56,11 +56,12 @@ end
 
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
                               observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,
-                              rule=active.rule,numeric_cache=nothing)
+                              rule=active.rule,numeric_cache=nothing,guard_leaves_cache=nothing)
     history=guard_input(history,action["id"])
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
         parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
-    role_condition = role_boundary_condition(active.condition)
+    role_condition = isnothing(guard_leaves_cache) ? role_boundary_condition(active.condition) :
+        ranking_guard_leaves!(guard_leaves_cache,active.condition.atoms).role
     if source isa GuardQueryFrame
         source.frame === before || error("Open prediction belongs to another before frame")
     end
@@ -1779,17 +1780,21 @@ function rank_public!(rows,history=nothing,composing=false)
     rows
 end
 
-# The alternatives are frozen for the duration of one public menu.
-# Cache even the negative result, and preserve every occurrence and its
-# port wrapper. Never share a verdict, version or outgoing record.
-relation_leaf_cache()=IdDict{Vector{MotionPredicate},Vector{MotionPredicate}}()
+# A single walk of a frozen condition serves both the binding guard and
+# the subsequent relation consumer. Preserve absent and ambiguous roles,
+# ordered occurrences and ports. No truth value or authority is cached.
+const RankingGuardLeaves=@NamedTuple{role::Union{Nothing,RoleBoundary},relations::Vector{MotionPredicate}}
+relation_leaf_cache()=IdDict{Vector{MotionPredicate},RankingGuardLeaves}()
 
-function ranking_relation_leaves!(cache,terms)
+function ranking_guard_leaves!(cache,terms)
     get!(cache,terms) do
-        MotionPredicate[a for term in terms for a in guard_leaves(term)
-            if inner_predicate(a) isa RelationPredicate]
+        relations=MotionPredicate[]
+        role=read_role_boundary(terms,relations)
+        (;role,relations)
     end
 end
+
+ranking_relation_leaves!(cache,terms)=ranking_guard_leaves!(cache,terms).relations
 
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
@@ -1912,7 +1917,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 (;profiles=numeric_cache,work=shared_work,version=version(model))
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
-                source=guard_source,components=guard_components,numeric_cache=cache)
+                source=guard_source,components=guard_components,numeric_cache=cache,guard_leaves_cache=relation_leaves)
             if inspect_unseen
                 novel_output=output_observation(knowledge,model.rule,selected,values.frame,values.groups,values.enclosure,
                     action,history,output_domain,before;meters,observed_click,trained_click,role_index,numeric_cache)

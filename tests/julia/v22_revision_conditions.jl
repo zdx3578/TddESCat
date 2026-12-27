@@ -307,5 +307,24 @@ end
     revised=T.ranking_relation_leaves!(T.relation_leaf_cache(),terms)
     @test revised==T.MotionPredicate[first_read,second_read,first_read,second_read]
     @test length(got)==5
+    role=T.RoleBoundary([((1,0),UInt8(2))],UInt8[1],["a"])
+    wrapped=T.EffectPortPredicate(2,role)
+    alt=T.CompetingGuards([T.MotionPredicate[right,role],T.MotionPredicate[wrapped]])
+    withrole=T.MotionPredicate[alt,second_read]
+    for extra in (T.MotionPredicate[],T.MotionPredicate[role],T.MotionPredicate[wrapped],
+                  T.MotionPredicate[alt],T.MotionPredicate[first_read])
+        terms2=[withrole;extra]
+        stored=T.ranking_guard_leaves!(cache,terms2)
+        @test stored===T.ranking_guard_leaves!(cache,terms2)
+        allterms=[a for t in terms2 for a in T.guard_leaves(t)]
+        hits=filter(a->a isa T.RoleBoundary,allterms)
+        @test stored.role==T.role_boundary_condition((;atoms=terms2))==(length(hits)==1 ? role : nothing)
+        @test stored.relations==filter(a->T.inner_predicate(a) isa T.RelationPredicate,allterms)
+    end
+    previous=T.ranking_guard_leaves!(T.relation_leaf_cache(),withrole)
+    @test previous.role===role
+    push!(alt.alternatives[2],role)
+    @test isnothing(T.ranking_guard_leaves!(T.relation_leaf_cache(),withrole).role)
+    @test previous.role===role
 end
 end

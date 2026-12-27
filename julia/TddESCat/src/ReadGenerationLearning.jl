@@ -137,7 +137,7 @@ end
 function settle_read_generation!(journal,run,invalid)
     (;context,pass)=run
     (;selection,scope,order,status,shared,withdrawn)=context
-    pass.owner===current_task() && pass.program==selection.program.definition &&
+    pass.owner===current_task() && !pass.sealed && pass.program==selection.program.definition &&
         generation_review_context(journal,scope,invalid)==context || error("Stale generation decision")
     retained=pass.trace ? retained_generation_cases(pass,scope,order) : NamedTuple[]
     decision=if status!="available"
@@ -148,8 +148,16 @@ function settle_read_generation!(journal,run,invalid)
         review_generation_source!(journal,context,retained)
     end
     push!(journal.events,last(scope.events))
-    return (;journal.version,scope,order,program=pass.program,selection.proof,selection.epoch,
+    packet=(;journal.version,scope,order,program=pass.program,selection.proof,selection.epoch,
         shared,withdrawn,pass.questions,pass.counters,sources=String[r.id for r in retained],decision)
+    if !isempty(pass.reused)
+        packet=merge(packet,(;execution=read_factorization(pass)))
+    end
+    pass.sealed=true
+    pass.image=nothing
+    empty!(pass.depths)
+    empty!(pass.local_runs)
+    return packet
 end
 
 # The live program and the proposal are projections, not authorities.

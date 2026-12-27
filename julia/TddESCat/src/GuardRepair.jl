@@ -767,10 +767,25 @@ struct RoleBoundary <: MotionPredicate
     reads::Vector{String}
 end
 
-function role_boundary_condition(condition)
-    candidates = [leaf for atom in condition.atoms for leaf in guard_leaves(atom) if leaf isa RoleBoundary]
-    return length(candidates) == 1 ? only(candidates) : nothing
+function read_role_boundary(terms,relations=nothing)
+    role=nothing
+    multiple=false
+    for term in terms, leaf in guard_leaves(term)
+        if leaf isa RoleBoundary
+            if !isnothing(role)
+                isnothing(relations) && return nothing
+                multiple=true
+            end
+            role=leaf
+        elseif !isnothing(relations) && inner_predicate(leaf) isa RelationPredicate
+            # A relation retains its port wrapper, a role test is direct.
+            push!(relations,leaf)
+        end
+    end
+    return multiple ? nothing : role
 end
+
+role_boundary_condition(condition)=read_role_boundary(condition.atoms)
 
 predicate_record(p::RoleBoundary) = Dict("kind"=>"motion_role_boundary","offsets"=>p.offsets,
     "witnessed_role_colors"=>p.colors)

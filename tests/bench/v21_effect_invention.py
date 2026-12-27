@@ -16,7 +16,8 @@ def review(public, image, *, compare_reads=False):
         session = dict(frozen=False, effect_invention_version=1, confirmation_source_version=2,
                        effect_transport_version=image.get("effect_transport_version", 0),
                        phase_branch_version=image.get("phase_branch_version", 0),
-                       read_generation_version=image.get("read_generation_version", 0))
+                       read_generation_version=image.get("read_generation_version", 0),
+                       read_factor_version=image.get("read_factor_version", 0))
     else:
         session = json.loads((public / "learning/session.json").read_bytes())
     audit = InventionAudit(compare_reads=compare_reads)
@@ -42,7 +43,8 @@ def review(public, image, *, compare_reads=False):
                 decision = dict(effect_invention=row["decision"],
                                 effect_transport_version=session["effect_transport_version"],
                                 phase_branch_version=session["phase_branch_version"],
-                                read_generation_version=session["read_generation_version"])
+                                read_generation_version=session["read_generation_version"],
+                                read_factor_version=session.get("read_factor_version", 0))
                 check["effect_invention"] = row["judgment"]
             else:
                 decision = json.loads((public / "decisions" / ref).read_bytes())
