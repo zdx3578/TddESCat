@@ -593,7 +593,120 @@ function program_click_point(contract,shape)
     return any(c->(c[1],c[2]) == proof.point,shape) ? proof.point : nothing
 end
 
+# A start or continuation owns its own incoming edges. A frozen cursor
+# also owns the substitution when an actual step is checked. The initial
+# public menu must still include all continuations before that check.
+function program_click_clause(step,source,owner;bind=false)
+    index=length(step["effects"])
+    links=isnothing(owner) || owner.next_step==1 ? () : owner.program.shared[owner.next_step-1]
+    outgoing=isempty(links) ? () : owner.outputs
+    parameter=bind && !isnothing(owner) ? owner.program.parameters[owner.next_step].command : nothing
+    fixed=!isnothing(parameter) && haskey(owner.substitution,parameter)
+    support=fixed ? owner.substitution[parameter].value : nothing
+    (;contract=source.contract,index,links,outgoing,parameter,fixed,support,
+        source_before=get(step,"before_ref",nothing))
+end
+
+# The public raster has a fixed 64-column address space. Transport its
+# membership as sorted disjoint intervals, independently of support order.
+# Exact value labels and the unsorted source occurrence stay with the caller.
+function program_address_runs(shape)
+    addresses=Int[]
+    for (x,y,_) in shape
+        coord(x) && coord(y) || error("Invalid public program member")
+        push!(addresses,Int(x)+64Int(y))
+    end
+    sort!(addresses)
+    runs=Int[]
+    for p in addresses
+        if isempty(runs) || p>last(runs)+1
+            push!(runs,p,p)
+        else
+            runs[end]=p
+        end
+    end
+    runs
+end
+
+function native_program_clicks(worker,clauses,groups,permitted)
+    isempty(clauses) && return NamedTuple[]
+    labels=ProgramPortLabels()
+    geometry=Dict{String,Int}()
+    appearance=Dict{String,Int}()
+    input=IOBuffer()
+    println(input,length(clauses))
+    println(input,"-2 ",length(groups),' ',Int(permitted))
+    split=any(c->length(c.links)>1,clauses)
+    for shape in groups
+        grid=support_grid(shape)
+        form=program_label!(geometry,semantic_hash([(x,y) for (x,y,_) in grid.canonical]))
+        exact=program_label!(appearance,semantic_hash(grid.canonical))
+        println(input,join((form,exact,anchor(shape)...,grid.unit),' '))
+        write_program_port!(input,labels,shape,split)
+        runs=program_address_runs(shape)
+        println(input,length(runs)÷2)
+        println(input,join(runs,' '))
+    end
+    for clause in clauses
+        c=clause.contract
+        form=program_label!(geometry,c["geometry"])
+        exact=isnothing(c["appearance"]) ? 0 : program_label!(appearance,c["appearance"])
+        fixed=clause.fixed ? program_label!(labels.values,clause.support) : 0
+        dir=Int(get(c,"direction","screen_xy")=="screen_xy")
+        delta=c["offset"]
+        x,y=(delta isa Tuple || delta isa AbstractVector) && length(delta)==2 &&
+            all(coord,delta) ? delta : (-1,-1)
+        d=c["denominator"]
+        denominator=strict_integer(d) && 1<=d<=64 ? Int(d) : 0
+        println(input,join((form,exact,dir,x,y,denominator,fixed,clause.index+1,
+            length(clause.outgoing),length(clause.links)),' '))
+        for port in clause.outgoing
+            write_program_port!(input,labels,port,length(clause.links)>1)
+        end
+        for (i,j) in clause.links
+            println(input,Int(i)+1,' ',Int(j)+1)
+        end
+    end
+    raw=NativeActionCategory.exchange(worker,input,"wire_schedule")
+    out=NamedTuple[]
+    pos=1
+    for clause in clauses
+        pos+12<=length(raw) || error("Truncated command correspondence")
+        n=raw[pos]
+        rejected=Tuple(@view raw[pos+1:pos+12])
+        pos+=13
+        0<=n<=length(groups) && all(r->0<=r<=length(groups),rejected) &&
+            sum(rejected)+n==length(groups) && pos+3n<=length(raw)+1 ||
+            error("Incomplete command correspondence")
+        hits=NamedTuple[]
+        prior=0
+        for _ in 1:n
+            k,x,y=raw[pos],raw[pos+1],raw[pos+2]
+            pos+=3
+            permitted && prior<k<=length(groups) && coord(x) && coord(y) &&
+                any(c->(c[1],c[2])==(x,y),groups[k]) || error("Invalid public command position")
+            prior=k
+            push!(hits,(;action=Dict("id"=>6,"x"=>x,"y"=>y),support=groups[k],
+                clause.contract,clause.parameter,clause.source_before))
+        end
+        push!(out,(;hits,rejected))
+    end
+    pos==length(raw)+1 || error("Surplus command correspondence")
+    return out
+end
+
 function program_click_bindings(step,groups;cursor=nothing,source=recorded_program_click(step))
+    isnothing(source) && return NamedTuple[]
+    worker=NativeActionCategory.CHANNEL[]
+    if !isnothing(worker)
+        clause=program_click_clause(step,source,cursor;bind=true)
+        return only(native_program_clicks(worker,(clause,),groups,true)).hits
+    end
+    isnothing(LIVE_AUTHORITY[]) || error("Missing native command solver")
+    recorded_program_click_bindings(step,groups;cursor,source)
+end
+
+function recorded_program_click_bindings(step,groups;cursor=nothing,source=recorded_program_click(step))
     hits = NamedTuple[]
     isnothing(source) && return hits
     contract = source.contract
@@ -789,12 +902,19 @@ end
 function program_click_actions(knowledge,cursor,groups,available;continuations=(),include_starts=isnothing(cursor))
     6 in available || return Dict{String,Int}[]
     actions = Dict{String,Int}[]
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && !isnothing(LIVE_AUTHORITY[]) && error("Missing native command menu")
+    clauses=NamedTuple[]
     matches = Dict{String,Vector{NamedTuple}}()
     function add!(step,owner)
         source = recorded_program_click(step)
         isnothing(source) && return
+        if !isnothing(worker)
+            push!(clauses,program_click_clause(step,source,owner))
+            return
+        end
         hits = get!(matches,semantic_hash(source.contract)) do
-            program_click_bindings(step,groups;source)
+            recorded_program_click_bindings(step,groups;source)
         end
         links = isnothing(owner) || owner.next_step==1 ? () : owner.program.shared[owner.next_step-1]
         for hit in hits
@@ -811,6 +931,11 @@ function program_click_actions(knowledge,cursor,groups,available;continuations=(
     for pending in Iterators.flatten((active,continuations))
         checkbounds(Bool,pending.program.steps,pending.next_step) || continue
         add!(pending.program.steps[pending.next_step],pending)
+    end
+    if !isnothing(worker)
+        for result in native_program_clicks(worker,clauses,groups,6 in available)
+            append!(actions,(hit.action for hit in result.hits))
+        end
     end
     return unique!(actions)
 end
