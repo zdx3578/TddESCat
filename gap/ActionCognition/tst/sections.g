@@ -251,3 +251,29 @@ ACTestBoundary := function()
     Print("program boundaries checked 7\n");
 end;
 ACTestBoundary();
+
+ACTestBindingPreimages:=function()
+    local columns,patterns,bound,image,permitted,expected,got,count;
+    columns:=[[0,[[0,7],[1,8],[2,9]]],[1,[[7,2],[8,2],[9,1]]]];
+    patterns:=[[[0,0,2,0],[1,0,2,2]],[[0,0,2,0],[1,0,2,2],[1,0,7,1]],
+               [[0,0,2,0],[1,0,2,2],[1,0,9,1]],[[0,0,1,2],[1,0,2,2]]];
+    bound:=ACBindingPreimages(columns,patterns);
+    if bound<>[[[0,0,[2]],[1,0,[0,1]]],[[0,0,[2]],[1,0,[0]]],
+                [[0,0,[2]],[1,0,[]]],[[0,0,[2]],[1,0,[0,1]]]] then
+        Error("lost same-site constraints or crossed a map");
+    fi;
+    count:=0;
+    for image in Tuples([0,1,2],4) do
+        for permitted in Tuples([false,true],4) do
+            expected:=Filtered([1..3],i->permitted[i] and image[i]=2 and image[i+1] in [0,1]);
+            got:=ACRebind(1,4,image,[bound[1]],fail,permitted);
+            if got[4]<>Length(expected) or got{[5..Length(got)]}<>Flat(List(expected,i->[i-1,0])) then
+                Error("wrong projected role domain");
+            fi;
+            if ACRebind(1,4,image,[bound[3]],fail,permitted)[4]<>0 then Error("inconsistent role"); fi;
+            count:=count+1;
+        od;
+    od;
+    Print("Projected member domains: ",count,"\n");
+end;
+ACTestBindingPreimages();

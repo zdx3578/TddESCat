@@ -154,6 +154,33 @@ ACReadClicks := function(stream,n,parameters)
     return ACProgramClicks(shapes,programs,parameters[3]=1);
 end;
 
+# A projected member can have several raw preimages. Carry its finite
+# maps once per question, then bind all origins on a single public image.
+ACReadBindingPreimages := function(stream,n,height,width)
+    local image,header,mask,domain,i,columns,parent,point,patterns;
+    if n<1 or height<1 or width<1 then Error("invalid binding image"); fi;
+    image:=ACRead(stream,height*width);
+    header:=ACRead(stream,3);
+    if Minimum(header)<0 or not header[2] in [0,1] or header[3]>height*width then
+        Error("invalid binding domain");
+    fi;
+    mask:=List([1..height*width],i->header[2]=0);
+    if header[3]>0 then
+        domain:=ACRead(stream,header[3]);
+        if not IsSet(domain) or Minimum(domain)<1 or Maximum(domain)>height*width then
+            Error("invalid binding positions");
+        fi;
+        for point in domain do mask[point]:=header[2]=1; od;
+    fi;
+    columns:=[];
+    for i in [1..header[1]] do
+        parent:=ACRead(stream,1)[1];
+        Add(columns,[parent,ACReadGroup(stream,2)]);
+    od;
+    patterns:=List([1..n],i->ACReadGroup(stream,4));
+    return ACRebind(height,width,image,ACBindingPreimages(columns,patterns),fail,mask);
+end;
+
 ACRequest := function(stream,op,n,state,initial)
     local a,m,legs,answers,rows,revision,parameters,width,i;
     if op="matches" then
@@ -221,6 +248,7 @@ ACRequest := function(stream,op,n,state,initial)
         return ACInverseOffsets(a,List([1..n],i->ACReadGroup(stream,2)));
     elif op="rebind" then
         parameters:=ACRead(stream,initial);
+        if parameters[1]<0 then return ACReadBindingPreimages(stream,n,-parameters[1],parameters[2]); fi;
         if Minimum(parameters)<1 then Error("empty visibility"); fi;
         a:=ACRead(stream,Product(parameters));
         return ACRebind(parameters[1],parameters[2],a,List([1..n],i->ACReadGroup(stream,3)),fail);
