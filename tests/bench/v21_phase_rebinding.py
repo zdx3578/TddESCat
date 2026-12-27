@@ -119,6 +119,72 @@ def check_positions(raw, order, selected, source):
         require(np.isfinite(raw[key]) and raw[key] >= 0, "unpriced role order")
 
 
+def check_guard_phases(cert, events, observation):
+    """Reread each rebound component, independent of the Julia similarity and ranking."""
+    from dataclasses import replace
+    from scripts.v14_public_prefix import receipt_boundary
+    from scripts.v21_order_transfer import role_inputs
+    from tests.bench.v14_numeric_process import guard_role_order
+
+    report = cert["role_recall"]
+    mapping = guard_role_order(cert)
+    views = cert["incidence_views"]
+    require(views and all(v["operands"] == views[0]["operands"] for v in views),
+            "guard role has no common occurrence witness")
+    operands = views[0]["operands"]
+    require(len(operands) == len(mapping), "missing guard source")
+    history = {}
+
+    def previous(ref):
+        if ref not in history:
+            codes, seen, key = [], set(), ref
+            while key is not None:
+                require(key not in seen, "cyclic guard command history")
+                seen.add(key)
+                event = events[key]
+                code, before = event["action"]["id"], event["before_ref"]
+                if code not in range(1, 7) or before is None:
+                    break
+                prior, current = observation(before), observation(key)
+                h, w = len(prior["frame"][-1]), len(prior["frame"][-1][0])
+                if (receipt_boundary(event, prior, current) != "continuous" or current["state"] != "NOT_FINISHED"
+                        or any(len(f) != h or any(len(r) != w for r in f) for f in current["frame"])):
+                    break
+                codes.append(code)
+                key = before
+            history[ref] = tuple(reversed(codes))
+        return history[ref]
+
+    def features(pos):
+        i = mapping[pos-1]
+        operand, row = operands[i], cert["comparison"][i]
+        eid, before = row["event_ref"], row["before_ref"]
+        event = events[eid]
+        require(event["before_ref"] == before == operand["before"] and eid == operand["event"]
+                and event["completion"] == "confirmed" and not operand.get("grouping"),
+                "unverified guard occurrence")
+        action, prior = event["action"], observation(before)
+        frame, support = prior["frame"][-1], operand["support"]
+        roles = role_inputs(prior, action, previous(before), {})
+        cells = {(x, y) for x, y, _ in support}
+        require(cells and len(cells) == len(support) and min(cells) in roles
+                and cells == roles[min(cells)].cells and all(frame[y][x] == c for x, y, c in support),
+                "inexact guard members")
+        role = roles[min(cells)]
+        # The trial reader has no closed command menu or mechanism observation.
+        role = replace(role, axes=(*role.axes[:2], None, role.axes[3], None, role.axes[5]))
+        key = (prior["game_id"], prior["guid"], prior["levels_completed"], len(frame), len(frame[0]),
+               action["id"], role.key)
+        return key, tokens(role, action), (tuple(sorted(map(tuple, support))), action)
+
+    target, words, binding = features(report["query"])
+    others = [features(p) for p in report["positions"]]
+    require(all(key == target and identity != binding for key, _, identity in others), "foreign guard binding")
+    score = Phases(tomllib.loads(CONFIG.read_text())["symbols"]).score(words, [item[1] for item in others])
+    require(score["order"] == report["order"] and score["ties"] == report["ties"], "inconsistent phase response")
+    return dict(query=report["query"], inspected=len(others), first=report["first_valid"])
+
+
 def check_phases(paths, limit, proposals, verified):
     # The reference was checked by scripts.v21_order_transfer. Reconstruct
     # the action domain again and align every role to that exact comparison.

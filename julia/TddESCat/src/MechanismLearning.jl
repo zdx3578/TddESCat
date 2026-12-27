@@ -383,7 +383,10 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             end
             operands = published_only ? () : published_guard_operands(knowledge)
             isnothing(index) && (index=AssociationIndex())
-            query = construct_relation(examples;index,registered=association && !isnothing(knowledge),
+            role_proposal = if local_guards && !isnothing(local_sources)
+                phase_guard_recall(association_scope,local_sources,last(examples))
+            end
+            query = construct_relation(examples;index,role_proposal,registered=association && !isnothing(knowledge),
                 operands,port=slot,methods,local_sources,published_only,guard_scope=rule.id,joint_work=get(limits,:guard_work,nothing),
                 search_history=isnothing(knowledge) ? nothing : get(knowledge.access.languages,GUARD_SEARCH_HISTORY,nothing))
             isnothing(query) && continue

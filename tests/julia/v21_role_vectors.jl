@@ -114,3 +114,101 @@ end
     @test T.index_phase_role!(index,yes.paid)==address
     @test T.guard_role_proposal(index,query,focus,rows)==p
 end
+
+@testset "同域移位且缺原位证据，向量只重排精确成员" begin
+    T=TddESCat
+    function source(id,x,neighbor;left=true,shade=9,positive=left,action=1,history=Int[],click=nothing)
+        frame=zeros(UInt8,6,7)
+        frame[3,x+1]=shade
+        frame[3,x+(left ? 0 : 2)]=neighbor
+        ex=T.MotionExample(id,"before"*id,action,frame,copy(frame),history,nothing,click)
+        binding=T.MotionBinding(T.ColorCell[(x,2,shade)],(x,2))
+        return T.AssociationExample(ex,binding,positive ? T.proven : T.disproven)
+    end
+    a,b,c=source("a",2,2;left=false),source("b",2,3),source("c",3,3)
+    scope=("scene",0,size(c.sample.before))
+    xs=[a,b,c]
+    baseline=T.construct_relation(xs;local_sources=xs)
+    @test isnothing(T.phase_guard_recall(scope,xs,c))
+    Base.ScopedValues.with(T.GUARD_PHASE_RECOVERY=>true) do
+        p=T.phase_guard_recall(scope,xs,c)
+        @test p.positions==[1,2] && p.query==3 && p.proposal.order==[2,1]
+        @test T.apply_role_proposal(xs,p)==[b,a,c]
+        @test xs==[a,b,c]
+        model=T.construct_relation(xs;local_sources=xs,role_proposal=p)
+        @test Set(model.candidates)==Set(baseline.candidates)
+        log=model.certificate["role_recall"]
+        @test log["prior_events"]==["a","b","c"] && log["control"]===false
+        @test model.certificate["recalled_events"]==["b","a","c"]
+        @test log["first_valid"]==first(model.candidates)
+        for m in (model,baseline), e in xs
+            @test T.evaluate_relation_predicate(m,e.sample.before,e.binding,e.sample.before_id)==e.verdict
+        end
+        @test isnothing(T.phase_guard_recall(scope,[a,c],c))
+        @test isnothing(T.phase_guard_recall(scope,[a,b,c,source("other",3,2)],c))
+        @test isnothing(T.phase_guard_recall(("scene",0,(100,100)),xs,c))
+        @test isnothing(T.phase_guard_recall(scope,[b,a,c],c))
+        @test_throws ErrorException T.apply_role_proposal([a,c],p)
+        @test_throws ErrorException T.apply_role_proposal([a,b,source("c",4,3)],p)
+        @test_throws ErrorException T.apply_role_proposal([a,source("b",2,3;history=[2]),c],p)
+        @test_throws ErrorException T.apply_role_proposal(xs,merge(p,(;positions=[1,1])))
+        # Same public scene and same phase but a different precise member.
+        wrong=T.AssociationExample(b.sample,T.MotionBinding(T.ColorCell[(2,2,8)],(2,2)),T.proven)
+        @test_throws ErrorException T.apply_role_proposal([a,wrong,c],p)
+        @test isnothing(T.phase_guard_recall(scope,[a,wrong,c],c))
+        extra=source("d",1,4;action=2)
+        others=[a,extra,c,b]
+        held=T.phase_guard_recall(scope,others,c)
+        @test T.apply_role_proposal(others,held)==[b,extra,c,a]
+        @test isnothing(T.phase_guard_recall(scope,[a,extra,c],c))
+        # No after-frame or verdict inferred by the similarity function.
+        fill!(c.sample.after,8)
+        @test T.phase_guard_recall(scope,xs,c).proposal.scores==p.proposal.scores
+        click=source("point",3,3;action=6,click=(0,0))
+        @test isnothing(T.phase_guard_occurrence(scope,click))
+        point=source("point",3,3;action=6,click=(3,2))
+        @test T.phase_guard_occurrence(scope,point).role.point==(0,0)
+        if !isempty(ARGS)
+            frames=Dict(e.sample.before_id=>[collect(row) for row in eachrow(e.sample.before)] for e in xs)
+            T.atomic_json(only(ARGS),(;frames,pair=[(;certificate=m.certificate,
+                certificate_sha256=m.certificate_sha) for m in (baseline,model)]))
+        end
+    end
+end
+
+@testset "普通守卫拟合只在启用认知的当前会话读取重排" begin
+    T=TddESCat
+    function bound_trial(id,x,left)
+        before=zeros(UInt8,8,9)
+        before[3,x+1]=9
+        before[3,x+(left ? 0 : 2)]=left ? 3 : 2
+        after=copy(before)
+        if left
+            after[3,x+1]=0
+            after[5,x+1]=9
+        end
+        T.PublicTrial(T.MotionExample(id,"before"*id,1,before,after,Int[]),Dict("id"=>1))
+    end
+    scope=("scene",0,(8,9))
+    trials=[bound_trial("a",2,false),bound_trial("b",2,true),bound_trial("c",3,true)]
+    sample=trials[2].sample
+    support=T.point_component(T.public_components(sample.before),(2,2))
+    effect=T.EffectModel(:translation,T.shape_template(support),nothing,[0,2],T.MotionShape(),false)
+    rule=T.JointMechanism("guard",1,[effect],[],sample.event_id,[T.anchor(support)],[(0,0)],UInt8[0],nothing,nothing)
+    limits=(;context_radii=(1,2),allow_full_frame=false,history_lengths=(1,),relation_guards=true,association=false)
+    function inspect_fit(contract,frozen)
+        T.with_session_learning(contract,frozen) do
+            result=T.fit_joint_condition(rule,trials,limits;association_scope=scope)
+            only([p for part in result.condition.atoms for atom in T.guard_leaves(part)
+                for p in (T.inner_predicate(atom),) if p isa T.RelationPredicate])
+        end
+    end
+    contract=Dict("common_action_version"=>T.COMMON_ACTION_VERSION)
+    baseline=inspect_fit(Dict{String,Int}(),false)
+    active=inspect_fit(contract,false)
+    held=inspect_fit(contract,true)
+    @test !haskey(baseline.certificate,"role_recall") && !haskey(held.certificate,"role_recall")
+    @test active.certificate["role_recall"]["order"]==[2,1]
+    @test Set(active.candidates)==Set(baseline.candidates)==Set(held.candidates)
+    @test !T.GUARD_PHASE_RECOVERY[]
+end

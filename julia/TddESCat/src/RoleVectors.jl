@@ -203,6 +203,7 @@ function guard_role_proposal(index,query,role,rows)
 end
 
 function apply_role_proposal(recalled,proposal)
+    hasproperty(proposal,:positions) && return apply_phase_guard(recalled,proposal)
     length(proposal.order)==length(recalled)==length(proposal.witnesses) && isperm(proposal.order) ||
         error("Role proposal changed the guard domain")
     for (e,w) in zip(recalled,proposal.witnesses)
@@ -220,4 +221,107 @@ function apply_role_proposal(recalled,proposal)
             error("Role proposal failed exact support check")
     end
     return recalled[proposal.order]
+end
+
+# Only an open, locally ambiguous binding can ask for a different verification
+# order. No index or features survive into the next trial population.
+const GUARD_PHASE_RECOVERY=Base.ScopedValues.ScopedValue(false)
+
+role_configuration()=TOML.parsefile(normpath(joinpath(@__DIR__,"../../../config/v21_role_vectors.toml")))
+
+function phase_guard_occurrence(scope,e)
+    s,b=e.sample,e.binding
+    b isa MotionBinding && isnothing(b.grouping) && !isempty(b.support) &&
+        guard_command(s.action) && size(s.before)==scope[3] || return nothing
+    site=first(b.support)
+    x,y=site[1],site[2]
+    checkbounds(Bool,s.before,y+1,x+1) || return nothing
+    scene=rebind_scene(s.before)
+    i=scene.labels[y+1,x+1]
+    i>0 || return nothing
+    part=scene.roles[i]
+    part.origin==b.anchor && sort(part.cells)==sort(b.support) || return nothing
+    action=Dict("id"=>s.action)
+    if s.action==6
+        isnothing(s.click) && return nothing
+        x,y=s.click
+        checkbounds(Bool,s.before,y+1,x+1) && scene.labels[y+1,x+1]==i || return nothing
+        action["x"],action["y"]=s.click
+    end
+    # MotionExample does not carry the complete legal menu. It cannot
+    # certify absence of a command, or an unobserved mechanism.
+    ports=order_value(REBINDING_VIEWS.condition,REBINDING_SCHEMA*"condition",String[];possible=nothing)
+    temporal=order_value(REBINDING_VIEWS.time,REBINDING_SCHEMA*"time",
+        [relative_command(id,s.action) for id in Iterators.reverse(s.previous_actions)])
+    role=before_role_orders(RebindingHistory(scope[1],s.before_id),action,scene,i,temporal,ports)
+    root=semantic_hash((scope,frame_key(s.before),s.previous_actions,action))
+    return (;game=scope[1],event=s.event_id,before=s.before_id,action,role,root)
+end
+
+function phase_guard_recall(scope,sources,current)
+    GUARD_PHASE_RECOVERY[] && scope isa Tuple && length(scope)==3 && scope[1] isa String &&
+        length(sources)>=3 || return nothing
+    b,s=current.binding,current.sample
+    b isa MotionBinding && isnothing(b.grouping) && !isempty(b.support) || return nothing
+    query=findlast(e->e===current,sources)
+    isnothing(query) && return nothing
+    positions=Int[]
+    for (i,e) in pairs(sources)
+        p,t=e.binding,e.sample
+        p isa MotionBinding && isnothing(p.grouping) && length(p.support)==length(b.support) &&
+            t.action==s.action && t.event_id!=s.event_id && t.before_id!=s.before_id || continue
+        # An exact member binding in the same place needs no proposal.
+        if p.anchor==b.anchor && t.click==s.click && sort(p.support)==sort(b.support)
+            return nothing
+        end
+        push!(positions,i)
+    end
+    length(positions)>=2 || return nothing
+    q=phase_guard_occurrence(scope,current)
+    isnothing(q) && return nothing
+    rows=NamedTuple[]
+    active=Int[]
+    for i in positions
+        row=phase_guard_occurrence(scope,sources[i])
+        isnothing(row) && continue
+        row.root!=q.root && row.role.key==q.role.key || continue
+        push!(active,i)
+        push!(rows,row)
+    end
+    length(active)>=2 && any(i->sources[i].verdict==proven,active) &&
+        any(i->sources[i].verdict==disproven,active) || return nothing
+    proposal=guard_role_proposal(RolePhaseIndex(role_configuration()["symbols"]),
+        (;q.game,q.before,q.root,q.action,roles=[q.role]),q.role,rows)
+    issorted(proposal.order) && return nothing
+    return (;scope,query,focus=q,positions=active,proposal,roots=[r.root for r in rows],
+        events=[(e.sample.event_id,e.sample.before_id) for e in sources])
+end
+
+function apply_phase_guard(recalled,plan)
+    active=plan.positions
+    plan.events==[(e.sample.event_id,e.sample.before_id) for e in recalled] &&
+        issorted(active) && allunique(active) && all(i->1<=i<=length(recalled),active) &&
+        1<=plan.query<=length(recalled) && plan.query ∉ active ||
+        error("Changed local guard population")
+    q=phase_guard_occurrence(plan.scope,recalled[plan.query])
+    !isnothing(q) && q.root==plan.focus.root && q.role.key==plan.focus.role.key &&
+        q.role.site==plan.focus.role.site && q.before==plan.proposal.before ||
+        error("Changed local guard query")
+    length(active)==length(plan.roots)==length(plan.proposal.witnesses) ||
+        error("Changed guard context domain")
+    for (i,root,witness) in zip(active,plan.roots,plan.proposal.witnesses)
+        s=recalled[i].sample
+        action=witness.action
+        semantic_hash((plan.scope,frame_key(s.before),s.previous_actions,action))==root ||
+            error("Changed guard context")
+    end
+    ordered=copy(recalled)
+    ordered[active]=apply_role_proposal(recalled[active],plan.proposal)
+    return ordered
+end
+
+function phase_guard_receipt(plan,first_valid)
+    return Dict("query"=>plan.query,"positions"=>plan.positions,"order"=>plan.proposal.order,
+        "ties"=>plan.proposal.groups,"prior_events"=>first.(plan.events),
+        "first_valid"=>first_valid,"control"=>false)
 end
