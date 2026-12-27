@@ -72,3 +72,59 @@ class MotionVotes(TestCase):
         self.frozen["claim-p"]["holds"] = False
         with self.assertRaises(ValueError):
             self.votes()
+
+    def test_unknown_count_with_an_observed_contrary_sibling(self):
+        from scripts.v21_question_readings import counterexample_ports, checked_missing_count, joint_count_owners
+        sibling = self.declared["p"]
+        sibling.update(value=[1, 0])
+        self.frozen["claim-p"] = deepcopy(sibling)
+        motion = self.rows[1]
+        motion.update(joint_status="refuted", status="unknown", agreement="unknown", raw_effect=False)
+        count = dict(sibling, channel="count-u", port=2, query_ref="count", numeric_scope="u", value=3,
+                     source_slice=None, binding=None)
+        self.declared["count"] = count
+        self.frozen["claim-count"] = deepcopy(count)
+        missing = dict(motion, channel="count-u", query_ref="count", observable=False,
+                       observation_reason="local_receipt_incomplete", raw_value=None, actual=None, raw_effect=None)
+        scope = dict(family="count", source=dict(include_displays=False))
+        keys = set(self.frozen)
+        frame = self.frame["frame"][-1]
+
+        def check(rows, after=frame):
+            proofs = counterexample_ports(self.declared, rows, self.frozen, self.event, keys, {"b"}, frame, after)
+            return checked_missing_count(count, self.frozen["claim-count"], missing, self.event, keys,
+                                         {"b"}, scope, joint_count_owners(self.declared.values()), proofs)
+
+        self.assertEqual(check([missing, motion]), "unknown")
+        backup = dict(sibling, port=3, query_ref="backup")
+        self.declared["backup"] = backup
+        self.frozen["claim-backup"] = deepcopy(backup)
+        keys.add("claim-backup")
+        other = dict(motion, query_ref="backup")
+        for order in ([motion, missing, other], [other, missing, motion]):
+            ports = counterexample_ports(self.declared, order, self.frozen, self.event, keys, {"b"}, frame, frame)
+            self.assertEqual(ports, {("v", "s", "c"): {1: {"p"}, 3: {"backup"}}})
+        self.assertEqual(check([other, missing]), "unknown")
+        self.assertEqual(check([motion, missing]), "unknown")
+        self.assertEqual(check([dict(motion, independent=True, status="refuted", agreement="refuted"), missing]),
+                         "unknown")
+        with self.assertRaises(ValueError):
+            check([missing])
+        with self.assertRaises(ValueError):
+            check([missing, motion], [[0, 0, 1, 1], [0, 0, 0, 0]])
+        for field, value in (("context", "other"), ("definition_version", "old"), ("semantic_digest", "x"),
+                             ("port", 2), ("value", [0, 0])):
+            with self.subTest(field=field):
+                original = sibling[field]
+                sibling[field] = self.frozen["claim-p"][field] = value
+                with self.assertRaises(ValueError):
+                    check([missing, dict(motion, **{field: value})])
+                sibling[field] = self.frozen["claim-p"][field] = original
+        for bad in (dict(actual=3), dict(raw_effect=True), dict(status="refuted"), dict(joint_status="established"),
+                    dict(independent=True)):
+            with self.subTest(bad=bad):
+                saved = missing.copy()
+                missing.update(bad)
+                with self.assertRaises(ValueError):
+                    check([motion, missing])
+                missing.update(saved)

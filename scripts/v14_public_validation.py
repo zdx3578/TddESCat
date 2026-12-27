@@ -2862,13 +2862,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     component_views = {}
     port_reads = None
     from scripts.v21_question_readings import (
-        check_numeric_receipt, checked_missing_count, count_residual, joint_count_owners, measured_base,
+        check_numeric_receipt, checked_missing_count, count_residual, counterexample_ports, joint_count_owners, measured_base,
     )
     published = {ref for c in decision.get("question_contracts", ())
                  if c["source"] == "base" and c["reason"] == "published_joint_effects"
                  for ref in c["queries"]}
     incomplete_counts = None
-    joint_counts = None
+    joint_counts = joint_failures = None
     event_reads = set(prediction.get("event_reads", ()))
     scope_keys = set(prediction.get("query_scope", ()))
     def numeric_groups(index):
@@ -2966,7 +2966,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 if incomplete_counts:
                     if joint_counts is None:
                         joint_counts = joint_count_owners(queries.values())
-                    if pending := checked_missing_count(q, pre, row, event, scope_keys, event_reads, numeric_scope, joint_counts):
+                        joint_failures = counterexample_ports(queries, contracts, frozen, event, scope_keys, event_reads,
+                                                              prior["frame"][-1], response["frame"][-1])
+                    if pending := checked_missing_count(q, pre, row, event, scope_keys, event_reads, numeric_scope,
+                                                        joint_counts, joint_failures):
                         question_effects[ref] = pending
         if (question_effects is not None and ref in published and key and not typed_quantity
                 and row.get("observation_reason") == "observed" and row.get("independent") is True

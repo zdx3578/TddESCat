@@ -153,9 +153,52 @@ def joint_count_owners(queries):
     return {count_owner(q) for q in queries if type(q.get("port")) is int and q["port"] > 1}
 
 
-def checked_missing_count(q, pre, row, event, scope_keys, reads, scope, joint):
+def counterexample_ports(queries, contracts, frozen, event, scope_keys, reads, before, after):
+    """Reconstruct contrary public observations per joint source.
+
+    Qualifications can repeat the same physical port. Keep its port number
+    so that it cannot certify a missing reading of that very port.
+    """
+    from scripts.v14_public_validation import PublicPortReads
+
+    requested = {count_owner(queries[r["query_ref"]]) for r in contracts
+                 if r.get("joint_status") == "refuted" and r.get("observation_reason") == "local_receipt_incomplete"
+                 and queries[r["query_ref"]].get("numeric_scope")}
+    if not requested:
+        return {}
+    images = PublicPortReads(before, after)
+    found = {}
+    for r in contracts:
+        if (r.get("joint_status") != "refuted" or r.get("observable") is not True
+                or r.get("observation_reason") != "observed" or r.get("raw_effect") is not False):
+            continue
+        q = queries[r["query_ref"]]
+        owner = count_owner(q)
+        if (owner not in requested or q.get("joint_prediction") is not None
+                or q["guard"] != "proven" or q["holds"] is not True or q["value"] is None
+                or not q["channel"].startswith(("translation-", "pigment-"))):
+            continue
+        check_numeric_identity(q, frozen["claim-"+q["query_ref"]], r, event, scope_keys, reads)
+        if (q["action"] != event["action"] or type(q["port"]) is not int or q["port"] < 1
+                or r["actual"] != r["raw_value"] or r["raw_value"] == q["value"]
+                or r["applicability"] != "applicable" or type(r["independent"]) is not bool
+                or r["agreement"] != r["status"]
+                or r["status"] != ("refuted" if r["independent"] else "unknown")):
+            raise ValueError("Invalid joint counterexample port")
+        witness = images.read(q, r)
+        if not witness:
+            continue
+        x, y = (min(c[i] for c in witness["support"]) for i in range(2))
+        family = q["channel"].split("-", 1)[0]
+        if q["channel"] != f"{family}-{x}-{y}":
+            raise ValueError("Joint counterexample moved its component")
+        found.setdefault(owner, {}).setdefault(q["port"], set()).add(q["query_ref"])
+    return found
+
+
+def checked_missing_count(q, pre, row, event, scope_keys, reads, scope, joint, counterexamples=None):
     """A dependent port can remain pending, but cannot acquire a measurement."""
-    if not missing_count(q, row, scope):
+    if not missing_count(q, row, scope, counterexamples):
         return None
     check_numeric_identity(q, pre, row, event, scope_keys, reads)
     bound = q["source_slice"] is not None and q["binding"] is not None
@@ -164,7 +207,7 @@ def checked_missing_count(q, pre, row, event, scope_keys, reads, scope, joint):
     return "unknown"
 
 
-def missing_count(q, row, scope):
+def missing_count(q, row, scope, counterexamples=None):
     """A visible raw count alone cannot settle a non-display local count query."""
     if (scope["family"] != "count" or scope["source"]["include_displays"] is not False
             or row.get("observation_reason") != "local_receipt_incomplete"):
@@ -173,7 +216,12 @@ def missing_count(q, row, scope):
     negative = q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
     if not (applicable or negative):
         return False
-    if (row["observable"] is not False or row["joint_status"] != "unresolved"
+    expected = "unresolved"
+    if counterexamples:
+        siblings = counterexamples.get(count_owner(q), {})
+        if any(port != q["port"] and refs for port, refs in siblings.items()):
+            expected = "refuted"
+    if (row["observable"] is not False or row["joint_status"] != expected
             or row["status"] != "unknown" or row["agreement"] != "unknown"
             or row["applicability"] != ("applicable" if applicable else "inapplicable")
             or any(row[k] is not None for k in ("actual", "raw_value", "raw_effect"))):
