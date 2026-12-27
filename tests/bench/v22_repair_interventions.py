@@ -8,6 +8,7 @@ reconstructed before the list of both arms is frozen.
 import argparse
 from collections import Counter, defaultdict
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 from pathlib import Path
 from time import time_ns
@@ -19,18 +20,107 @@ from tests.bench.v21_quotient_live import verify_bundle
 from tests.bench.v21_unseen_protocol import canonical, require
 
 
-def schedule(history, rows, links):
+def sealed_decision(public, entry):
+    record = (public / "decisions" / (entry["command"] + ".json")).read_bytes()
+    require(entry["decision"] and sha256(record).hexdigest() == entry["decision"], "Changed dispatch decision")
+    return json.loads(record)
+
+
+def reissued_overlap(before, item, decision, uses):
+    """Compare the phase-only ablation with the same actual endpoint, once per write."""
+    ticket = decision["effect_invention"]
+    adjacent = decision["adjacent_effect"]
+    forecast = adjacent["forecast"]
+    require(tuple(ticket["command"]) == tuple(forecast["command"]) == item["action"]
+            and adjacent["before"] == before["event"], "Crossed prediction scopes")
+    frames = item["response"]["frame"]
+    baseline = {tuple(row[1:]) for row in forecast["edits"] if row[0] == 0}
+    full = before["response"]["frame"][-1]
+    earlier, last, sources = set(), set(), {}
+    for definition, use in uses:
+        require(use["event"] == item["event"] and use["before"] == before["event"] and use["independent"],
+                "Wrong later use")
+        key = use["use"]
+        require(sources.setdefault(key, (definition, use)) == (definition, use), "Different repair consumer")
+        phase = use["phase"]
+        index = len(frames)-1 if phase is None else phase
+        require(0 <= index < len(frames), "Missing realized phase")
+        actual = frames[index]
+        for x, y, old, new in use["unique_phase_writes"]:
+            require(0 <= y < len(full) and y < len(actual) and 0 <= x < len(full[y]) and x < len(actual[y])
+                    and full[y][x] == old and actual[y][x] == new and old != new, "Different repair endpoint")
+            if index == len(frames)-1:
+                last.add((x, y, old, new))
+            else:
+                earlier.add((index, x, y, old, new))
+    return dict(step=item["step"], event=item["event"], before=before["event"], decision=item["decision"],
+                participation=ticket["participation"], command=list(item["action"]),
+                consumers=[dict(use=k, definition=d) for k, (d, _) in sorted(sources.items())],
+                intermediate=sorted(earlier), endpoint=sorted(last),
+                already_predicted=sorted(last & baseline), outside_adjacent=sorted(last-baseline))
+
+
+def live_overlap(public, history, lineage):
+    require(not lineage["fixed_replay"], "A fixed replay is not a dispatch")
+    uses = defaultdict(list)
+    for link in lineage["links"]:
+        for row in link["reuses"]:
+            if row["independent"] and row["emitted"]:
+                uses[row["event"]].append((link["child"]["definition"], row))
+    rows = []
+    for before, item in zip(history, history[1:]):
+        found = uses.pop(item["event"], [])
+        if found:
+            rows.append(reissued_overlap(before, item, sealed_decision(public, item), found))
+    require(not uses and len(rows) == lineage["independent_events"], "Missing live reissue")
+    return dict(rows=rows, unique_phase_writes=lineage["unique_phase_writes"],
+                already_predicted=sum(len(row["already_predicted"]) for row in rows),
+                outside_adjacent=sum(len(row["outside_adjacent"]) for row in rows))
+
+
+def live_rows(public, history):
+    """Check the original dispatch commitment before opening each candidate menu."""
+    for entry in history:
+        if not entry["action"][0]:
+            continue
+        ticket = sealed_decision(public, entry)["effect_invention"]
+        yield dict(decision=ticket)
+
+
+def admitted_program(program, response, part, qualification):
+    """Only the complete admitted contribution in the sealed composition is eligible."""
+    require(part["admission"] == qualification["grant"]["id"], "Unrelated repair permission")
+    writes = {tuple(w) for relation in response["relations"] if relation["phase"] == part["phase"]
+              for w in relation["writes"]}
+    targets = {(x, y, part["old"], part["value"]) for x, y, _ in part["cells"]}
+    if not targets <= writes:
+        return None
+    return dict(program, qualification=qualification)
+
+
+def schedule(history, rows, links, *, admitted=False):
     """Choose using only births and the menu available before the respective dispatch."""
     activations = defaultdict(set)
+    admissions = defaultdict(dict)
     for link in links:
         child = link["child"]
-        activations[child["event"]].add(child["definition"])
+        definition = child["definition"]
+        activations[child["event"]].add(definition)
+        if admitted and "validation" in link:
+            receipt = link["validation"]
+            grant = receipt["grant"]
+            require(grant["definition"] == definition and grant["event"] == receipt["event"]
+                    and grant["event"] != child["event"] and receipt["use"], "Foreign admission source")
+            existing = admissions[receipt["event"]].setdefault(definition, receipt)
+            require(existing == receipt, "Contradictory repair qualification")
     prior = None
     active = set()
+    qualified = {}
     remaining = iter(rows)
     for index, item in enumerate(history):
         if not item["action"][0]:
             active.clear()
+            qualified.clear()
         else:
             row = next(remaining)
             ticket = row["decision"]
@@ -45,14 +135,27 @@ def schedule(history, rows, links):
                         "Unbound intervention command")
                 programs = []
                 for part in response["trace"]["parts"]:
-                    if (part["definition"] not in active or part["admission"] is not None or not part["cells"]
+                    definition = part["definition"]
+                    if (definition not in active or (part["admission"] is not None) != admitted or not part["cells"]
                             or part.get("release", {}).get("fit", {}).get("status") == "blocked"):
                         continue
-                    programs.append({k: part[k] for k in ("definition", "phase", "old", "value", "cells")})
+                    program = {k: part[k] for k in ("definition", "phase", "old", "value", "cells")}
+                    if admitted:
+                        if definition not in qualified:
+                            continue
+                        program = admitted_program(program, response, part, qualified[definition])
+                        if program is None:
+                            continue
+                    programs.append(program)
                 if programs:
                     yield dict(index=index, step=item["step"], prefix=item["prefix"], before=prior["event"],
                                issued=list(item["action"]), probe=list(cmd), response_seal=response["seal"],
                                proposed=call["proposed"], programs=programs)
+        # The current reply cannot qualify its own command. Interruption
+        # also clears the eligible child set before any new admission.
+        for definition, receipt in admissions[item["event"]].items():
+            require(definition in active and definition not in qualified, "Out-of-order repair grant")
+            qualified[definition] = receipt
         active.update(activations[item["event"]])
         prior = item
     require(next(remaining, None) is None, "Missing intervention receipt")
@@ -164,8 +267,9 @@ def export_observations(path, history, scheduled, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", type=Path)
-    parser.add_argument("replay", type=Path)
-    parser.add_argument("index", type=int, help="zero-based trajectory index in the fixed-command replay")
+    parser.add_argument("replay", type=Path, nargs="?")
+    parser.add_argument("--admitted", action="store_true", help="check unissued calls after actual live admission")
+    parser.add_argument("index", type=int, nargs="?", help="zero-based trajectory index in the fixed-command replay")
     parser.add_argument("out", type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--export", type=Path, help="write verified pre-action frames and group labels")
@@ -174,14 +278,24 @@ def main():
     games, default = plan()
     bundle = args.bundle or default
     verify_bundle(bundle, games)
-    require(args.index >= 0, "Invalid trajectory")
-    image = json.loads(args.replay.read_bytes())[args.index]
+    if args.admitted:
+        require(args.replay is None and args.index is None, "An admission needs the original live decision")
+        image = None
+    else:
+        require(args.replay and args.index is not None and args.index >= 0, "Invalid trajectory")
+        image = json.loads(args.replay.read_bytes())[args.index]
     report = review(args.public, image)
     game = report["game"]
     history = timeline(args.public, game)
-    items = list(schedule(history, image["rows"], report["phase_lineage"]["links"]))
+    if args.admitted:
+        rows = live_rows(args.public, history)
+        source = dict(live_admissions=True, decisions=digest([r["decision"] for r in history]))
+    else:
+        rows = image["rows"]
+        source = dict(replay=file_digest(args.replay), trajectory=args.index)
+    items = list(schedule(history, rows, report["phase_lineage"]["links"], admitted=args.admitted))
     require(items, "No unissued nonempty repair opportunities")
-    scheduled = dict(game=game, replay=file_digest(args.replay), trajectory=args.index, items=items,
+    scheduled = dict(game=game, **source, items=items,
                      manifest=file_digest(bundle/"offline_public_games_manifest.json"),
                      server=file_digest(SERVER), config=file_digest(CONFIG))
     out = args.out
@@ -203,6 +317,8 @@ def main():
     else:
         require(canonical(json.loads((out/"summary.json").read_bytes())) == canonical(result),
                 "Intervention summary differs from raw arms")
+    if args.admitted:
+        print(json.dumps(live_overlap(args.public, history, report["phase_lineage"]), sort_keys=True))
     if args.export:
         require(not args.export.resolve().is_relative_to(args.public.resolve()) and
                 not args.export.resolve().is_relative_to(bundle.resolve()), "Keep labels outside public inputs")
