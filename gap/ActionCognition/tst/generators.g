@@ -70,3 +70,66 @@ ACTestGainMethods := function()
     Print("generated gain definitions checked ",checks,"\n");
 end;
 ACTestGainMethods();
+
+# A simultaneous goal and a future-sensitive, ordered reader share
+# refinement code. The latter needs two rounds of counterexamples.
+ACFoldBit := function(b)
+    if b then return 1; fi;
+    return 0;
+end;
+
+ACTestFoldMethods := function()
+    local raw,gen,machine,word,point,folded,direct,mask,columns,
+          permits,k,n,index,count,pair,output,values,expected,acts,reader;
+    raw:=ACGoalObservation();
+    gen:=ACGenerateSetFold(3,raw);
+    if Length(gen.program.read)<>3 or Length(gen.projection)<>8 or
+       Length(gen.splits)<>0 then Error("unexpected goal quotient"); fi;
+    count:=0;
+    for n in [1..5] do
+        columns:=TransposedMat(Tuples([1..3],n));
+        for k in [1..3] do
+            permits:=List([1..Length(columns[1])],i->1+ACFoldBit(i mod k<>0));
+            folded:=ACJointGoalStatus(ACPublishedGoalFold,Length(permits),permits,columns);
+            direct:=ACObserveGoalStatus(Length(permits),permits,columns);
+            if folded.answer<>direct then Error("unbound observation"); fi;
+            count:=count+Length(permits);
+        od;
+    od;
+    # Later columns may be skipped for classification only. The irreducible
+    # core is always reconstructed at the input indices, also after withdrawal.
+    for columns in [[[1,1,3],[1,3,1],[3,1,1]], [[1,3,1],[3,1,1]], [[1,3,1],[1,3,1],[3,1,3]]] do
+        for mask in Tuples([1,2],3) do
+            folded:=ACJointGoalStatus(ACPublishedGoalFold,3,mask,columns);
+            if folded.answer<>ACObserveGoalStatus(3,mask,columns) then Error("changed core"); fi;
+            count:=count+1;
+        od;
+    od;
+    output:=[1,1,1,2,2];
+    acts:=[[2,3,4,4,5],[1,1,1,1,1],[2,3,4,4,5]];
+    machine:=ACGenerateFold(output,acts,1);
+    if Length(machine.program.read)<>4 or Length(machine.splits)<2 or
+       Length(machine.program.successors)<>2 or ForAny(machine.program.terminal,x->x) then
+        Error("missing delayed split or invented terminal");
+    fi;
+    for word in Tuples([1..3],6) do
+        point:=1;
+        for index in word do point:=acts[index][point]; od;
+        reader:=ACFoldRows(machine.program,[1],List(word,x->[x]));
+        if reader.values<>[output[point]] then Error("incorrect generated transition"); fi;
+        count:=count+1;
+    od;
+    # Conflict and unknown are two observations. A joint-goal reader
+    # may not be borrowed to hide an unknown participation in this task.
+    values:=List(Set(Combinations([1..3])),s->1+ACFoldBit(1 in s and 3 in s)+2*ACFoldBit(2 in s));
+    pair:=ACGenerateSetFold(3,values);
+    for word in Tuples([1..3],4) do
+        expected:=1+ACFoldBit(1 in word and 3 in word)+2*ACFoldBit(2 in word);
+        if ACFoldRows(pair.program,[1],List(word,x->[x])).values<>[expected] then
+            Error("lost independent observations");
+        fi;
+        count:=count+1;
+    od;
+    Print("finite generated readers checked ",count,"\n");
+end;
+ACTestFoldMethods();

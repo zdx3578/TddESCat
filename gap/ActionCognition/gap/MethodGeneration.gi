@@ -292,3 +292,119 @@ ACGainSelect := function(group,columns,aliases,answer)
     winners:=Positions(result.gains,best);
     return Concatenation([Length(p.readings),Length(p.terms),best],winners);
 end;
+
+# Infer the smallest sufficient reader of a finite sequence. The inputs
+# describe a pure computation, not syntax positions. A proposed merger
+# must survive every later symbol, including symbols absent in this batch.
+# Keep a concrete separating pair and letter at each split.
+ACGenerateFold := function(outputs, transitions, start)
+    local n, alphabet, states, step, ids, first, edits, cols, refined, k,
+          i, peer, a, left, right, read, carriers, target, collapse, maps,
+          report, terminal, labels, classes, program;
+    n:=Length(outputs);
+    states:=[1..n];
+    if n=0 or not start in states or IsEmpty(transitions) or
+       not ForAll(outputs,IsPosInt) or
+       not ForAll(transitions,t->Length(t)=n and ForAll(t,x->x in states)) then
+        Error("incomplete observation or successor");
+    fi;
+    alphabet:=[1..Length(transitions)];
+    ids:=ACGainImage(outputs).projection;
+    edits:=[];
+    while true do
+        first:=List([1..Maximum(ids)],j->Position(ids,j));
+        cols:=List(transitions,t->ids{t});
+        refined:=ACGainImage(List(states,j->Concatenation([ids[j]],List(cols,c->c[j])))).projection;
+        if refined=ids then break; fi;
+        for i in states do
+            peer:=first[ids[i]];
+            if refined[peer]<>refined[i] then
+                a:=First(alphabet,j->cols[j][peer]<>cols[j][i]);
+                Add(edits,[peer,i,a,transitions[a][peer],transitions[a][i]]);
+            fi;
+        od;
+        ids:=refined;
+    od;
+    # Check each square in FinSets. Equality of the observations at
+    # the representatives alone would miss later distinguishing words.
+    k:=Length(first);
+    carriers:=FinSet1(n);
+    target:=FinSet1(k);
+    collapse:=MapOfFinSets(carriers,ids,target);
+    labels:=Set(outputs);
+    left:=MapOfFinSets(carriers,List(outputs,x->PositionSorted(labels,x)),FinSet1(Length(labels)));
+    read:=outputs{first};
+    right:=MapOfFinSets(target,List(read,x->PositionSorted(labels,x)),Range(left));
+    if PreCompose(collapse,right)<>left then Error("lost observation"); fi;
+    maps:=[];
+    for a in alphabet do
+        step:=MapOfFinSets(carriers,transitions[a],carriers);
+        report:=MapOfFinSets(target,cols[a]{first},target);
+        if PreCompose(step,collapse)<>PreCompose(collapse,report) then Error("broken action transfer"); fi;
+        Add(maps,AsList(report));
+    od;
+    classes:=ACGainImage(maps);
+    terminal:=List([1..k],j->ForAll(classes.values,c->c[j]=j));
+    program:=rec(start:=ids[start], read:=read, successors:=classes.values,
+                 letters:=classes.projection, terminal:=terminal);
+    return Immutable(rec(program:=program, projection:=ids, splits:=edits, representatives:=first));
+end;
+
+# Induce a reader for finite sets of simultaneous obligations. Commuting,
+# repeatable observations are required by this particular presentation.
+# Context-sensitive computations instead supply their ordered transitions.
+ACGenerateSetFold := function(symbols, outputs)
+    local supports, steps;
+    if not IsPosInt(symbols) or Length(outputs)<>2^symbols then
+        Error("incomplete set observations");
+    fi;
+    supports:=Set(Combinations([1..symbols]));
+    steps:=List([1..symbols],a->List(supports,s->PositionSorted(supports,Union(s,[a]))));
+    return ACGenerateFold(outputs,steps,PositionSorted(supports,[]));
+end;
+
+# Consult the existing finite diagram for every generating support.
+# No control, event, permission or timing is part of the residual code.
+ACGoalObservation := function()
+    local supports,n,values,columns,answer,out,i;
+    supports:=Set(Combinations([1..3]));
+    n:=Length(supports);
+    values:=List(supports,s->Concatenation(s,List([1..3-Length(s)],i->3)));
+    columns:=TransposedMat(values);
+    answer:=ACObserveGoalStatus(n,List([1..n],i->2),columns);
+    out:=List([1..n],i->1);
+    for i in [1..answer[1]] do out[answer[3+i]]:=3; od;
+    for i in [1..answer[2]] do out[answer[3+answer[1]+i]]:=2; od;
+    return out;
+end;
+
+ACFoldWire := function(g)
+    local p,stops,entry;
+    p:=g.program;
+    stops:=[];
+    for entry in p.terminal do
+        if entry then Add(stops,1); else Add(stops,0); fi;
+    od;
+    return Concatenation([Length(p.read),p.start,Length(p.successors)],
+        p.read,p.letters,Flat(p.successors),stops,g.projection);
+end;
+
+# Rebuild from the mathematical observation, not from a dispatch trace.
+# The external checker binds each digest to all timings, sources, answers
+# and disjoint domains. A new task never inherits action eligibility.
+ACReleaseGoalFold := function(payload)
+    local lines,rows,g;
+    lines:=SplitString(payload,"","\n");
+    if Length(lines)<>4 then Error("incomplete fold release"); fi;
+    rows:=List(lines,s->List(SplitString(s,""," "),Int));
+    if not ForAll(rows{[2..4]},x->Length(x)=4 and ForAll(x,IsPosInt) and
+            x[2]>x[3] and x[4]<2^256) or Length(Set(List([2..4],i->rows[i][4])))<>3 then
+        Error("unverified fold improvement");
+    fi;
+    g:=ACGenerateSetFold(3,ACGoalObservation());
+    if rows[1]<>ACFoldWire(g) then Error("changed observation or program"); fi;
+    return g.program;
+end;
+
+BindGlobal("ACPublishedGoalFold",ACReleaseGoalFold(StringFile(
+    Filename(DirectoriesPackageLibrary("ActionCognition","gap"),"goal.proof"))));

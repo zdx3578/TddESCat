@@ -44,11 +44,11 @@ def independent(columns, length):
 
 
 @contextmanager
-def kernel(settings):
+def kernel(settings, *, root=ROOT):
     config = tomllib.loads(settings.read_text())
     binary = config["executable"]
     command = [binary, "-l", ";".join(config["package_roots"]), "-b", "-q", "-r", "-A",
-               "--quitonbreak", "--alwaystrace", str(ROOT/"gap/ActionCognition/bin/serve.g")]
+               "--quitonbreak", "--alwaystrace", str(root/"gap/ActionCognition/bin/serve.g")]
     start = perf_counter_ns()
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         session = process.pid

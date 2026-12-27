@@ -1,0 +1,243 @@
+{
+  "corpus": {
+    "calls": 3930,
+    "uses": 11361,
+    "commands": 83268,
+    "games": [
+      "ka59-9f096b4a",
+      "su15-4c352900",
+      "s5i5-a48e4b1d",
+      "r11l-aa269680",
+      "re86-4e57566e",
+      "vc33-9851e02b",
+      "cn04-65d47d14",
+      "tu93-2b534c15",
+      "ls20-9607627b",
+      "sp80-0ee2d095",
+      "cd82-fb555c5d",
+      "sk48-41055498",
+      "tr87-cd924810",
+      "ar25-e3c63847",
+      "g50t-5849a774",
+      "wa30-ee6fef47",
+      "lp85-305b61c3",
+      "bp35-0a0ad940",
+      "m0r0-dadda488",
+      "tn36-ab4f63cc",
+      "dc22-4c9bff3e",
+      "sc25-f9b21a2f"
+    ],
+    "distinct": 830
+  },
+  "records": [
+    {
+      "phase": "discovery",
+      "cases": 674,
+      "source": "546dcf166ed474c682712d9d8021559b3e4ea537e29db6389346522ed05a52cc",
+      "results": [
+        [
+          {
+            "total_ns": 2701085329,
+            "runtime_ns": 2657989395,
+            "sent": 167852,
+            "received": 27063
+          },
+          {
+            "total_ns": 2730023408,
+            "runtime_ns": 2691416061,
+            "sent": 168306,
+            "received": 27517
+          },
+          {
+            "total_ns": 2735521517,
+            "runtime_ns": 2693754993,
+            "sent": 168628,
+            "received": 27839
+          },
+          {
+            "total_ns": 2773127486,
+            "runtime_ns": 2723909148,
+            "sent": 168628,
+            "received": 27839
+          }
+        ],
+        [
+          {
+            "total_ns": 923695864,
+            "runtime_ns": 887870576,
+            "sent": 167852,
+            "received": 27063
+          },
+          {
+            "total_ns": 877959210,
+            "runtime_ns": 841710964,
+            "sent": 168306,
+            "received": 27517
+          },
+          {
+            "total_ns": 885322066,
+            "runtime_ns": 850836878,
+            "sent": 168628,
+            "received": 27839
+          },
+          {
+            "total_ns": 893099334,
+            "runtime_ns": 858531282,
+            "sent": 168628,
+            "received": 27839
+          }
+        ]
+      ],
+      "median_ns": [
+        2732772462.5,
+        889210700.0
+      ],
+      "lower": true
+    },
+    {
+      "phase": "review",
+      "cases": 148,
+      "source": "3d06bd845191ea109b54412c96551bf9144462bc1a80eb840c7a14144bcae9c0",
+      "results": [
+        [
+          {
+            "total_ns": 546676481,
+            "runtime_ns": 536918584,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 588659667,
+            "runtime_ns": 577553441,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 564616048,
+            "runtime_ns": 554096881,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 622072159,
+            "runtime_ns": 609911322,
+            "sent": 38299,
+            "received": 5458
+          }
+        ],
+        [
+          {
+            "total_ns": 198406062,
+            "runtime_ns": 190985140,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 198611020,
+            "runtime_ns": 190233273,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 241017530,
+            "runtime_ns": 233340856,
+            "sent": 38299,
+            "received": 5458
+          },
+          {
+            "total_ns": 204589234,
+            "runtime_ns": 196991490,
+            "sent": 38299,
+            "received": 5458
+          }
+        ]
+      ],
+      "median_ns": [
+        576637857.5,
+        201600127.0
+      ],
+      "lower": true
+    },
+    {
+      "phase": "reuse",
+      "cases": 8,
+      "source": "05cbd16d812c6c6a3c96f2c49c2eac92bf98cde6d73d9ef355939294d6dbd113",
+      "results": [
+        [
+          {
+            "total_ns": 14625874,
+            "runtime_ns": 14334167,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 16719771,
+            "runtime_ns": 16382409,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 21434415,
+            "runtime_ns": 21068068,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 21526405,
+            "runtime_ns": 21177811,
+            "sent": 418,
+            "received": 280
+          }
+        ],
+        [
+          {
+            "total_ns": 11679585,
+            "runtime_ns": 11440362,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 11751277,
+            "runtime_ns": 11507347,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 11387224,
+            "runtime_ns": 11127743,
+            "sent": 418,
+            "received": 280
+          },
+          {
+            "total_ns": 11039072,
+            "runtime_ns": 10803047,
+            "sent": 418,
+            "received": 280
+          }
+        ]
+      ],
+      "median_ns": [
+        19077093.0,
+        11533404.5
+      ],
+      "lower": true
+    }
+  ],
+  "altered": 3750,
+  "metrics": [
+    {
+      "sent": 828670,
+      "received": 133516,
+      "runtime_ns": 13133798837,
+      "startup_ns": 2118637861
+    },
+    {
+      "sent": 1755400,
+      "received": 287265,
+      "runtime_ns": 9353335260,
+      "startup_ns": 1948785141
+    }
+  ],
+  "parent": "4649dc734fd8f31249fd01ae45e28bfd3c4e3245",
+  "control": false
+}

@@ -58,7 +58,7 @@ ACRequest := function(stream,op,n,state,initial)
         m:=ACRead(stream,initial)[1];
         if m=0 or (m>0 and n>32) then Error("invalid goal block"); fi;
         a:=ACRead(stream,n);
-        if m<0 then return ACJointGoalStatus(n,a,List([1..-m],i->ACRead(stream,n))); fi;
+        if m<0 then return ACJointGoalStatus(ACPublishedGoalFold,n,a,List([1..-m],i->ACRead(stream,n))).answer; fi;
         return JointGoalFiber(n,a,List([1..m],i->ACRead(stream,n)));
     elif op="projection" then
         return CallFuncList(ActionProjection,List([1..3],i->ACRead(stream,initial)));

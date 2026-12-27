@@ -235,18 +235,34 @@ end);
 # The same binding has to satisfy every member at once. A missing
 # reading is neither permission nor a contradiction. Only pure columns
 # cross this boundary. Original members and evidence remain at the caller.
-ACJointGoalStatus := function(n, permitted, columns)
-    local selected, unknown, core, i, span, block, offset, active, count, j;
+ACCheckGoalInput := function(n,permitted,columns)
     if n<1 or Length(permitted)<>n or IsEmpty(columns) or
-       not ForAll(columns,c->Length(c)=n) then Error("invalid joint image"); fi;
-    selected:=[];
-    for offset in [0,32..32*QuoInt(n-1,32)] do
-        span:=[offset+1..Minimum(offset+32,n)];
-        block:=JointGoalFiber(Length(span),permitted{span},List(columns,c->c{span}));
-        Append(selected,List([1..block[1]],i->offset+block[1+Length(columns)+Length(span)+i]));
+       not ForAll(permitted,x->x in [1,2]) or
+       not ForAll(columns,c->Length(c)=n and ForAll(c,x->x in [1..3])) then
+        Error("invalid joint image");
+    fi;
+end;
+
+# Pull back each requested observation along the generated finite
+# reader. Inclusion into the caller's ordered domain restores every
+# original command, including two commands with equal observations.
+ACLabelFibres := function(active,labels,width,wanted)
+    local target,reader,point,out,selector,arrow,label;
+    if IsEmpty(active) then return List(wanted,x->[]); fi;
+    target:=FinSet1(width);
+    reader:=MapOfFinSets(FinSet1(Length(active)),labels,target);
+    point:=FinSet1(1);
+    out:=[];
+    for label in wanted do
+        selector:=MapOfFinSets(point,[label],target);
+        arrow:=ProjectionInFactorOfFiberProduct([reader,selector],1);
+        Add(out,active{Set(AsList(arrow))});
     od;
-    active:=Positions(permitted,2);
-    unknown:=Filtered(active,i->ForAll(columns,c->c[i]<>1) and ForAny(columns,c->c[i]=2));
+    return out;
+end;
+
+ACGoalWitness := function(active,columns,selected,unknown)
+    local core,i,count,j;
     core:=[];
     if IsEmpty(selected) and IsEmpty(unknown) and not IsEmpty(active) then
         # Delete a column if every eligible row still has a refutation.
@@ -265,6 +281,49 @@ ACJointGoalStatus := function(n, permitted, columns)
         if IsEmpty(core) or Minimum(count)<1 then Error("unwitnessed joint contradiction"); fi;
     fi;
     return Concatenation([Length(selected),Length(unknown),Length(core)],selected,unknown,core);
+end;
+
+ACObserveGoalStatus := function(n,permitted,columns)
+    local selected,unknown,span,block,offset,active;
+    ACCheckGoalInput(n,permitted,columns);
+    selected:=[];
+    for offset in [0,32..32*QuoInt(n-1,32)] do
+        span:=[offset+1..Minimum(offset+32,n)];
+        block:=JointGoalFiber(Length(span),permitted{span},List(columns,c->c{span}));
+        Append(selected,List([1..block[1]],i->offset+block[1+Length(columns)+Length(span)+i]));
+    od;
+    active:=Positions(permitted,2);
+    unknown:=Filtered(active,i->ForAll(columns,c->c[i]<>1) and ForAny(columns,c->c[i]=2));
+    return ACGoalWitness(active,columns,selected,unknown);
+end;
+
+# Only the vote is factored. A contradiction still needs its own ordered
+# deletion witnesses on the original (unrestricted) obligation columns.
+ACFoldRows := function(program,active,columns)
+    local actions,values,visits,i,c,state;
+    actions:=program.successors{program.letters};
+    visits:=0;
+    values:=[];
+    for i in active do
+        state:=program.start;
+        for c in columns do
+            if program.terminal[state] then break; fi;
+            state:=actions[c[i]][state];
+            visits:=visits+1;
+        od;
+        Add(values,program.read[state]);
+    od;
+    return rec(values:=values,visits:=visits);
+end;
+
+ACJointGoalStatus := function(program,n,permitted,columns)
+    local active,answer,fibres;
+    ACCheckGoalInput(n,permitted,columns);
+    active:=Positions(permitted,2);
+    answer:=ACFoldRows(program,active,columns);
+    fibres:=ACLabelFibres(active,answer.values,3,[3,2]);
+    return rec(answer:=ACGoalWitness(active,columns,fibres[1],fibres[2]),
+               visits:=answer.visits,rows:=Length(active));
 end;
 
 # Compare a proposed abstraction with its immediate readout and successor.
