@@ -145,10 +145,24 @@ end
         obs=(game_id="game",levels_completed=1,frames=[zeros(Int,2,3)])
         pair=raw([left,right])
         @test T.active_window_construction_request(pair,state,obs)===pair[1]
+        record=Dict{String,Any}()
+        gate()=raw(record["window_construction_gate"])
+        @test isnothing(T.active_window_construction_request((),state,obs;record))
+        @test isempty(record)
+        @test T.active_window_construction_request(pair,state,obs;record)===pair[1]
+        @test gate()["selected"]=="l"
+        @test gate()["evidence"]==[Dict("id"=>"l","live"=>true,"current"=>true,"queued"=>true,
+            "present"=>Dict("catalog"=>"c","scope"=>raw(scope))),Dict("id"=>"r","alias"=>1)]
+        @test isnothing(T.active_window_construction_request(pair,state,merge(obs,(levels_completed=2,));record))
+        @test isnothing(gate()["selected"])
+        @test T.active_window_construction_request(reverse(pair),state,obs;record)===pair[2]
+        @test gate()["selected"]=="r"
         @test T.active_window_construction_request(reverse(pair),state,obs)===pair[2]
         @test T.active_window_construction_request(r,state,obs)==only(r)
         push!(state.dependencies.invalid,"construction/q")
         @test isnothing(T.active_window_construction_request(r,state,obs))
+        @test isnothing(T.active_window_construction_request(r,state,obs;record))
+        @test only(gate()["evidence"])["current"]==false
         empty!(state.dependencies.invalid)
         push!(bank.tasks["q"].accepted,"done")
         @test isnothing(T.active_window_construction_request(r,state,obs))
@@ -157,6 +171,8 @@ end
         @test T.window_construction_slice(bank,only(r),feedback)=="q"
         @test feedback[].status=="construction_slice_reordered"
         @test isnothing(T.active_window_construction_request(r,state,obs))
+        @test isnothing(T.active_window_construction_request(r,state,obs;record))
+        @test only(gate()["evidence"])["queued"]==false
     end
 end
 

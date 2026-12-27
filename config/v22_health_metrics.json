@@ -8,6 +8,13 @@
     "封存迁移": [34, 62, 63],
     "独立方法试验与父代撤回": [71, 72, 73, 74]
   },
+  "effects": {
+    "evidence": ["02", "03", "05", "06", "75"],
+    "reading_effects": ["08", "11", "12", "16", "17", "19"],
+    "goal_effects": ["26", "27", "28", "39", "78"],
+    "proof_effects": ["04", "42", "60", "61"],
+    "feedback_effects": ["30", "67", "68", "69", "77"]
+  },
   "reviewed": {
     "33": ["order_separation", "order_reordered", "order_changed_first"],
     "36": ["role_attempt", "role_available"],

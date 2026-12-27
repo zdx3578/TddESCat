@@ -32,6 +32,10 @@ N.with_backend(N.contract()) do
         @test only(report.joint.proofs)==(;anchor=1,selected=[1],unknown=Int[],core=Int[])
         @test [report.counts[s] for s in ("joint_members","joint_commands","joint_columns",
             "joint_computations","joint_uses")]==[2,2,1,1,1]
+        @test report.reading_review.version===1
+        @test only(report.reading_review.rows).extra==[(1,2)]
+        @test_throws ErrorException A.competing_cuts(only(prefix.plan.offers).role,Int[],1)
+        @test_throws ErrorException A.competing_cuts(only(prefix.plan.offers).role,[1,1],1)
         p=only(report.programs)
         @test p.axes==["generated"] && ["offsets"] in p.alternatives
         @test p.obstruction==(1,2) && p.reader.definitions==29

@@ -37,7 +37,10 @@ if not names or len(names)!=len(set(names)):
     raise ValueError("Missing or repeated test")
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
-required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
+required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.",
+          "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
+          "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
+          "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",
           "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",
@@ -198,7 +201,7 @@ class Checks:
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
-            ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims",), ("v21_membership_learning",),
+            ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims", out/"scoped_evidence.json"), ("v21_membership_learning",),
             ("v22_quotient_paths", self.gap, out/"quotient_paths.json"),
             ("v21_read_generation", out/"read_legacy.json", out/"read_screening.json"),
             ("v21_recovery_protocol",), ("v21_member_checkpoint",), ("v22_response_sources",), ("v22_scoped_programs", out/"programs.json"),
@@ -242,7 +245,7 @@ class Checks:
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
                                ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json"),
-                               ("position_reuse", "position_reuse.json")):
+                               ("position_reuse", "position_reuse.json"), ("scoped_evidence", "scoped_evidence.json")):
             if json.loads((out/source).read_bytes()) != json.loads(
                     (ROOT/"tests/fixtures"/("v22_"+sample+".json")).read_bytes()):
                 raise ValueError("Stale "+sample+" fixture")

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from scripts.v21_action_category import ACTION_OPERATIONS
 from scripts.v22_capabilities import AUTHORITY_TASKS, TRAFFIC_TASKS, WORKPLAN
+from scripts.v22_effect_metrics import SOURCES
 from scripts.v22_foundation import READINGS as FOUNDATION
 from scripts.v22_health import identity, rate, rates, require
 
@@ -113,6 +114,14 @@ def bind(plan, configuration):
     require(after.keys() <= tasks.keys() and {k for names in after.values() for k in names} == REVIEWED.keys()
             and all(names and len(set(names)) == len(names) for names in after.values()),
             "missing or unknown independent reading")
+    require(configuration.get("effects") == {name: list(group) for name, group in SOURCES.items()},
+            "incorrect settled consumer assignment")
+    settled = {key: names for group in SOURCES.values() for key, names in group.items()}
+    require(len(settled) == sum(map(len, SOURCES.values())) and settled.keys() <= tasks.keys(),
+            "duplicate or unknown task in independent review")
+    declared = [metric for group in settled.values() for metric in group]
+    require(len(declared) == len(set(declared)) and not set(declared).intersection(REVIEWED.keys() | READINGS.keys()),
+            "independent readings share a name")
     known = live_rates(Counter(final_actual=0))
     operations = defaultdict(list)
     for name, numbers in [*TRAFFIC_TASKS.items(), *(("authority."+str(mode), group)
@@ -126,12 +135,13 @@ def bind(plan, configuration):
         require(task["check"] and task["owner"] and set(metrics) <= known.keys()
                 and len(set(metrics)) == len(metrics), "invalid opportunity measure")
         table[key] = dict(name=task["name"], owner=task["owner"], check=task["check"],
-                          review=assignments[key], rates=metrics, reviewed=after.get(key, []), kernel=sorted(operations[key]))
+                          review=assignments[key], rates=metrics, reviewed=after.get(key, []) + list(settled.get(key, {})),
+                          kernel=sorted(operations[key]))
     categories = plan["categories"]
     require(len({item["id"] for item in categories}) == len(categories) == 20
             and all(item["check"] and item["tasks"] and all(f"{n:02d}" in table for n in item["tasks"])
                     for item in categories), "unbound category check")
-    return dict(digest=identity([plan, configuration, table, READINGS, REVIEWED]), tasks=table, categories=categories)
+    return dict(digest=identity([plan, configuration, table, READINGS, REVIEWED, SOURCES]), tasks=table, categories=categories)
 
 
 def load_catalog():
@@ -150,10 +160,10 @@ def coverage(scores, requests, *, expanded=False, reviewed=None):
     rows = {}
     for key, task in inventory["tasks"].items():
         readings = {name: scores[name] for name in task["rates"] if name in scores and scores[name]["trials"]}
-        checks = {name: reviewed[name] for name in task["reviewed"] if reviewed and reviewed[name]["trials"]}
+        checks = {name: reviewed[name] for name in task["reviewed"] if reviewed and name in reviewed and reviewed[name]["trials"]}
         activity = {name: requests[name] for name in task["kernel"] if requests.get(name)}
         state = ("reading" if readings else "reviewed" if checks else "kernel_only" if activity else
-                 "waiting" if task["rates"] or task["kernel"] else "separate_check")
+                 "waiting" if task["rates"] or task["reviewed"] or task["kernel"] else "separate_check")
         groups[state].append(key)
         if expanded:
             rows[key] = dict(task, state=state, measured=readings, reconciled=checks, requests=activity)

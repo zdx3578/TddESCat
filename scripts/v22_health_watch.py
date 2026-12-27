@@ -48,7 +48,21 @@ def reviewed_snapshot(file, report):
     reading = report.get("relations")
     if reading and (reading["game"] != game or reading["rates"] != reviewed_rates(reading["counts"])):
         raise ValueError("独立报告读数与分母不符")
-    return dict(matches[0], status="reviewed", relations=reading)
+    from scripts.v22_settled_effects import reviewed
+    feedback = None
+    status = file.with_name("status.json")
+    if status.is_file():
+        record = json.loads(status.read_bytes())
+        require_game = record["game"] == game and record["health"] == report
+        if not require_game:
+            raise ValueError("反馈与实收分属不同尝试")
+        feedback = record.get("reflection", {}).get("feedback_effects")
+        if feedback is not None:
+            from scripts.v22_settled_effects import diagnostic
+            original = json.loads(file.with_name("reflection.json").read_bytes())
+            if diagnostic(original["feedback_effects"], report) != feedback:
+                raise ValueError("反馈来源或分母与实收不符")
+    return dict(matches[0], status="reviewed", relations=reading, effects=reviewed(report, feedback))
 
 
 def describe(info, key=None):
@@ -67,8 +81,8 @@ def describe(info, key=None):
         lines.append("  ".join(name+" "+fraction(scores, name) for name in current["rates"])
                      or "本项无单步比率")
         if current["reviewed"]:
-            if info["status"] == "reviewed" and info.get("relations"):
-                rates = info["relations"]["rates"]
+            if info["status"] == "reviewed":
+                rates = dict((info.get("relations") or {}).get("rates", {}), **info.get("effects", {}))
                 lines.append("实收后复算  " + "  ".join(name+" "+fraction(rates, name) for name in current["reviewed"]))
             else:
                 lines.append("待实收后复算  " + "  ".join(current["reviewed"]))
@@ -132,6 +146,9 @@ def follow(path, key, watching):
                     attempt = "重试" if "transport-retry" in file.parts else "初次"
                 print(attempt, describe(info, key), file, flush=True)
                 seen[file] = signature
+            except BrokenPipeError:
+                # A terminal reader such as head may intentionally stop before the last game.
+                return 0
             except (OSError, KeyError, TypeError, ValueError) as error:
                 print(file, "无法核对", str(error), flush=True)
                 if not watching:

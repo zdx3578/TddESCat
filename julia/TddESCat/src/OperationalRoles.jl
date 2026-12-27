@@ -381,7 +381,7 @@ end
 function bound_role_request(worker,tables,jobs,frame,menu,previous)
     request=IOBuffer()
     println(request,length(jobs))
-    println(request,"-1 1")
+    println(request,"-1 2")
     println(request,join((size(frame,2),size(frame,1),previous,(Int(a in menu) for a in 1:6)...),' '))
     for (table,job) in zip(tables,jobs)
         prior=last.(table.pattern)

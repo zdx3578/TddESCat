@@ -110,6 +110,14 @@ def review(public, checks, seal, receipts, output, *, health=None):
         from scripts.v22_window_effects import routes
         audit["window_controls"] = routes(public, audit["windows"])
         result["controls"] = audit["window_controls"]["counts"]
+        if seal.get("effect_review_version") is not None:
+            require(seal["effect_review_version"] == 1 and health, "Unknown feedback verification protocol")
+            from scripts.v22_feedback_effects import feedback_effects
+            from scripts.v22_settled_effects import diagnostic
+            audit["feedback_effects"] = feedback_effects(
+                public, audit["windows"], ordinary=audit["ordinary"], controls=audit["window_controls"],
+                delivery=audit["review_delivery"], require_gate=True)
+            result["feedback_effects"] = diagnostic(audit["feedback_effects"], health)
     save(output, audit)
     return dict(result, terminal=audit["terminal_sha256"], chain=audit["receipt_chain_sha256"],
                 ledger=audit["ledger_sha256"], sampler=audit["sampler_sha256"],

@@ -176,3 +176,28 @@ with_test_kernel(only(ARGS)) do worker
         @test_throws ErrorException A.role_dependencies(index,offer)
     end
 end
+
+with_test_kernel(only(ARGS)) do worker
+    @testset "全冲突逐类保留首对反例，撤源后只重开受影响成员" begin
+        index=A.ResponseIndex()
+        base=UInt8[4 2 0]
+        changed=UInt8[7 8 0]
+        for a in (1,2), frame in (changed,base)
+            example!(worker,index,base,(a,-1,-1),frame)
+        end
+        plan=A.propose_roles(worker,index,base,[1,2],Dict())
+        @test isempty(plan.offers)
+        @test only(plan.readings)==(;slot=1,status="blocked",pairs=[(1,2),(3,4)])
+        examples=A.role_examples(index,[(0,0,4),(1,0,2)],[(0,0)],4)
+        table=A.role_rows([(0,0,4),(1,0,2)],[(0,0)],examples,4)
+        @test isnothing(A.fit_role(worker,table.pattern,table.origins,examples,4))
+        for fields in ([-3],[-3,1],[-3,1,3],[-3,1,4],[-3,1,5],[-3,1,2,1,2])
+            @test_throws ErrorException A.blocked_role_pairs(table,fields)
+        end
+        restored=A.withdraw_response_roots(worker,index,["2","3"])
+        approved=A.propose_roles(worker,restored,base,[1,2],Dict())
+        @test only(approved.readings).status=="fitted"
+        @test only(approved.offers).command==(1,-1,-1)
+        @test isempty(A.propose_roles(worker,index,base,[1,2],Dict()).offers)
+    end
+end

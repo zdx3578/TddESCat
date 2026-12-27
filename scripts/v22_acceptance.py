@@ -154,6 +154,7 @@ class Context:
             if self.stage in PUBLIC:
                 launch["review_verification"] = v22_reflection.VERSION
                 launch["step_health_version"] = v22_health_review.VERSION
+                launch["effect_review_version"] = 1
                 launch["category_progress_version"] = 1
                 launch["read_health_version"] = 1
                 launch["step_health_contract"] = load_catalog()["digest"]
@@ -238,7 +239,7 @@ def public(context, seal):
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
     require(all("health" in row for row in rows), "Missing per-step health verification")
-    health = v22_health_review.batch_health(rows)
+    health = v22_health_review.batch_health(rows, formal=True)
     save(report/"health.json", health)
     require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
             and not overview["counts"]["terminal_pending"], "Unresolved review violations or missing checks")

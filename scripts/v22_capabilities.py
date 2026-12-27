@@ -469,6 +469,14 @@ PYTHON_PROBES = {
     "test_v22_transfer_sequences.": (62, 63),
     "test_v19_action_category.": (25, 75, 76), "test_v22_read_applications.": (71, 72, 73, 74),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
+    "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
+    "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
+    "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
+    "test_v22_goal_effects.": (26, 27, 28, 39, 78),
+    "test_v22_proof_effects.ScopedProofs.": (4, 42),
+    "test_v22_proof_effects.Sources.": (60,),
+    "test_v22_proof_effects.Grounding.": (61,),
+    "test_v22_feedback_effects.": (30, 67, 68, 69, 77),
     "test_v22_foundation.": (7, 9, 23),
     "test_v22_guard_images.": (49, 58, 59),
     "test_v22_role_health.": (40, 41), "test_v22_guard_recovery.": (40,),
@@ -875,10 +883,14 @@ def fork_batch(root, status, record, destination):
         start = verified(root, game+"/start.json")
         require(start["servers"] == expected and start["sdk"] == sdk, "different intervention environment")
     paths, handoffs = [], {}
+    attempts = {job["game"]: Path(job["public"]) for job in verified(root, "schedule.json")["attempts"]}
 
     def collect(*args):
         item = close_game(*args)
         item["handoffs"] = verified_handoffs(*args)
+        if launch.get("effect_review_version") == 1:
+            from scripts.v22_goal_trials import review_interventions
+            item["goal_effects"] = review_interventions(root/args[0], attempts[args[0]], *args)
         handoffs[item["game"]] = index_followups(item["handoffs"], item["game"], record, public=evidence)
         paths.append(item)
 
@@ -1221,6 +1233,9 @@ def public_batch(root, kind, status, record, destination):
         "show", launch["commit"]+":scripts/v22_health_review.py")
     relation_observed = observed and b"self.relations = RelationReview(" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
+    effect_review = observed and b'launch["effect_review_version"] = 1' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(launch.get("effect_review_version") == (1 if effect_review else None), "unbound effect review")
     measured_reads = observed and b'launch["read_health_version"] = 1' in git(
         "show", launch["commit"]+":scripts/v22_acceptance.py")
     require(launch.get("read_health_version") == (1 if measured_reads else None), "unbound read health contract")
@@ -1344,7 +1359,7 @@ def public_batch(root, kind, status, record, destination):
     require(total == summary["selected"], "inconsistent aggregate public actions")
     if observed:
         captured = json.loads(evidence_file(root, "checks/health.json", summary["step_health"])[1])
-        require(captured == v22_health_review.batch_health(checks) and
+        require(captured == v22_health_review.batch_health(checks, formal=effect_review) and
                 captured["capabilities"]["contract"] == launch["step_health_contract"], "changed step health batch")
     if version is not None:
         report = json.loads(evidence_file(root, "checks/reflection.json")[1])

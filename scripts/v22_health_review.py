@@ -165,12 +165,26 @@ class Review:
         self.settlements = Counter()
         self.phases = PhaseReview(public, width)
         self.relations = RelationReview(public, width)
+        from scripts.v22_evidence_effects import EvidenceEffects
+        self.evidence = EvidenceEffects(public, width)
+        self.effects = []
+        if self.evidence.enabled:
+            from scripts.v22_goal_effects import GoalEffects
+            from scripts.v22_reading_effects import ReadingEffects
+            from scripts.v22_proof_effects import ProofEffects
+            self.goals = GoalEffects(public, width)
+            self.readings = ReadingEffects(public, width)
+            self.proofs = ProofEffects(public, width)
+            self.proofs.sources = getattr(self.relations, "sources", None)
+            self.effects = [self.evidence, self.goals, self.readings, self.proofs]
 
     def check(self, event, decision, check, prior, data, ledger):
         if self.observer is None:
             self.observer = LiveHealth(self.public, None, data["game_id"], self.width, verify=True)
         measured = self.observer.consume(event, decision, prior, data)
         self.relations.check(event, decision, check, prior, data, ledger.rows[-1] if measured else None)
+        for review in self.effects:
+            review.check(event, decision, check, prior, data, ledger)
         if measured is None:
             return
         actual = ledger.rows[-1]
@@ -244,13 +258,22 @@ class Review:
             verified = verify_native(self.observer.sessions, summary["native_traffic"])
         phases = self.phases.finish(summary, totals)
         relations = self.relations.finish(summary, methods=phases.get("read_methods"))
-        return dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
+        effects = {}
+        if self.effects:
+            self.proofs.phase_report = self.phases.report
+            effects = dict(evidence=self.evidence.finish(summary), goal_effects=self.goals.finish(summary),
+                           reading_effects=self.readings.finish(summary), **self.proofs.finish(summary))
+        result = dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
                     requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],
-                    **phases, **relations)
+                    **phases, **relations, **effects)
+        if self.effects:
+            from scripts.v22_settled_effects import attempt
+            attempt(result, require_complete=True)
+        return result
 
 
-def batch_health(rows):
+def batch_health(rows, *, formal=False):
     require(len(set(row["game"] for row in rows)) == len(rows), "duplicate game")
     totals = Counter()
     programs = Counter()
@@ -268,7 +291,9 @@ def batch_health(rows):
                                     control=health["rates"]["control"])
     scores = live_rates(totals)
     relations = relation_batch(rows)
-    extra = relations.get("relations", {}).get("rates")
+    from scripts.v22_settled_effects import batch
+    effects, settled = batch(rows, formal=formal)
+    extra = dict(relations.get("relations", {}).get("rates", {}), **settled)
     return dict(version=VERSION, games=per_game, totals=dict(totals), programs=dict(programs),
                 rates=scores, requests=dict(requests), capabilities=coverage(scores, requests, expanded=True, reviewed=extra),
-                independent_intervention_required=True, **phase_batch(rows), **relations)
+                independent_intervention_required=True, **phase_batch(rows), **relations, **effects)

@@ -187,8 +187,9 @@ end
     @test all(r->r.outcome==:unread,filter(r->r.purpose=="prediction",absent.facts))
     dependent=confirm(T.OnlineKnowledge(),event,answer,component,[check];g=Dict("a"=>"g","old"=>"g"))
     @test all(r->!r.eligible,dependent.facts) && all(r->r.judgment.status==:unresolved,dependent.updates)
-    if haskey(ENV,"TDDE_SCOPED_EXAMPLE")
-        T.atomic_json(ENV["TDDE_SCOPED_EXAMPLE"],(;query,action,contract,adopted,reading,event,check,answer,component,
+    if !isempty(ARGS) || haskey(ENV,"TDDE_SCOPED_EXAMPLE")
+        output=isempty(ARGS) ? ENV["TDDE_SCOPED_EXAMPLE"] : only(ARGS)
+        T.atomic_json(output,(;query,action,contract,adopted,reading,event,check,answer,component,
             settlement,groups,first_read,next_event,second_read,prior,verdict,changed,selected))
     end
 end
