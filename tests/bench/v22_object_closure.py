@@ -362,8 +362,92 @@ def verified_handoffs(game, ledger, report, linked, timeline):
         if use["primary"] and use["changed"]:
             comparison = later_comparison(use, row, chain, cases, excluded, report["arms"], observations)
             require("id" in comparison, "changed control without a matching plan")
+            comparison["issued"] = issued_reference(row, use)
             matches[use["event"], use["supplier"]] = comparison
     return handoffs(game, ledger, comparisons=matches)
+
+
+def issued_reference(row, use):
+    return dict(**reference(row), question=use["question"], program=use["program"], supplier=use["supplier"])
+
+
+def followup_paths(report):
+    """Resolve each actual reuse back to its own independently checked payment.
+
+    A successful contrast on the source decision (or a neighbouring supplier)
+    cannot validate a revised answer. Even a reproduced early ablation is
+    attributed to the decision, not to an individual program in isolation.
+    """
+    paths = report["paths"]
+    by_key = {(r["event"], r["supplier"]): r for r in paths}
+    require(len(by_key) == len(paths) == report["counts"].get("payments", 0), "repeated response owner")
+    counts = Counter(links=0, corrected=0, corrected_hit=0, compared=0, selected_only=0,
+                     corrected_selected_only=0)
+    links, events, pairs = [], set(), set()
+    for row in paths:
+        expected = [g[3] for g in row["goals"]]
+        received = row["received"]
+        verdict = ("unknown" if received is None else "confirmed" if received == expected else "refuted")
+        require(row["verdict"] == verdict and (received is None or len(expected) == len(received)),
+                "different source verdict")
+        control = row["control"]
+        if control is not None:
+            require(row["changed"] and control.get("issued") == issued_reference(row, row)
+                    and control["alternative"] != row["action"] and same_postcondition(row, control),
+                    "foreign paired receipt")
+        use = row["reuse"]
+        if use is None:
+            continue
+        key = (use["event"], use["supplier"])
+        later = by_key.get(key)
+        require(later and issued_reference(later, later) == issued_reference(use, use)
+                and later["step"] > row["step"] and use["source"][0] == row["event"]
+                and received is not None, "reuse points to a different issue")
+        positive = use["role"] == "positive"
+        require(positive or use["role"] == "hold_contrast", "unknown response role")
+        u, v = use["origin"]
+        a, b = use["source"][1]
+        image = {(x-u+a, y-v+b, old): new if positive else old for x, y, old, new in later["goals"]}
+        require(len(image) == len(row["goals"]) == len(later["goals"])
+                and image.keys() == {tuple(t[:3]) for t in row["goals"]}
+                and [image[tuple(t[:3])] for t in row["goals"]] == received
+                and (not positive or row["action"][0] == later["action"][0])
+                and use["moved"] is ((u, v) != (a, b)), "different rebound answer")
+        delta = [[x, y, guess, actual] for (x, y, _, guess), actual in zip(row["goals"], received, strict=True)
+                 if guess != actual]
+        require(use["difference"] == delta and (not delta or later["program"] != row["program"])
+                and use["hit"] is {"confirmed": True, "refuted": False, "unknown": None}[later["verdict"]],
+                "unbound correction or followup verdict")
+        corrected = positive and bool(delta)
+        probe = later["control"]
+        compared = None
+        if probe:
+            require(use["primary"] and probe.get("issued") == issued_reference(later, later),
+                    "different primary followup")
+            if probe.get("reproduced") and probe["status"] in ("selected_only", "alternative_only", "both", "neither"):
+                compared = dict(id=probe["id"], outcome=probe["status"], arm=probe["arm"],
+                                responses=probe["responses"])
+        gain = bool(compared and compared["outcome"] == "selected_only")
+        require(not gain or use["hit"] is True, "followup gain on missed target")
+        counts["links"] += 1
+        counts["corrected"] += int(corrected)
+        counts["corrected_hit"] += int(corrected and use["hit"] is True)
+        counts["compared"] += int(compared is not None)
+        counts["selected_only"] += int(gain)
+        if corrected and gain:
+            counts["corrected_selected_only"] += 1
+            events.add(later["event"])
+            pairs.add(compared["id"])
+        links.append(dict(source=issued_reference(row, row), changed=row["changed"], verdict=verdict,
+                          answer=digest([row["goals"], received]), role=use["role"], binding=use["source"][1],
+                          position=use["position"], correction=delta if corrected else None,
+                          consumer=issued_reference(later, later), origin=use["origin"], moved=use["moved"],
+                          primary=use["primary"], consumer_changed=later["changed"], outcome=later["verdict"],
+                          comparison=compared))
+    counts.update(unique_corrected_selected_events=len(events), unique_corrected_selected_pairs=len(pairs))
+    require(len(links) == report["counts"].get("reused", 0)
+            and counts["corrected_hit"] == report["counts"].get("corrected_hit", 0), "lost issued reuse")
+    return dict(game=report["game"], counts=dict(counts), paths=links, causal_authority=False)
 
 
 def subsequent(use, index, steps, chains, cases, excluded, arms, events):

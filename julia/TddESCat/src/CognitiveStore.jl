@@ -211,7 +211,6 @@ end
 # two products into columns, keeping every mutable descendant in the graph.
 const ScalarClaimTable = Dict{Tuple,NamedTuple}
 const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
-const ScalarAnswerMap = Dict{String,Symbol}
 
 # A numeric work queue can contain millions of references to the same
 # small palettes. A pair occupies two machine words; expose the original
@@ -311,7 +310,7 @@ function restore_scalar_claims(entry,unpack,retain=false)
     codes=[string(v.code) for v in columns[1]]
     used=zeros(Int,3)
     table=ScalarClaimTable()
-    private=ScalarAnswerMap[]
+    private=Dict{String,Symbol}[]
     if length(entry)==7
         isempty(entry[7]) && error("Empty private answer palette")
         for snapshot in entry[7]
@@ -335,7 +334,7 @@ function restore_scalar_claims(entry,unpack,retain=false)
         answers=if strict_integer(ref)
             1<=ref<=min(last_private+1,length(private)) || error("Invalid private answer index")
             last_private=max(last_private,ref)
-            copy(private[ref])
+            NumericHistory(private[ref],true)
         else
             ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" || error("Invalid answer reference")
             unpack(ref)
@@ -431,7 +430,7 @@ function restore_scalar_answers(entry,unpack)
     length(entry)==2 || error("Invalid answer snapshot")
     cells=unpack(entry[2])
     cells isa Tuple && iseven(length(cells)) || error("Invalid answer columns")
-    answers=ScalarAnswerMap()
+    answers=Dict{String,Symbol}()
     for j in 1:2:length(cells)
         cells[j] isa String && cells[j+1] isa Symbol || error("Invalid answer entry")
         answers[cells[j]]=cells[j+1]
@@ -841,6 +840,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
             Any["array",typeid(element),size(x),data,x isa BitArray]
         elseif x isa AbstractDict
+            # Storage sharing is local. Keep the existing external wire type.
+            wire_type=x isa NumericHistory ? Dict{String,Symbol} : typeof(x)
             # Trial caches are recomputed. Direct observations are recorded
             # by their owning trial with references to the exact rules.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
@@ -852,7 +853,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             elseif x isa ScalarAnswerMap && !isnothing(epoch) && 2<=length(x)<=32
                 # Very long histories avoid specializing Julia on a large tuple.
                 Any["answer_map",pack(scalar_answer_snapshot(x))]
-            elseif x === canonical_claim_index || (!isnothing(canonical_claim_index) && x isa Dict{String})
+            elseif x === canonical_claim_index || (!isnothing(canonical_claim_index) && x isa AbstractDict{String})
                 # Standalone scalar snapshots include unordered event, feature,
                 # role and answer indexes. A rehash of any one of them affects
                 # subsequent reference numbers. Keep the original objects and
@@ -863,12 +864,12 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 else
                     sort!(ordered)
                 end
-                Any["dict",typeid(typeof(x)),[[pack(k),pack(x[k])] for k in ordered]]
+                Any["dict",typeid(wire_type),[[pack(k),pack(x[k])] for k in ordered]]
             elseif x isa Dict{String,Int} && !isnothing(epoch)
                 Any["dict",typeid(typeof(x)),integer_image!(integer_images,x)]
             elseif isnothing(columns)
                 entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
-                Any["dict",typeid(typeof(x)),entries]
+                Any["dict",typeid(wire_type),entries]
             else
                 Any["digest_pairs",typeid(typeof(x)),columns.blob,columns.slots,[pack(v) for v in columns.palette]]
             end

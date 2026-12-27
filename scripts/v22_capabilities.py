@@ -655,6 +655,23 @@ def handoff_index(report, game):
                 file=digest(report), counts=report["counts"])
 
 
+def index_followups(report, game, record, **details):
+    from tests.bench.v22_object_closure import followup_paths
+    index = handoff_index(report, game)
+    followups = followup_paths(report)
+    index["followups"] = dict(counts=followups["counts"], sha256=digest(followups))
+    # These are addresses into a verified chain, not new calls, action
+    # payments or experiments. Keep all per-facet denominators unchanged.
+    for path in followups["paths"]:
+        tasks = [20]
+        if path["role"] == "positive":
+            tasks.append(23)
+        if path["comparison"]:
+            tasks.extend((27, 32, 78))
+        record(tasks, [], game=game, followup=path, handoff_file=index["file"], **details)
+    return index
+
+
 def fork_batch(root, status, record, destination):
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
@@ -690,7 +707,7 @@ def fork_batch(root, status, record, destination):
     def collect(*args):
         item = close_game(*args)
         item["handoffs"] = verified_handoffs(*args)
-        handoffs[item["game"]] = handoff_index(item["handoffs"], item["game"])
+        handoffs[item["game"]] = index_followups(item["handoffs"], item["game"], record, public=evidence)
         paths.append(item)
 
     actual = review(root, status, source, launch, rows, manifest["config"]["stages"], on_game=collect)
@@ -1054,7 +1071,7 @@ def public_batch(root, kind, status, record, destination):
                        decision=step["decision"], position=probe)
         if version is not None:
             links = json.loads(evidence_file(out, "handoffs.json")[1])
-            handoffs[game] = handoff_index(links, game)
+            handoffs[game] = index_followups(links, game, record, prefix=actual["last_prefix"])
             require(links["counts"]["actions"] == len(steps) and len(links["paths"]) == len(uses),
                     "handoff action or supplier denominator")
             details["handoffs"] = handoffs[game]["file"]
@@ -1383,6 +1400,14 @@ def render(report):
                 f"另有 {totals['split_evidence']} 条反例在后续同次签发中拆分为互不重叠的完整证据，"
                 f"对应 {totals['unique_split_events']} 个不同后续事件。来源变化不能证明语义修订，"
                 "实签命中仍须单独核对移除实验。"]
+        if all("followups" in item for item in source["handoffs"].values()):
+            fresh = sum((Counter(item["followups"]["counts"]) for item in source["handoffs"].values()), Counter())
+            out += [f"后续签发能按原问题、程序与来源核对 {fresh['links']} 条，其中修正答案后再签 {fresh['corrected']} 条。",
+                    f"在后续签发本身有独立可比且复现的双路干预 {fresh['compared']} 条，"
+                    f"仅获选命中 {fresh['selected_only']} 条。其中修正答案后仅获选命中 "
+                    f"{fresh['corrected_selected_only']} 条，去重为 {fresh['unique_corrected_selected_events']} 个实发事件、"
+                    f"{fresh['unique_corrected_selected_pairs']} 个双路计划。"
+                    "此对照评估该次决策，单独移除某条知识的贡献仍需另验。"]
     if "integration" in report:
         local = report["integration"]
         out += ["", "## 启动时未封存构建的专项日志", "",

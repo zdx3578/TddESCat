@@ -26,6 +26,37 @@ include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 end
 
 N.with_backend(N.contract()) do
+    @testset "原始模型目录、已撤条件和共用资源先于证明扩展" begin
+        # Same condition, two owners, a stale observed occurrence and
+        # two incompatible redeclarations of an observation key.
+        rows=[(6,31,31),(1,0,32),(6,0,31),(6,30,30),(6,0,31),(6,30,31)]
+        @test T.public_sources(rows,0,false)==[-1,1,1,0,1,1]
+        @test T.public_sources(rows[[1,2,4]],0,false)==[0,1,0]
+        # A child arrives before the refuted ancestor. The second
+        # condition has a different parent but binds the same movers.
+        child=(1,5,1,1,0,0,0,42)
+        rival=(2,6,1,1,0,0,0,42)
+        parent=(5,0,-1,1,1,1,42,0)
+        unproved=(6,0,0,1,3,0,0,0)
+        shadow=(7,0,1,0,0,0,0,0)
+        sources=[child,rival,parent,unproved,shadow]
+        @test T.public_sources(sources,6,true)==[1,1,-3,-4,-1,0,-2]
+        @test T.public_sources(sources,6,false)==[1,0,-3,1,-1,0,-2]
+        @test T.public_sources(sources[[1,2,4,5]],6,true)==[0,0,1,1,0,-2]
+        @test T.public_sources(reverse(sources),6,true)==[1,1,-2,0,-1,-4,-3]
+        for id in 1:7, compose in (false,true), cause in 0:3, consumes in 0:1, anchor in (0,42,73)
+            blocker=(5,0,-1,0,cause,consumes,anchor,0)
+            block=compose && cause!=0 && consumes==1 && anchor!=0
+            expected=[1,Int(block),cause==1 ? -3 : block && anchor==42 ? -4 : 1,
+                block && anchor==42 ? -4 : 1,-1]
+            matrix=[child,rival,blocker]
+            @test T.public_sources(matrix,id,compose)==expected
+            @test Base.ScopedValues.with(()->T.public_sources(matrix,id,compose),N.CHANNEL=>nothing)==expected
+        end
+        @test T.public_sources(NTuple{8,Int}[],4,true)==[0,0]
+        @test_throws ErrorException T.public_proof_demand([(x=1,)],Bool[],1,false)
+    end
+
     @testset "同一通道的冲突与总预测缺口并存，删源后重新选择" begin
         offer(id,pairs...)= (model=id,expected=Dict{String,Int}(pairs...))
         choices=[offer("late","y"=>3),offer("wide","x"=>1,"y"=>3),

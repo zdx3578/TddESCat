@@ -812,6 +812,55 @@ ACFrameSections := function(h,w,frame,probe)
     return rec(count:=Length(sections),outlines:=outlines,visible:=List(ordered,i->sections[i].site));
 end;
 
+# The outer request retains all active and observation-only occurrences.
+# An observed copy is superseded by its published key. Its executable
+# condition is checked separately, even on reloaded or changed bindings.
+# A subsequent request on a concrete command asks which proof computations
+# are still needed. Blockers are collected before any source is emitted.
+ACPublicSources := function(command,rows,compose)
+    local current,answer,r,parents,resources,flags,truth,rejected,blocked,code;
+    if IsEmpty(rows) or not compose in [0,1] then Error("empty source request"); fi;
+    if command=0 then
+        current:=[];
+        for r in rows do
+            if Length(r)<>3 or r[1]<1 or r[2]<0 or r[3]<1 then Error("bad public condition"); fi;
+            if r[2]=0 then Add(current,r[3]); fi;
+        od;
+        current:=Set(current); answer:=[];
+        for r in rows do
+            if r[2] in current then Add(answer,-1);
+            elif r[3] in current then Add(answer,1);
+            else Add(answer,0); fi;
+        od;
+        return answer;
+    fi;
+    if not command in [1..7] then Error("invalid source command"); fi;
+    parents:=[]; resources:=[]; rejected:=0; blocked:=0;
+    for r in rows do
+        if Length(r)<>8 or r[1]<1 or r[2]<0 or not r[3] in [-1,0,1] or
+           not r[4] in [0,1] or not r[5] in [0..3] or not r[6] in [0,1] or
+           r[7]<0 or r[8]<0 then Error("bad public source"); fi;
+        if r[3]=-1 then rejected:=1; fi;
+        if r[5]=1 then Add(parents,r[1]); fi;
+        if compose=1 and r[6]=1 and r[5]<>0 and r[7]<>0 then
+            Add(resources,r[7]); blocked:=1;
+        fi;
+    od;
+    parents:=Set(parents); resources:=Set(resources);
+    flags:=[rejected,blocked];
+    for r in rows do
+        truth:=r[3];
+        if truth=-1 then code:=-1;
+        elif truth=0 then code:=0;
+        elif r[4]=0 then code:=-2;
+        elif r[2] in parents then code:=-3;
+        elif r[8] in resources then code:=-4;
+        else code:=1; fi;
+        Add(flags,code);
+    od;
+    return flags;
+end;
+
 # Projection of the public action's competing effects. A position is one
 # required observation. Its source remains the original offer/forecast,
 # irrespective of other sources reporting the same value. An abstaining

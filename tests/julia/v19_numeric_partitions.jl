@@ -415,3 +415,60 @@ end
         end
     end
 end
+
+@testset "私有数值历史逐个分离，同一事件同一判定才复用扩展" begin
+    T=TddESCat
+    source=T.NumericHistory()
+    for i in 1:12
+        source["e$i"]=iseven(i) ? :positive : :outside
+    end
+    before=collect(source)
+    a,b,c,d=[copy(source) for _ in 1:4]
+    @test a!==b && b!==c && c!==d
+    @test a.entries===b.entries===c.entries===d.entries===source.entries
+    batch=T.NumericExtensions("new")
+    for (member,verdict) in ((a,:outside),(b,:outside),(c,:unresolved))
+        T.record_numeric_verdict!(batch,member,"new",verdict)
+    end
+    @test a.entries===b.entries && a.entries!==c.entries && a.entries!==d.entries
+    @test a["new"]==b["new"]==:outside && c["new"]==:unresolved
+    @test_throws ErrorException T.record_numeric_verdict!(batch,d,"other",:outside)
+    @test collect(d)==before==collect(source)
+    # A later observation and a correction to an earlier one cannot
+    # update any sibling, including the branch cached by the first call.
+    a["new"]=:counterexample
+    delete!(a,"e1")
+    T.record_numeric_verdict!(batch,d,"new",:outside)
+    @test b["new"]===d["new"]===:outside && b["e1"]==:outside
+    @test b.entries===d.entries && a.entries!==b.entries
+    corrected=T.NumericExtensions("e2")
+    T.record_numeric_verdict!(corrected,d,"e2",:counterexample)
+    @test d["e2"]==:counterexample && b["e2"]==:positive
+    @test collect(keys(d))==collect(keys(b))
+    @test isempty(empty!(c)) && !isempty(a) && !isempty(b)
+    @test collect(source)==before
+    @test get!(c,"missing",:positive)==:positive
+    @test c==Dict("missing"=>:positive)
+    @test get(()->:outside,c,"absent")==:outside
+    key(i)=(T.ScalarProgram(i),())
+    table=T.ScalarClaimTable(key(i)=>(;answers=copy(source)) for i in 1:64)
+    function roundtrip(root)
+        epoch=T.CognitiveEpoch()
+        packed=T.pack_cognition(root;epoch)
+        data=T.parse_json(T.JSON.json((;schema_version=1,packed.root,epoch.types,epoch.nodes)))
+        T.unpack_cognition(data)
+    end
+    restored=roundtrip(table)
+    @test restored==table
+    rows=[restored[key(i)].answers for i in 1:64]
+    @test all(m->m.entries===first(rows).entries,rows)
+    @test length(union!(Base.IdSet(),rows))==64
+    rows[1]["e2"]=:unresolved
+    @test all(m->m["e2"]==:positive,rows[2:end])
+    again=roundtrip((;restored,seen=rows[2]))
+    @test again.seen===again.restored[key(2)].answers
+    again.seen["e3"]=:counterexample
+    @test again.restored[key(2)].answers["e3"]==:counterexample
+    @test again.restored[key(3)].answers["e3"]==:outside
+    @test rows[2]["e3"]==source["e3"]==:outside
+end
