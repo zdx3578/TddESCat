@@ -64,6 +64,23 @@ class ProgramReceipts(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.freeze()
 
+    def test_trial_attribution_depends_on_exact_repair(self):
+        parts = [dict(phase=dict(index=0, kind="indexed"), definition=d, admission=None,
+                      old=1, value=2, cells=[[x, 0, 1]]) for x, d in enumerate(("tested", "other"))]
+        call = dict(command=self.cmd, proposed=True, repairs=[dict(definition="tested")],
+                    response=dict(scope=dict(before="B", command=self.cmd), trace=dict(parts=parts), seal="seal"))
+        inv = dict(command=self.cmd, menu=dict(calls=[call], repair_version=1))
+        self.decision["effect_invention"] = inv
+        for role, test in (("primary_experiment", "primary_validation"), ("shared_experiment", "shared_validation"),
+                           ("same_command", "same_command")):
+            inv["participation"] = role
+            actual = self.freeze()["applications"]
+            self.assertEqual([r["role"] for r in actual], [test, "same_command"])
+        inv["participation"] = "primary_experiment"
+        call["proposed"] = False
+        with self.assertRaises(ValueError):
+            self.freeze()
+
     def test_member_returns(self):
         cmd = self.cmd
         reader = dict(scope=["port"], reference="click", axes=[], values=[], answer=[[0, 0, -1, 256]],

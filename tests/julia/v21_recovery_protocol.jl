@@ -103,6 +103,14 @@ using Test,TddESCat
             @test v6.effect_transport_version===6
             temporal_record=T.cognitive_run_record(v6,state,nothing,nothing,nothing)
             @test T.checked_recovery_protocol(temporal,temporal_record,false)==v6
+            repair=merge(temporal,Dict("phase_branch_version"=>2))
+            recovered=T.cognitive_run_protocol(repair,false)
+            @test recovered.phase_branch_version===2
+            journal=T.cognitive_run_record(recovered,state,nothing,nothing,nothing)
+            @test T.checked_recovery_protocol(repair,journal,false)==recovered
+            @test_throws ErrorException T.cognitive_run_protocol(repair,true)
+            @test_throws ErrorException T.checked_recovery_protocol(repair,temporal_record,false)
+            @test_throws ErrorException T.checked_recovery_protocol(merge(temporal,Dict("phase_branch_version"=>1)),journal,false)
             @test_throws ErrorException T.checked_recovery_protocol(projected,temporal_record,false)
             @test_throws ErrorException T.checked_recovery_protocol(temporal,projected_record,false)
             for (k,v) in (("confirmation_source_version",0),("effect_transport_version",true),

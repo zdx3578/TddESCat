@@ -141,12 +141,21 @@ function check_release_calls(knowledge,entry,menu;admitted_only=false)
         all(r->effect_method_current(index,r),selected) || error("Stale release sources")
         all(p.admission==(isnothing(r.admission) ? nothing : r.admission.id)
             for (p,r) in zip(parts,selected)) || error("Effect permission changed after binding")
+        repair_probes=get(menu,:repair_version,0)===1
+        if repair_probes
+            admitted_only || error("Repair without phase admission checks")
+            candidate=phase_offer_state(knowledge.constructions,call.command,selected,call.response,
+                menu.commands,menu.experiment,admitted_only,true)
+            candidate.call==call || error("Changed repair witnesses or offer")
+        elseif haskey(call,:repairs)
+            error("Unexpected repair experiment")
+        end
         timed=any(r->release_program(r.image.program),selected)
         timed || admitted_only || continue
         a,x,y=call.command
         action=a==6 ? Dict("id"=>a,"x"=>x,"y"=>y) : Dict("id"=>a)
         input=freeze_effect_input(entry,action)
-        if !timed
+        if !timed && !haskey(call,:repairs)
             all(effect_surface(p)==effect_surface(r.image.program) && !haskey(p,:release)
                 for (p,r) in zip(parts,selected)) || error("Changed effect surface")
             call.response.relations==phase_relations(input,parts,admitted_only) ||

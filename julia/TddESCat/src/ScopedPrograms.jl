@@ -125,13 +125,22 @@ function scoped_applications(decision)
         if !isnothing(call)
             seal=program_field(call,:seal)
             parts=program_field(program_field(call,:trace),:parts)
+            audience=only(c for c in program_field(program_field(invention,:menu),:calls) if program_command(c)==cmd)
+            tested=Set(program_field(r,:definition) for r in response_field(audience,:repairs,()))
+            participation=String(program_field(invention,:participation))
             for (i,p) in pairs(parts)
                 cells=program_field(p,:cells)
                 release=response_field(p,:release)
                 (isempty(cells) || (!isnothing(release) && program_field(program_field(release,:fit),:status)=="blocked")) &&
                     continue
                 admission=program_field(p,:admission)
-                role=isnothing(admission) ? "same_command" : String(program_field(invention,:participation))
+                role=if !isnothing(admission)
+                    participation
+                elseif program_field(p,:definition) in tested && participation!="same_command"
+                    participation=="primary_experiment" ? "primary_validation" : "shared_validation"
+                else
+                    "same_command"
+                end
                 phase=program_field(p,:phase)
                 question=program_digest(["phase",cmd[1],phase,program_field(p,:old)])
                 bind("phase",role,question,program_field(p,:definition),

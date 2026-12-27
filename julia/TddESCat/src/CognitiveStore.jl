@@ -1091,7 +1091,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8)
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -2000,7 +2000,8 @@ function cognitive_run_protocol(session,frozen)
     pair_method==2 || (fields=merge(fields,(join_pair_version=pair_method,)))
     component_key_protocol(session,frozen) && (fields=merge(fields,(component_key_version=COMPONENT_KEY_VERSION,)))
     branches=get(session,"phase_branch_version",0)
-    branches===0 || (branches===1 && get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
+    branches===0 || ((branches===1 || (branches===2 && !frozen && get(session,"effect_transport_version",0)===6)) &&
+        get(session,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION) ||
         error("Unknown phase branch protocol")
     branches===0 || (fields=merge(fields,(phase_branch_version=branches,)))
     transport=get(session,"effect_transport_version",0)

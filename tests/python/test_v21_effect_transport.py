@@ -258,5 +258,10 @@ class TransportTests(unittest.TestCase):
             core = {k: image[k] for k in ("binding", "program", "interface", "lowering")}
             image["definition"] = digest(dict(**core, path=path["definition"]))
             next(a for a in gen["paths"] if a.get("definition") == old)["definition"] = image["definition"]
+            if "instances" in gen:
+                # Re-sign the executable as well as the path. A stale token
+                # would mask failures in independent reconstruction.
+                instance = next(v for v in gen["instances"] if v["definition"] == old)
+                instance.update(definition=image["definition"], program=digest(dict(p, guards=[g["g"] for g in p["guards"]])))
             with self.assertRaisesRegex(ValueError, "Wrong transport reconstruction|Changed program"):
                 review(root, edited)

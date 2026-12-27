@@ -2198,6 +2198,61 @@ end
 effect_instance_key(image)=(image.binding.command,effect_surface(image.program)...,
     effect_program_id(image.program),image.definition)
 
+# A revoked program cannot supply an authorization. Its observed errors
+# can still identify the specific contrast that a replacement must resolve.
+phase_failure_key(image,event)=(image.binding.command,image.binding.extent,effect_surface(image.program)...,event)
+phase_training(image)=Tuple{String,String}[(s.before,s.event) for s in image.sources]
+
+function remember_phase_failure!(bank,image,before,event,wrong)
+    route=image.path.route
+    (haskey(image.program,:transport_version) || isempty(route.selected) || isempty(wrong)) && return
+    key=phase_failure_key(image,event)
+    rows=get!(Vector{NamedTuple},bank.effect_failures,key)
+    any(x->x.parent==image.definition,rows) && error("Repeated phase refutation")
+    push!(rows,(;parent=image.definition,before,ports=copy(route.selected),training=phase_training(image),
+        wrong=sort!(unique!(collect(Pixel,wrong)))))
+end
+
+function phase_repair_witnesses!(out,bank,image)
+    route=image.path.route
+    (haskey(image.program,:transport_version) || length(route.selected)<2) && return
+    sources=image.sources
+    training=nothing
+    for w in route.deletions
+        for (a,b) in ((w.left,w.right),(w.right,w.left))
+            i,x,y=a
+            s=sources[i]
+            key=phase_failure_key(image,s.event)
+            prior=get(bank.effect_failures,key,nothing)
+            isnothing(prior) && continue
+            t=sources[first(b)]
+            for old in prior
+                old.before==s.before && (x,y) in old.wrong && w.removed ∉ old.ports &&
+                    issubset(old.ports,route.selected) && (t.before,t.event) in old.training || continue
+                isnothing(training) && (training=Set(phase_training(image)))
+                issubset(old.training,training) || continue
+                push!(out,(;image.definition,old.parent,s.before,s.event,w.removed,counterexample=a,earlier=b))
+            end
+        end
+    end
+end
+
+# An experiment may discriminate competing trials but may never add those
+# cells to a committed relation. Keep the original proposal when an admitted
+# caller already covers this command.
+function phase_repair_witnesses(bank,selected,parts)
+    rows=NamedTuple[]
+    isempty(bank.effect_failures) && return rows
+    any(p->!isnothing(p.admission) && !isempty(p.cells),parts) && return rows
+    for (r,p) in zip(selected,parts)
+        r.image.definition==p.definition || error("Switched repair audience")
+        if isnothing(p.admission) && !isempty(p.cells)
+            phase_repair_witnesses!(rows,bank,r.image)
+        end
+    end
+    sort!(rows;by=r->(r.definition,r.parent,r.removed,r.counterexample,r.earlier))
+end
+
 function queue_output_seeds!(bank::RelationConstructionBank,images)
     for image in images
         key=effect_instance_key(image)
@@ -2270,7 +2325,7 @@ end
 # A separate invocation for this output sort prevents scalar admission or
 # supersession from accidentally qualifying a relation. No held-out result
 # contributes to the generation that it assesses.
-function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups;read_generation=nothing,parts=())
+function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,pattern,results,groups;read_generation=nothing,parts=(),repair_probes=false)
     bank,index=knowledge.constructions,knowledge.dependencies
     event=entry.event["event_id"]
     command=action_key(entry.event["action"])
@@ -2283,6 +2338,7 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
         end
         empty!(bank.effect_images)
         empty!(bank.effect_seeds)
+        empty!(bank.effect_failures)
         return empty_batch
     end
     request=(;scope=(;before=event,command,extent=size(last(entry.observation.frames))))
@@ -2304,6 +2360,7 @@ function advance_output_constructions!(knowledge,::Val{:phase_writes},entry,patt
         event in image.path.sources && error("Self-certified image")
         status=result.status
         if status=="refuted"
+            repair_probes && remember_phase_failure!(bank,image,pattern.before,event,result.wrong)
             revalidate_consumers!(index;withdrawn=(id,))
             delete!(bank.effect_images,key)
         elseif status=="supported"
