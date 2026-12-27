@@ -168,8 +168,9 @@ class TaskEvidence(unittest.TestCase):
                            recursive_discovery_version=7, family_audit_version=1)
             (learn/"backends.json").write_text('{"circuit_query":{}}')
             proof = self.proof()
-            obs = dict(frame=[[[0]]], available_actions=proof["menu"])
-            event = dict(command_ref="c", event_id="b", before_ref="a")
+            from tests.python.test_v22_task_prefix import Prefix
+            sealed = Prefix(root).seal()
+            obs, event = sealed.obs, sealed.event
             value = dict(locked=False, events=[], sample=None, tasks=proof)
             last = dict(command="c", stage="spatial", generation="B", sequence=1, before="a",
                         member_projection=value)
@@ -178,12 +179,23 @@ class TaskEvidence(unittest.TestCase):
                 (learn/"session.json").write_text(json.dumps(session))
                 (learn/"execution.jsonl").write_text(json.dumps(first)+"\n"+json.dumps(last)+"\n")
                 return ProjectionLedger(root, False).check(event, obs, subject(""), obs, True,
-                                                           review=dict(locked=False, changed=None))
+                                                           review=dict(locked=False, changed=None),
+                                                           candidates=[sealed.offer])
 
             first = dict(last, generation="A")
             row = check(first)
             self.assertEqual(row["tasks"], proof)
             self.assertEqual(row["previous_trials"][0]["tasks"], proof)
+            self.assertEqual(row["task_prefix"]["confirmation"]["subject"], sealed.offer["subject"])
+            # Mask the confirmation and adapt the blocked reason coherently.
+            # Replaying just the admission truth table would accept this.
+            hidden = deepcopy(first)
+            task = hidden["member_projection"]["tasks"]
+            task["facts"]["confirmation"] = False
+            task["blocked"]["positions"] = 0
+            with self.assertRaisesRegex(ValueError, "controller fact"):
+                check(hidden)
+            check(first)
             from scripts.v21_dispatch_contract import UNREAD
             probe = dict(version=1, before="a", unfinished=["fit"], input="public_legal_actions_and_binding",
                          reason="unfinished_endpoint_fit", unread=list(UNREAD))

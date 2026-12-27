@@ -206,6 +206,7 @@ class ProjectionLedger:
         self.input = {}
         self.rows = {}
         self.generation = None
+        self.public = public
         self.tasks = task_context(public)
         self.required = required or self.tasks is not None
         with (public/"learning/execution.jsonl").open() as f:
@@ -214,7 +215,7 @@ class ProjectionLedger:
                     self.rows.setdefault(r["command"], []).append(r)
                     self.required |= "member_projection" in r
 
-    def check(self, event, prior, report, reply, continuous, *, review=None, isolated=None):
+    def check(self, event, prior, report, reply, continuous, *, review=None, isolated=None, candidates=()):
         if not self.required:
             return dict(status="unmeasured")
         key = event["event_id"]
@@ -224,12 +225,24 @@ class ProjectionLedger:
         if (self.tasks is not None and isolated is None) or review is not None:
             require(stages, "task dispatch without a public prefix")
         menus = prior.get("available_actions")
+        context = self.tasks
+        provenance = {}
+        if context is not None and stages:
+            from scripts.v22_task_prefix import read_task_prefix, check_confirmation
+            dynamic, source = read_task_prefix(self.public, event, prior)
+            context = dict(context, **dynamic)
+            require(context.keys() == set(TASK_FACTS), "incomplete pre-action task source")
+            # All attempts on this prefix saw the same settled cursor state.
+            # Only an ordinary dispatch consumes its repeat-confirmation offer.
+            if isolated is None:
+                check_confirmation(candidates, source)
+                provenance["task_prefix"] = source
         for r in stages:
             raw = r.get("member_projection") or {}
             if self.tasks is not None or "tasks" in raw:
                 require(r["before"] == event["before_ref"] and type(raw.get("locked")) is bool,
                         "task dispatched on the wrong prefix")
-                check_tasks(raw.get("tasks"), menus, self.tasks, raw["locked"])
+                check_tasks(raw.get("tasks"), menus, context, raw["locked"])
         if isolated is not None:
             from scripts.v21_dispatch_contract import check_isolated_probe
             check_isolated_probe(isolated, event["before_ref"])
@@ -239,7 +252,7 @@ class ProjectionLedger:
         initial = (stages[-1].get("member_projection") or {}).get("tasks") if stages else None
         final = check_review(initial, review, menus, self.tasks)
         if not report:
-            return dict(status="isolated", tasks=initial, review=final) if initial else dict(status="isolated")
+            return dict(status="isolated", tasks=initial, review=final, **provenance) if initial else dict(status="isolated")
         require(stages, "missing projection")
         trials = []
         for r in stages:
@@ -267,4 +280,4 @@ class ProjectionLedger:
                 trials[-1]["tasks"] = raw["tasks"]
         if final is not None:
             trials[-1]["review"] = final
-        return dict(**trials[-1], previous_trials=trials[:-1])
+        return dict(**trials[-1], previous_trials=trials[:-1], **provenance)
