@@ -43,7 +43,7 @@ def member_image(positions, origin):
     return frozenset((x+origin[0], y+origin[1], v) for x, y, v in positions)
 
 
-def direct_index(payments, steps):
+def direct_index(payments, steps, *, indexed=False):
     """Index actual payments, including readers after the first consumed proposal."""
     by_source = defaultdict(list)
     seen = set()
@@ -55,10 +55,238 @@ def direct_index(payments, steps):
         members = paid["members"]
         require(len(goals) == len(members) == len(paid["goals"]) and
                 goals == member_image(members, paid["origin"]), "partial later payment")
-        for ref, binding in paid["source_atoms"]:
+        for i, (ref, binding) in enumerate(paid["source_atoms"], 1):
             require(ref in steps and steps[ref]["step"] < paid["step"], "noncausal payment dependency")
-            by_source[ref, member_image(members, binding)].append((paid, binding))
+            by_source[ref, member_image(members, binding)].append(
+                (paid, binding, i) if indexed else (paid, binding))
     return by_source
+
+
+def payment_key(row, payment):
+    """Bind paid output to its exact decision, receipt and original supplier."""
+    fields = ("event", "step", "action", "program", "origin", "group", "supplier", "question",
+              "members", "goals", "observed", "positive", "negative", "source_atoms", "primary", "changed", "hit")
+    return digest([reference(row), [payment[k] for k in fields]])
+
+
+def question_outcomes(offers, refused, paid):
+    # An issued question may also have dropped or withdrawn alternative suppliers.
+    rejected = {r["supplier"] for r in refused if r["kind"] == "operational"}
+    outcomes = {}
+    for item in offers:
+        key = item["supplier"]
+        status = 3 if key in paid else 2 if key in rejected else int(item["admitted"])
+        outcomes[item["question"]] = max(status, outcomes.get(item["question"], 0))
+    labels = ("not_admitted", "read_without_issue", "withdrawn", "signed")
+    return dict(Counter(labels[code] for code in outcomes.values()))
+
+
+def validate_payment(row, use):
+    q = digest(["operational", [use["program"], use["origin"], use["group"]]])
+    require(q == use["question"] and use["supplier"] == digest(["operational", [q, row["action"]]])
+            and all(use[k] == row[k] for k in ("step", "event", "action", "segment"))
+            and use["supplier"] not in {r["supplier"] for r in row["refused"]}, "crossed paid handoff")
+    received = use["observed"]
+    goals = use["goals"]
+    require(goals and all(len(g) == 4 for g in goals), "empty or partial answer")
+    require((received is None and use["hit"] is None) or
+            (isinstance(received, list) and len(received) == len(goals)
+             and all(type(c) is int and 0 <= c <= 255 for c in received)
+             and use["hit"] is (received == [g[3] for g in goals])), "changed handoff result")
+    ids = use["positive"] + use["negative"]
+    require(use["positive"] and use["negative"] and len(ids) == len(set(ids)) and
+            all(type(i) is int and 1 <= i <= len(use["source_atoms"]) for i in ids), "unbound source role")
+
+
+def first_paid_answer(use, index, rows):
+    """Find a later output using this exact observed answer, including confirmed holds."""
+    domain = frozenset(tuple(t[:3]) for t in use["goals"])
+    nxt = use["next_consumption"]
+    if nxt:
+        require(nxt["event"] in rows and use["step"] < nxt["step"] == rows[nxt["event"]]["step"]
+                and 0 <= nxt["served"] <= nxt["ready"], "crossed first reader")
+    received = use["observed"]
+    choices = index.get((use["event"], domain), ())
+    if not choices:
+        require(not nxt or not nxt["served"], "missing issued reader")
+        return None, False
+    require(nxt and received is not None, "issued without observed input")
+    first_count = 0
+    best = None
+    for other, binding, i in choices:
+        require(other["step"] >= nxt["step"], "consumer precedes first reader")
+        atom = [use["event"], binding]
+        if other["event"] == nxt["event"] and binding == nxt["binding"] and other["program"] == nxt["program"]:
+            first_count += 1
+        positive = i in other["positive"]
+        if not positive and i not in other["negative"]:
+            continue
+        u, v = other["origin"]
+        x0, y0 = binding
+        restored = {(x-u+x0, y-v+y0, prior): new if positive else prior
+                    for x, y, prior, new in other["goals"]}
+        require(restored.keys() == domain and (not positive or other["action"][0] == use["action"][0]),
+                "changed response support")
+        after = [restored[tuple(t[:3])] for t in use["goals"]]
+        require(after == received, "different answer at original bound members")
+        if best and (best["step"], best["supplier"]) <= (other["step"], other["supplier"]):
+            continue
+        delta = [[x, y, predicted, actual] for (x, y, _, predicted), actual
+                 in zip(use["goals"], after, strict=True) if predicted != actual]
+        require(not delta or other["program"] != use["program"], "same version changed a prediction")
+        best = dict(**reference(rows[other["event"]]), program=other["program"], supplier=other["supplier"],
+                    question=other["question"], role="positive" if positive else "hold_contrast",
+                    source=atom, position=i, moved=binding != other["origin"], origin=other["origin"],
+                    primary=other["primary"], difference=delta, hit=other["hit"])
+    require(first_count == nxt["served"], "first payment has different readers")
+    return best, best is None
+
+
+def split_sources(uses):
+    """Follow only strict subgroups of a refuted answer into paid supports.
+
+    This measures use of the old observation as evidence. The later command
+    can be different, so these rows cannot establish whole-object repair.
+    """
+    by_site = defaultdict(list)
+    refuted = {}
+    for use in uses:
+        if use["hit"] is not False:
+            continue
+        key = (use["event"], use["supplier"])
+        domain = {tuple(t[:3]): i for i, t in enumerate(use["goals"])}
+        refuted[key] = (domain, use)
+        for site in domain:
+            by_site[use["event"], site].append(key)
+    pending = defaultdict(lambda: defaultdict(list))
+    for use in uses:
+        u, v = use["origin"]
+        for role, rows in (("positive", use["positive"]), ("hold_contrast", use["negative"])):
+            for index in rows:
+                event, binding = use["source_atoms"][index-1]
+                a, b = binding
+                x, y, old, _ = use["goals"][0]
+                candidates = by_site.get((event, (x-u+a, y-v+b, old)))
+                if not candidates:
+                    continue
+                answer = {(x-u+a, y-v+b, c): value if role == "positive" else c
+                          for x, y, c, value in use["goals"]}
+                for key in candidates:
+                    domain, source = refuted[key]
+                    if not answer.keys() < domain.keys():
+                        continue
+                    require(source["step"] < use["step"] and
+                            all(source["observed"][domain[s]] == value for s, value in answer.items()),
+                            "subgroup does not explain the observed members")
+                    members = sorted(domain[site]+1 for site in answer)
+                    pending[key][use["event"]].append(dict(
+                        supplier=use["supplier"], program=use["program"], question=use["question"],
+                        role=role, position=index, binding=binding, members=members, primary=use["primary"],
+                        hit=use["hit"], step=use["step"], event=use["event"]))
+    answers = {}
+    for key, by_event in pending.items():
+        domain, source = refuted[key]
+        missed = {i for i, (g, v) in enumerate(zip(source["goals"], source["observed"], strict=True), 1)
+                  if g[3] != v}
+        for group in by_event.values():
+            positions = [i for part in group for i in part["members"]]
+            if len(positions) != len(domain) or len(set(positions)) != len(domain):
+                continue
+            if len({part["supplier"] for part in group}) != len(group):
+                continue
+            if key in answers and answers[key]["step"] <= group[0]["step"]:
+                continue
+            for part in group:
+                part["refuted_members"] = sorted(missed.intersection(part["members"]))
+            answers[key] = dict(event=group[0]["event"], step=group[0]["step"], sources=group,
+                                outcome="miss" if any(i["hit"] is False for i in group) else
+                                ("hit" if all(i["hit"] is True for i in group) else "unknown"))
+    return answers
+
+
+def handoffs(game, ledger, *, comparisons=None):
+    """Use audited decisions and replies. Never join independent capability counters."""
+    rows = {r["event"]: r for r in ledger.rows}
+    require(len(rows) == len(ledger.rows) and [r["step"] for r in ledger.rows] == list(range(1, len(rows)+1)),
+            "non-unique action order")
+    direct = direct_index(ledger.uses, rows, indexed=True)
+    paths, groups, actual = [], defaultdict(lambda: defaultdict(list)), defaultdict(list)
+    totals = Counter(actions=len(rows))
+    later, corrected, pairs, linked = set(), set(), set(), set()
+    for use in ledger.uses:
+        event, supplier = use["event"], use["supplier"]
+        require(event in rows, "missing delivery event")
+        row = rows[event]
+        validate_payment(row, use)
+        actual[event].append(payment_key(row, use))
+        reuse, unrelated = first_paid_answer(use, direct, rows)
+        key = (event, supplier)
+        control = None if comparisons is None else comparisons.get(key)
+        if control:
+            require(use["primary"] and use["changed"] and control["id"] in use["pairs"]
+                    and control["id"] in row["pairs"] and control["alternative"] == row["comparisons"]["early"]
+                    and control["alternative"] != row["action"], "different control trial")
+            linked.add(key)
+            if control.get("reproduced") and control["status"] == "selected_only":
+                require(use["hit"] is True, "arm hit disagrees with original")
+                pairs.add(control["id"])
+                totals["selected_only"] += 1
+        totals["primary" if use["primary"] else "secondary"] += 1
+        if reuse:
+            later.add(reuse["event"])
+            totals["reused"] += 1
+            totals["reused_as_"+reuse["role"]] += 1
+            totals["moved"] += int(reuse["moved"])
+            if reuse["difference"]:
+                totals["refutation_reused"] += 1
+                if reuse["role"] == "positive" and reuse["hit"] is True:
+                    totals["corrected_hit"] += 1
+                    corrected.add(reuse["event"])
+                if reuse["role"] == "hold_contrast":
+                    totals["refutation_as_contrast"] += 1
+            else:
+                totals["confirmed_reused"] += 1
+        fate = {None: "unknown", True: "confirmed", False: "refuted"}[use["hit"]]
+        totals[fate] += 1
+        totals["other_dependency"] += int(unrelated)
+        totals["payments"] += 1
+        path = dict(**reference(row), supplier=supplier, question=use["question"], program=use["program"],
+                    goals=use["goals"], received=use["observed"], verdict=fate, changed=use["changed"],
+                    first_reader=use["next_consumption"], reuse=reuse, control=control)
+        groups[event][use["question"]].append(path)
+        paths.append(path)
+    require(not comparisons or linked == comparisons.keys(), "unattached fork")
+    split = split_sources(ledger.uses)
+    for path in paths:
+        partial = split.get((path["event"], path["supplier"]))
+        path["split"] = partial
+        if partial:
+            totals["split_evidence"] += 1
+            totals["split_"+partial["outcome"]] += 1
+    totals["unique_split_events"] = len({r["event"] for r in split.values()})
+    windows = []
+    for start in range(0, len(ledger.rows), 5):
+        part = ledger.rows[start:start+5]
+        end = part[-1]["step"]
+        outcomes = Counter()
+        for row in part:
+            event = row["event"]
+            require(row["payments"] == actual[event] and row["opportunities"].get("signed", 0) == len(groups[event]),
+                    "paid event or question differs")
+            outcomes.update({k: n for k, n in row["opportunities"].items() if k != "signed"})
+        for family in (family for row in part for family in groups[row["event"]].values()):
+            if all(p["received"] is None for p in family):
+                outcomes["awaiting_receipt"] += 1
+            elif not any(p["reuse"] and p["reuse"]["step"] <= end for p in family):
+                outcomes["awaiting_reuse"] += 1
+            else:
+                outcomes["reused_in_window"] += 1
+        require(sum(outcomes.values()) == sum(sum(r["opportunities"].values()) for r in part),
+                "overlapping handoff buckets")
+        windows.append(dict(first=start+1, last=end, tail=len(part)<5, outcomes=dict(outcomes)))
+    totals.update(questions=sum(sum(r["opportunities"].values()) for r in ledger.rows),
+                  unique_later_events=len(later), unique_corrected_events=len(corrected), unique_pairs=len(pairs))
+    return dict(game=game, counts=dict(totals), windows=windows, paths=paths, causal_authority=False)
 
 
 def same_postcondition(payment, plan):
@@ -114,6 +342,30 @@ def later_comparison(other, row, chain, cases, excluded, arms, events):
                 responses={k: v["sha256"] for k, v in proof.items()}, effects=case.get("effects"))
 
 
+def verified_handoffs(game, ledger, report, linked, timeline):
+    """Read raw-pair comparisons only after the complete wire audit."""
+    require(report["game"] == linked["game"] == game, "different handoff game")
+    cases = {r["plan"]["id"]: r for r in report["cases"]}
+    excluded = {p["id"]: p for p in report.get("excluded", ())}
+    observations = {r["event"]: r for r in timeline if r["action"][0] != 0}
+    steps = {row["event"]: row for row in ledger.rows}
+    require(len(steps) == len(observations) == len(ledger.rows) and steps.keys() == observations.keys(),
+            "different issued events")
+    matches = {}
+    for use, chain in zip(ledger.uses, linked["chains"], strict=True):
+        require(all(use[k] == chain[k] for k in ("step", "event", "supplier", "action", "law", "origin")),
+                "different paid source")
+        row = steps[use["event"]]
+        original = observations[use["event"]]
+        require(all(row[k] == original[k] for k in ("step", "command", "prefix", "decision"))
+                and list(original["action"]) == row["action"], "unrelated independent receipt")
+        if use["primary"] and use["changed"]:
+            comparison = later_comparison(use, row, chain, cases, excluded, report["arms"], observations)
+            require("id" in comparison, "changed control without a matching plan")
+            matches[use["event"], use["supplier"]] = comparison
+    return handoffs(game, ledger, comparisons=matches)
+
+
 def subsequent(use, index, steps, chains, cases, excluded, arms, events):
     """Never combine a shifted proposal with a different supplier's hit."""
     target = frozenset(tuple(t[:3]) for t in use["goals"])
@@ -166,7 +418,7 @@ def next_uses(use, by_event, steps):
                            goals=other["goals"]))
     require(len(issued) == nxt["served"], "reuse lacks a paid successor")
     return dict(**reference(later), program=nxt["program"], source=atom,
-                revised=nxt["program"] != use["program"], admitted=nxt["ready"], issued=issued)
+                version_changed=nxt["program"] != use["program"], admitted=nxt["ready"], issued=issued)
 
 
 def success(use, chain, steps, by_event, deletions, cases, arms, events):
@@ -279,7 +531,7 @@ def close_game(game, ledger, report, linked, timeline):
                   rebound_hit=sum(any(i["primary"] and i["hit"] is True and
                                       (c["basis"] == "translated" or i["moved"]) for i in c["next"]["issued"])
                                   for c in completed),
-                  revised=sum(c["next"]["revised"] for c in completed), refusal_steps=len(rejected),
+                  version_changed=sum(c["next"]["version_changed"] for c in completed), refusal_steps=len(rejected),
                   object_refusals=sum(i["kind"] == "operational" for r in ledger.rows for i in r["refused"]),
                   refused=sum(len(r["refused"]) for r in ledger.rows),
                   retries=sum(len(r["retries"]) for r in rejected))

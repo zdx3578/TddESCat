@@ -87,7 +87,8 @@ class ReceiptTests(unittest.TestCase):
                      dispatch=dict(decision_sha256="decision"))
         data = dict(game_id="blind", levels_completed=0, win_levels=1, state="NOT_FINISHED", full_reset=False,
                     frame=[[[0, 0]]], available_actions=[6], action_input=dict(id=6, data={}))
-        offers = [dict(supplier=i, program=1, command=[6, 0, 0], origin=[i, 0], basis=[], admitted=True)
+        offers = [dict(supplier=i, program=1, command=[6, 0, 0], origin=[i, 0], basis=[],
+                       admitted=True, group=1, question=str(i))
                   for i in range(2)]
         program = dict(axes=["command"], version="shared", alternatives=[], atoms=[], pattern=[[0, 0, 0]], deletions=[])
         claims = [dict(supplier=i, kind="operational", slot=i+1, targets=[[i, 0, 0, 1]], question=str(i),
@@ -97,7 +98,7 @@ class ReceiptTests(unittest.TestCase):
         menu = dict(command=[6, 0, 0], actions=[dict(id=6, ready=1, offered=1, legal=2, selected=1)])
         decision = dict(operational_domain=report, action_opportunities=menu, task_arbitration=dict(
             choice=dict(source="operational")), adjacent_effect=dict(operational=proof))
-        outcomes = [dict(supplier=i, hit=i == 1, changed=i == 1) for i in range(2)]
+        outcomes = [dict(supplier=i, hit=i == 1, changed=i == 1, observed=[i]) for i in range(2)]
         check = dict(adjacent_effect=dict(operational=outcomes))
         with patch("scripts.v22_receipts.make_pairs", return_value=[]), patch(
                 "scripts.v22_receipts.classify", return_value="terminal"), patch(

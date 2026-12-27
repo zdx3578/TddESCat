@@ -8,6 +8,7 @@ from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, sufficient_readings
+from tests.bench.v22_object_closure import handoffs, payment_key, question_outcomes
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
 
 METRICS = {
@@ -270,6 +271,8 @@ class Receipts:
                 (primary is None or any(c["kind"] == "operational" and c["supplier"] == primary for c in claims)),
                 "Repeated supplier or unbound primary")
         row["refused"] = refusal_rows(attempts, paid, cmd, row["decision"])
+        row["payments"] = []
+        row["opportunities"] = question_outcomes(offers, row["refused"], paid)
         self.rows.append(row)
         link_uses(self.open, report, self.step, event_id, self.segment, paid)
         for c in claims:
@@ -309,6 +312,8 @@ class Receipts:
             before = event["before_ref"]
             previous = self.history[before]["command"][0] if before in support else 0
             use["law"] = classify_law(use, previous)
+            use.update(group=offered["group"], observed=results[c["supplier"]]["observed"])
+            row["payments"].append(payment_key(row, use))
             self.uses.append(use)
             self.open[event_id].append(use)
         if valid_history:
@@ -375,6 +380,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             from scripts.v22_native_traffic import verified_traffic
             summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS, require_modes=require_modes)
     history = history_report(ledger.uses)
+    save(directory/"handoffs.json", handoffs(result["game"], ledger))
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))
     for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),

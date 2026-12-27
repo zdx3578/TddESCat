@@ -109,7 +109,8 @@ class ObjectClosure(unittest.TestCase):
         links["reissued"] = 0
         result = close_game("g", ledger, report, links, events)
         self.assertEqual(result["counts"]["connected"], 1)
-        self.assertEqual(result["counts"]["revised"], 1)
+        self.assertEqual(result["counts"]["version_changed"], 1)
+        self.assertNotIn("revised", result["counts"])
         self.assertEqual(result["counts"]["reissued_hit"], 0)
 
     def test_different_preimage_or_approval_cannot_receive_credit(self):

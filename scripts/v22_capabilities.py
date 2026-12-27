@@ -640,11 +640,22 @@ def supplemental(root, kind, summary, record):
         raise ValueError("no evidence reader for "+kind)
 
 
+def handoff_index(report, game):
+    """Bind both passes to the same individual questions before attributing fork gains."""
+    require(report["game"] == game and report["causal_authority"] is False, "unbound handoff report")
+    paths, windows = report["paths"], report["windows"]
+    require(len({(r["event"], r["supplier"]) for r in paths}) == len(paths)
+            and len(paths) == report["counts"].get("payments", 0), "missing or repeated payment")
+    # Control verdicts only exist on the second (paired) pass.
+    return dict(commitment=digest([game, windows, [dict(r, control=None) for r in paths]]),
+                file=digest(report), counts=report["counts"])
+
+
 def fork_batch(root, status, record, destination):
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from tests.bench.v22_fork_review import review
-    from tests.bench.v22_object_closure import close_game, coverage
+    from tests.bench.v22_object_closure import close_game, coverage, verified_handoffs
 
     def verified(directory, name):
         return json.loads(evidence_file(directory, name)[1])
@@ -670,10 +681,13 @@ def fork_batch(root, status, record, destination):
     for game in launch["games"]:
         start = verified(root, game+"/start.json")
         require(start["servers"] == expected and start["sdk"] == sdk, "different intervention environment")
-    paths = []
+    paths, handoffs = [], {}
 
     def collect(*args):
-        paths.append(close_game(*args))
+        item = close_game(*args)
+        item["handoffs"] = verified_handoffs(*args)
+        handoffs[item["game"]] = handoff_index(item["handoffs"], item["game"])
+        paths.append(item)
 
     actual = review(root, status, source, launch, rows, manifest["config"]["stages"], on_game=collect)
     totals = coverage(paths, budget=manifest["config"]["stages"]["public50"])
@@ -688,7 +702,7 @@ def fork_batch(root, status, record, destination):
         require(Path(key).name == key and key not in (".", ".."), "invalid game path")
         (destination/(key+".json")).write_bytes(data)
         sources[key] = sha256(data).hexdigest()
-    closure = dict(source=str(source), destination=str(destination), public_build=evidence["build"],
+    closure = dict(source=str(source), destination=str(destination), public_build=evidence["build"], handoffs=handoffs,
                    verifier_build=manifest["verifier"]["commit"], schedule=actual["schedule"], files=sources,
                    parent={key: evidence[key] for key in ("manifest", "status")},
                    **totals)
@@ -890,6 +904,12 @@ def release(build, stages):
             parent = {"intervention": "public50", "transfer": "public300"}.get(kind)
             if parent and (parent not in links or links[parent] != row.get("parent")):
                 issues.append(kind+"/wrong_parent")
+            if kind == "intervention":
+                reference_run = next((s for s in stages if s["stage"] == "public50" and s["build"] == build), {})
+                actual, expected = row.get("handoffs", {}), reference_run.get("handoffs", {})
+                if (len(expected) != 25 or set(actual) != set(expected) or any(r["commitment"] != expected[g]["commitment"]
+                                                       for g, r in actual.items())):
+                    issues.append("intervention/different_handoffs")
             if kind in ("refine", "constructions"):
                 source = next((s for s in stages if s["stage"] == "derived" and s["build"] == build), None)
                 if not (source and source.get("derivation") and row.get("derivation") == source["derivation"]
@@ -991,7 +1011,7 @@ def public_batch(root, kind, status, record, destination):
             "different public collection")
     total = 0
     reviewed, ledgers, usages, histories = [], [], [], []
-    payments = {}
+    payments, handoffs = {}, {}
     version = launch.get("review_verification")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     require(version == expected_version and (version is not None) == ("reflection" in summary),
@@ -1020,6 +1040,11 @@ def public_batch(root, kind, status, record, destination):
                        commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
         total += actual["actions"]
         if version is not None:
+            links = json.loads(evidence_file(out, "handoffs.json")[1])
+            handoffs[game] = handoff_index(links, game)
+            require(links["counts"]["actions"] == len(steps) and len(links["paths"]) == len(uses),
+                    "handoff action or supplier denominator")
+            details["handoffs"] = handoffs[game]["file"]
             ledgers.append(actual["by_action"])
             usages.extend(uses)
             histories.append(json.loads((out/"law_history.json").read_bytes()))
@@ -1099,7 +1124,8 @@ def public_batch(root, kind, status, record, destination):
                 or counters["computed"] != counters["windows"]
                 or counters["windows"] != sum(r["windows"] for r in payments.values())):
             issues.append("incomplete_review")
-        return dict(issues=issues, payments=payments, by_action=action_coverage(ledgers, usages, histories),
+        return dict(issues=issues, payments=payments, handoffs=handoffs,
+                    by_action=action_coverage(ledgers, usages, histories),
                     windows=counters["windows"], selected=total, charged=charged,
                     lengths=lengths, early_wins=lengths["early_wins"])
     return dict(issues=["missing_reflection"])
@@ -1226,6 +1252,7 @@ def verify(build, roots, document, destination):
             paths = fork_batch(root, status, record, destination/f"intervention-{index}")
             report["object_paths"].append(paths)
             evidence["parent"] = paths["parent"]
+            evidence["handoffs"] = paths["handoffs"]
             comparison = status["summary"]
             evidence["by_action"] = comparison["by_action"]
             evidence["trials"] = {key: comparison[key] for key in ("planned", "evaluations", "unique",
@@ -1328,6 +1355,21 @@ def render(report):
     for category in plan["categories"]:
         nums = "、".join(f"{i:02d}" for i in category["tasks"])
         out.append(f"| {category['id']} {category['name']} | {category['level']} | {nums} | {category['check']} |")
+    for source in report["stages"]:
+        if not source.get("handoffs"):
+            continue
+        totals = sum((Counter(item["counts"]) for item in source["handoffs"].values()), Counter())
+        out += ["", "### 对象问题逐次交接", "",
+                f"阶段 `{source['stage']}`，构建 `{source['build']}`，分批列示。"
+                f"按同一动作内的问题去重共 {totals['questions']} 项，签发供应者 {totals['payments']} 条。"
+                f"主签 {totals['primary']} 条，联合签发 {totals['secondary']} 条。"
+                f"确认 {totals['confirmed']} 条，反证 {totals['refuted']} 条，未知 {totals['unknown']} 条。",
+                f"后续直接使用答案 {totals['reused']} 条，按游戏及后续事件去重 {totals['unique_later_events']} 次。"
+                f"其中反例作为后续依据 {totals['refutation_reused']} 条，保持对照 {totals['refutation_as_contrast']} 条。"
+                f"修正输出后再次实签且整组符合 {totals['corrected_hit']} 条，去重 {totals['unique_corrected_events']} 次。"
+                f"另有 {totals['split_evidence']} 条反例在后续同次签发中拆分为互不重叠的完整证据，"
+                f"对应 {totals['unique_split_events']} 个不同后续事件。来源变化不能证明语义修订，"
+                "实签命中仍须单独核对移除实验。"]
     if "integration" in report:
         local = report["integration"]
         out += ["", "## 启动时未封存构建的专项日志", "",

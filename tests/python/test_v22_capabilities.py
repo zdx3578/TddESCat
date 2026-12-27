@@ -238,6 +238,9 @@ class CapabilityEvidence(unittest.TestCase):
         for key in ("derived", "constructions", "refine"):
             stages[key]["derivation"] = dict(source="s8", commit=build, seal="schedule", arms="outcomes")
 
+        for key in ("public50", "intervention"):
+            stages[key]["handoffs"] = {str(i): dict(commitment=f"same-event-{i}") for i in range(25)}
+
         def assessment(items):
             return {k: check["eligible"] for k, check in C.release(build, items).items()}
 
@@ -245,7 +248,10 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertEqual(assessment([stages["public300"]]), dict(m1=False, m2=False))
         self.assertEqual(assessment(list(stages.values())[:4]), dict(m1=True, m2=False))
         self.assertEqual(assessment([*stages.values(), stages["public50"]]), dict(m1=False, m2=False))
+        disconnected = deepcopy(stages["intervention"]["handoffs"])
+        disconnected["2"]["commitment"] = disconnected["7"]["commitment"]
         for key, edit in [
+            ("intervention", dict(handoffs=disconnected)), ("public50", dict(handoffs={})),
             ("public50", dict(build="older")), ("intervention", dict(scope=None)),
             ("intervention", dict(start=6)), ("replay", dict(scope="q")),
             ("regression", dict(issues=["missing_regressions"])), ("public50", dict(issues=["short_horizon"])),
