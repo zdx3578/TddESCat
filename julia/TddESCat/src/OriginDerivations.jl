@@ -31,6 +31,22 @@ end
 # mapping, not the cached value. These verification accesses are charged.
 verify_reused_origins(origins,access,event,sources,retained)=check_confirmation_origins(origins,access,event,sources)
 
+# A slot keeps its original sorted key by reference. An origin reader can
+# inherit other origin readers, never a previous eligibility judgment.
+struct OriginSupply
+    reads::Vector{String}
+    readers::Vector{ComputeCapability}
+    steps::Vector{ComputeCapability}
+end
+
+function origin_definition(plan)
+    owner=Dict(c.output=>c for c in plan.steps)
+    readers=capability_steps!(ComputeCapability[],owner,:origins)
+    isempty(readers) && error("Missing origin reader")
+    material=(;frontier=capability_derivations(plan),steps=map(capability_description,plan.steps))
+    merge(plan,(;readers,material))
+end
+
 mutable struct OriginDerivations
     catalog::Union{ComputeCapabilities,Nothing}
     base::Union{NamedTuple,Nothing}
@@ -38,11 +54,12 @@ mutable struct OriginDerivations
     observed_reuse::Union{NamedTuple,Nothing}
     retained::PriorOrigins
     calls::Vector{NamedTuple}
+    published::Vector{OriginSupply}
     pricing::Union{Nothing,OriginPricing}
     report::Union{Nothing,NamedTuple}
 end
 
-OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,nothing,nothing,PriorOrigins(),NamedTuple[],pricing,nothing)
+OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,nothing,nothing,PriorOrigins(),NamedTuple[],OriginSupply[],pricing,nothing)
 
 # Most receipts have no consumer. Register no catalogue and do no
 # reachability work until a demand actually arrives. Only an overlapping
@@ -52,7 +69,8 @@ function origin_program!(service,reuse;passive=false)
         book=isnothing(service.catalog) ? compute_capabilities(;retained=true) : service.catalog
         base=resolve_capability(book,:source_independence,(:groups,:event,:sources);requirements=ORIGIN_REQUIREMENTS)
         base.ready || error("Source assessment unavailable: $(base.missing)")
-        service.base=base
+        service.catalog=book
+        service.base=origin_definition(base)
     end
     reuse || return service.base
     if isnothing(service.reuse)
@@ -60,6 +78,7 @@ function origin_program!(service,reuse;passive=false)
         expanded=resolve_capability(base.catalog,base.goal,(base.inputs...,:retained);requirements=ORIGIN_REQUIREMENTS)
         chosen=rebind_capability(expanded,:origins,:reuse_verified_origins,1)
         isnothing(chosen) && error("Unproved origin reuse path")
+        chosen=origin_definition(chosen)
         # An observational branch may report the precise programme it
         # ran. It must not warm the next real lookup or supply the cache.
         if passive
@@ -76,7 +95,44 @@ end
 function origin_prefix(retained,event,sources)
     refs=String[event]
     append!(refs,(s for s in sources if s!=event))
-    return (;refs,prefix=[first(get(retained,key,(0,nothing))) for key in refs])
+    prefix=map(refs) do ref
+        prior=get(retained,ref,nothing)
+        isnothing(prior) && return 0
+        first(prior)>0 || error("Invalid origin slot")
+        return first(prior)
+    end
+    return (;refs,prefix)
+end
+
+# Check the original slot and the exact reference, including a missing
+# origin. Equal group values and a legal ordinal alone are insufficient.
+function origin_supply(service,plan,event,sources,refs,prefix,reuse)
+    readers=plan.readers
+    steps=plan.steps
+    for (ref,slot) in zip(refs,prefix)
+        iszero(slot) && continue
+        slot in eachindex(service.published) || error("Unpublished origin slot")
+        issued=service.published[slot]
+        ordinal=1
+        if ref!=event
+            pos=searchsortedfirst(issued.reads,ref)
+            pos<=length(issued.reads) && issued.reads[pos]==ref || error("Unrelated origin slot")
+            # The event comes first even when it was also a source.
+            ordinal=pos+1-Int(event<ref && insorted(event,issued.reads))
+        end
+        iszero(service.calls[slot].prefix[ordinal]) || error("Origin slot did not supply this reference")
+        reuse || continue
+        for producer in issued.readers
+            any(c->c===producer,readers) && continue
+            readers===plan.readers && (readers=copy(readers))
+            push!(readers,producer)
+            any(c->c===producer,steps) && continue
+            steps===plan.steps && (steps=copy(steps))
+            push!(steps,producer)
+        end
+    end
+    steps===plan.steps || require_capability_delivery(service.catalog,steps)
+    return OriginSupply(sources,readers,steps)
 end
 
 function native_origin_route(prefix,allow,history)
@@ -114,7 +170,8 @@ function origin_route_plan(service,retained,event,sources;allow=true,reason_over
     end
     isnothing(reason_override) || (reason=reason_override)
     plan=origin_program!(service,enabled;passive)
-    return (;refs,prefix,plan,frozen=(;reason,path=enabled ? :reuse : :base,
+    supply=origin_supply(service,plan,event,sources,refs,prefix,enabled)
+    return (;refs,prefix,plan,supply,frozen=(;reason,path=enabled ? :reuse : :base,
         raw,verification=1+length(sources)))
 end
 
@@ -123,6 +180,7 @@ function origin_arm(request,sealed,event,sources,retained)
     binding=(;groups=access,event,sources)
     args=request.frozen.path===:reuse ? merge(binding,(;retained)) : binding
     result=execute_capability(request.plan,args)
+    request.supply.steps===request.plan.steps || require_capability_delivery(request.plan.catalog,request.supply.steps)
     trace=access.observed
     n=length(request.refs)
     length(trace)==n+request.frozen.verification || error("Missing source access")
@@ -147,8 +205,29 @@ end
 origin_price(m)=(;elapsed_ns=compression_ns(m),allocated=m.bytes)
 origin_record(m)=merge(m.value.log,origin_price(m))
 
+# The comparisons also execute producers. Recheck the active slice at
+# publication and never publish a passive result, even if it agreed.
+function retain_origins!(service,selected,primary,slot)
+    require_capability_delivery(service.catalog,selected.supply.steps)
+    for (ref,prior,value) in primary.value.produced
+        iszero(prior) && get!(service.retained,ref,(slot,value))
+    end
+end
+
 function resolve_origins!(service,sealed,event,sources)
-    isnothing(service.pricing) || return priced_origins!(service,sealed,event,sources)
+    # A failed lookup cannot publish a program or warm a later price quote.
+    # The catalogue itself keeps every withdrawal made during the attempt.
+    base,reuse,passive=service.base,service.reuse,service.observed_reuse
+    try
+        isnothing(service.pricing) || return priced_origins!(service,sealed,event,sources)
+        return unpriced_origins!(service,sealed,event,sources)
+    catch
+        service.base,service.reuse,service.observed_reuse=base,reuse,passive
+        rethrow()
+    end
+end
+
+function unpriced_origins!(service,sealed,event,sources)
     lookup=@timed origin_route_plan(service,service.retained,event,sources)
     selected=lookup.value
     primary=@timed origin_arm(selected,sealed,event,sources,service.retained)
@@ -171,18 +250,15 @@ function resolve_origins!(service,sealed,event,sources)
         (;status=:no_earlier_read)
     end
     slot=length(service.calls)+1
-    maintenance=@timed begin
-        for (ref,prior,value) in primary.value.produced
-            iszero(prior) && (service.retained[ref]=(slot,value))
-        end
-    end
+    maintenance=@timed retain_origins!(service,selected,primary,slot)
     push!(service.calls,(;slot,selected.prefix,selection=origin_price(lookup),active=origin_record(primary),
         comparison,maintenance=origin_price(maintenance)))
+    push!(service.published,selected.supply)
     return result
 end
 
 function origin_derivations_record(service)
-    material(plan)=isnothing(plan) ? nothing : (;frontier=capability_derivations(plan),steps=map(capability_description,plan.steps))
+    material(plan)=isnothing(plan) ? nothing : plan.material
     if isnothing(service.pricing)
         return (;version=1,base=material(service.base),reuse=material(service.reuse),service.calls)
     end
@@ -226,13 +302,10 @@ function priced_origins!(service,sealed,event,sources)
     else
         (;status=quote_record.probe)
     end
+    maintenance=@timed retain_origins!(service,selected,primary,slot)
     quote_record.probe===:measure && push!(service.pricing.probes,quote_record.key)
-    maintenance=@timed begin
-        for (ref,_,value) in primary.value.produced
-            get!(retained,ref,(slot,value))
-        end
-    end
     push!(service.calls,(;slot,selected.prefix,estimate=quote_record,monitor=origin_price(decision),
         selection=origin_price(lookup),active=origin_record(primary),comparison,maintenance=origin_price(maintenance)))
+    push!(service.published,selected.supply)
     return result
 end

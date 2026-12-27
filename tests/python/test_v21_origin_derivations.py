@@ -16,17 +16,21 @@ def arm(reason, owners):
                 by_slot=owners, checked=[1, 2], **price())
 
 
+def origin_record():
+    steps = deepcopy(_STEPS)
+    first = dict(slot=1, prefix=[0, 0], selection=price(), active=arm("no_prior", [0, 0]),
+                 comparison=dict(status="no_earlier_read"), maintenance=price())
+    controls = dict(status="same_witness", passive=arm("observe_only", [0, 0]),
+                    removed=arm("no_prior", [0, 0]), passive_lookup=price(), removed_lookup=price())
+    second = dict(slot=2, prefix=[1, 0], selection=price(), active=arm("fewer_source_reads", [1, 0]),
+                  comparison=controls, maintenance=price())
+    return dict(event="now", proofs=[dict(reads=["x"]), dict(reads=["y"])],
+                steps=[], derivations=dict(library(steps), calls=[first, second]), execution_ns=180)
+
+
 class OriginRouting(unittest.TestCase):
     def setUp(self):
-        steps = deepcopy(_STEPS)
-        first = dict(slot=1, prefix=[0, 0], selection=price(), active=arm("no_prior", [0, 0]),
-                     comparison=dict(status="no_earlier_read"), maintenance=price())
-        controls = dict(status="same_witness", passive=arm("observe_only", [0, 0]),
-                        removed=arm("no_prior", [0, 0]), passive_lookup=price(), removed_lookup=price())
-        second = dict(slot=2, prefix=[1, 0], selection=price(), active=arm("fewer_source_reads", [1, 0]),
-                      comparison=controls, maintenance=price())
-        self.record = dict(event="now", proofs=[dict(reads=["x"]), dict(reads=["y"])],
-                           steps=[], derivations=dict(library(steps), calls=[first, second]), execution_ns=180)
+        self.record = origin_record()
 
     def test_held_cache_has_separate_read_and_verification_cost(self):
         self.assertEqual(dict(calls=2, raw=3, verification=4, paired=1, reused=1, primary_ns=48, controls_ns=32),
