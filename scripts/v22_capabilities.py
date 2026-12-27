@@ -361,7 +361,7 @@ def add_evidence(report, evidence, tasks, facets, **details):
 
 
 PYTHON_PROBES = {
-    "test_v21_review_delivery.": (77,), "test_v21_review_cadence.": (77,),
+    "test_v21_review_delivery.": (77,), "test_v21_review_cadence.": (77,), "test_v22_reflection.": (77,),
     "test_v22_producer_nodes.": (64,), "test_v22_native_traffic.": (64, 75),
     "test_v22_object_history.": (20, 23, 76), "test_v22_receipts.": (76,),
     "test_v22_motion_votes.": (76,), "test_v22_policy_question.": (76,),
@@ -695,11 +695,21 @@ TRAFFIC_TASKS = {
 }
 
 
+def launch_accounting(manifest):
+    """Only a pre-instrumentation build may lack the new fields in its saved report."""
+    verifier = manifest["verifier"]
+    files = ("scripts/v22_receipts.py", "scripts/v22_acceptance.py")
+    source = snapshot(verifier["commit"], files)
+    return (b'summary["native_traffic"]' in source.get(files[0], b""),
+            b'launch["review_verification"]' in source.get(files[1], b""))
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from scripts.v22_receipts import inspect
+    from scripts import v22_reflection
 
     _, raw = evidence_file(root, "manifest.json")
     manifest = json.loads(raw)
@@ -717,6 +727,10 @@ def public_batch(root, kind, status, record, destination):
     require(end["ending"] == launch and checks == end["rows"] and [r["game"] for r in checks] == games,
             "different public collection")
     total = 0
+    reviewed = []
+    version = launch.get("review_verification")
+    has_traffic, has_reviews = launch_accounting(manifest)
+    require((version is not None) == ("reflection" in summary) == has_reviews, "Unbound independent review launch")
     for row in checks:
         game = row["game"]
         public = Path(row["public"]).resolve(strict=True)
@@ -724,6 +738,8 @@ def public_batch(root, kind, status, record, destination):
         out = destination/game
         actual = inspect(public, out, require_projections=True, require_native=True)
         saved = json.loads((out/"summary.json").read_bytes())
+        if not has_traffic:
+            saved.pop("native_traffic", None)
         require(saved == row["receipts"] and actual["game"] == game and actual["actions"] > 0 and
                 actual["authority"]["actions"] == actual["actions"], "inconsistent public recheck")
         steps = json.loads((out/"steps.json").read_bytes())
@@ -731,6 +747,15 @@ def public_batch(root, kind, status, record, destination):
         details = dict(game=game, root=str(public), evidence=str(out), prefix=actual["last_prefix"],
                        commitments=actual["commitments"], steps=sha256((out/"steps.json").read_bytes()).hexdigest())
         total += actual["actions"]
+        if version is not None:
+            result = v22_reflection.review(public, root/"checks"/game, launch, actual, out/"reflection.json")
+            audit = json.loads(evidence_file(root, "checks/"+game+"/reflection.json")[1])
+            require(result == row["reflection"] and audit == json.loads((out/"reflection.json").read_bytes()),
+                    "Changed independent review or outcomes")
+            reviewed.append(result)
+            record((77,), ["independent"], review=result, **details)
+            if result["advanced_rechecks"]:
+                record((77,), ["production"], rechecks=result["advanced_rechecks"], **details)
         if "native_traffic" in actual:
             traffic = actual["native_traffic"]
             for op, metrics in sorted(traffic["operations"].items()):
@@ -759,6 +784,11 @@ def public_batch(root, kind, status, record, destination):
             if any(r["next_consumption"] for r in uses):
                 record((20,), ["production"], uses=digest(uses), count=actual["consumption"], **details)
     require(total == summary["selected"], "inconsistent aggregate public actions")
+    if version is not None:
+        report = json.loads(evidence_file(root, "checks/reflection.json")[1])
+        require(v22_reflection.aggregate(reviewed) == summary["reflection"] == report["summary"]
+                and not report["missing"] and report["games"] == dict(zip(games, reviewed, strict=True)),
+                "Changed reflection coverage")
 
 
 def integration_notes(folder, build):

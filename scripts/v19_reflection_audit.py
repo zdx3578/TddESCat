@@ -757,6 +757,10 @@ def reflection_report(public, terminal=None):
                   investigation_version=version, computation_windows=computational,
                   owner_checks=owners, detector_calibration="not_established")
     if delivery is not None:
+        resets = {"dispatch/"+r["event"] for r in snap["confirmed_resets"]}
+        delivery["unread_reset_dispatches"] = [item["attempt"] for item in delivery["timeline"]
+                                               if item["attempt"] in delivery["unread"]
+                                               and item["obligation"] in resets]
         report["review_delivery"] = delivery
     if reuse is not None:
         report["reuse"] = reuse
