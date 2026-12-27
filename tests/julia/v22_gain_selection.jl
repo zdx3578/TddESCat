@@ -1,4 +1,18 @@
 using Test, Random
+include(joinpath(@__DIR__,"../bench/v22_gain_receipt.jl"))
+@testset "按协议恢复增益和全部原定义，独立核对实际回复" begin
+    q=(;groups=[1,1,2],answers=[1,2,1],columns=[[1,2,1],[1,1,2]],origins=[1,2,1])
+    head=[1,0,2,0,9,0]
+    legacy=[head;1;1;3]
+    paid=[head;2;0;0;1;1]
+    @test capture_gain_revision(q,0,legacy)==[2,6,1,1,3]
+    @test capture_gain_revision(q,4,paid)==[2,6,1,1,3]
+    @test capture_gain_revision(merge(q,(;origins=[2,1,1])),7,paid)==[2,6,1,2,3]
+    for (flags,row) in ((4,legacy),(0,paid),(4,paid[1:end-1]),(4,[paid;1]),
+                        (4,[paid[1:10];2]),(4,[paid[1:9];2;1]),(0,legacy[1:end-1]))
+        @test_throws ErrorException capture_gain_revision(q,flags,row)
+    end
+end
 include(joinpath(@__DIR__,"../../julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
 include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))

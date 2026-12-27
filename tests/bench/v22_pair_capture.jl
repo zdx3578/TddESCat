@@ -1,4 +1,5 @@
 using SHA
+include(joinpath(@__DIR__,"v22_gain_receipt.jl"))
 include(abspath(ARGS[1],"julia/TddESCat/src/AdjacentEffects.jl"))
 const Effects=AdjacentEffects
 const E=Effects
@@ -42,10 +43,10 @@ function E.action_exchange(w::E.ActionKernel,request::IOBuffer,tag::String)
         if count==0 && parse(Int,fields[3])<0
             (;groups,answers,columns,origins)=trace_revision[]
             width=length(columns)
-            @assert answer[3]==width
+            flags=parse(Int,last(split(fields[4])))
             fields=[fields[1],string(length(origins)),join(groups,' '),join(answers,' '),string(width),
                 join(Iterators.flatten(columns),' '),join(origins,' ')]
-            reply=vcat(width,2width+2,answer[7:end])
+            reply=capture_gain_revision(trace_revision[],flags,answer)
             uses[4]=get(uses,4,0)+1
         elseif count==0
             deleteat!(fields,2)
