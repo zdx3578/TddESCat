@@ -1,0 +1,365 @@
+{
+  "historical": [
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 9,
+      "commands": 22,
+      "prefix_checks": 198,
+      "local_classes": 3,
+      "endpoint_classes": 5,
+      "window_classes": 5,
+      "classes": [
+        {
+          "target_edits": [],
+          "commands": 4,
+          "endpoints": 3,
+          "windows": 3,
+          "ambiguous_pairs": 5,
+          "guaranteed_writes": 1,
+          "possible_writes": 7,
+          "sometimes_changed": [
+            [
+              25,
+              42
+            ],
+            [
+              26,
+              42
+            ],
+            [
+              27,
+              42
+            ],
+            [
+              40,
+              42
+            ],
+            [
+              41,
+              42
+            ],
+            [
+              42,
+              42
+            ]
+          ],
+          "minimal_extra_endpoint_readouts": [
+            [
+              [
+                25,
+                42
+              ],
+              [
+                40,
+                42
+              ]
+            ],
+            [
+              [
+                25,
+                42
+              ],
+              [
+                41,
+                42
+              ]
+            ],
+            [
+              [
+                25,
+                42
+              ],
+              [
+                42,
+                42
+              ]
+            ],
+            [
+              [
+                26,
+                42
+              ],
+              [
+                40,
+                42
+              ]
+            ],
+            [
+              [
+                26,
+                42
+              ],
+              [
+                41,
+                42
+              ]
+            ],
+            [
+              [
+                26,
+                42
+              ],
+              [
+                42,
+                42
+              ]
+            ],
+            [
+              [
+                27,
+                42
+              ],
+              [
+                40,
+                42
+              ]
+            ],
+            [
+              [
+                27,
+                42
+              ],
+              [
+                41,
+                42
+              ]
+            ],
+            [
+              [
+                27,
+                42
+              ],
+              [
+                42,
+                42
+              ]
+            ]
+          ]
+        },
+        {
+          "target_edits": [
+            [
+              26,
+              44,
+              1,
+              5
+            ],
+            [
+              26,
+              45,
+              1,
+              5
+            ],
+            [
+              26,
+              46,
+              1,
+              5
+            ]
+          ],
+          "commands": 9,
+          "endpoints": 1,
+          "windows": 1,
+          "ambiguous_pairs": 0,
+          "guaranteed_writes": 4,
+          "possible_writes": 4,
+          "sometimes_changed": [],
+          "minimal_extra_endpoint_readouts": [
+            []
+          ]
+        },
+        {
+          "target_edits": [
+            [
+              41,
+              44,
+              1,
+              5
+            ],
+            [
+              41,
+              45,
+              1,
+              5
+            ],
+            [
+              41,
+              46,
+              1,
+              5
+            ]
+          ],
+          "commands": 9,
+          "endpoints": 1,
+          "windows": 1,
+          "ambiguous_pairs": 0,
+          "guaranteed_writes": 4,
+          "possible_writes": 4,
+          "sometimes_changed": [],
+          "minimal_extra_endpoint_readouts": [
+            []
+          ]
+        }
+      ]
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "step": 10,
+      "commands": 11,
+      "prefix_checks": 110,
+      "local_classes": 2,
+      "endpoint_classes": 3,
+      "window_classes": 3,
+      "classes": [
+        {
+          "target_edits": [],
+          "commands": 2,
+          "endpoints": 2,
+          "windows": 2,
+          "ambiguous_pairs": 1,
+          "guaranteed_writes": 1,
+          "possible_writes": 4,
+          "sometimes_changed": [
+            [
+              25,
+              42
+            ],
+            [
+              26,
+              42
+            ],
+            [
+              27,
+              42
+            ]
+          ],
+          "minimal_extra_endpoint_readouts": [
+            [
+              [
+                25,
+                42
+              ]
+            ],
+            [
+              [
+                26,
+                42
+              ]
+            ],
+            [
+              [
+                27,
+                42
+              ]
+            ]
+          ]
+        },
+        {
+          "target_edits": [
+            [
+              26,
+              44,
+              1,
+              5
+            ],
+            [
+              26,
+              45,
+              1,
+              5
+            ],
+            [
+              26,
+              46,
+              1,
+              5
+            ]
+          ],
+          "commands": 9,
+          "endpoints": 1,
+          "windows": 1,
+          "ambiguous_pairs": 0,
+          "guaranteed_writes": 4,
+          "possible_writes": 4,
+          "sometimes_changed": [],
+          "minimal_extra_endpoint_readouts": [
+            []
+          ]
+        }
+      ]
+    }
+  ],
+  "semantic_tests": {
+    "triples": 27,
+    "lost_associativity_if_values_only": [
+      [
+        1,
+        1,
+        2
+      ],
+      [
+        1,
+        2,
+        2
+      ],
+      [
+        2,
+        1,
+        1
+      ],
+      [
+        2,
+        2,
+        1
+      ]
+    ],
+    "uncovered_and_conflicting": [
+      [
+        0,
+        1,
+        2
+      ],
+      [
+        0,
+        2,
+        1
+      ],
+      [
+        1,
+        0,
+        2
+      ],
+      [
+        1,
+        2,
+        0
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        2,
+        1,
+        0
+      ]
+    ],
+    "source_union_failures": 0,
+    "single_withdrawals_checked": 81,
+    "offer_pairs": 36,
+    "false_links_if_projected_first": 4,
+    "witness": [
+      [
+        false,
+        true,
+        true
+      ],
+      [
+        true,
+        false,
+        false
+      ]
+    ]
+  }
+}
