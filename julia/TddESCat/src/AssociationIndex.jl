@@ -289,6 +289,8 @@ function order_candidates(index,request,indexed)
     return sort!(collect(domain))
 end
 
+include("OrderRetrieval.jl")
+
 function summarize_order_matches(index,matches,groups;finished,rules=Tuple[])
     function factors(which)
         return [(ref=string(i),complete=true,rows=[index.records[id].bindings for (id,t) in sort!(collect(m);by=first)
@@ -375,7 +377,10 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
             r = requests[i]
             ids = order_candidates(index,r,indexed)
             cache = Dict{String,NamedTuple}()
-            for j in (i==i0 ? j0 : 1):length(ids)
+            page=(i==i0 ? j0 : 1):length(ids)
+            offset=work
+            native=order_page(index,ids,page,r,compressed,max_work-work)
+            for j in page
                 id = ids[j]
                 record = index.records[id]
                 candidate = record.value
@@ -394,7 +399,8 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
                     direction = get(r,:direction,:above)
                     direction in (:above,:below) || throw(ArgumentError("Unknown order direction"))
                     left,right = direction==:above ? (r.value,candidate) : (candidate,r.value)
-                    proof=dimension_order(left,right,get(r,:mode,:default);use=get(r,:use,:recall))
+                    proof=isnothing(native) ? dimension_order(left,right,get(r,:mode,:default);use=get(r,:use,:recall)) :
+                        native[work-offset]
                     compressed && (cache[key]=proof)
                 end
                 if explain

@@ -831,3 +831,84 @@ ACObservationAgenda := function(rows)
     od;
     return selected;
 end;
+
+# One indexed request against a page of different canonical values. Missing
+# upper bounds remain open. Temporal readings retain order and multiplicity.
+ACOrderWithin := function(a,b,kind)
+    local p,x;
+    if Length(a)>Length(b) then return false; fi;
+    if kind=0 then return IsSubset(b,a); fi;
+    if kind=1 then return a=b{[1..Length(a)]}; fi;
+    p:=1;
+    for x in b do
+        if p>Length(a) then break; fi;
+        if x=a[p] then p:=p+1; fi;
+    od;
+    return p>Length(a);
+end;
+
+ACOrderBounds := function(kind,reverse,rows)
+    local answers,i,a,b,r,j,proof;
+    if not kind in [0..2] or not reverse in [0,1] or Length(rows)<2 then Error("invalid comparison"); fi;
+    for r in rows do
+        if kind=0 then
+            if r[2]<>fail then r[2]:=Set(r[2]); fi;
+            r[1]:=Set(r[1]);
+        fi;
+        if r[3]=0 and r[2]<>fail and not ACOrderWithin(r[1],r[2],kind) then Error("inverted bounds"); fi;
+    od;
+    answers:=[];
+    for i in [2..Length(rows)] do
+        if reverse=0 then a:=rows[1]; b:=rows[i]; else a:=rows[i]; b:=rows[1]; fi;
+        if Maximum(a[3],b[3])>0 then proof:=[-Maximum(a[3],b[3]),0];
+        elif b[2]<>fail and not ACOrderWithin(a[1],b[2],kind) then
+            j:=0;
+            if kind=0 then
+                # The first witness follows the canonical order of the source,
+                # independently of the temporary integer labels.
+                j:=Minimum(Difference(a[1],b[2]));
+            fi;
+            proof:=[1,j];
+        elif kind=1 and not ACOrderWithin(a[1],b[1],1) and not ACOrderWithin(b[1],a[1],1) then
+            proof:=[2,PositionProperty([1..Minimum(Length(a[1]),Length(b[1]))],x->a[1][x]<>b[1][x])];
+        elif a[2]<>fail and ACOrderWithin(a[2],b[1],kind) then proof:=[3,0];
+        else proof:=[0,0]; fi;
+        Append(answers,proof);
+    od;
+    return answers;
+end;
+
+# Transitive reduction on distinct closed readings, only when a generating
+# graph is requested. Restrict to the rarest common posting before comparing.
+ACOrderCovers := function(kind,rows)
+    local postings,sorted,i,a,x,ids,candidates,minimal,j,answer;
+    if not kind in [0..2] then Error("invalid order kind"); fi;
+    if kind=0 then rows:=List(rows,Set); fi;
+    if Length(Set(rows))<>Length(rows) then Error("unquotiented readings"); fi;
+    sorted:=SortedList([1..Length(rows)],function(a,b)
+        return [Length(rows[a]),a]<[Length(rows[b]),b];
+    end);
+    postings:=[]; answer:=[];
+    for i in sorted do
+        for x in Set(rows[i]) do
+            if x<1 then Error("invalid order atom"); fi;
+            if not IsBound(postings[x]) then postings[x]:=[]; fi;
+            Add(postings[x],i);
+        od;
+    od;
+    for i in sorted do
+        a:=rows[i]; candidates:=sorted;
+        for x in a do
+            ids:=postings[x];
+            if Length(ids)<Length(candidates) then candidates:=ids; fi;
+        od;
+        minimal:=[];
+        for j in candidates do
+            if Length(rows[j])>Length(a) and ACOrderWithin(a,rows[j],kind)
+               and not ForAny(minimal,k->ACOrderWithin(rows[k],rows[j],kind)) then
+                Add(minimal,j); Append(answer,[i,j]);
+            fi;
+        od;
+    od;
+    return answer;
+end;
