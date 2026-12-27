@@ -61,16 +61,32 @@ end
 
 # Equal predictions within one port may share a body across guard branches.
 # Restore the branch and individual evidence before any proof is read.
+# Unselected aliases have no unique query outside their frozen scope.
+# Bind both byte fragments when evaluating the predicate. Only a consumer
+# asking for an individual identity needs to complete its digest.
+struct AliasScope
+    head::SHA.SHA256_CTX
+    tail::Union{String,Vector{UInt8}}
+end
+
 struct DeclarationAlias
     definition::String
-    qualification::String
-    query_ref::String
+    qualification::Union{String,AliasScope}
+    query_ref::Union{String,AliasScope}
     expression::Any
     reads::Any
     definition_reads::Any
     branch::Union{Nothing,NamedTuple}
 end
 DeclarationAlias(d,q,r,e,reads,defs)=DeclarationAlias(d,q,r,e,reads,defs,nothing)
+
+@inline function Base.getproperty(a::DeclarationAlias,name::Symbol)
+    field=getfield(a,name)
+    if (name===:qualification || name===:query_ref) && field isa AliasScope
+        return complete_query_hash(field.head,getfield(a,:definition),field.tail)
+    end
+    field
+end
 mutable struct ProjectedClaims <: AbstractVector{NamedTuple}
     bodies::Vector{NamedTuple}
     slots::Vector{Int}
@@ -121,7 +137,8 @@ function add_history_reads!(c::ProjectedClaims,reads)
     end
     for (i,a) in enumerate(c.aliases)
         isnothing(a) && continue
-        c.aliases[i]=DeclarationAlias(a.definition,a.qualification,a.query_ref,a.expression,augment(a.reads),a.definition_reads,a.branch)
+        c.aliases[i]=DeclarationAlias(a.definition,getfield(a,:qualification),getfield(a,:query_ref),
+            a.expression,augment(a.reads),a.definition_reads,a.branch)
     end
     return c
 end

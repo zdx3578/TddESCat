@@ -661,7 +661,11 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
         qualification_origin=isnothing(p.output_origin) ? nothing :
             (;p.output_origin...,read_count=length(all_reads),read_sha256=semantic_hash(all_reads))
         for (semantics,definition) in zip((:sufficient,:total),definitions)
-            qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+            # The index covers all prior qualifications, including withdrawals.
+            # An exact definition may be absent even when its channel is not.
+            untried=!isnothing(plan) && !isnothing(scope.feedback_definitions) && definition ∉ scope.feedback_definitions
+            qualification = untried ? AliasScope(qualification_prefix,p.qualification_tail) :
+                complete_query_hash(qualification_prefix,definition,p.qualification_tail)
             if !isnothing(dormant) && dormant.flags[position]
                 a=dormant.account
                 a.candidates+=1
@@ -669,14 +673,14 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 # cover neither its own semantic nor a different prediction.
                 bit=semantics==:total ? 2 : 1
                 proofs=isnothing(available) ? represented : available[outcome.value]
-                if (proofs & bit)!=0 && !haskey(feedback,(definition,qualification))
+                if (proofs & bit)!=0 && (untried || !haskey(feedback,(definition,qualification)))
                     a.dormant+=1
                     a.version>=2 && dormant.mixed[position] && (a.mixed+=1)
                     continue
                 end
                 a.protected+=1
             end
-            cause=effect_qualification_withdrawal(feedback,definition,qualification)
+            cause=untried ? nothing : effect_qualification_withdrawal(feedback,definition,qualification)
             revoked=!isnothing(cause)
             revoked && isnothing(retired) && continue
             holds = isnothing(outcome.value) || joint_alternatives(p.joint_prediction) ? nothing : combined==proven ? true :
@@ -684,7 +688,6 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             if !revoked && !isnothing(dormant) && !dormant.flags[position]
                 represented |= semantics==:total ? 2 : 1
             end
-            query_ref = frozen_query_ref(p.frozen_scope,definition)
             if !revoked && !isnothing(plan)
                 row,column=semantics==:total ? 2 : 1,plan.slots[position]
                 # Only the pure answer is common. Definition, qualification,
@@ -695,13 +698,18 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 local_slot=plan.bindings[row,column]
                 slot=iszero(local_slot) ? plan.bodies[row,column] : local_slot
                 if slot!=0
-                    alias=DeclarationAlias(definition,qualification,query_ref,outcome.expression,
+                    ref=AliasScope(p.frozen_scope.head,p.frozen_scope.tail)
+                    alias=DeclarationAlias(definition,qualification,ref,outcome.expression,
                         all_reads,outcome.definitions,paired ? (;predicate,relation_reads,semantics) :
                             iszero(local_slot) ? branch : nothing)
                     append_alias!(queries,slot,alias)
                     continue
                 end
             end
+            if untried
+                qualification=complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+            end
+            query_ref=frozen_query_ref(p.frozen_scope,definition)
             query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
                 action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard,holds,
                 value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
@@ -738,14 +746,27 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
     end
 end
 
+# Build this projection once for the read-only ranking pass. Bind it to
+# the exact ledger it was derived from, never to an independently supplied
+# set of candidate definitions. Settlement happens after ranking returns.
+struct EffectFeedbackDomain{D}
+    ledger::D
+    definitions::Set{String}
+    function EffectFeedbackDomain(ledger::D) where D
+        new{D}(ledger,Set{String}(first(k) for k in keys(ledger)))
+    end
+end
+
 # Each declaration owns one effect query. A sufficient rule with a false guard
 # abstains, while a total rule with the same guard predicts absence of this effect.
-function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
+function frozen_effect_queries(active,selected,frame,history,context,prior;source,transients,components=nothing,
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
                                prediction_training=nothing,project_declarations=false,activation=nothing,attempted=nothing,
                                count_bases=nothing,demand=nothing,guard_work=nothing,required=false)
+    feedback=prior isa EffectFeedbackDomain ? prior.ledger : prior
+    feedback_definitions=prior isa EffectFeedbackDomain ? prior.definitions : nothing
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -771,7 +792,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = project_declarations && !joint ? ProjectedClaims() : NamedTuple[]
     history_cell = history_read_binding(state_history)
-    scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,attempted,
+    scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,attempted,feedback_definitions,
         revalidate_output_head=REVALIDATE_TYPED_OUTPUT_HEAD[],
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""),definition_memo=effect_definition_memo())
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
@@ -1491,6 +1512,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         return get(source_frames[],rule.training_event,nothing)
     end
+    prior_feedback=scalar_work_version==2 ? EffectFeedbackDomain(knowledge.query_feedback) : knowledge.query_feedback
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function evaluate_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
                              guard_components=frame_regions,identity_table=nothing)
@@ -1560,7 +1582,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             attempted=isnothing(ledger) ? nothing : Ref(0)
             count_bases=COUNT_EXPRESSION_READS[] ? NamedTuple[] : nothing
             demand=COUNT_BRANCH_DEMAND[] && !isnothing(ledger) ? Ref{Any}(nothing) : nothing
-            claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;count_bases,
+            claims = frozen_effect_queries(model,selected,values.frame,history,context,prior_feedback;count_bases,
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,

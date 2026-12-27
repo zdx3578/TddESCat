@@ -24,18 +24,39 @@ end
     rule=T.JointMechanism("count-rule",1,[effect],["definition"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
     condition=T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["training"],String[],String[],true,true,1)
     active=T.ActiveMechanism(rule,condition,String[],String[])
-    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven,shared=false,model=active)
+    function generate(project,values;feedback=Dict(),history=[2],eligible=i->T.proven,shared=false,model=active,indexed=false)
         images=[(;expression=(;code=string(i),ports=("source",),guard=(("visible",i),)),
             value=v,applicable=eligible(i),reads=["signal-$(shared ? i%3 : i)"],definitions=["source-$(shared ? i%3 : i)"]) for (i,v) in enumerate(values)]
         part=(;family=:count,basis=1,instance="visible",token_support=support,expected=2,images)
         selected=(;fragments=[part],reason="published_joint_effects")
         retired=NamedTuple[]
-        claims=T.frozen_effect_queries(model,selected,frame,history,"scene",feedback;
+        prior=indexed ? T.EffectFeedbackDomain(feedback) : feedback
+        claims=T.frozen_effect_queries(model,selected,frame,history,"scene",prior;
             source="old",action,retired,transients=nothing,version="v",digest="meaning",project_declarations=project)
         return claims,retired
     end
     @test generate(true,1:8)[1] isa Vector
     grouped=first(generate(true,fill(3,60);shared=true))
+    @testset "未选择的声明延后逐项身份计算，撤证仍在提议前处理" begin
+        baseline=first(generate(false,fill(3,60);shared=true))
+        banned=baseline[11]
+        attempted=baseline[12]
+        feedback=Dict((banned.definition,banned.qualification)=>(;status=:refuted,event="withdrawal"),
+            (attempted.definition,"older")=>(;status=:refuted,event="other-scope"))
+        delayed,withdrawn=generate(true,fill(3,60);shared=true,feedback,indexed=true)
+        ready,rejected=generate(false,fill(3,60);shared=true,feedback)
+        @test isequal(withdrawn,rejected) && only(withdrawn).query==banned
+        @test all(a->isnothing(a) || getfield(a,:query_ref) isa T.AliasScope,delayed.aliases)
+        @test all(a->isnothing(a) || (getfield(a,:qualification) isa String)==(a.definition==attempted.definition),
+            delayed.aliases)
+        @test getproperty.(ready,:query_ref)==collect(T.claim_references(delayed))
+        @test T.ranking_disagreement([(;claims=delayed)])==T.ranking_disagreement([(;claims=ready)])
+        @test isequal(ready,collect(delayed))
+        @test isequal(ready,collect(delayed))
+        T.add_history_reads!(delayed,["new"])
+        @test all(a->isnothing(a) || getfield(a,:query_ref) isa T.AliasScope,delayed.aliases)
+        @test [q.query_ref for q in ready]==[q.query_ref for q in delayed]
+    end
     make_item(c)=(;action,chosen=nothing,reason="read",forecasts=[(;claims=c,choice=nothing,qualification="test")])
     sealed=T.freeze_parent_predictions(make_item(grouped),nothing)
     @test only(sealed.forecasts).claims===grouped
