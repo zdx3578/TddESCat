@@ -1,0 +1,1249 @@
+{
+  "finite": {
+    "after_counterexample": [
+      [
+        "left"
+      ]
+    ],
+    "inverse": [
+      [
+        1,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        2,
+        4
+      ]
+    ],
+    "opposing": [
+      "change",
+      "hold"
+    ],
+    "original": [
+      [
+        "left"
+      ],
+      [
+        "right"
+      ]
+    ],
+    "restored": [
+      [
+        "left"
+      ],
+      [
+        "right"
+      ]
+    ]
+  },
+  "history": {
+    "actions": {
+      "1": 168,
+      "2": 166,
+      "3": 191,
+      "4": 175,
+      "5": 108,
+      "6": 434,
+      "7": 8
+    },
+    "differences": [
+      {
+        "action": [
+          6,
+          18,
+          63
+        ],
+        "actual": [
+          [
+            27,
+            63,
+            3,
+            4
+          ]
+        ],
+        "actual_edits": 1,
+        "alternatives": 1,
+        "coarse_hit": true,
+        "coarse_prediction": [
+          [
+            27,
+            63,
+            3,
+            4
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "click_displacement"
+            ],
+            "edits": [
+              [
+                27,
+                63,
+                3,
+                4
+              ]
+            ],
+            "fields": [
+              "click_displacement"
+            ],
+            "raw_support": 1,
+            "support": [
+              11,
+              12,
+              15,
+              16,
+              19,
+              22,
+              23,
+              26
+            ]
+          }
+        ],
+        "game": "s5i5-a48e4b1d",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 29
+      },
+      {
+        "action": [
+          6,
+          35,
+          63
+        ],
+        "actual": [
+          [
+            6,
+            63,
+            3,
+            4
+          ],
+          [
+            7,
+            63,
+            3,
+            4
+          ]
+        ],
+        "actual_edits": 2,
+        "alternatives": 1,
+        "coarse_hit": true,
+        "coarse_prediction": [
+          [
+            6,
+            63,
+            3,
+            4
+          ],
+          [
+            7,
+            63,
+            3,
+            4
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "previous_click"
+            ],
+            "edits": [
+              [
+                6,
+                63,
+                3,
+                4
+              ],
+              [
+                7,
+                63,
+                3,
+                4
+              ]
+            ],
+            "fields": [
+              "previous_click"
+            ],
+            "raw_support": 1,
+            "support": [
+              2,
+              6,
+              13,
+              17,
+              20,
+              24,
+              27,
+              31,
+              34,
+              38,
+              42
+            ]
+          }
+        ],
+        "game": "s5i5-a48e4b1d",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 45
+      },
+      {
+        "action": [
+          6,
+          16,
+          4
+        ],
+        "actual": [
+          [
+            44,
+            1,
+            9,
+            3
+          ]
+        ],
+        "actual_edits": 1,
+        "alternatives": 1,
+        "coarse_hit": true,
+        "coarse_prediction": [
+          [
+            44,
+            1,
+            9,
+            3
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "click_color_-1"
+            ],
+            "edits": [
+              [
+                44,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "click_color_-1"
+            ],
+            "raw_support": 1,
+            "support": [
+              21,
+              23,
+              25,
+              28,
+              30,
+              31
+            ]
+          },
+          {
+            "coarsened": [
+              "click_color_0"
+            ],
+            "edits": [
+              [
+                44,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "click_color_0"
+            ],
+            "raw_support": 1,
+            "support": [
+              21,
+              23,
+              25,
+              28,
+              30,
+              31
+            ]
+          },
+          {
+            "coarsened": [
+              "click_color_1"
+            ],
+            "edits": [
+              [
+                44,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "click_color_1"
+            ],
+            "raw_support": 1,
+            "support": [
+              21,
+              23,
+              25,
+              28,
+              30,
+              31
+            ]
+          }
+        ],
+        "game": "tn36-ab4f63cc",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 32
+      },
+      {
+        "action": [
+          6,
+          42,
+          60
+        ],
+        "actual": [
+          [
+            28,
+            1,
+            9,
+            3
+          ]
+        ],
+        "actual_edits": 1,
+        "alternatives": 1,
+        "coarse_hit": true,
+        "coarse_prediction": [
+          [
+            28,
+            1,
+            9,
+            3
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "click_color_0"
+            ],
+            "edits": [
+              [
+                28,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "click_color_0"
+            ],
+            "raw_support": 1,
+            "support": [
+              22,
+              24,
+              29
+            ]
+          },
+          {
+            "coarsened": [
+              "click_color_1"
+            ],
+            "edits": [
+              [
+                28,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "click_color_1"
+            ],
+            "raw_support": 1,
+            "support": [
+              22,
+              24,
+              29
+            ]
+          },
+          {
+            "coarsened": [
+              "previous_click"
+            ],
+            "edits": [
+              [
+                28,
+                1,
+                9,
+                3
+              ]
+            ],
+            "fields": [
+              "previous_click"
+            ],
+            "raw_support": 1,
+            "support": [
+              22,
+              24,
+              29
+            ]
+          }
+        ],
+        "game": "tn36-ab4f63cc",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 48
+      },
+      {
+        "action": [
+          6,
+          45,
+          48
+        ],
+        "actual": [
+          [
+            50,
+            0,
+            7,
+            4
+          ]
+        ],
+        "actual_edits": 1,
+        "alternatives": 2,
+        "coarse_hit": false,
+        "coarse_prediction": null,
+        "families": [
+          {
+            "coarsened": [
+              "click_color_-1"
+            ],
+            "edits": [
+              [
+                50,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_color_-1"
+            ],
+            "raw_support": 3,
+            "support": [
+              4,
+              5,
+              8
+            ]
+          },
+          {
+            "coarsened": [
+              "click_color_1"
+            ],
+            "edits": [
+              [
+                50,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_color_1"
+            ],
+            "raw_support": 3,
+            "support": [
+              4,
+              5,
+              8
+            ]
+          },
+          {
+            "coarsened": [
+              "click_displacement"
+            ],
+            "edits": [
+              [
+                49,
+                0,
+                7,
+                4
+              ],
+              [
+                50,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_displacement"
+            ],
+            "raw_support": 1,
+            "support": [
+              2,
+              9
+            ]
+          }
+        ],
+        "game": "vc33-9851e02b",
+        "old_hit": true,
+        "raw_hit": true,
+        "raw_prediction": [
+          [
+            50,
+            0,
+            7,
+            4
+          ]
+        ],
+        "step": 11
+      },
+      {
+        "action": [
+          6,
+          24,
+          0
+        ],
+        "actual": [
+          [
+            49,
+            0,
+            7,
+            4
+          ]
+        ],
+        "actual_edits": 1,
+        "alternatives": 1,
+        "coarse_hit": false,
+        "coarse_prediction": [
+          [
+            48,
+            0,
+            7,
+            4
+          ],
+          [
+            49,
+            0,
+            7,
+            4
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "click_color_-1"
+            ],
+            "edits": [
+              [
+                48,
+                0,
+                7,
+                4
+              ],
+              [
+                49,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_color_-1"
+            ],
+            "raw_support": 1,
+            "support": [
+              2,
+              9
+            ]
+          },
+          {
+            "coarsened": [
+              "click_color_1"
+            ],
+            "edits": [
+              [
+                48,
+                0,
+                7,
+                4
+              ],
+              [
+                49,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_color_1"
+            ],
+            "raw_support": 1,
+            "support": [
+              2,
+              9
+            ]
+          }
+        ],
+        "game": "vc33-9851e02b",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 12
+      },
+      {
+        "action": [
+          6,
+          21,
+          0
+        ],
+        "actual": [
+          [
+            42,
+            0,
+            7,
+            4
+          ],
+          [
+            43,
+            0,
+            7,
+            4
+          ]
+        ],
+        "actual_edits": 2,
+        "alternatives": 1,
+        "coarse_hit": false,
+        "coarse_prediction": [
+          [
+            43,
+            0,
+            7,
+            4
+          ]
+        ],
+        "families": [
+          {
+            "coarsened": [
+              "from_center"
+            ],
+            "edits": [
+              [
+                43,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "from_center"
+            ],
+            "raw_support": 1,
+            "support": [
+              4,
+              5,
+              8,
+              11,
+              12,
+              15,
+              16
+            ]
+          },
+          {
+            "coarsened": [
+              "click_displacement"
+            ],
+            "edits": [
+              [
+                43,
+                0,
+                7,
+                4
+              ]
+            ],
+            "fields": [
+              "click_color_-1",
+              "click_displacement"
+            ],
+            "raw_support": 1,
+            "support": [
+              12,
+              15,
+              16
+            ]
+          }
+        ],
+        "game": "vc33-9851e02b",
+        "old_hit": true,
+        "raw_hit": false,
+        "raw_prediction": null,
+        "step": 17
+      }
+    ],
+    "games": {
+      "ar25-e3c63847": {
+        "aligned": 49,
+        "ambiguous_without_reads": 6,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 41,
+        "gain_insert_checks": 41,
+        "gain_remove_restore_checks": 13,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 6,
+        "queries": 6,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "bp35-0a0ad940": {
+        "aligned": 45,
+        "context": 42,
+        "gain_insert_checks": 42,
+        "gain_remove_restore_checks": 10,
+        "with_restored_cells": 33
+      },
+      "cd82-fb555c5d": {
+        "aligned": 50,
+        "context": 36,
+        "gain_insert_checks": 36,
+        "gain_remove_restore_checks": 4,
+        "with_restored_cells": 8
+      },
+      "cn04-65d47d14": {
+        "aligned": 50,
+        "context": 21,
+        "gain_insert_checks": 21,
+        "gain_remove_restore_checks": 1,
+        "with_restored_cells": 0
+      },
+      "dc22-4c9bff3e": {
+        "aligned": 50,
+        "ambiguous_without_reads": 17,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 49,
+        "gain_insert_checks": 49,
+        "gain_remove_restore_checks": 22,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 17,
+        "queries": 17,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "ft09-0d8bbf25": {
+        "aligned": 50,
+        "with_restored_cells": 50
+      },
+      "g50t-5849a774": {
+        "aligned": 50,
+        "context": 37,
+        "gain_insert_checks": 37,
+        "gain_remove_restore_checks": 1,
+        "with_restored_cells": 28
+      },
+      "ka59-9f096b4a": {
+        "aligned": 50,
+        "ambiguous_without_reads": 7,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 43,
+        "gain_insert_checks": 43,
+        "gain_remove_restore_checks": 15,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 7,
+        "queries": 7,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "lf52-271a04aa": {
+        "aligned": 49,
+        "ambiguous_without_reads": 0,
+        "coarse_available": 1,
+        "coarse_error_added": 0,
+        "coarse_exact": 1,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 1,
+        "competing": 0,
+        "context": 48,
+        "gain_insert_checks": 48,
+        "gain_remove_restore_checks": 22,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 1,
+        "queries": 1,
+        "raw_available": 1,
+        "raw_exact": 1,
+        "raw_nonempty": 1,
+        "strict_supported": 0,
+        "with_restored_cells": 9
+      },
+      "lp85-305b61c3": {
+        "aligned": 50,
+        "ambiguous_without_reads": 0,
+        "coarse_available": 1,
+        "coarse_error_added": 0,
+        "coarse_exact": 1,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 3,
+        "gain_insert_checks": 3,
+        "gain_remove_restore_checks": 2,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 1,
+        "queries": 1,
+        "raw_available": 1,
+        "raw_exact": 1,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "ls20-9607627b": {
+        "aligned": 50,
+        "ambiguous_without_reads": 26,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 49,
+        "gain_insert_checks": 49,
+        "gain_remove_restore_checks": 31,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 25,
+        "queries": 26,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 1
+      },
+      "m0r0-dadda488": {
+        "aligned": 50,
+        "ambiguous_without_reads": 2,
+        "coarse_available": 1,
+        "coarse_error_added": 0,
+        "coarse_exact": 1,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 1,
+        "competing": 0,
+        "context": 41,
+        "gain_insert_checks": 41,
+        "gain_remove_restore_checks": 9,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 3,
+        "queries": 3,
+        "raw_available": 1,
+        "raw_exact": 1,
+        "raw_nonempty": 1,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "r11l-aa269680": {
+        "aligned": 50,
+        "ambiguous_without_reads": 17,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 49,
+        "gain_insert_checks": 49,
+        "gain_remove_restore_checks": 26,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 7,
+        "multiple_minima": 17,
+        "old_exact": 16,
+        "queries": 17,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "re86-4e57566e": {
+        "aligned": 50,
+        "ambiguous_without_reads": 1,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 49,
+        "gain_insert_checks": 49,
+        "gain_remove_restore_checks": 10,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 1,
+        "queries": 1,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "s5i5-a48e4b1d": {
+        "aligned": 49,
+        "ambiguous_without_reads": 31,
+        "coarse_available": 14,
+        "coarse_error_added": 0,
+        "coarse_exact": 14,
+        "coarse_gain": 2,
+        "coarse_loss": 0,
+        "coarse_nonempty": 14,
+        "competing": 0,
+        "context": 48,
+        "gain_insert_checks": 48,
+        "gain_remove_restore_checks": 45,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 3,
+        "multiple_minima": 31,
+        "old_exact": 41,
+        "queries": 42,
+        "raw_available": 12,
+        "raw_exact": 12,
+        "raw_nonempty": 12,
+        "strict_supported": 3,
+        "with_restored_cells": 0,
+        "with_strict_color": 0
+      },
+      "sb26-7fbdac44": {
+        "aligned": 49,
+        "ambiguous_without_reads": 0,
+        "coarse_available": 41,
+        "coarse_error_added": 0,
+        "coarse_exact": 41,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 41,
+        "competing": 0,
+        "context": 45,
+        "gain_insert_checks": 45,
+        "gain_remove_restore_checks": 43,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 41,
+        "queries": 41,
+        "raw_available": 41,
+        "raw_exact": 41,
+        "raw_nonempty": 41,
+        "strict_supported": 0,
+        "with_restored_cells": 46
+      },
+      "sc25-f9b21a2f": {
+        "aligned": 50,
+        "ambiguous_without_reads": 6,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 40,
+        "gain_insert_checks": 40,
+        "gain_remove_restore_checks": 14,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 6,
+        "queries": 6,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 8
+      },
+      "sk48-41055498": {
+        "aligned": 49,
+        "ambiguous_without_reads": 15,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 43,
+        "gain_insert_checks": 43,
+        "gain_remove_restore_checks": 19,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 15,
+        "queries": 15,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 8
+      },
+      "sp80-0ee2d095": {
+        "aligned": 49,
+        "context": 47,
+        "gain_insert_checks": 47,
+        "with_restored_cells": 7
+      },
+      "su15-4c352900": {
+        "aligned": 49,
+        "ambiguous_without_reads": 0,
+        "coarse_available": 16,
+        "coarse_error_added": 0,
+        "coarse_exact": 16,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 21,
+        "gain_insert_checks": 21,
+        "gain_remove_restore_checks": 17,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 16,
+        "queries": 16,
+        "raw_available": 16,
+        "raw_exact": 16,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 22
+      },
+      "tn36-ab4f63cc": {
+        "aligned": 49,
+        "ambiguous_without_reads": 36,
+        "coarse_available": 20,
+        "coarse_error_added": 0,
+        "coarse_exact": 19,
+        "coarse_gain": 2,
+        "coarse_loss": 0,
+        "coarse_nonempty": 19,
+        "competing": 0,
+        "context": 47,
+        "gain_insert_checks": 47,
+        "gain_remove_restore_checks": 42,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 3,
+        "multiple_minima": 36,
+        "old_exact": 35,
+        "queries": 37,
+        "raw_available": 18,
+        "raw_exact": 17,
+        "raw_nonempty": 17,
+        "strict_supported": 17,
+        "with_restored_cells": 7,
+        "with_strict_color": 17
+      },
+      "tr87-cd924810": {
+        "aligned": 50,
+        "ambiguous_without_reads": 14,
+        "coarse_available": 4,
+        "coarse_error_added": 0,
+        "coarse_exact": 4,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 4,
+        "competing": 0,
+        "context": 49,
+        "gain_insert_checks": 49,
+        "gain_remove_restore_checks": 22,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 14,
+        "queries": 14,
+        "raw_available": 4,
+        "raw_exact": 4,
+        "raw_nonempty": 4,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      },
+      "tu93-2b534c15": {
+        "aligned": 49,
+        "ambiguous_without_reads": 6,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 48,
+        "gain_insert_checks": 48,
+        "gain_remove_restore_checks": 20,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 6,
+        "queries": 6,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 18
+      },
+      "vc33-9851e02b": {
+        "aligned": 49,
+        "ambiguous_without_reads": 33,
+        "coarse_available": 13,
+        "coarse_error_added": 2,
+        "coarse_exact": 11,
+        "coarse_gain": 0,
+        "coarse_loss": 1,
+        "coarse_nonempty": 11,
+        "competing": 1,
+        "context": 48,
+        "gain_insert_checks": 48,
+        "gain_remove_restore_checks": 45,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 27,
+        "multiple_minima": 33,
+        "old_exact": 40,
+        "queries": 43,
+        "raw_available": 12,
+        "raw_exact": 12,
+        "raw_nonempty": 12,
+        "strict_supported": 3,
+        "with_restored_cells": 0,
+        "with_strict_color": 2
+      },
+      "wa30-ee6fef47": {
+        "aligned": 50,
+        "ambiguous_without_reads": 6,
+        "coarse_available": 0,
+        "coarse_error_added": 0,
+        "coarse_exact": 0,
+        "coarse_gain": 0,
+        "coarse_loss": 0,
+        "coarse_nonempty": 0,
+        "competing": 0,
+        "context": 46,
+        "gain_insert_checks": 46,
+        "gain_remove_restore_checks": 15,
+        "gain_uncovered_by_old": 0,
+        "joint_minimum": 0,
+        "multiple_minima": 0,
+        "old_exact": 5,
+        "queries": 6,
+        "raw_available": 0,
+        "raw_exact": 0,
+        "raw_nonempty": 0,
+        "strict_supported": 0,
+        "with_restored_cells": 0
+      }
+    },
+    "totals": {
+      "aligned": 1235,
+      "ambiguous_without_reads": 223,
+      "coarse_available": 111,
+      "coarse_error_added": 2,
+      "coarse_exact": 108,
+      "coarse_gain": 4,
+      "coarse_loss": 1,
+      "coarse_nonempty": 91,
+      "competing": 1,
+      "context": 990,
+      "gain_insert_checks": 990,
+      "gain_remove_restore_checks": 448,
+      "gain_uncovered_by_old": 0,
+      "joint_minimum": 40,
+      "multiple_minima": 117,
+      "old_exact": 296,
+      "queries": 305,
+      "raw_available": 106,
+      "raw_exact": 105,
+      "raw_nonempty": 88,
+      "strict_supported": 23,
+      "with_restored_cells": 245,
+      "with_strict_color": 19
+    }
+  },
+  "methods": {
+    "consume": {
+      "child_removed": 23622,
+      "installed": 12915,
+      "parent_removed": 28134,
+      "requests": 74
+    },
+    "next_consume": {
+      "child_removed": 36232,
+      "installed": 18665,
+      "parent_removed": 49431,
+      "requests": 133
+    },
+    "next_review": {
+      "child_removed": 30651,
+      "installed": 6322,
+      "parent_removed": 80088,
+      "requests": 79
+    },
+    "transfer_consume": {
+      "child_removed": 11286,
+      "installed": 3534,
+      "parent_removed": 25448,
+      "requests": 28
+    },
+    "transfer_review": {
+      "child_removed": 7614,
+      "installed": 5537,
+      "parent_removed": 8535,
+      "requests": 42
+    }
+  }
+}
