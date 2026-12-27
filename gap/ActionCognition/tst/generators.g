@@ -1,5 +1,5 @@
 ACTestGainMethods := function()
-    local generated,rows,cols,child,another,code,q,reader,n,g,a,v,expected,trial,i,j,x,y,checks;
+    local generated,rows,cols,child,another,code,q,reader,n,g,a,v,expected,trial,i,j,x,y,checks,plan,swapped,pairs;
     generated:=[ACGainRoot];
     child:=ACModifyGenerator(ACGainRoot,[[6,8,2,32,18]]);
     if child.site<>2 then Error("did not select the most repeated subgraph"); fi;
@@ -15,6 +15,29 @@ ACTestGainMethods := function()
         Error("failed to compose or terminate graph edits");
     fi;
     Add(generated,child.code);
+    plan:=ACGainPairPlan(child.code);
+    if plan=fail or IsMutable(plan) or plan<>ACPublishedPairs or
+       ACReleasePairs("0\n",child.code)<>fail or plan.proof.equal<>[1] or
+       plan.proof.different<>[2,3] or plan.weight<>1 then
+        Error("unbound or mutable pair scan");
+    fi;
+    if ACPairFibre(2,[1,2,3],[1,1,-2])<>fail or
+       ACPairFibre(3,[1,1],[1,-1])<>fail or ACPairFibre(3,[1,2],[1,1])<>fail then
+        Error("accepted a union or a varying weight");
+    fi;
+    swapped:=ACPairFibre(3,[4,6,5,7],[-2,2,2,-2]);
+    if swapped.equal<>[3] or swapped.different<>[1,2] or swapped.weight<>-2 then
+        Error("fixed pair mask or coefficient");
+    fi;
+    q:=ACInstantiateGain(child.code,[1,2,3,1],[[1,2,1,1],[2,2,1,1]],[2,1,2],[1,1,1,2]);
+    if ACGainPairScan(rec(byGroup:=false,same:=true,weight:=-2),q).gains<>[-2,-2,-2] then
+        Error("lost axes while transporting a pair scan");
+    fi;
+    q:=ACInstantiateGain(child.code,List([1..30],i->1),[[1..30]],[1,1],[1..30]);
+    trial:=ACGainPairScan(plan,q);
+    if trial.gains<>fail or trial.work<>[2,11,45,45] or ACRunGain(q).gains<>[435,435] then
+        Error("dense scan lost work or failed to fall back");
+    fi;
     for n in [1..32] do
         cols:=[];
         for i in [1..n] do Append(cols,[[1,0],[3,i],[5,0],[7,i]]); od;
@@ -51,6 +74,10 @@ ACTestGainMethods := function()
                 for code in generated do
                     q:=ACGenerateGain(code,g,cols,[1..Length(cols)],a);
                     trial:=ACRunGain(q);
+                    pairs:=ACGainPairScan(plan,q);
+                    if pairs.gains<>trial.gains or pairs.work[1]<>1 then
+                        Error("pair plan changed a definition or an alias");
+                    fi;
                     for i in [1..Length(cols)] do
                         x:=i;
                         if not IsEmpty(q.readProjection) then x:=q.readProjection[i]; fi;

@@ -23,6 +23,13 @@ with_test_kernel(only(ARGS)) do worker
             @test Effects.separating_reads(nothing,group,cols,answer)==top
         end
         @test learning.counts[:gain_requests]>0
+        @test learning.counts[:gain_pair_uses]>0
+        @test learning.counts[:gain_pair_fallbacks]>0
+        @test learning.counts[:gain_pair_uses]+learning.counts[:gain_pair_fallbacks]==learning.counts[:gain_requests]
+        @test learning.counts[:gain_pair_rows]>learning.counts[:gain_requests]
+        @test learning.counts[:gain_pair_tests]>=learning.counts[:gain_pair_uses]
+        @test learning.counts[:gain_pair_comparisons]>0
+        @test learning.counts[:gain_row_visits]>0
         @test learning.counts[:gain_definitions]>learning.counts[:gain_partitions]
         @test learning.counts[:gain_histograms]<4*learning.counts[:gain_definitions]
         @test_throws ArgumentError Effects.separating_reads(learning,[1],[[1,2]],[1])
