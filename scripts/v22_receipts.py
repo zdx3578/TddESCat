@@ -20,6 +20,27 @@ METRICS = {
 }
 
 
+def batch_horizon(games, budget, ledger):
+    """Count paid attempts and surviving actions separately for each game."""
+    require(type(budget) is int and budget in (50, 300) and len(games) == len(set(games)) == 25
+            and set(games) == set(ledger), "invalid public horizon")
+    rows = {}
+    for game in games:
+        row = ledger[game]
+        count, prior, win = row["selected"], row["earlier"], row["win"]
+        require(type(count) is int and type(prior) is int and type(win) is bool and 0 <= count <= budget
+                and 0 <= prior <= budget-count, "invalid per-game charges")
+        paid = count + prior
+        rows[game] = dict(planned=budget, charged=paid, selected=count, earlier=prior,
+                          early_win=win and count < budget, incomplete=not win and paid < budget)
+    return dict(games=rows, planned=25*budget, selected=sum(r["selected"] for r in rows.values()),
+                charged=sum(r["charged"] for r in rows.values()),
+                full_charges=all(r["charged"] == budget for r in rows.values()),
+                full_horizon=all(r["selected"] == budget for r in rows.values()),
+                early_wins=[g for g in games if rows[g]["early_win"]],
+                incomplete=[g for g in games if rows[g]["incomplete"]])
+
+
 def ratios(counts):
     return {k: counts.get(n, 0)/counts[d] if counts.get(d) else None for k, (n, d) in METRICS.items()}
 

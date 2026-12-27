@@ -56,6 +56,12 @@ class ObjectClosure(unittest.TestCase):
             coverage([data, data])
         full = [dict(data, game=str(i), counts=dict(data["counts"], actions=50)) for i in range(25)]
         self.assertTrue(coverage(full)["complete_horizon"])
+        extended = [dict(row, counts=dict(row["counts"], actions=300)) for row in full]
+        self.assertTrue(coverage(extended, budget=300)["complete_horizon"])
+        self.assertFalse(coverage(extended)["complete_horizon"])
+        self.assertFalse(coverage(full, budget=300)["complete_horizon"])
+        with self.assertRaises(ValueError):
+            coverage(full, budget=49)
         full[0]["counts"]["actions"] -= 1
         full[1]["counts"]["actions"] += 1
         self.assertFalse(coverage(full)["complete_horizon"])

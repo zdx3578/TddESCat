@@ -45,6 +45,50 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertIn("未知", C.render(report))
         self.assertFalse(any(report["summary"]["observed"].values()))
 
+    def test_runtime_plan_binds_origins_without_conferring_credit(self):
+        items = C.read_index(C.git("show", C.PLAN+":"+C.INDEX))
+        raw = (C.ROOT/"config/v22_workplan.json").read_bytes()
+        with self.assertRaises(ValueError):
+            C.bind_workplan(items, raw+b" ")
+        with self.assertRaises(ValueError):
+            C.bind_workplan([*items[:-1], items[5]], raw)
+        plan = C.bind_workplan(items, raw)
+        self.assertEqual([sum(r["work"]["milestone"] == n for r in items) for n in (1, 2)], [44, 34])
+        self.assertEqual([r["id"] for r in items if r["work"]["route_at_review"] == "未连主路"], ["40", "41"])
+        self.assertEqual([r["id"] for r in items if "05" in r["work"]["categories"]],
+                         ["18", "26", "28", "29", "39", "54"])
+        self.assertTrue(all("observed" not in r and r["work"]["acceptance"] for r in items))
+        self.assertEqual(len(plan["categories"]), 20)
+        self.assertEqual(plan["source"], C.REVIEW)
+
+    def test_horizon_never_transfers_charges_between_games_or_attempts(self):
+        from scripts.v22_receipts import batch_horizon
+
+        games = [str(i) for i in range(25)]
+        for budget in (50, 300):
+            entries = {k: dict(selected=budget, earlier=0, win=False) for k in games}
+            result = batch_horizon(games, budget, entries)
+            self.assertTrue(result["full_horizon"] and result["full_charges"])
+            self.assertEqual(result["charged"], 25*budget)
+            entries["0"].update(selected=budget-1, earlier=1)
+            retry = batch_horizon(games, budget, entries)
+            self.assertTrue(retry["full_charges"])
+            self.assertFalse(retry["full_horizon"])
+            self.assertEqual(retry["selected"], 25*budget-1)
+            entries["0"].update(earlier=0, win=True)
+            early = batch_horizon(games, budget, entries)
+            self.assertEqual(early["early_wins"], ["0"])
+            self.assertFalse(early["full_charges"])
+            self.assertEqual(early["incomplete"], [])
+            entries["0"]["win"] = False
+            self.assertEqual(batch_horizon(games, budget, entries)["incomplete"], ["0"])
+            for value in (budget+1, -1, True):
+                entries["1"]["selected"] = value
+                with self.assertRaises(ValueError):
+                    batch_horizon(games, budget, entries)
+            with self.assertRaises(ValueError):
+                batch_horizon(games[:-1], budget, entries)
+
     def test_computation_requires_the_named_cases_once_and_the_bound_command(self):
         status = self.suite(self.older)
         status["summary"]["compute"] = 3

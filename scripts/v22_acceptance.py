@@ -26,7 +26,7 @@ from scripts.v21_public25 import batch
 from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
 from scripts import v22_reflection
-from scripts.v22_receipts import aggregate, inspect
+from scripts.v22_receipts import aggregate, batch_horizon, inspect
 from tddesc_tools.public_run import implementation_identity
 from tddesc_tools.run import runtime_paths
 from tddesc_tools.suite import learning_source_digest
@@ -227,9 +227,14 @@ def public(context, seal):
     require(totals["actions"] == original["actions"] == overview["counts"]["actions"]
             and totals["peak_levels"] == original["peak_levels"],
             "The two audits disagree on recorded results")
+    lengths = batch_horizon(context.games, seal["budget"], {
+        game: dict(selected=r["actions"], earlier=r["diagnostic"]["earlier_charges"], win=r["win"])
+        for game, r in original["games"].items()})
+    require(not lengths["incomplete"] and lengths["charged"] == original["charged_actions"]
+            and lengths["selected"] == totals["actions"], "Inconsistent per-game horizons")
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
-                full_horizon=original["charged_actions"] == planned, opportunities=totals["plans"],
+                full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
                 comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"])
 
 

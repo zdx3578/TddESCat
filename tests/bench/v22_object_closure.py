@@ -286,13 +286,14 @@ def close_game(game, ledger, report, linked, timeline):
     return dict(game=game, counts=counts, successes=completed, withdrawals=rejected, causal_authority=False)
 
 
-def coverage(games):
+def coverage(games, budget=50):
+    require(type(budget) is int and budget in (50, 300), "unbound object horizon")
     require(len({r["game"] for r in games}) == len(games), "duplicate object review")
     totals = Counter()
     for r in games:
         totals.update(r["counts"])
     return dict(games=len(games), counts=dict(totals), complete_horizon=len(games) == 25
-                and all(r["counts"]["actions"] == 50 for r in games),
+                and all(type(r["counts"]["actions"]) is int and r["counts"]["actions"] == budget for r in games),
                 success_games=sum(r["counts"]["connected"] > 0 for r in games),
                 rejection_games=sum(r["counts"]["object_refusals"] > 0 for r in games),
                 causal_authority=False)
