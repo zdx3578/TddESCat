@@ -212,6 +212,46 @@ end
 const ScalarClaimTable = Dict{Tuple,NamedTuple}
 const ScalarClaimKey = Tuple{ScalarProgram,Tuple{Vararg{NumericAtom}}}
 const ScalarAnswerMap = Dict{String,Symbol}
+
+# A numeric work queue can contain millions of references to the same
+# small palettes. A pair occupies two machine words; expose the original
+# ["ref", slot] array only when the page is actually read or written.
+struct ScalarWireRef <: AbstractVector{Any}
+    slot::Int
+end
+Base.size(::ScalarWireRef)=(2,)
+Base.IndexStyle(::Type{ScalarWireRef})=IndexLinear()
+@inline function Base.getindex(ref::ScalarWireRef,i::Int)
+    @boundscheck checkbounds(ref,i)
+    i==1 ? "ref" : ref.slot
+end
+const ScalarWirePair=NTuple{2,ScalarWireRef}
+@inline cognitive_slot(slot::Int,compact::Bool)=compact ? ScalarWireRef(slot) : Any["ref",slot]
+
+function packed_scalar_work(work,pack)
+    entries=Vector{ScalarWirePair}(undef,length(work))
+    for (i,item) in pairs(work)
+        entries[i]=(pack(item[1],0,true),pack(item[2],0,true))
+    end
+    Any["scalar_work",entries]
+end
+
+function restore_scalar_work(entry,unpack,retain,limit)
+    length(entry)==2 || error("Invalid scalar work list")
+    work=Vector{Tuple}(undef,length(entry[2]))
+    compact=retain && !(entry[2] isa Vector{ScalarWirePair})
+    pairs=compact ? Vector{ScalarWirePair}(undef,length(work)) : nothing
+    for (i,row) in enumerate(entry[2])
+        length(row)==2 && all(r->r isa AbstractVector && length(r)==2 && r[1]=="ref" &&
+            strict_integer(r[2]) && 1<=r[2]<=limit,row) || error("Invalid scalar work item")
+        key=(unpack(row[1]),unpack(row[2]))
+        key isa ScalarClaimKey || error("Invalid scalar work operands")
+        work[i]=key
+        compact && (pairs[i]=(ScalarWireRef(row[1][2]),ScalarWireRef(row[2][2])))
+    end
+    compact && (entry[2]=pairs)
+    work
+end
 valid_scalar_suffix(v) = v isa NamedTuple &&
     keys(v) in ((),(:numeric_cover,),(:cover_only,),(:cover_only,:numeric_cover),(:contrast_only,)) &&
     (!haskey(v,:contrast_only) || v.contrast_only isa Int) &&
@@ -234,7 +274,8 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
     programs=IdDict{Any,Int}()
     guards=IdDict{Any,Int}()
     extras=IdDict{Any,Int}()
-    indices=Vector{Int}[]
+    indices=NTuple{3,Int}[]
+    sizehint!(indices,n)
     codes=String[]
     for (key,claim) in table
         key isa ScalarClaimKey && !isempty(claim) && first(keys(claim))===:answers &&
@@ -243,7 +284,7 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
         program>length(codes) && push!(codes,string(key[1].code))
         suffix=derived_scalar_suffix(Base.tail(claim),key,codes[program])
         isnothing(suffix) && return nothing
-        row=Int[program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1)]
+        row=(program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1))
         push!(indices,row)
         # No benefit if the palettes would grow as fast as the two products.
         length(programs)+length(guards)+length(extras)<2n || return nothing
@@ -259,7 +300,7 @@ function packed_scalar_claims(table::ScalarClaimTable,pack)
     return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,Any[]]
 end
 
-function restore_scalar_claims(entry,unpack)
+function restore_scalar_claims(entry,unpack,retain=false)
     length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
     n==length(entry[6]) && n>=32 || error("Invalid scalar claim count")
@@ -280,6 +321,9 @@ function restore_scalar_claims(entry,unpack)
         end
     end
     last_private=0
+    compact=retain && !(entry[5] isa Vector{NTuple{3,Int}})
+    slots=compact ? NTuple{3,Int}[] : nothing
+    compact && sizehint!(slots,n)
     for (indices,ref) in zip(entry[5],entry[6])
         length(indices)==3 || error("Invalid scalar claim row")
         for j in 1:3
@@ -287,6 +331,7 @@ function restore_scalar_claims(entry,unpack)
             strict_integer(k) && 1<=k<=min(used[j]+1,length(columns[j])) || error("Invalid scalar claim slot")
             used[j]=max(used[j],k)
         end
+        compact && push!(slots,(indices[1],indices[2],indices[3]))
         answers=if strict_integer(ref)
             1<=ref<=min(last_private+1,length(private)) || error("Invalid private answer index")
             last_private=max(last_private,ref)
@@ -309,6 +354,7 @@ function restore_scalar_claims(entry,unpack)
     end
     length(table)==n && used==length.(columns) && last_private==length(private) ||
         error("Incomplete scalar claim table")
+    compact && (entry[5]=slots)
     return table
 end
 
@@ -542,7 +588,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             length(types)
         end
     end
-    function pack(@nospecialize(x),edge_slot::Int=0)
+    function pack(@nospecialize(x),edge_slot::Int=0,compact::Bool=false)
         (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
         # Store only the visible text, never the backing string or Julia's
         # internal byte offsets. Typed vectors still retain their element type.
@@ -554,7 +600,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         x isa Number && return Any["number",typeid(typeof(x)),string(x)]
         slot = edge_slot==0 ? get(objects,x,0) : edge_slot
         if isnothing(epoch)
-            slot != 0 && return Any["ref",slot]
+            slot != 0 && return cognitive_slot(slot,compact)
             slot = length(nodes)+1
             push!(nodes,nothing)
             objects[x] = slot
@@ -580,7 +626,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 push!(epoch.live,slot)
             end
             edge_slot!=0 || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
-            slot in seen && return Any["ref",slot]
+            slot in seen && return cognitive_slot(slot,compact)
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
             action=(!full_walk && !isnothing(nodes[slot]) && x isa NamedTuple{(:origin,:reads,:watches,:proofs)}) ?
@@ -596,7 +642,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 end
                 push!(reused,slot)
                 sealed[] += 1
-                return Any["ref",slot]
+                return cognitive_slot(slot,compact)
             end
             push!(seen,slot)
             # These leaf vectors cannot have outgoing object references.
@@ -605,14 +651,14 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             if !full_walk && x isa Union{Vector{Int},Vector{String}} && !isnothing(nodes[slot]) &&
                     isempty(epoch.edges[slot]) && isequal(x,nodes[slot][4])
                 unchanged_vectors[]+=1
-                return Any["ref",slot]
+                return cognitive_slot(slot,compact)
             end
             if !full_walk && x isa Vector{<:CognitiveScalarFields} && !isnothing(nodes[slot]) &&
                     same_scalar_edges(x,epoch.edges[slot],epoch.by_slot)
                 union!(reused,epoch.edges[slot])
                 sealed[]+=length(x)
                 unchanged_vectors[]+=1
-                return Any["ref",slot]
+                return cognitive_slot(slot,compact)
             end
             # A tuple cannot replace its fields in place. Recheck children
             # through the recorded slots, without duplicating parent edges.
@@ -625,7 +671,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                         same_wire_container(x,nodes[slot],epoch.edges[slot],epoch.by_slot)))
                 revisit_cognitive_edges!(pack,epoch,epoch.edges[slot],seen,unchanged_vectors,
                     stable_owners,dispatch_forecasts)
-                return Any["ref",slot]
+                return cognitive_slot(slot,compact)
             end
             empty!(epoch.edges[slot])
             push!(enclosing,slot)
@@ -682,7 +728,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         elseif x isa Vector{Tuple} && !isnothing(epoch) && length(x)>=32 && all(k->k isa ScalarClaimKey,x)
             # Work shares both axes with the claim table but has its own order
             # and may revisit the same pair. Never deduplicate the work list.
-            Any["scalar_work",[[pack(k[1]),pack(k[2])] for k in x]]
+            packed_scalar_work(x,pack)
         elseif x isa FrozenProofColumn
             Any["proof_column",typeid(eltype(x)),[pack(v) for v in x]]
         elseif x isa FrozenReadColumn
@@ -752,7 +798,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 mark_cognitive_slot!(epoch,slot)
             end
         end
-        return Any["ref",slot]
+        return cognitive_slot(slot,compact)
     end
     root = pack(value)
     if !isnothing(epoch)
@@ -884,17 +930,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             shaped = reshape(raw,dims)
             entry[5] ? BitArray(shaped) : shaped
         elseif kind == "scalar_work"
-            length(entry)==2 || error("Invalid scalar work list")
-            work=Tuple[]
-            for row in entry[2]
-                length(row)==2 || error("Invalid scalar work item")
-                key=(unpack(row[1]),unpack(row[2]))
-                key isa ScalarClaimKey || error("Invalid scalar work operands")
-                push!(work,key)
-            end
-            work
+            restore_scalar_work(entry,unpack,!isnothing(epoch),length(nodes))
         elseif kind == "scalar_claims"
-            restore_scalar_claims(entry,unpack)
+            restore_scalar_claims(entry,unpack,!isnothing(epoch))
         elseif kind == "answer_map"
             restore_scalar_answers(entry,unpack)
         elseif kind == "digest_pairs"
