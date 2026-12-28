@@ -372,3 +372,158 @@ class GuardTests(unittest.TestCase):
         for changed in (None, dict(verdict, definition="other"), dict(verdict, result="continue")):
             with self.assertRaises(ValueError):
                 signed_branch(d, dict(relation_policy_feedback=changed), event, frame(), frame(2))
+
+
+class CommonPlanTests(unittest.TestCase):
+    @staticmethod
+    def example(unique=False, reached=False, issued=True):
+        sites = [[0, 0], [1, 0], [0, 1]]
+        move = [2, 3, 1]
+        members = [[p] for p in sites]
+        command = [1, -1, -1]
+        question = dict(color=3, refs=[], start=[1], targets=[2])
+        blocks = ([dict(sources=[i], targets=[j]) for i, j in enumerate(move, 1)] if unique else
+                  [dict(sources=[1, 2], targets=[2, 3]), dict(sources=[3], targets=[1])])
+        rule = dict(sites=sites, members=members, move=move, alternatives="1" if unique else "2", blocks=blocks,
+                    command=command, sources=["a"])
+        answer = (dict(status="yes", work=3, yes="1", no="0", remaining="0") if unique else
+                  dict(status="conflict", work=5, yes="1", no="1", remaining="0"))
+        guarantee = (dict(status="unanimous", reason="unique_binding", work=0) if unique else
+                     dict(status="conflict", reason="terminal_disagreement", work=0))
+        row = dict(command=command, writes=[[0, 0, 3, 0], [1, 0, 0, 3]], side="unknown",
+                   values=[0, 3, 0], source=[3, 1, 2])
+        plan = dict(origin="start", menu=[1, 2], path=[1], bindings=[command], steps=[row], sites=sites, id="root",
+                    extent=[2, 2], reference=[3, 0, 0, 0], question=question, members=members, projection=dict(fields=[]),
+                    trace=[[2]], answer=answer, purpose=dict(guarantee=guarantee), rules=[rule], moves=[move],
+                    sources=["a", "start"])
+        current = dict(**row, members=members, extent=plan["extent"], sites=sites, expected=[0, 0, 3, 0],
+                       origin="start", positions=[2], question=question, step=1, length=1)
+        report = dict(status="offered", search=dict(status="reached", paths=[[1]]), question=question,
+                      answer=answer, projection=plan["projection"])
+        proof = dict(paths=[[1]], moves=[move], bindings=[command], initial=[1], targets=[2])
+        backend = dict(input=dict(proof=proof), result=dict(selected=1, traces=[[[2]]]))
+        ctrl = dict(current=current, id="root", step=1, command=command, issued=command, purpose="reach",
+                    reports=[deepcopy(report)], status="offered", adopted=issued, backend=deepcopy(backend),
+                    before="start", sources=["a", "start"], plan=plan)
+        detail = dict(status="compared", missed=0, projected=True, references=True, complete=True, goal=True,
+                      screen=0, covered=False, outside=0, observed=[2])
+        data = frame()
+        if reached:
+            data["frame"] = [[[0, 3], [0, 0]]]
+        else:
+            detail.update(missed=2, projected=False, goal=False, screen=2, observed=[1],
+                          first_error=dict(i=1, p=[0, 0], observed=3, predicted=0))
+        actual = dict(status="checked", id="root", before="start", command=command, event="e",
+                      step=1, windows=[detail], index=1, continuation=False, reached=reached,
+                      relation="reached_without_progress" if reached else "member_counterexample")
+        if not issued:
+            actual = dict(status="not_dispatched")
+        step = dict(step=1, segment=1, level=0, event="e", before="start", action=command, boundary="continuous",
+                    group="e")
+        return step, ctrl, actual, data
+
+    @staticmethod
+    def run_plan(step, ctrl, actual, data):
+        from scripts.v22_numeric_plans import Plans
+        decision = dict(task_arbitration=dict(remaining_actions=3), adjacent_effect=dict(version=4, control=ctrl))
+        check = dict(adjacent_effect=dict(control=actual))
+        row, = Plans(None).inspect(step, {}, decision, check, frame(), data, {})
+        row.update(step=1, event="e")
+        return row, summarize("48", [row], [step], [], 5)
+
+    def test_conditional_failure_keeps_original_counterexample(self):
+        source = self.example()
+        row, table = self.run_plan(*source)
+        self.assertEqual(row["condition"]["answer"]["no"], "1")
+        self.assertEqual(row["error"], dict(frame=1, reason="member", i=1, p=[0, 0], observed=3, predicted=0))
+        self.assertEqual((row["prefix"], row["legal_prefix"]), (0, 1))
+        self.assertEqual(table["counts"]["conditional_common_failed"], 1)
+        self.assertEqual(table["counts"]["common_due"], 0)
+        self.assertEqual(table["status"], "unverified")
+        row.pop("condition")
+        with self.assertRaises(ValueError):
+            summarize("48", [row], [source[0]], [], 5)
+
+    def test_conditional_success_and_unissued_do_not_pay_for_a_deterministic_plan(self):
+        _, table = self.run_plan(*self.example(reached=True))
+        self.assertEqual(table["counts"]["conditional_common_completed"], 1)
+        self.assertIsNone(table["rates"]["numeric_common_completion"]["rate"])
+        self.assertIsNone(table["control_gain"])
+        _, table = self.run_plan(*self.example(issued=False))
+        self.assertEqual(table["counts"]["conditional_common_unissued"], 1)
+        self.assertEqual(table["counts"]["conditional_common_dispatched"], 0)
+        row, table = self.run_plan(*self.example(unique=True, reached=True))
+        self.assertNotIn("condition", row)
+        self.assertEqual(table["rates"]["numeric_common_completion"]["rate"], 1)
+        source = self.example(unique=True, reached=True)
+        ctrl = source[1]
+        ctrl["reports"][0]["projection"]["fields"] = [1]
+        ctrl["plan"]["projection"]["fields"] = [1]
+        ctrl["plan"]["purpose"]["guarantee"] = dict(status="conditional", reason="dependent_read", work=0)
+        _, table = self.run_plan(*source)
+        self.assertEqual(table["counts"]["common_due"], 0)
+
+    def test_answer_is_independently_rebuilt_including_unissued_candidates(self):
+        for change in (lambda c: c["plan"].update(menu=[1]), lambda c: c["plan"].update(origin="later"),
+                       lambda c: c["plan"]["answer"].update(no="0", status="yes"),
+                       lambda c: c["plan"].update(sources=["start"]),
+                       lambda c: c["plan"]["rules"][0].update(move=[]),
+                       lambda c: c["plan"]["rules"][0].update(alternatives="1"),
+                       lambda c: c["plan"]["steps"][0].update(values=[3, 0, 0]),
+                       lambda c: c["plan"]["steps"][0].update(source=[1, 2, 3]),
+                       lambda c: c["plan"]["rules"][0]["blocks"][0].update(targets=[2, 1]),
+                       lambda c: c["plan"]["purpose"]["guarantee"].update(status="unanimous"),
+                       lambda c: c["reports"][0]["answer"].update(remaining="1"),
+                       lambda c: c["backend"]["result"].update(traces=[[[1]]]),
+                       lambda c: c["plan"].pop("purpose"),
+                       lambda c: c["plan"]["reference"].__setitem__(0, 2)):
+            source = self.example(issued=False)
+            change(source[1])
+            with self.assertRaises(ValueError):
+                self.run_plan(*source)
+        # Changing both copies of a claim still cannot change the matching count.
+        for status, yes, no in (("yes", "2", "0"), ("conflict", "2", "1"), ("other", "1", "1")):
+            source = self.example()
+            ctrl = source[1]
+            for item in (ctrl["reports"][0], ctrl["plan"]):
+                item["answer"].update(status=status, yes=yes, no=no)
+            with self.assertRaisesRegex(ValueError, "terminal answer"):
+                self.run_plan(*source)
+        source = self.example()
+        source[2]["windows"][0]["first_error"]["observed"] = 0
+        with self.assertRaisesRegex(ValueError, "first plan mismatch"):
+            self.run_plan(*source)
+
+    def test_one_terminal_answer_can_have_two_incompatible_prefixes(self):
+        from scripts.v22_numeric_bindings import binding_scope, count_answers
+        plan = self.example()[1]["plan"]
+        rule = plan["rules"][0]
+        other = deepcopy(rule)
+        other.update(command=[2, -1, -1], move=[3, 2, 1], alternatives="1",
+                     blocks=[dict(sources=[i], targets=[4-i]) for i in (1, 2, 3)])
+        rule.update(move=[2, 1, 3], blocks=[dict(sources=[1, 2], targets=[1, 2]), dict(sources=[3], targets=[3])])
+        path, trace = [1, 1, 2], [[2], [1], [3]]
+        plan.update(bindings=[rule["command"], other["command"]], moves=[rule["move"], other["move"]],
+                    rules=[rule, other], path=path, trace=trace)
+        question = plan["question"]
+        question["targets"] = [3]
+        domains = {1:{1:(1, 2), 2:(1, 2), 3:(3,)}, 2:{1:(3,), 2:(2,), 3:(1,)}}
+        answer = count_answers(path, question, domains, 2)
+        self.assertEqual(answer, dict(status="yes", yes="2", no="0", remaining="0", work=13))
+        early = count_answers(path, question, domains, 2, trace)
+        self.assertEqual(early, dict(status="conflict", yes="1", no="1", remaining="0", work=8))
+        plan.update(answer=answer, purpose=dict(guarantee=dict(early, reason="all_prefixes")))
+        self.assertEqual(binding_scope(plan)["guarantee"]["status"], "conflict")
+        rule.update(move=[])
+        rule["blocks"][0]["targets"] = [2, 1]
+        with self.assertRaisesRegex(ValueError, "example without unanimous"):
+            binding_scope(plan)
+        self.assertEqual(count_answers(path, question, domains, 2, limit=3),
+                         dict(status="pending", yes="0", no="0", remaining="2", work=3))
+        # One generator stack per occupied address, without Python recursion.
+        self.assertEqual(count_answers([2]*1501, question, domains, 2)["yes"], "2")
+        rule.update(move=[2, 1, 3])
+        plan.update(path=[1]*4096+[2], trace=[[2], [1]]*2048+[[3]],
+                    answer=dict(status="pending", work=0, yes="0", no="0", remaining="2"),
+                    purpose=dict(guarantee=dict(status="pending", reason="terminal_disagreement", work=0)))
+        self.assertEqual(binding_scope(plan)["guarantee"]["status"], "pending")

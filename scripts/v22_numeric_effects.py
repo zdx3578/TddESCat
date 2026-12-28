@@ -64,6 +64,11 @@ def _plans(row, step, counts, paths):
     require(lane in ("common", "projected") and type(index) is int and 1 <= index <= row["length"],
             "invalid deterministic cursor")
     key = lane, root
+    conditional = "condition" in row
+    if conditional:
+        require(lane == "common" and row["condition"]["guarantee"]["status"]
+                in ("conflict", "pending", "conditional"), "invalid conditional plan")
+        lane = "conditional_common"
     if index == 1:
         require(key not in paths and identity(row["path"]) == row["version"] and
                 len(row["path"]) == row["length"] and row["first"] == step["step"], "replayed plan origin")
@@ -79,6 +84,7 @@ def _plans(row, step, counts, paths):
                 "detached deterministic cursor")
         prefix, legal = previous["prefix"], previous["legal_prefix"]
     path = paths[key][1]
+    require(row.get("condition") == path[0].get("condition"), "changed common guarantee")
     slot = path[index-1]
     status, issued = row["status"], row["issued"]
     require(row["proof"] == slot["proof"] and row["expected"] == slot["command"] and
@@ -101,6 +107,11 @@ def _plans(row, step, counts, paths):
         if status != "continued":
             counts[lane+"_due"] += 1
             counts[lane+"_completed"] += int(status == "completed")
+        if conditional:
+            # A checked trial can refute its chosen binding. Even if it
+            # succeeds it cannot pay for a deterministic commitment.
+            counts[lane+"_failed"] += int(status == "failed")
+            return None, "conditional_"+row["condition"]["guarantee"]["reason"]
         return status != "failed", None
     counts[lane+"_"+status] += 1
     return None, row["reason"]
@@ -212,7 +223,8 @@ def summarize(task, rows, steps, resets, width):
         for last, _ in paths.values():
             if last["status"] == "continued":
                 reasons["truncated"] += 1
-                counts[last["lane"]+"_truncated"] += 1
+                lane = "conditional_common" if "condition" in last else last["lane"]
+                counts[lane+"_truncated"] += 1
                 pending.setdefault("truncated", dict(step=last["step"], event=last["event"],
                                                      age=len(steps)-last["step"], problem=last["problem"]))
     for (scope, i), results in signals.items():

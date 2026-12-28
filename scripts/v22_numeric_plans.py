@@ -7,31 +7,58 @@ from scripts.v14_control_qualification import checked_public_branches, check_sel
 from scripts.v14_public_prefix import read_public_file
 from scripts.v21_control_components import checked_control_components
 from scripts.v22_health import identity, require
+from scripts.v22_numeric_bindings import binding_scope, check_offer
 from tests.bench.v14_policy_evidence import (
     check_task_mapping, observable_successor, projected_command_legal,
 )
 from tests.bench.v21_common_sdk import evaluate, initial
 
 
-def common_path(plan, before, prior):
+def common_path(plan, before, prior, *, control=None):
     """Freeze every command and member obligation. Discard the image immediately."""
-    require(plan["origin"] == before and sorted(prior["available_actions"]) == plan["menu"]
-            and plan["path"] and plan["answer"]["status"] == "yes", "foreign common plan")
+    require(plan["origin"] == before and sorted(prior["available_actions"]) == plan["menu"] and plan["path"],
+            "foreign common plan")
     predicted = initial(plan)
     require(np.array_equal(predicted, prior["frame"][-1]), "changed common origin")
+    condition = None
+    if "purpose" in plan:
+        if control is not None:
+            check_offer(control, plan)
+        condition = binding_scope(plan)
+        colors = [int(predicted[y, x]) for x, y in plan["sites"]]
+        source = list(range(1, len(colors)+1))
+        roles = plan["question"].get("components", [plan["question"]])
+    else:
+        require(plan["answer"]["status"] == "yes", "unsupported legacy common plan")
     path = []
     for key, row, positions in zip(plan["path"], plan["steps"], plan["trace"], strict=True):
         require(type(key) is int and 0 < key <= len(plan["bindings"]) and
                 row["command"] == plan["bindings"][key-1] and
                 projected_command_legal(dict(actions=plan["menu"]), row["command"]), "illegal common path")
+        seen = set()
         for x, y, old, new in row["writes"]:
-            require(0 <= x < predicted.shape[1] and 0 <= y < predicted.shape[0] and
+            require((x, y) not in seen and 0 <= x < predicted.shape[1] and 0 <= y < predicted.shape[0] and
                     predicted[y, x] == old and new != old, "stale common path")
+            seen.add((x, y))
             predicted[y, x] = new
+        if "purpose" in plan:
+            # Replay even the unissued suffix from the same start. A preferred
+            # binding has to realize each signed position and member value.
+            moved = [None]*len(source)
+            for i, destination in enumerate(plan["moves"][key-1]):
+                moved[destination-1] = source[i]
+            source = moved
+            values = [colors[i-1] for i in source]
+            occupancy = [i for role in roles for i, color in enumerate(values, 1) if color == role["color"]]
+            require(row["source"] == source and row["values"] == values and positions == occupancy and
+                    all(predicted[y, x] == color for group, color in zip(plan["members"], values, strict=True)
+                        for x, y in group), "changed common member projection")
         obligation = dict(command=row["command"], members=plan["members"], question=plan["question"],
                           positions=positions, sites=plan["sites"], side=row["side"], values=row["values"],
                           expected=predicted.ravel(order="F").tolist(), extent=plan["extent"], origin=before)
         path.append(dict(command=row["command"], proof=identity(obligation)))
+    if condition is not None:
+        path[0]["condition"] = condition
     return path
 
 
@@ -197,8 +224,14 @@ class Plans:
             if cursor is None:
                 p = ctrl["plan"]
                 require(p and p["id"] == ctrl["id"] and ctrl["step"] == 1, "detached common suffix")
-                path = common_path(p, step["before"], prior)
+                require(decision["adjacent_effect"].get("version", 0) < 4 or "purpose" in p,
+                        "missing common proof")
+                path = common_path(p, step["before"], prior, control=ctrl)
                 cursor = self._open("common", p["id"], identity(p["question"]), step, path, remaining)
+                if "condition" in path[0]:
+                    cursor["condition"] = path[0]["condition"]
+            else:
+                require(not ctrl.get("plan"), "replaced common suffix")
             actual = check["adjacent_effect"]["control"]
             require(ctrl["step"] == cursor["index"], "wrong common cursor")
             if not ctrl["adopted"]:
