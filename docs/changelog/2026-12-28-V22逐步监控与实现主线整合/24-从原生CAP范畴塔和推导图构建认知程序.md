@@ -144,3 +144,45 @@ Category of Internal Categories（内部范畴的范畴）使“候选本身是�
 - Computational Introspection（计算自省）。把构造、实际求值、读者、代价和失效按同一实例对齐。若多个用途复用了同一纯构造，预测下一批重复浪费时用“各自展开工作的合计减去共享后唯一工作的合计，再减去绑定与维护”估计。比较实测与预测，按首次偏差回到调用次数、局部数据大小或撤证频率。没有可靠估计时保留实际读数。只有语义对齐后才能把少算归因于优化。
 
 **最重要的接管检验。** 取一个使用者，向上追到它消费的数学见证，向下追到构造器、实际实例和具体输入，再改变一个必要条件。若原生运算失败但同一强用途仍可依赖该失效路径获得许可，即使总调用次数上升也判失败。有独立替代路径时须证明该路径真实可用且已被选中。
+
+## 五、直接接到本项目现有细化器的原生对照
+
+把这段放在加载 `ActionCognition` 后的专项测试中，和 [generators.g 161–174](https://github.com/zdx3578/TddESCat/blob/50cef03e7fe0daa6f7ccb7ed71ad5357ca828415/gap/ActionCognition/tst/generators.g#L161-L174) 并列。未在当前环境运行。这里显式给出的是[公开实验](25-从公开轨迹生成有限范畴与新运算的复算.md)归纳所得的确定表，用作**已知输入的原生回归目标**。生产生成器另从原始材料产生候选，禁止读取回归预期。两列输入分别表示见原色和见异色。四个入口、两列转移和预期投影的顺序与复算一致，仅把编号改为一基。细读法对四态全区分，粗读法只关心是否恢复。
+
+```gap
+CallFuncList(function()
+    local steps, coarse, fine, domain, letters, signatures, cursor,
+          current, letter, after, first, second, composed, state;
+    steps := [[1,3,3,3],[2,2,4,4]];
+    coarse := ACGenerateFold([1,1,2,2],steps,1);
+    fine := ACGenerateFold([1,2,3,4],steps,1);
+    Assert(0, coarse.projection=[1,2,3,3] and not IsEmpty(coarse.splits));
+    Assert(0, fine.projection=[1,2,3,4]);
+    domain := FinSet1(4);
+    letters := List(fine.program.letters,
+        index -> MapOfFinSets(domain,fine.program.successors[index],domain));
+    signatures := [AsList(IdentityMorphism(domain))];
+    cursor := 1;
+    while cursor <= Length(signatures) do
+        current := MapOfFinSets(domain,signatures[cursor],domain);
+        for letter in letters do
+            after := AsList(PreCompose(current,letter));
+            if not after in signatures then Add(signatures,after); fi;
+        od;
+        cursor := cursor+1;
+    od;
+    Assert(0, Length(signatures)=6);
+    for first in signatures do
+        for second in signatures do
+            composed := AsList(PreCompose(MapOfFinSets(domain,first,domain),
+                                          MapOfFinSets(domain,second,domain)));
+            Assert(0, composed in signatures);
+            for state in [1..4] do
+                Assert(0, composed[state]=second[first[state]]);
+            od;
+        od;
+    od;
+end,[]);
+```
+
+随后在另一函数只给不透明编号、单位和从完整训练动作切分的等式。按[第三节的补表试验](25-从公开轨迹生成有限范畴与新运算的复算.md)做独立填表，不能把 `PreCompose` 的输出作为求解输入。原生枚举器对已知乘积建反向索引，每条新等式触发相关三元组检查，父等式记录为合取，重复推导记录为替代。确定传播停下后选候选最少的未知对分支，拒绝已知两侧不同的结合式，保留所有可行表。撤回基础等式时清除无根的相互支持，按剩余等式冷算对照。最后才用上述实际映射逐入口核验。若某张合法表仅凭作用检验被否决，其反例交回新一轮必要关系发现。
