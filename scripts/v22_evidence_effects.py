@@ -639,6 +639,32 @@ class EvidenceEffects:
         if label != "continuous":
             self.segment += 1
 
+    def verify_payments(self):
+        """Adjudications reachable at this exact settled checkpoint, never the mutable head."""
+        public = self.public
+        pending = []
+        links = dict(watermarks={}, verdicts={}, fits={}, diagnoses={}, manifest_order={}, audit_head=None)
+        closed = committed_action_verdicts(public, self.last_checkpoint, observations=links)
+        require(closed.keys() <= self.groups.expected.keys(), "03 unknown settled receipt")
+        for row in self.events:
+            if not row["action"][0]:
+                continue
+            ref = row["event"]
+            verdict = closed.get(ref)
+            if verdict is None:
+                pending.append(dict(command=row["command"], kind="settlement", stage="confirmed_unsettled"))
+                continue
+            proof = json.loads(public_blob(public, verdict["proof"]))
+            marker = read(public, f"learning/cognitive-journal/{ref}-adjudication.json")["manifest"]
+            require(marker == links["verdicts"][ref]["manifest"], "03 detached adjudication "+ref)
+            close = json.loads(public_blob(public, marker))
+            require(verdict in close["cognitive_progress"]["closed"] and close["sequence"] >= row["sequence"]
+                    and row["dispatch"] == verdict["dispatch"] and proof["stage"] == "event_fit"
+                    and proof["necessary_complete"] is True and proof["check"] == row["check"]
+                    and proof["decision"] == row["decision"], "03 wrong payment or adjudication "+ref)
+            row.update(verdict=verdict["verdict"], settled_at=close["sequence"], proof=verdict["proof"])
+        return pending
+
     def finish(self, summary):
         if not self.enabled:
             require(not summary.get("authority"), "75 unsupported native evidence")
@@ -658,22 +684,7 @@ class EvidenceEffects:
         self.groups.verify(public)
         head = read(public, "learning/cognitive-current.json")["manifest"]
         require(head == self.last_checkpoint, "06 stale current pointer")
-        closed = committed_action_verdicts(public, head)
-        require(closed.keys() <= self.groups.expected.keys(), "03 unknown settled receipt")
-        for row in paid:
-            ref = row["event"]
-            verdict = closed.get(ref)
-            if verdict is None:
-                pending.append(dict(command=row["command"], kind="settlement", stage="confirmed_unsettled"))
-                continue
-            proof = json.loads(public_blob(public, verdict["proof"]))
-            marker = read(public, f"learning/cognitive-journal/{ref}-adjudication.json")["manifest"]
-            close = json.loads(public_blob(public, marker))
-            require(verdict in close["cognitive_progress"]["closed"] and close["sequence"] >= row["sequence"]
-                    and row["dispatch"] == verdict["dispatch"] and proof["stage"] == "event_fit"
-                    and proof["necessary_complete"] is True and proof["check"] == row["check"]
-                    and proof["decision"] == row["decision"], "03 wrong payment or adjudication "+ref)
-            row.update(verdict=verdict["verdict"], settled_at=close["sequence"], proof=verdict["proof"])
+        pending.extend(self.verify_payments())
         require(partial or not pending, "03 no final verdict "+str(pending[:1]))
         supervision = read(public, "supervision.json")
         pin = attempt_identity(public, supervision, self.game)

@@ -108,17 +108,18 @@ def reviewed_snapshot(file, report):
     if "phase_consumption" in report and "proof_effects" in report:
         table = report["proof_effects"]["tasks"]["61"]
         repairs = dict(table["counts"], pending=len(table["pending"]))
-    forecast = None
-    section = report.get("self_effects")
+    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs, latency=latency,
+                self_audit=forecast_audit(game, report.get("self_effects")),
+                calibration=calibration(report.get("special_effects")))
+
+
+def forecast_audit(game, section):
     if section and section["enabled"]:
         from scripts.v22_health import identity, require
         from scripts.v22_self_effects import summarize
         restored = summarize(game, section["steps"], section["width"])
         require(identity(restored) == identity(section["tasks"]["65"]), "changed diagnostic trend")
-        forecast = dict(counts=restored["counts"], first=restored["first_error"])
-    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs, latency=latency,
-                self_audit=forecast,
-                calibration=calibration(report.get("special_effects")))
+        return dict(counts=restored["counts"], first=restored["first_error"])
 
 
 def delays(totals):
@@ -139,7 +140,8 @@ def describe(info, key=None):
     if info["version"] != VERSION or info["capabilities"]["contract"] != catalog()["digest"]:
         raise ValueError("监控版本或验收目录不匹配")
     scores = info["rates"]
-    stage = {"observed_tail": "已读至末尾，待独立验收", "reviewed": "已逐步复核"}
+    stage = {"observed_tail": "已读至末尾，待独立验收", "reviewed": "已逐步复核",
+             "prefix_checked": "前缀已复核，整批待验收"}
     lines = [f'{info["game"]} 第 {info["steps"]} 步 ' +
              stage.get(info["status"], "观察中")]
     if info.get("latency") and key in (None, "02", "03", "75", "77"):
@@ -162,12 +164,13 @@ def describe(info, key=None):
         lines.append("  ".join(name+" "+fraction(scores, name) for name in current["rates"])
                      or "本项无单步比率")
         if current["reviewed"]:
-            if info["status"] == "reviewed":
+            if info["status"] in ("reviewed", "prefix_checked"):
                 rates = dict((info.get("relations") or {}).get("rates", {}), **info.get("effects", {}))
-                lines.append("实收后复算  " + "  ".join(name+" "+fraction(rates, name) for name in current["reviewed"]))
+                lines.append("实收后复算  " + "  ".join(
+                    name+" "+(fraction(rates, name) if name in rates else "待复核") for name in current["reviewed"]))
             else:
                 lines.append("待实收后复算  " + "  ".join(current["reviewed"]))
-        if key == "52" and info["status"] == "reviewed":
+        if key == "52" and info["status"] in ("reviewed", "prefix_checked"):
             lines.append(probability_report(info.get("calibration")))
         lines.append("内核调用  " + (str(current["requests"]) if current["requests"] else "未观察到"))
         return "  ".join(lines)
@@ -252,13 +255,30 @@ def follow(path, key, watching):
         sleep(0.25)
 
 
+def prefix(path, through, key):
+    from scripts.v22_prefix_review import review_prefix
+    result = review_prefix(path, through)
+    if result["status"] == "unavailable":
+        pending = result["waiting"]
+        print(f'待核第 {through} 步，已找到 {pending["available"]} 步材料，缺少 {pending["missing"]}')
+        return 2
+    info = dict(result["health"], self_audit=forecast_audit(result["game"], result["self_effects"]),
+                calibration=calibration(result["special_effects"]))
+    print(describe(info, key), "待裁决", len(result["pending"]), "检查点", result["checkpoint"])
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="验收输出目录、尝试目录或 latest.json")
-    parser.add_argument("--watch", action="store_true", help="持续显示变化，按 Ctrl+C 退出")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--watch", action="store_true", help="持续显示变化，按 Ctrl+C 退出")
+    mode.add_argument("--through", type=int, help="从单次 public 目录独立复核到第 N 个普通动作")
     parser.add_argument("--task", choices=list(catalog()["tasks"]), help="验收目录编号")
     args = parser.parse_args()
     try:
+        if args.through is not None:
+            return prefix(args.path, args.through, args.task)
         return follow(args.path, args.task, args.watch)
     except KeyboardInterrupt:
         return 0

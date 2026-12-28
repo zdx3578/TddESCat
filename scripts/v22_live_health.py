@@ -415,6 +415,16 @@ class LiveHealth:
     def snapshot(self, *, final=False):
         if self.fault or not self.started:
             return
+        value = self.reading(final=final)
+        if self.verify:
+            require(final and identity(json.loads((self.root/"latest.json").read_bytes())) == identity(value)
+                    and len(list(self.root.glob("step-*.json"))) == self.monitor.steps, "stale monitor tail")
+        else:
+            self.publish("latest.json", value)
+        return value
+
+    def reading(self, *, final=False):
+        """Compute from the consumed events only. No tail I/O or final attestation."""
         value = dict(self.monitor.snapshot(), version=VERSION, last_receipt=self.previous,
                      status="observed_tail" if final else "observing", chain=self.chain,
                      latest_inventory=self.inventory, window=self.monitor.width, sequence=self.sequence,
@@ -427,9 +437,4 @@ class LiveHealth:
             action = value["by_action"][str(number)]
             action["parameters"] = dict(census)
             action["rates"] = live_rates(action["counts"])
-        if self.verify:
-            require(final and identity(json.loads((self.root/"latest.json").read_bytes())) == identity(value)
-                    and len(list(self.root.glob("step-*.json"))) == self.monitor.steps, "stale monitor tail")
-        else:
-            self.publish("latest.json", value)
         return value

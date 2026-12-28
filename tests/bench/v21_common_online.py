@@ -994,7 +994,9 @@ def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary
         state["abort"] = actual["relation"] if boundary == "continuous" else boundary
 
 
-def audit(public, *, partial=False, on_receipt=None):
+def audit(public, *, partial=False, on_receipt=None, event_limit=None):
+    require(event_limit is None or partial is True and type(event_limit) is int and event_limit > 0,
+            "a bounded audit is always partial")
     prior = active = None
     history = {}
     clock_history = {}
@@ -1018,7 +1020,10 @@ def audit(public, *, partial=False, on_receipt=None):
     from scripts.v22_operational import OperationalAudit
     operational = OperationalAudit()
     category_versions = None
-    for path in ordered_event_paths(public):
+    paths = ordered_event_paths(public)
+    if event_limit is not None:
+        paths = paths[:event_limit]
+    for path in paths:
         event = json.loads(path.read_bytes())
         key = event["event_id"]
         operational.blobs[key] = event["response_blob"]
@@ -1222,6 +1227,7 @@ def audit(public, *, partial=False, on_receipt=None):
             on_receipt(event, decision, check, prior, data)
         seen.add(key)
         prior = data
+    require(event_limit is None or len(seen) == event_limit, "missing receipt within requested prefix")
     lengths = defaultdict(Counter)
     for uid, row in plans.items():
         row.pop("plan")

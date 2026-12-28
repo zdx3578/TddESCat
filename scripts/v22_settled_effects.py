@@ -56,18 +56,14 @@ def match(row, actions, fields):
     require(all(row[key] == action[key] for key in fields), "effect crossed public event "+str(step))
 
 
-def attempt(report, *, require_complete=False):
-    """No activity tags. Each row must point back to the same command and observed response."""
-    sections = [key for key in SOURCES if key != "feedback_effects"]
-    if not any(key in report for key in sections):
-        require(not require_complete, "missing independent effects")
-        return {}
-    require(all(key in report for key in sections), "partial independent effects")
+def checked_sections(report, sections):
+    """Validate common event links for the requested consumers. Full attempts require all sections."""
     origin = report["evidence"]
     actions = [e for e in origin["events"] if e["action"][0]]
     require(len(actions) == report["actions"] and len({e["event"] for e in actions}) == len(actions)
             and all(e["step"] == n for n, e in enumerate(actions, 1)), "repeated or missing effect root")
     anchor = ("step", "event", "command", "action", "before", "decision", "boundary", "group")
+    goals = report["goal_effects"]
     scores = {}
     for section in sections:
         part, definitions = report[section], SOURCES[section]
@@ -81,27 +77,41 @@ def attempt(report, *, require_complete=False):
             measured = score(fields, table["counts"])
             require(measured == table["rates"], "settled denominators do not match "+task)
             scores.update(measured)
-    if "phase_consumption" in report:
-        from scripts.v22_repair_review import verified_repairs
-        verified_repairs(report)
-    goals = report["goal_effects"]
-    proofs = report["proof_effects"]
-    require(len(goals["receipts"]) == len(proofs["steps"]) == len(actions), "missing receipt comparison")
-    for i, (row, proof) in enumerate(zip(goals["receipts"], proofs["steps"], strict=True), 1):
-        require(row["step"] == proof["step"] == i and row["prefix"] == proof["prefix"], "incorrect effect prefix")
+    require(len(goals["receipts"]) == len(actions), "missing goal receipts")
+    for i, row in enumerate(goals["receipts"], 1):
+        require(row["step"] == i, "reordered goal receipt")
         match(row, actions, anchor)
-        match(proof, actions, (*anchor, "sequence", "response", "root", "checkpoint", "segment"))
     for table in report["reading_effects"]["tasks"].values():
         for row in table["events"]:
             match(row, actions, (*anchor, "response", "segment"))
-    for table in proofs["tasks"].values():
-        for row in table["rows"]:
-            match(row, actions, ("step", "event"))
     for task, table in goals["tasks"].items():
         require(len(table["events"]) == len(actions), "incomplete goal steps")
         for i, row in enumerate(table["events"], 1):
             require(row["step"] == i, "repeated goal step")
             match(row, actions, ("event", "step", "segment"))
+    return scores, actions, anchor
+
+
+def attempt(report, *, require_complete=False):
+    """No activity tags. Each row must point back to the same command and observed response."""
+    sections = [key for key in SOURCES if key != "feedback_effects"]
+    if not any(key in report for key in sections):
+        require(not require_complete, "missing independent effects")
+        return {}
+    require(all(key in report for key in sections), "partial independent effects")
+    scores, actions, anchor = checked_sections(report, sections)
+    if "phase_consumption" in report:
+        from scripts.v22_repair_review import verified_repairs
+        verified_repairs(report)
+    goals = report["goal_effects"]
+    proofs = report["proof_effects"]
+    require(len(proofs["steps"]) == len(actions), "missing receipt comparison")
+    for i, (row, proof) in enumerate(zip(goals["receipts"], proofs["steps"], strict=True), 1):
+        require(row["step"] == proof["step"] == i and row["prefix"] == proof["prefix"], "incorrect effect prefix")
+        match(proof, actions, (*anchor, "sequence", "response", "root", "checkpoint", "segment"))
+    for table in proofs["tasks"].values():
+        for row in table["rows"]:
+            match(row, actions, ("step", "event"))
     return scores
 
 
