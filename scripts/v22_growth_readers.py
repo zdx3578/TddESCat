@@ -109,6 +109,7 @@ class Patterns:
         self.used, self.sources, self.objects = set(), {}, defaultdict(set)
         self.active = set()
         self.objects_by_event = {}
+        self.reset_frames = set()
 
     def release(self, ref, events):
         if ref == self.head:
@@ -190,15 +191,22 @@ class Patterns:
             for name in definitions:
                 for proof in self.sources[name]:
                     required.update(proof)
-            require(required <= groups.keys() and event["event_id"] not in required, "foreign or self-trained pattern")
+            # The first action can read its RESET frame as a condition.
+            # It supplies no object response and no confirmation group.
+            anchors = self.reset_frames.intersection(required)
+            require(event["event_id"] not in required and all(r in groups or r in anchors for r in required),
+                    "foreign or self-trained pattern")
+            if anchors:
+                require(anchors <= set(row["roots"]) and anchors.isdisjoint(groups), "unbound reset condition")
+                row["reset_reads"] = sorted(anchors)
             if row["issued"]:
                 live_reader([*definitions, version], required, invalid)
             group = groups[event["event_id"]]
-            src = {groups[e] for e in required}
+            src = {groups.get(e) for e in required}
             row["separate"] = group is not None and None not in src and group not in src
             row["group"] = group
-            blocked = self.objects[version].union(*(self.objects_by_event[k] for k in required))
-            row["new_binding"] = not any(part[3] in blocked for part in row["parts"])
+            blocked = self.objects[version].union(*(self.objects_by_event[k] for k in required - anchors))
+            row["new_binding"] = not anchors and not any(part[3] in blocked for part in row["parts"])
             row["approvals"] = sorted({validations[p[0]] for p in row["parts"] if validations.get(p[0])})
             self.objects[version].update(part[3] for part in row["parts"])
             negatives = {p[0] for p in row["parts"] if p[-1] is False}

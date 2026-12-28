@@ -115,6 +115,62 @@ class Growth(unittest.TestCase):
         with self.assertRaises(ValueError):
             measured(q, dict(paid, actual=[0, 1]), [effect], prior, data)
 
+    def test_unknown_predicate_never_hides_a_failed_group_or_manufactures_a_hit(self):
+        steps = [step(i) for i in range(1, 7)]
+        rows = [use(3, False), use(4, True), use(5, False), use(6, True)]
+        rows[0]["uses"][0]["issued"] = False
+        rows[0]["unbound"] = 2
+        for i in (4, 5):
+            rows[i-3]["uses"][0]["parts"].append([f"unknown{i}", 2, "speed", "other", 3, True, None, None])
+        table = summarize("56", rows, steps, 5)
+        self.assertEqual(table["first_error"]["step"], 3)
+        self.assertEqual(table["first_issued_error"]["step"], 5)
+        self.assertIn("missing_predicate_observation", table["reasons"])
+        self.assertEqual(table["counts"]["partially_observed"], 2)
+        expected = dict(answered=(6, 8), visible=(4, 6), predicate=(2, 4), joint=(1, 3),
+                        issued_coverage=(2, 3), issued=(1, 2))
+        for key, (hits, trials) in expected.items():
+            result = table["rates"]["growth_pattern_"+key]
+            self.assertEqual((result["hits"], result["trials"]), (hits, trials))
+        trial = report(steps, {"56": rows})
+        trial["health"]["growth_effects"]["tasks"]["56"]["first_issued_error"]["step"] = 3
+        with self.assertRaisesRegex(ValueError, "changed growth count"):
+            batch([trial])
+
+    def test_reset_condition_may_support_a_read_but_never_confirms_it(self):
+        steps = [step(i) for i in range(1, 4)]
+        row = use(3)
+        reading, = row["uses"]
+        reading.update(roots=["e0", "e1"], reset_reads=["e0"], separate=False, new_binding=False)
+        sealed = report(steps, {"56": [row]})
+        with self.assertRaisesRegex(ValueError, "missing original reset"):
+            batch([sealed])
+        opening = dict(event="e0", before=None, action=[0, -1, -1])
+        sealed["health"]["evidence"] = dict(events=[opening, *steps])
+        verified = batch([sealed])["tasks"]["56"]
+        self.assertEqual(verified["counts"]["compared"], 1)
+        self.assertEqual(verified["counts"]["reset_conditioned"], 1)
+        self.assertEqual(verified["counts"].get("applications", 0), 0)
+        self.assertIsNone(verified["rates"]["growth_pattern_group"]["rate"])
+        for change in (dict(action=[1, -1, -1]), dict(group="confirmed"), dict(event="unknown")):
+            sealed["health"]["evidence"]["events"][0] = dict(opening, **change)
+            with self.assertRaisesRegex(ValueError, "original reset"):
+                batch([sealed])
+        for changes in (dict(new_binding=True), dict(separate=True), dict(reset_reads=[]),
+                        dict(roots=["foreign"], reset_reads=["foreign"]), dict(roots=["e0", "e3"])):
+            broken = deepcopy(row)
+            broken["uses"][0].update(changes)
+            with self.assertRaises(ValueError):
+                summarize("56", [broken], steps, 5)
+
+    def test_future_reset_cannot_validate_a_past_read(self):
+        steps = [step(i) for i in range(1, 5)]
+        steps[-1].update(before="reset", segment=2)
+        row = use(3)
+        row["uses"][0].update(roots=["reset"], reset_reads=["reset"], separate=False, new_binding=False)
+        with self.assertRaisesRegex(ValueError, "unverified reset"):
+            summarize("56", [row], steps, 5)
+
     def test_failure_needs_child_approval_and_independent_reuse(self):
         steps = [step(i) for i in range(1, 7)]
         rows = [use(3, False, edit=True), use(4, True, "child"), use(5, True, "unrelated")]

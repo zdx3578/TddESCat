@@ -200,6 +200,12 @@ GROWTH = {
     "56": {
         "growth_pattern_replay": ("exact", "generated"),
         "growth_pattern_read": ("used_patterns", "patterns"),
+        "growth_pattern_answered": ("declarations", "queries"),
+        "growth_pattern_visible": ("compared", "declarations"),
+        "growth_pattern_predicate": ("correct", "compared"),
+        "growth_pattern_joint": ("intact", "decided"),
+        "growth_pattern_issued_coverage": ("issued_decided", "issued"),
+        "growth_pattern_issued": ("issued_intact", "issued_decided"),
         "growth_pattern_group": ("hits", "applications"),
         "growth_pattern_revision_use": ("reused", "qualified_opportunities"),
         "growth_pattern_repair": ("repaired", "reused"),

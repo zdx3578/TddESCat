@@ -78,6 +78,7 @@ class Effects:
             self.prefix = identity([prefix, binding(event["action"]), observation(data)])
         if not event["action"]["id"]:
             require(decision is check is None, "RESET paid growth work")
+            self.patterns.reset_frames.add(ref)
             self.resets += 1
             self.segment += 1
             self.previous = ref
@@ -153,11 +154,18 @@ def summarize(task, rows, steps, width):
     c = Counter()
     histories, pending, revisions = {}, {}, []
     verdicts = defaultdict(list)
-    first = None
+    first = issued_error = None
     seen, sources, used, offers, claims, trials = set(), {}, set(), {}, {}, {}
     releases, admissions, opportunities = {}, set(), set()
     index = {x["event"]: x for x in steps}
     latest = len(steps)
+    anchors = {}
+    if task == "56":
+        for i, step in enumerate(steps):
+            ref = step["before"]
+            if not i or ref != steps[i-1]["event"]:
+                require(ref not in index and ref not in anchors, "invalid reset predecessor")
+                anchors[ref] = step
     by_action = Counter()
     before = 0
     net = Counter()
@@ -263,8 +271,17 @@ def summarize(task, rows, steps, width):
                 require(defs and set(defs) <= sources.keys() and use["parts"] and use["group"] == s["group"],
                         "missing mechanism supplier")
                 roots = set(use["roots"]).union(*(sources[d] for d in defs))
-                require(all(index[r]["step"] < n for r in roots), "premature pattern use")
-                groups = {index[k]["group"] for k in roots}
+                context = roots - index.keys()
+                require(all(r in anchors and anchors[r]["step"] <= n for r in context) and
+                        use.get("reset_reads", []) == sorted(context), "unverified reset condition")
+                if context:
+                    require(not use["new_binding"] and not use["separate"], "reset is not a confirmation")
+                    c["reset_conditioned"] += 1
+                ordinary = roots - context
+                require(all(index[r]["step"] < n for r in ordinary), "premature pattern use")
+                groups = {index[k]["group"] for k in ordinary}
+                if context:
+                    groups.add(None)
                 require(use["separate"] is (None not in groups and s["group"] is not None and s["group"] not in groups),
                         "wrong pattern origin")
                 c.update(readers=1, declarations=len(use["parts"]), issued=int(use["issued"]))
@@ -276,6 +293,16 @@ def summarize(task, rows, steps, width):
                         c.update(compared=1, correct=int(part[-1]))
                 wrong = [p for p in use["parts"] if p[-1] is False]
                 whole = all(p[-1] is not None for p in use["parts"])
+                # A known counterexample settles the conjunction even when
+                # other predicates have no observable endpoint.
+                if wrong or whole:
+                    c.update(decided=1, intact=int(not wrong))
+                    if use["issued"]:
+                        c.update(issued_decided=1, issued_intact=int(not wrong))
+                        if wrong and issued_error is None:
+                            issued_error = dict(step=n, event=e, version=version, proof=wrong[0])
+                if not whole:
+                    c["partially_observed"] += 1
                 if wrong:
                     failure = wrong[0]
                     for item in wrong:
@@ -283,7 +310,8 @@ def summarize(task, rows, steps, width):
                     outcome(version, False, failure)
                 elif whole:
                     outcome(version, True, use["parts"][0][0])
-                same_segment = all(index[r]["segment"] == segment for r in roots)
+                same_segment = (all(index[r]["segment"] == segment for r in ordinary)
+                                and all(anchors[r]["segment"] == segment for r in context))
                 if not same_segment:
                     c["cross_segment_readers"] += 1
                 if same_segment and use["separate"] and use["new_binding"] and whole:
@@ -450,7 +478,7 @@ def summarize(task, rows, steps, width):
         c["unresolved_proposals"] = sum(not v["permit"] and not v["withdrawn"] for v in revisions)
         c["independent_versions"] = sum(bool(v["reuse"]) for v in revisions)
     if task == "56":
-        c.update(patterns=len(sources), used_patterns=len(used))
+        c.update(patterns=len(sources), used_patterns=len(used), queries=c["declarations"]+c["unbound"])
     if task == "57":
         c["used"] = len(used)
     for (key, n), values in sorted(verdicts.items(), key=lambda pair: pair[0][1]):
@@ -477,6 +505,12 @@ def summarize(task, rows, steps, width):
             reasons.append("pattern_not_read")
         if c["unbound"]:
             reasons.append("no_committed_effect")
+        if c["reset_conditioned"]:
+            reasons.append("reset_condition_without_confirmation")
+        if c["partially_observed"]:
+            reasons.append("missing_predicate_observation")
+        if c["issued"] and not c["applications"]:
+            reasons.append("no_independent_issued_group")
     if task == "57":
         if c["submitted"] > c["fixed"]:
             reasons.append("no_full_fixed_point")
@@ -489,7 +523,8 @@ def summarize(task, rows, steps, width):
     return dict(counts=dict(c), rates=rates(task, c), events=rows, first_error=first, by_action=dict(by_action),
                 pending={k: dict(step=i, age=latest-i, reason=r) for k, (i, r) in pending.items()},
                 history={k: h.read() for k, h in histories.items()}, revisions=revisions, signed=dict(net),
-                status=status, reasons=reasons, last_checked=latest)
+                status=status, reasons=reasons, last_checked=latest,
+                **(dict(first_issued_error=issued_error) if task == "56" else {}))
 
 
 def batch(rows):
@@ -519,6 +554,12 @@ def batch(rows):
                         "foreign growth commitment")
         detail = {k: t["events"] for k, t in tasks.items()}
         require(identity([steps, detail]) == report["evidence"], "changed growth evidence")
+        anchors = {ref for r in detail["56"] for use in r["uses"] for ref in use.get("reset_reads", [])}
+        if anchors:
+            public = health.get("evidence", {}).get("events", [])
+            resets = {e["event"] for e in public if e["action"] == [0, -1, -1] and e.get("group") is None}
+            require(anchors <= resets and [(e["event"], e["before"]) for e in public if e["action"][0]]
+                    == [(s["event"], s["before"]) for s in steps], "missing original reset for growth")
         for k, table in tasks.items():
             rebuilt = summarize(k, detail[k], steps, report["width"])
             require(identity(table) == identity(rebuilt), "changed growth count, trend or outcome " + k)
