@@ -517,7 +517,7 @@ class Receipts:
 
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
-            health_review=None):
+            health_review=None, review_times=None):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
@@ -526,6 +526,8 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
         ledger(event, decision, check, prior, data)
         if health_review is not None:
             health_review.check(event, decision, check, prior, data, ledger)
+            if review_times is not None:
+                review_times.mark(event, health_review.observer.chain)
     result = audit(public, partial=partial, on_receipt=reviewed)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)

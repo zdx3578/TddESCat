@@ -136,3 +136,96 @@ class V22Acceptance(unittest.TestCase):
                 r = run_game(("x", root, root, root, {}, 56))
                 self.assertEqual(r, {"status": "unsealed"})
                 self.assertTrue((root/"x/status.json").exists())
+
+
+class ReviewDelayTests(unittest.TestCase):
+    def test_receipt_clock_ignores_resets_and_records_unknown(self):
+        from scripts.v22_review_timing import intervals, summarize
+        rows = [dict(event=f"e{i}", step=i, action=[1, -1, -1], receipt=i*10, diagnosed=i*10+1,
+                     adjudicated=21 if i < 3 else None, reviewed=100) for i in range(1, 4)]
+        summary = summarize(intervals(rows))
+        self.assertEqual(summary["reviewed"]["lag"], dict(count=3, median=1, p95=2, maximum=2))
+        self.assertEqual(summary["adjudicated"]["lag"]["median"], .5)
+        self.assertEqual(summary["adjudicated"]["unknown"], 1)
+        self.assertEqual(summary["diagnosed"]["elapsed"]["p95_ms"], .000001)
+        rows[-1].update(receipt=20, diagnosed=15)
+        changed = summarize(intervals(rows))
+        self.assertIsNone(changed["reviewed"]["lag"])
+        self.assertEqual(changed["diagnosed"]["reasons"]["clock_inversion"], 1)
+        self.assertIsNone(summarize([])["reviewed"]["elapsed"])
+
+    def test_first_disposition_cannot_use_an_unrelated_or_earlier_reply(self):
+        from scripts.v22_review_timing import linked_dispositions
+        rows = [dict(event=f"e{i}", step=i) for i in range(1, 4)]
+        first = dict(event="e2", step=2, window=False, status="deferred_by_priority")
+        attempt = dict(id="a", submitted_at=1, first_disposition=first)
+        deferred = dict(id="q", start=1, origin="e1", attempts=[attempt], owner="history")
+        service = dict(id="z", start=1, origin="e1", attempts=["e1", "e3"], owner="service")
+        waiting = dict(id="w", start=3, origin="e3", attempts=["e3"], owner="service")
+        work = dict(problems=[deferred, service, waiting])
+        observed = linked_dispositions(work, rows)
+        self.assertEqual([a["first"] and a["first"]["status"] for a in observed],
+                         ["deferred_by_priority", "reissued", None])
+        for replacement in (dict(event="e3"), dict(step=1, event="e1"), dict(step=3)):
+            attempt["first_disposition"] = dict(first, **replacement)
+            with self.assertRaisesRegex(ValueError, "premature disposition"):
+                linked_dispositions(work, rows)
+
+    def test_timing_reader_binds_sources_and_recomputes_the_summary(self):
+        import os
+        from scripts.v21_capture_identity import file_digest
+        from scripts.v22_health import identity
+        from scripts.v22_health_watch import delays
+        from scripts.v22_review_timing import ReviewTimes, batch, checked, measure
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        public = root/"public"
+        def record(path, data, tick):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data))
+            os.utime(path, ns=(tick, tick))
+
+        times, events = ReviewTimes(), []
+        chain = None
+        times.mark(dict(action={"id": 0}), chain)
+        self.assertFalse(times.markers)
+        live = root/"grade/step-health"
+        for i in (1, 2):
+            e = dict(game="g", event=f"e{i}", step=i, action=[6, i, 0], response=f"blob{i}")
+            link = dict(e, parent=chain)
+            record(public/f"events/e{i}.json", {}, 100*i)
+            record(public/f"decisions/c{i}.json", {}, 100*i-5)
+            record(live/f"step-{i:06d}.json", link, 100*i+3)
+            record(public/f"learning/cognitive-journal/e{i}-adjudication.json", {}, 100*i+7)
+            events.append(dict(e, verdict="L", proof="p", settled_at=i, sequence=i, command=f"c{i}"))
+            chain = identity(link)
+            stamp = dict(event_id=e["event"], action=dict(id=6))
+            times.mark(stamp, chain)
+            with self.assertRaisesRegex(ValueError, "duplicate review"):
+                times.mark(stamp, chain)
+        task = dict(id="z", start=1, origin="e1", attempts=["e1", "e2"], owner="service")
+        feedback = dict(game="g", ordinary=2, problems=[task])
+        evidence = dict(actions=2, events=events, game="g")
+        health = dict(game="g", actions=2, chain=chain, evidence=evidence)
+        timing = measure(public, evidence, chain, times.markers, feedback=feedback)
+        self.assertEqual(timing["by_action"]["6"]["disposition"]["lag"]["maximum"], 1)
+        self.assertIsNone(timing["by_action"]["1"]["diagnosed"]["lag"])
+        self.assertIn("独立复核", delays(timing["totals"]))
+        folder = root/"checks"
+        path = folder/"g/review-latency.json"
+        record(path, timing, 300)
+        record(folder/"g/reflection.json", dict(feedback_effects=feedback), 302)
+        attempt = dict(game="g", health=health, public=str(public), review_latency=file_digest(path),
+                       reflection=dict(feedback_effects=dict(effects=identity(feedback))))
+        self.assertEqual(batch(folder, [attempt])["totals"], timing["totals"])
+        os.utime(public/"events/e2.json", ns=(208, 208))
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            batch(folder, [attempt])
+        timing["totals"]["reviewed"]["lag"]["median"] = 12
+        record(path, timing, 333)
+        with self.assertRaisesRegex(ValueError, "changed latency summary"):
+            checked(path, file_digest(path), health)
+        first = live/"step-000001.json"
+        record(first, dict(json.loads(first.read_bytes()), response="other"), 103)
+        with self.assertRaisesRegex(ValueError, "unrelated step diagnosis"):
+            measure(public, evidence, chain, times.markers)

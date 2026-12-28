@@ -87,13 +87,16 @@ def reviewed_snapshot(file, report):
     if reading and (reading["game"] != game or reading["rates"] != reviewed_rates(reading["counts"])):
         raise ValueError("独立报告读数与分母不符")
     from scripts.v22_settled_effects import reviewed
-    feedback = None
+    feedback = latency = None
     status = file.with_name("status.json")
     if status.is_file():
         record = json.loads(status.read_bytes())
         require_game = record["game"] == game and record["health"] == report
         if not require_game:
             raise ValueError("反馈与实收分属不同尝试")
+        if record.get("review_latency"):
+            from scripts.v22_review_timing import checked
+            latency = checked(file.with_name("review-latency.json"), record["review_latency"], report)["totals"]
         feedback = record.get("reflection", {}).get("feedback_effects")
         if feedback is not None:
             from scripts.v22_settled_effects import diagnostic
@@ -113,9 +116,21 @@ def reviewed_snapshot(file, report):
         restored = summarize(game, section["steps"], section["width"])
         require(identity(restored) == identity(section["tasks"]["65"]), "changed diagnostic trend")
         forecast = dict(counts=restored["counts"], first=restored["first_error"])
-    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs,
+    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs, latency=latency,
                 self_audit=forecast,
                 calibration=calibration(report.get("special_effects")))
+
+
+def delays(totals):
+    values = []
+    for stage, name in (("diagnosed", "诊断"), ("adjudicated", "裁决"), ("disposition", "请求处置"),
+                        ("reviewed", "独立复核")):
+        sample = totals[stage]
+        wall, lag = sample["elapsed"], sample["lag"]
+        times = "/".join(f"{wall[k]:.1f}" for k in ("median_ms", "p95_ms", "max_ms")) if wall else "未知"
+        steps = "/".join(str(lag[k]) for k in ("median", "p95", "maximum")) if lag else "未知"
+        values.append(f'{name} {times} ms，滞后 {steps} 步，未知 {sample["unknown"]}/{sample["due"]}')
+    return "回执后中位/P95/最大  " + "  ".join(values)
 
 
 def describe(info, key=None):
@@ -127,6 +142,8 @@ def describe(info, key=None):
     stage = {"observed_tail": "已读至末尾，待独立验收", "reviewed": "已逐步复核"}
     lines = [f'{info["game"]} 第 {info["steps"]} 步 ' +
              stage.get(info["status"], "观察中")]
+    if info.get("latency") and key in (None, "02", "03", "75", "77"):
+        lines.append(delays(info["latency"]))
     if key in (None, "65"):
         audited = info.get("self_audit")
         pending = (info.get("latest_check") or {}).get("self_forecast")

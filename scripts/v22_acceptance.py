@@ -26,7 +26,7 @@ from scripts.v21_public25 import batch
 from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
 from scripts import v22_reflection
-from scripts import v22_health_review
+from scripts import v22_health_review, v22_review_timing
 from scripts.v22_health_catalog import load_catalog
 from scripts.v22_receipts import aggregate, batch_horizon, inspect
 from tddesc_tools.public_run import implementation_identity
@@ -222,8 +222,9 @@ def run_game(work):
     if row.get("public"):
         try:
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
+            times = v22_review_timing.ReviewTimes()
             detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
-                             health_review=health)
+                             health_review=health, review_times=times)
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
             if seal.get("category_progress_version") and row["status"] == "audited":
                 measured = row["category_measurements"]
@@ -240,6 +241,11 @@ def run_game(work):
         try:
             row["reflection"] = v22_reflection.review(Path(row["public"]), report/game, seal,
                                                        row["receipts"], report/game/"reflection.json", health=row.get("health"))
+            feedback = json.loads((report/game/"reflection.json").read_bytes()).get("feedback_effects")
+            latency = v22_review_timing.measure(Path(row["public"]), row["health"]["evidence"],
+                                                row["health"]["chain"], times.markers, feedback=feedback)
+            save(report/game/"review-latency.json", latency)
+            row["review_latency"] = file_digest(report/game/"review-latency.json")
         except Exception:
             row["reflection_error"] = traceback.format_exc()
             print(game, "reflection_error", row["reflection_error"], flush=True)
@@ -286,7 +292,8 @@ def public(context, seal):
                                         games={r["game"]: r["reflection"] for r in rows if "reflection" in r}))
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
-    require(all("health" in row for row in rows), "Missing per-step health verification")
+    require(all("health" in row and "review_latency" in row for row in rows), "Missing per-step health verification")
+    save(report/"review-latency.json", v22_review_timing.batch(report, rows))
     from scripts.v22_evidence_effects import verify_collection
     closing_evidence = verify_collection(context.output, rows, launch=seal)
     save(report/"collection-evidence.json", closing_evidence)
@@ -307,6 +314,7 @@ def public(context, seal):
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
                 comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"],
+                review_latency=file_digest(report/"review-latency.json"),
                 collection_evidence=file_digest(report/"collection-evidence.json"),
                 step_health=file_digest(report/"health.json"))
 

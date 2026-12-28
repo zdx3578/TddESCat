@@ -173,6 +173,15 @@ class FeedbackEffects(unittest.TestCase):
         problem, = report["problems"]
         self.assertEqual((problem["start"], len(problem["attempts"])), (5, 2))
         self.assertEqual([a["first_opportunity"] for a in problem["attempts"]], [6, 11])
+        from scripts.v22_review_timing import linked_dispositions
+        anchors = sorted((row["step"], row["event"]) for row in report["tasks"]["77"]["events"]
+                         if row["kind"] == "first_opportunity")
+        self.assertEqual([(a["first_disposition"]["step"], a["first_disposition"]["event"])
+                          for a in problem["attempts"]], anchors)
+        actions = {step: event for step, event in anchors}
+        actions[problem["start"]] = problem["origin"]
+        rows = [dict(event=actions.get(i, str(i)), step=i) for i in range(1, 13)]
+        self.assertEqual([r["first"]["step"] for r in linked_dispositions(dict(problems=[problem]), rows)], [6, 11])
         self.assertIsNone(report["tasks"]["77"]["rates"]["gap_resolved"]["rate"])
         self.assertEqual(Archive(self.root, 13).replay()["counts"]["77"]["resolved"], 0)
         self.assertEqual(Archive(self.root, 15).replay()["counts"]["77"]["resolved"], 1)

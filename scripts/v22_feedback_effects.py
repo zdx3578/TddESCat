@@ -506,6 +506,12 @@ class _Windows:
         problem["state"] = "pending"
         self.events["77"].append(dict(stamp, kind="submitted", problem=problem["id"], attempt=key, owner=owner))
 
+    def dispose(self, stamp, key, status, *, window=False):
+        attempt = self.attempts[key]
+        attempt.setdefault("first_disposition", dict(step=stamp["step"], event=stamp["event"],
+                                                     status=status, window=window))
+        attempt["disposition"] = status
+
     def eligible(self, stamp, key, disposition=None):
         attempt = self.attempts[key]
         if attempt["first_opportunity"] is None:
@@ -513,7 +519,7 @@ class _Windows:
             self.events["77"].append(dict(stamp, kind="first_opportunity", problem=self.issues[key]["id"],
                                           attempt=key, disposition=disposition))
         if disposition:
-            attempt["disposition"] = disposition
+            self.dispose(stamp, key, disposition)
         if disposition == "deferred_by_priority":
             self.issues[key]["waiting_opportunities"] += 1
 
@@ -562,7 +568,7 @@ class _Windows:
                 checked_window_history_wait(self.originals.public, action, self.active)
                 if waiting:
                     key = waiting["id"]
-                    self.attempts[key]["disposition"] = waiting["reason"]
+                    self.dispose(stamp, key, waiting["reason"])
                     self.counts["67"]["history_blocked"] += 1
                     self.events["77"].append(dict(stamp, kind="waiting", problem=self.issues[key]["id"],
                                                   attempt=key, reason=waiting["reason"], opportunity=False))
@@ -712,21 +718,22 @@ class _Windows:
         for key, r in due.items():
             if r["owner"] in {"computation", "preservation"}:
                 self.active.pop(key, None)
-                self.attempts[key]["disposition"] = r["status"]
+                self.dispose(stamp, key, r["status"], window=True)
                 self.issues[key]["state"] = "disposed"
         for r in body.get("construction_superseded", ()):
             key = r["prior"]
             self.active.pop(key, None)
             self.retired.add(key)
             self.issues[key]["state"] = "retired"
-            self.attempts[key]["disposition"] = self.attempts[key]["disposition"] or "retired"
+            if not self.attempts[key]["disposition"]:
+                self.dispose(stamp, key, "retired", window=True)
         for r in body.get("preservation_retirements", ()):
             key = r["id"]
             if key in self.active:
                 require(self.active.pop(key)["owner"] == "preservation", "retirement crossed request owners")
                 self.retired.add(key)
                 self.issues[key]["state"] = "retired"
-                self.attempts[key]["disposition"] = "retired"
+                self.dispose(stamp, key, "retired", window=True)
         require(self.active.keys() <= {r["id"] for r in body["pending_requests"]}, "lost pending window request")
         self.active = {r["id"]: r for r in body["pending_requests"]}
         require(len(self.active) == len(body["pending_requests"]), "duplicate window request")
