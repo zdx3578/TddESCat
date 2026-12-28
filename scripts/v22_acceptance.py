@@ -1,6 +1,6 @@
 """V22 native acceptance. Each invocation creates a new, sealed evidence directory."""
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from multiprocessing import get_context
 from datetime import datetime, timezone
 import json
@@ -11,7 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
-from time import time_ns
+from time import sleep, time_ns
 import tomllib
 import traceback
 
@@ -168,6 +168,54 @@ def collectors(jobs):
     return ProcessPoolExecutor(max_workers=jobs, mp_context=get_context("spawn"))
 
 
+def admission_limit(policy, available, jobs):
+    """Allow one tree to peak at the measured high-water mark before starting peers."""
+    ordinary, peak = policy["per_game_gib"], policy["peak_tree_gib"]
+    require(peak >= ordinary > 0 and jobs > 0, "Invalid native process memory estimates")
+    room = (available >> 30) - policy["reserve_gib"]
+    if room < ordinary:
+        return 0
+    # A machine too small for the observed peak can still run one ordinary
+    # tree. This is an admission estimate, not a limit on any running tree.
+    return min(jobs, max(1, (room - (peak - ordinary)) // ordinary))
+
+
+def dispatch_public(pool, work, jobs, policy, journal):
+    """Recheck RAM before refilling the pool. A slow audit keeps its worker and its original budget."""
+    results, pending = [None] * len(work), {}
+    index, previous = 0, None
+    log = dict(version=1, jobs=jobs, policy=policy, decisions=[], completed=[])
+    while index < len(work) or pending:
+        if index < len(work) and len(pending) < jobs:
+            available = resources()["available"]
+            limit = admission_limit(policy, available, jobs)
+            count = min(len(work)-index, max(0, limit-len(pending)))
+            state = limit, len(pending), index
+            if state != previous:
+                log["decisions"].append(dict(time_ns=time_ns(), available=available, limit=limit,
+                                             active=len(pending), start=[w[0] for w in work[index:index+count]]))
+                save(journal, log)
+                previous = state
+            for i in range(index, index+count):
+                pending[pool.submit(run_game, work[i])] = i
+            index += count
+        if not pending:
+            # No worker can signal memory returning from another batch.
+            sleep(30)
+            continue
+        timeout = 30 if index < len(work) and len(pending) < jobs else None
+        done, _ = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
+        for future in done:
+            i = pending.pop(future)
+            row = future.result()
+            require(row["game"] == work[i][0], "Misrouted collection result")
+            results[i] = row
+            log["completed"].append(row["game"])
+        if done:
+            save(journal, log)
+    return results
+
+
 def run_game(work):
     game, directory, report, bundle, seal, protocol = work
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
@@ -218,7 +266,7 @@ def public(context, seal):
     work = [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
             for game in context.games]
     with collectors(context.jobs) as pool:
-        rows = list(pool.map(run_game, work, chunksize=1))
+        rows = dispatch_public(pool, work, context.jobs, context.config["resources"], report/"dispatch.json")
     save(report/"collection.json", rows)
     closing = context.identity()["launch"]
     save(directory/"collection-end.json", dict(ending=closing, rows=rows))

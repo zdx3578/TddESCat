@@ -42,4 +42,6 @@ mode = "native_process"
 jobs = 25
 reserve_gib = 12
 per_game_gib = 7
+# 原生公开批次 05 与 06 的单树峰值分别为 57.33 与 51.12 GiB。只影响下一批补位。
+peak_tree_gib = 58
 minimum_disk_gib = 10
