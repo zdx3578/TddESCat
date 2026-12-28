@@ -35,6 +35,7 @@ class SpecialReceipts(unittest.TestCase):
         self.assertTrue(offer["admitted"])
         self.assertFalse(offer["paid"] or offer["selected"])
         self.assertIsNone(offer["actual"])
+        self.assertEqual(offer["risk_origin"], "unknown")
         self.assertEqual((offer["fit_mass"], offer["check_mass"]), ([1, 2], [1, 2]))
         self.assertEqual(len({s["group"] for s in offer["samples"]}), 4)
 

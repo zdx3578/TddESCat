@@ -3,7 +3,12 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import sys
 from time import sleep
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root/"python/src"), str(root), str(root/"scripts")]
 
 from scripts.v22_health_catalog import catalog, coverage, reviewed_rates
 from scripts.v22_live_health import VERSION
@@ -43,7 +48,8 @@ def calibration(part):
     score = audit.get("brier")
     if score is None:
         return None
-    return dict(score, worse=audit["counts"]["worse"], first=audit["first_regression"])
+    return dict(score, worse=audit["counts"]["worse"], first=audit["first_regression"],
+                selected=audit.get("selected_brier"), independent=audit.get("independent_brier"))
 
 
 def probability_report(value):
@@ -53,6 +59,12 @@ def probability_report(value):
                f'同域退化 {value["worse"]}/{value["events"]}')
     if value["first"]:
         message += f'，首次退化第 {value["first"]["step"]} 步'
+    if value.get("selected"):
+        selected = value["selected"]
+        message += f'，采用分布 {selected["brier"]:.6f}（{selected["events"]} 次）'
+        independent = value.get("independent")
+        message += (f'，独立复用 {independent["events"]} 次，相对原混合改善 '
+                    f'{independent["gain_over_original"]:.6f}' if independent else '，独立复用未知')
     return message
 
 

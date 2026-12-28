@@ -1691,7 +1691,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             # Preserve the precondition even when the design yields no prediction.
             # Isolated probes have no access to the ensemble.
             available=!isnothing(responses.ensemble)
-            decision_record["special_circuit_duty"]=(;version=1,model_available=available,
+            response_gate=frozen ? nothing : (groups=confirmations.seen,invalid=knowledge.dependencies.invalid)
+            decision_record["special_circuit_duty"]=(;version=frozen ? 1 : 2,model_available=available,
                 scope=available ? responses.scope : nothing)
             design_key=action_key(item.action)
             selected_designs=haskey(output_distinctions.prepared,design_key) ? output_distinctions.prepared : circuit_designs
@@ -1700,7 +1701,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
                 backends["circuit_query"],rec.before_ref,id,selected_designs;
                 preference=get(selected,:output_distinction,nothing),control,experiment_sources,
-                change_process=circuit_change_process(config),public_output_contract)
+                change_process=circuit_change_process(config),public_output_contract,response_gate)
             isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
             isempty(experiment_sources) || (decision_record["control_experiment_sources"] = experiment_sources)
         end
@@ -1769,6 +1770,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             frozen_circuit=get(decision_record,"circuit_prediction",nothing)
             if !isnothing(frozen_circuit)
                 union!(prediction.payload["event_reads"],get(frozen_circuit,:effect_history,()))
+                picked=get(frozen_circuit,:response_choice,nothing)
+                if !isnothing(picked) && !isnothing(picked.source)
+                    union!(prediction.payload["event_reads"],[picked.source])
+                end
                 output=get(frozen_circuit,:output_abstraction,nothing)
                 isnothing(output) || union!(prediction.payload["event_reads"],[s.event for s in get(output,:lineage,())])
             end

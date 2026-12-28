@@ -5,6 +5,7 @@ import re
 from scripts.v21_goal_probability import check_offers, ratio
 from scripts.v21_literal_routes import check_literal_route
 from scripts.v22_health import identity, require
+from scripts.v22_special_calibration import origin
 from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest, response_context
 
 
@@ -367,6 +368,17 @@ def risk_test(fit, check, hits, threshold):
                 eligible=eligible, risk=fraction(1-pooled) if pooled is not None else None)
 
 
+def risk_origin(event, check, paid, selected, sources, groups):
+    # A standalone offer can establish eligibility before a receipt exists.
+    ref = event.get("event_id")
+    if ref is None and not (paid or selected or check):
+        return "unknown"
+    require(isinstance(ref, str) and ref, "54 missing event for a selected or settled risk")
+    group = (check.get("coverage") or {}).get("confirmation_group")
+    status = origin(ref, group, sources, groups)
+    return "repeat" if status == "separate" and ref != group else status
+
+
 def preimages(event, prior, data, decision, check, prediction, receipt, visits, groups):
     from tests.bench.v14_preimage_evidence import checked_preparation
     arb = decision["task_arbitration"]
@@ -410,7 +422,12 @@ def preimages(event, prior, data, decision, check, prediction, receipt, visits, 
                 actual = answer[1] == "preparation_observed"
         reason = ("selected_not_signed" if selected else "not_selected") if not paid else (
             "unread" if actual is None else "settled")
+        scope = identity([definition, d["game"], d["level"], d["context"], d["history"], d["action"]])
+        outcomes = identity([{k: g[k] for k in ("frame", "shape", "actions")} for g in d["partition"]])
+        sources = sorted(set(w["reads"]) | set(probe["goal"]["reads"]))
+        status = risk_origin(event, check, paid, selected, sources, groups)
         rows.append(dict(problem=w["query"]["risk"]["parent"], version=key, definition=definition,
+                         risk_scope=scope, outcomes=outcomes, risk_sources=sources, risk_origin=status,
                          reason=reason, fit=d["fit"], check=d["check"], threshold=fraction(threshold),
                          hits=hits, partition=identity(d["partition"]), samples=d["samples"], admitted=w["control"],
                          paid=bool(paid), selected=selected, actual=actual, **result))

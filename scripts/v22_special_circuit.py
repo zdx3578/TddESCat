@@ -146,7 +146,7 @@ def parent_law(ticket, source):
                 law=[math.fsum(w*values[i] for w, values in contributions) for i in range(size)])
 
 
-def circuit(public, event, prior, data, decision, check, prediction, past, parents):
+def circuit(public, event, prior, data, decision, check, prediction, past, parents, reader=None, receipt=None):
     ticket = decision.get("circuit_prediction")
     answer = check.get("circuit_prediction_feedback")
     update = check.get("circuit_weight_gain")
@@ -158,7 +158,7 @@ def circuit(public, event, prior, data, decision, check, prediction, past, paren
                 "52 isolated dispatch used ensemble")
         return "isolated_probe", []
     if duty is not None:
-        require(type(duty["version"]) is int and duty["version"] == 1
+        require(type(duty["version"]) is int and duty["version"] in (1, 2)
                 and type(duty["model_available"]) is bool
                 and duty["model_available"] == bool(duty["scope"]), "52 unbound producer duty")
         require(not ticket or duty["scope"] == ticket["scope"], "52 switched model")
@@ -223,8 +223,15 @@ def circuit(public, event, prior, data, decision, check, prediction, past, paren
                 and close(acc["confidence"], graded["confidence"])
                 and (graded["baseline_brier"] is None or close(acc["baseline_brier"], graded["baseline_brier"])),
                 "52 changed Brier feedback")
-    return "frozen", [dict(problem=ticket["stratum"], model=ticket["model_ref"], scope=ticket["scope"],
+    row = dict(problem=ticket["stratum"], model=ticket["model_ref"], scope=ticket["scope"],
             version=ticket["weight_version"], forecast=ticket["digest"], history=ticket["weight_events"],
             fit=sorted({past[k] for k in [*job["construction_events"], *ticket["weight_events"]] if past[k]}),
             targets=targets, observed=actual, law=law, baseline=ticket["baseline"], revision=revision,
-            parent=parent, declared=duty is not None, settled=answer is not None, route=selected, **graded)]
+            parent=parent, declared=duty is not None, settled=answer is not None, route=selected, **graded)
+    if reader is None:
+        require((duty or {}).get("version") != 2 and "response_choice" not in ticket
+                and "response_trial" not in (answer or {}), "52 missing response verifier")
+    else:
+        reader.consume(ticket, job, decision, event, prediction, answer, past, row,
+                       lambda: receipt(event["before_ref"])[0], (check.get("coverage") or {}).get("confirmation_group"))
+    return "frozen", [row]

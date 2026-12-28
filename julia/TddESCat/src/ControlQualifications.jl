@@ -133,7 +133,7 @@ function goal_control_use(index,offer,obs;state_history=nothing,typed_observatio
             witness.query==preparation && g["definition"] ∉ index.invalid &&
             preparation.risk.parent ∉ index.invalid && isdisjoint(note["event_reads"],index.invalid) &&
             issubset(witness.reads,note["event_reads"]) && supported_goal_risk(witness.preimage.answer,
-                get(witness.preimage,:distribution,nothing)) || return nothing
+                get(witness.preimage,:distribution,nothing);invalid=index.invalid) || return nothing
     end
     read_preparation()=public_preparation_truth(preparation,obs;state_history,typed_observations,history,outcome=g["goal_action"])
     binding=preparation.kind==:admissible_contact ? contact_control_binding(offer,obs) : nothing

@@ -4,7 +4,11 @@ from copy import deepcopy
 import gzip
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
@@ -15,6 +19,17 @@ from scripts.v22_step_readings import assess_plan, menu_reading, revisit_program
 
 
 class HealthCatalogTests(unittest.TestCase):
+    def test_observer_runs_from_checkout_without_pythonpath(self):
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        with TemporaryDirectory() as folder:
+            snapshot = Path(folder)/"latest.json"
+            snapshot.write_text(json.dumps(dict(status="monitor_gap", sequence=12, reason="lost")))
+            run = subprocess.run([sys.executable, "-B", "-m", "scripts.v22_health_watch", str(snapshot),
+                                  "--task", "28"], cwd=CONFIG.parent, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("监控中断，最后确认 12，lost", run.stdout)
+
     def test_size_and_outcome_decline_with_missing_and_unequal_denominators(self):
         history = []
         for step in range(1, 16):
