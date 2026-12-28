@@ -1005,7 +1005,7 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     start_ns=time_ns()
     receipts=n==0 ? Dict{String,Any}[] : diagnosis_receipts(store,event,n-prior_step)
     reference_version=get(run,:window_effect_reference_version,0)
-    observations=get(run,:self_forecast_version,0)===1 ? Dict{String,Any}() : nothing
+    observations=get(run,:self_forecast_version,0) in (1,2) ? Dict{String,Any}() : nothing
     interventions=[diagnosis_intervention(store,e,run.state,progress;version,reference_version,observations) for e in receipts]
     first_event=isempty(receipts) ? event["event_id"] : first(receipts)["event_id"]
     last_event=isempty(receipts) ? event["event_id"] : last(receipts)["event_id"]
@@ -1159,7 +1159,7 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     isnothing(discovery) || (record=merge(record,(;discovery,request_routing=routing)))
     if !isnothing(forecast_parent)
         model=self_forecast_publication(record,observations,run.state.confirmations.seen,
-            run.state.knowledge.dependencies.invalid,forecast_parent)
+            run.state.knowledge.dependencies.invalid,forecast_parent;version=run.self_forecast_version)
         isnothing(model) || (record=merge(record,(self_forecast=model,)))
     end
     serialized=JSON.json(Vector{UInt8},record)

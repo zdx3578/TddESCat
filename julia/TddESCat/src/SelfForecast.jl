@@ -1,14 +1,15 @@
 # An advisory prediction has no authority to grant or withdraw an action.
 # Each rule is local to an action family, a level and a committed generator.
-const SELF_FORECAST_VERSION = 1
+include("SelfWitnesses.jl")
+const SELF_FORECAST_VERSION = 2
 const SELF_TESTS = ("wrong_write", "missed_change", "ordered_path", "bound_members", "empty_expansion")
 
-function self_scope(record,level)
+function self_scope(record,level;version=1)
     domain=get(record,"operational_domain",nothing)
     work=isnothing(domain) ? nothing : (
         tested=get(response_field(domain,:counts),"tested_members",0),
         offered=length(response_field(domain,:offers)),probes=length(response_field(domain,:probes)))
-    (;version=SELF_FORECAST_VERSION,before=record["before_ref"],command=record["command_id"],
+    (;version,before=record["before_ref"],command=record["command_id"],
         action=record["action"]["id"],level,work)
 end
 
@@ -24,12 +25,14 @@ function forecast_application(base,epoch,manifest,load,active,invalid)
     model=get(record,"self_forecast",nothing)
     isnothing(model) && return inactive("unavailable")
     record["id"]==head["window"] && record["phase"]=="settled" && !record["frozen"] &&
-        isempty(record["cognition"]["open"]) && model["version"]===SELF_FORECAST_VERSION &&
+        isempty(record["cognition"]["open"]) && model["version"]===base.version &&
         model["window"]==head["window"] && model["through"]==record["end_step"] &&
         model["through"]<=progress["counts"]["N"] && record["source_sequence"]<=manifest["sequence"] ||
         error("Uncommitted self-forecast")
     model["segment"]==manifest["sequence"]-progress["counts"]["N"] &&
         model["level"]==base.level || return inactive("changed_scope")
+    base.version==2 && progress["counts"]["N"]-model["through"]>=PUBLIC_DIAGNOSIS_INTERVAL &&
+        return inactive("expired")
     parent=active()
     model["generator"]==parent || return inactive("changed_generator")
     isdisjoint(model["sources"],invalid) && isdisjoint(model["groups"],invalid) || return inactive("withdrawn")
@@ -39,18 +42,29 @@ function forecast_application(base,epoch,manifest,load,active,invalid)
 end
 
 function bind_self_forecast!(record,session,store,epoch,state,obs)
-    get(session,"self_forecast_version",0)===1 || return
-    base=self_scope(record,obs.levels_completed)
+    version=get(session,"self_forecast_version",0)
+    version===0 && return
+    version in (1,2) && version isa Int || error("Invalid self-forecast version")
+    base=self_scope(record,obs.levels_completed;version)
     if isnothing(epoch)
         # An isolated action during pending work cannot read that open window.
-        record["self_application"]=(;base...,epoch,record=nothing,status="interleaved",
+        offline=(;base...,epoch,record=nothing,status="interleaved",
             generator=nothing,excluded=String[],rules=NamedTuple[])
+        record["self_application"]=version==1 ? offline : self_gap_application(offline,record,nothing,nothing,nothing,())
         return
     end
     load(ref)=parse_json(String(read_blob(store,ref)))
     invalid=state.knowledge.dependencies.invalid
     active()=active_lineage(load,state.generator,state.confirmations.seen,invalid,obs.game_id).generator.definition
-    record["self_application"]=forecast_application(base,epoch,load(epoch),load,active,invalid)
+    model=nothing
+    function committed(ref)
+        window=load(ref)
+        model=get(window,"self_forecast",nothing)
+        window
+    end
+    view=forecast_application(base,epoch,load(epoch),committed,active,invalid)
+    record["self_application"]=version==1 ? view :
+        self_gap_application(view,record,model,active,state.confirmations.seen,invalid)
     nothing
 end
 
@@ -92,7 +106,15 @@ function settle_self_forecast(readout,check)
             failed ? "miss" : isnothing(warn) ? "unpredicted" : "clear"
         push!(rows,(;task,failed,outcome))
     end
-    (;version=SELF_FORECAST_VERSION,record=response_field(readout,:record),group,rows)
+    version=response_field(readout,:version)
+    result=(;version,record=response_field(readout,:record),group,rows)
+    if version===1
+        isnothing(response_field(readout,:candidates)) && isnothing(response_field(readout,:baseline)) ||
+            error("Legacy forecast contains an unregistered challenge")
+        return result
+    end
+    version===2 && response_field(readout,:control)===false || error("Invalid advisory diagnostic")
+    (;result...,trials=self_gap_trials(readout,check,group,rows))
 end
 
 function self_forecast_rules(rows,game,window,segment,level,generator,through)
@@ -137,10 +159,10 @@ function self_forecast_rules(rows,game,window,segment,level,generator,through)
         push!(rules,(;id,action,task,groups,failed,warn))
     end
     groups=sort!(unique!(String[g for r in rules for g in r.groups]))
-    (;version=SELF_FORECAST_VERSION,window,segment,level,generator,through,sources,groups,rules)
+    (;version=1,window,segment,level,generator,through,sources,groups,rules)
 end
 
-function self_forecast_publication(record,observations,groups,invalid,generator)
+function self_forecast_publication(record,observations,groups,invalid,generator;version=1)
     # The source cut excludes resets, a previous level, withdrawn evidence and
     # unfinished work. An unknown observation supplies neither a win nor a loss.
     n=record.end_step
@@ -158,7 +180,16 @@ function self_forecast_publication(record,observations,groups,invalid,generator)
         group ∉ invalid || continue
         evidence=observations[item.event]
         evidence["group"]==group || error("Detached self-forecast group")
-        push!(rows,(;item.event,action=item.action["id"],group,results=evidence["rows"]))
+        get(evidence,"version",1)===version || error("Mixed self-forecast protocols")
+        trials=version==1 ? () : filter(evidence["trials"]) do trial
+            c=trial["candidate"]
+            isdisjoint(c["reads"],invalid) && isdisjoint(c["origins"],invalid)
+        end
+        push!(rows,(;item.event,action=item.action["id"],group,results=evidence["rows"],trials))
     end
-    self_forecast_rules(rows,record.game,record.id,segment,level,generator,n)
+    model=self_forecast_rules(rows,record.game,record.id,segment,level,generator,n)
+    version===1 && return model
+    version===2 || error("Unsupported self-forecast publication")
+    challenges=self_gap_publication(rows,record.game,record.id,segment,level,generator)
+    (;model...,version,challenges)
 end

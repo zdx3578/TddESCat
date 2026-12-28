@@ -2138,7 +2138,7 @@ function cognitive_run_protocol(session,frozen)
     end
     if haskey(session,"self_forecast_version")
         v=session["self_forecast_version"]
-        v===(frozen ? 0 : 1) && (frozen || (get(session,"window_carry_version",0)===3 &&
+        (frozen ? v===0 : v===1 || v===2) && (frozen || (get(session,"window_carry_version",0)===3 &&
             get(session,"generator_lineage_version",0)===1)) || error("Unknown self-forecast contract")
         fields=merge(fields,(self_forecast_version=v,))
     end

@@ -50,7 +50,11 @@ def self_alerts(decision, detail, counts, status):
     use = decision.get("self_application")
     if not use:
         return None
-    require(use["version"] == 1 and use["before"] == decision["before_ref"] and
+    require(type(use["version"]) is int and use["version"] in (1, 2)
+            and ("baseline" not in use and "candidates" not in use if use["version"] == 1 else
+                 use.get("control") is False and isinstance(use.get("baseline"), list)
+                 and isinstance(use.get("candidates"), list))
+            and use["before"] == decision["before_ref"] and
             use["command"] == decision["command_id"] and use["action"] == decision["action"]["id"],
             "detached diagnostic forecast")
     rules = {x["task"]: x["warn"] for x in use["rules"]}
