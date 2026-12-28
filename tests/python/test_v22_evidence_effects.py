@@ -12,7 +12,8 @@ from unittest.mock import patch
 from scripts.v22_evidence_effects import (
     Confirmations, EvidenceEffects, attempt_identity, authority_index, checkpoint, evidence_batch, forecast_obligations,
     identity, populations, port_obligations, question_obligations, raw_journal, recovered_questions,
-    revision_evidence, summarize, timing_obligations, verified_build, verify_collection, withdrawals,
+    retry_receipts, revision_evidence, summarize, timing_obligations, verified_build, verify_batch_charges, verify_collection,
+    verify_source_tree, withdrawals,
 )
 from scripts.v21_scoped_claims import receipt_root
 from scripts.v21_timing_effects import settle
@@ -204,6 +205,19 @@ class EvidenceTests(unittest.TestCase):
             authority_index(self.public, rows, [])
         authority_index(self.public, rows, [dict(command="other", stage="sent_unconfirmed")])
 
+    def test_discarded_timeout_does_not_change_action_count_for_reset(self):
+        authority = SimpleNamespace(ordinary=0)
+        pending = [dict(kind="reset", stage="sent_unconfirmed")]
+        record = dict(command_chain="x", unconfirmed=1, charged_actions=0, resets=1)
+        module = "scripts.v22_evidence_effects."
+        with (patch(module+"AuthorityAudit", return_value=authority),
+              patch(module+"ordered_event_paths", return_value=[]),
+              patch(module+"raw_journal", return_value=("x", pending))):
+            self.assertEqual(retry_receipts(self.public, "g", record), 0)
+            pending[0]["kind"] = "action"
+            with self.assertRaisesRegex(ValueError, "previous charges"):
+                retry_receipts(self.public, "g", record)
+
     def test_journal_timeout_resend_and_gap(self):
         def command(i, status="sent"):
             slot = f"c{i:09d}"
@@ -306,3 +320,123 @@ class EvidenceTests(unittest.TestCase):
             manifest = dict(launch, backend={}, source_sha256="s", runtime="r", source_tree="tree")
             with self.assertRaisesRegex(ValueError, "verifier registration"):
                 verified_build(manifest, launch)
+
+    def test_consistent_but_foreign_source_or_omitted_verifier(self):
+        files = {"gap/ActionCognition/bin/serve.g": b"abc",
+                 "scripts/v21_capture_identity.py": b'def verifier_identity(): return ("v22_evidence_effects.py",)',
+                 "scripts/v22_evidence_effects.py": b"checker", "tests/bench/v22_source.py": b"benchmark"}
+        source = sha256(b"".join(p.encode()+b"\0"+sha256(files[p]).digest() for p in sorted(files))).hexdigest()
+        gap = sha256(("bin/serve.g="+sha256(b"abc").hexdigest()+"\n").encode()).hexdigest()
+        launch = dict(launch_build=dict(source_sha256=source), native_action_category=dict(program=gap),
+                      verifier=dict(scripts={"v22_evidence_effects.py": "x"}, benchmarks={"v22_source.py": "y"}))
+        verify_source_tree(files, launch)
+        with self.assertRaisesRegex(ValueError, "learning source"):
+            verify_source_tree(dict(files, extra=b"drift"), launch)
+        with self.assertRaisesRegex(ValueError, "GAP package"):
+            verify_source_tree(files, dict(launch, native_action_category=dict(program="0"*64)))
+        launch["verifier"]["scripts"].clear()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            verify_source_tree(files, launch)
+
+    def test_scope_two_rejects_drift_or_omission_in_each_input_group(self):
+        groups = {"scripts": ("scripts", ("v21_capture_identity.py", "v22_role_health.py")),
+                  "benchmarks": ("tests/bench", ("v22_phase_consumption.py",)),
+                  "observers": ("python/src/tddesc_tools", ("window_observer.py",)),
+                  "configuration": ("config", ("v22_health_metrics.json",))}
+        files = {"gap/ActionCognition/bin/serve.g": b"abc"}
+        verifier = dict(scope_version=2)
+        for group, (folder, names) in groups.items():
+            verifier[group] = {}
+            for name in names:
+                data = b"\nVERIFIER_SCOPE = 2\n" if name == "v21_capture_identity.py" else name.encode()
+                files[folder+"/"+name] = data
+                verifier[group][name] = sha256(data).hexdigest()
+        source = sha256(b"".join(p.encode()+b"\0"+sha256(files[p]).digest() for p in sorted(files))).hexdigest()
+        gap = sha256(("bin/serve.g="+sha256(b"abc").hexdigest()+"\n").encode()).hexdigest()
+        launch = dict(launch_build=dict(source_sha256=source), native_action_category=dict(program=gap), verifier=verifier)
+        verify_source_tree(files, launch)
+        for group in groups:
+            for change in ("tamper", "omit"):
+                wrong = deepcopy(launch)
+                inventory = wrong["verifier"][group]
+                name, _ = inventory.popitem()
+                if change == "tamper":
+                    inventory[name] = "0"*64
+                with self.subTest(group=group, change=change), self.assertRaisesRegex(ValueError, "inventory"):
+                    verify_source_tree(files, wrong)
+
+    def test_earlier_charge_cannot_be_silently_refunded(self):
+        seal = dict(commit="a", budget=4, games=["g"], verifier={"version": 1})
+        attempts = [dict(attempt="initial", charged_actions=1, resets=1),
+                    dict(attempt="transport-retry", charged_actions=3, resets=1)]
+        row = dict(game="g", stages={}, receipts=dict(actions=3, resets=1),
+                   original=dict(selected="transport-retry", attempts=attempts))
+        paid = dict(actions=3, resets=1, diagnostic=dict(attempt="transport-retry", earlier_charges=1), win=False)
+        batch = dict(complete=True, launch_identity=seal, commit="a", budget=4, verified=1, games=dict(g=paid),
+                     actions=3, resets=1, earlier_charges=1, charged_actions=4,
+                     collection_sealed=True, collection_rows=dict(g=row), verification=seal["verifier"],
+                     original_publications=dict(g=dict(original=row["original"], stages={})))
+        verify_batch_charges(batch, seal, [row])
+        with self.assertRaisesRegex(ValueError, "displaced batch"):
+            verify_batch_charges(dict(batch, verification={}), seal, [row])
+        with self.assertRaisesRegex(ValueError, "batch ledger"):
+            verify_batch_charges(dict(batch, charged_actions=3), seal, [row])
+        paid["diagnostic"]["earlier_charges"] = 0
+        with self.assertRaisesRegex(ValueError, "closed charges"):
+            verify_batch_charges(batch, seal, [row])
+
+    def test_collection_seal_is_separate_from_attempt_reports(self):
+        # Contract fixtures only. The two physical reads have their own raw journal and Git tests.
+        games = [f"game{i}" for i in range(25)]
+        seal = dict(games=games, commit="a", budget=50, verifier={"v": 1})
+        config = dict(stages=dict(public50=50))
+        write(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+        write(self.public/"captures/collection-start.json", seal)
+        write(self.public/"checks/manifest.json", dict(seal, workers=1))
+        rows, proofs, summaries = [], {}, {}
+        for ordinal, game in enumerate(games, 1):
+            events = [dict(event="e0", command="c0", action=[0], before=None), dict(verified(1), session=ordinal)]
+            report = dict(version=1, game=game, actions=1, resets=1, events=events, width=5, handoffs=[],
+                          attempt=dict(game=game), last_prefix=game, duplicates=0, pending=[],
+                          **summarize(events, [], 5, 0, []))
+            original = dict(selected="initial", attempts=[dict(attempt="initial", charged_actions=1, resets=1)])
+            row = dict(game=game, health=dict(evidence=report), receipts=dict(last_prefix=game, actions=1, resets=1),
+                       original=original, stages={})
+            rows.append(row)
+            proofs[game] = [dict(service=[ordinal, 1], charged_actions=1, traced_actions=1, proof=game,
+                                 selected=True, unconfirmed=0, complete=True)]
+            summaries[game] = dict(actions=1, resets=1, diagnostic=dict(attempt="initial", earlier_charges=0), win=True)
+            write(self.public/f"checks/{game}/status.json", row)
+            write(self.public/f"checks/{game}/health.json", row["health"])
+        write(self.public/"captures/collection-end.json", dict(ending=seal, rows=rows))
+        write(self.public/"checks/collection.json", rows)
+        batch = dict(complete=True, launch_identity=seal, commit="a", budget=50, verified=25, games=summaries,
+                     actions=25, resets=25, earlier_charges=0, charged_actions=25, collection_sealed=True,
+                     collection_rows={r["game"]: r for r in rows}, verification=seal["verifier"],
+                     original_publications={r["game"]: dict(original=r["original"], stages={}) for r in rows})
+        write(self.public/"checks/batch/summary.json", batch)
+        module = "scripts.v22_evidence_effects."
+        with (patch(module+"verified_build"),
+              patch(module+"verify_attempt", side_effect=lambda root, row, launch: proofs[row["game"]])):
+            result = verify_collection(self.public, rows)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(result["rates"]["reread_equal"]["hits"], 25)
+            self.assertEqual(result, verify_collection(self.public, rows, launch=seal))
+            self.assertEqual(rows[0]["health"]["evidence"]["tasks"]["75"]["state"], "awaiting_batch")
+            # A discarded RESET is never a second completed attempt. Its missing
+            # receipt must still invalidate the entire batch, even with no action charge.
+            retry = dict(service=[26, 1], charged_actions=0, traced_actions=0, proof=None,
+                         selected=False, unconfirmed=1, complete=False)
+            proofs[games[-1]].insert(0, retry)
+            self.assertEqual(verify_collection(self.public, rows)["status"], "incomplete")
+            retry["unconfirmed"] = 0
+            closed = verify_collection(self.public, rows)
+            self.assertEqual(closed["status"], "verified")
+            self.assertEqual(closed["rates"]["attempt_complete"]["hits"], 25)
+            self.assertEqual(closed["rates"]["reread_equal"]["hits"], 25)
+            proofs[games[-1]][0]["service"] = [1, 1]
+            with self.assertRaisesRegex(ValueError, "reused native process"):
+                verify_collection(self.public, rows)
+            write(self.public/f"checks/{games[0]}/health.json", {})
+            with self.assertRaisesRegex(ValueError, "replaced game report"):
+                verify_collection(self.public, rows)

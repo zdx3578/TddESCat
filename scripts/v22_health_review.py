@@ -183,8 +183,15 @@ class Review:
             self.observer = LiveHealth(self.public, None, data["game_id"], self.width, verify=True)
         measured = self.observer.consume(event, decision, prior, data)
         self.relations.check(event, decision, check, prior, data, ledger.rows[-1] if measured else None)
+        difference = None
+        if measured and measured["boundary"] == "continuous":
+            difference = verify_foundation(prior, data, decision["adjacent_effect"], Counter(measured["counts"]),
+                                           measured["details"]["foundation"])
         for review in self.effects:
-            review.check(event, decision, check, prior, data, ledger)
+            if review is self.readings:
+                review.check(event, decision, check, prior, data, ledger, difference=difference)
+            else:
+                review.check(event, decision, check, prior, data, ledger)
         if measured is None:
             return
         actual = ledger.rows[-1]
@@ -215,7 +222,6 @@ class Review:
                     "changed prefix obligation")
         if actual["boundary"] != "continuous":
             return
-        verify_foundation(prior, data, decision["adjacent_effect"], counts, detail["foundation"])
         prediction = actual["prediction"]
         for field, expected in (("actual", "actual"), ("final_predicted", "predicted"),
                                 ("final_hits", "hits"), ("false_empty", "false_empty")):

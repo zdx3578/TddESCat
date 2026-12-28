@@ -40,13 +40,42 @@ def point(mask):
         return list(divmod(int(flat[0]), mask.shape[0]))
 
 
-def check_endpoints(scores, before, boards, after, detail):
-    labels = list(boards)
+def masks(boards, after):
     errors = np.array([board != after for board in boards.values()])
     starts = errors.copy()
     starts[1:] &= ~errors[:-1]
     fixed = errors[:-1] & ~errors[1:]
     retained = starts & np.logical_and.accumulate(errors[::-1])[::-1]
+    return errors, starts, fixed, retained
+
+
+def multi_difference(before, boards, after, comparison):
+    """First still-wrong layer per cell and number of distinct cells repaired at least once."""
+    actual = int(np.count_nonzero(before != after))
+    if actual < 2:
+        return None
+    _, _, fixed, retained = comparison
+    totals, first = {}, {}
+    repaired = int(fixed.any(axis=0).sum())
+    if repaired:
+        totals["corrected"] = repaired
+    for stage, active in zip(boards, retained, strict=True):
+        if not active.any():
+            continue
+        x, y = point(active)
+
+        def target(board):
+            return None if board[y, x] == before[y, x] else int(board[y, x])
+
+        want, got = target(after), target(boards[stage])
+        kind = "omitted" if got is None else "extra" if want is None else "wrong_value"
+        totals[stage] = int(active.sum())
+        first[stage] = dict(site=[x, y], kind=kind, expected=got, actual=want, final=target(boards["final"]))
+    return dict(actual=actual, layers=totals, first=first, causal_authority=False)
+
+
+def check_endpoints(scores, before, boards, after, detail, comparison):
+    errors, starts, fixed, retained = comparison
     events, first, surviving = {}, {}, {}
     actual = before != after
     for idx, (name, board) in enumerate(boards.items()):
@@ -73,7 +102,7 @@ def check_endpoints(scores, before, boards, after, detail):
                 (not idx or scores["defects_opened_"+name] == entry["introduced"] and
                  scores["defects_fixed_"+name] == entry["repaired"]), "incorrect layer attribution "+name)
     require(detail == dict(stages=events, surviving=surviving, first_by_origin=first)
-            and set(events) == set(labels), "incorrect origin or first failure")
+            and events.keys() == boards.keys(), "incorrect origin or first failure")
     return dict(local_defects=errors[0].sum(), local_fixed=(errors[0] & ~retained[0]).sum(),
                 final_defects=errors[-1].sum(), new_final_defects=retained[1:].sum(),
                 upstream_failure=int(errors[:-1].any()), corrected_frame=int(errors[:-1].any() and not errors[-1].any()),
@@ -163,9 +192,11 @@ def verify_foundation(prior, data, ticket, scores, detail):
     before = np.asarray(prior["frame"][-1])
     frames = [np.asarray(frame) for frame in data["frame"]]
     boards = surfaces(before, ticket)
-    expected = Counter(check_endpoints(scores, before, boards, frames[-1], detail["endpoint"]))
+    comparison = masks(boards, frames[-1])
+    expected = Counter(check_endpoints(scores, before, boards, frames[-1], detail["endpoint"], comparison))
     check_order(before, frames, ticket, detail["order"], expected)
     check_members(ticket, boards["final"], frames[-1], detail, expected)
     from scripts.v22_foundation import READINGS
     for field in set(expected) | {field for pair in READINGS.values() for field in pair}:
         require(scores.get(field, 0) == expected[field], "independent foundation count "+field)
+    return multi_difference(before, boards, frames[-1], comparison)

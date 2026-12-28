@@ -239,6 +239,10 @@ def public(context, seal):
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
     require(all("health" in row for row in rows), "Missing per-step health verification")
+    from scripts.v22_evidence_effects import verify_collection
+    closing_evidence = verify_collection(context.output, rows, launch=seal)
+    save(report/"collection-evidence.json", closing_evidence)
+    require(closing_evidence["status"] == "verified", "Missing or incomplete official attempts")
     health = v22_health_review.batch_health(rows, formal=True)
     save(report/"health.json", health)
     require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
@@ -255,6 +259,7 @@ def public(context, seal):
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
                 comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"],
+                collection_evidence=file_digest(report/"collection-evidence.json"),
                 step_health=file_digest(report/"health.json"))
 
 

@@ -346,3 +346,135 @@ class SealedIntervention(unittest.TestCase):
         use["response_blob"] = "changed"
         with self.assertRaisesRegex(ValueError, "changed phase reuse"):
             followup()
+
+
+class ProjectedExperiments(unittest.TestCase):
+    def setUp(self):
+        self.before = dict(frame=[[[1]]], available_actions=[1, 2])
+        self.after = dict(frame=[[[2]]], available_actions=[1], state="NOT_FINISHED")
+        start = observable_successor(self.before)
+        self.expected = observable_successor(self.after)
+        self.other = dict(self.expected, actions=[1, 2])
+        self.rows = [dict(state=i, complete=True, domain="proven", before=start["frame"], source_shape=start["shape"],
+                          source_actions=start["actions"], source_history_version=None, history=[0],
+                          successors=[result]) for i, result in enumerate([self.expected, self.other], 1)]
+        self.event = dict(event_id="paid", before_ref="reset", action=dict(id=1))
+        self.note = dict(question="successor", operation="test_control_abstraction", phase="intervention",
+                         command=[1, -1, -1], observable_successor_version=1, comparisons=self.rows)
+        self.marker = dict(question="successor", digest=None, origin=None, node=None, phase="intervention")
+        self.proposal = dict(reason="experimental", projected_distinction=self.marker, question="consumer",
+                             ready=True, action=dict(id=1), before_ref="reset")
+        self.contracts = [deepcopy(self.proposal)]
+        self.arb = dict(candidates=[self.proposal], served=["consumer"])
+        self.decision = dict(task_arbitration=self.arb, policy=self.note, question_contracts=self.contracts)
+        self.feedback = dict(question="successor", event="paid", after=self.expected["frame"], successor=self.expected,
+                             comparisons=self.rows, command=self.note["command"], verdicts=["compatible", "counterexample"])
+
+    def evaluate(self, continuous=True):
+        from scripts.v22_goal_effects import Distinctions
+
+        monitor = Distinctions()
+        return monitor.check(self.decision, self.event, dict(abstraction_feedback=self.feedback),
+                             self.before, self.after, continuous)[0]
+
+    def test_same_pixels_different_menu_distinguishes_a_direct_successor(self):
+        result = self.evaluate()
+        self.assertEqual((result["status"], result["survivors"], result["executed"]), ("distinguished", [1], True))
+        self.feedback["verdicts"].reverse()
+        with self.assertRaisesRegex(ValueError, "verdict"):
+            self.evaluate()
+        self.assertEqual(self.evaluate(False)["status"], "boundary")
+
+    def test_shared_answer_all_refuted_and_unknown_history(self):
+        self.rows[1]["successors"].append(self.expected)
+        self.feedback["verdicts"][1] = "compatible"
+        self.assertEqual(self.evaluate()["status"], "same_answer")
+        self.rows[0]["successors"] = [dict(self.expected, actions=[1, 2, 3])]
+        self.rows[1]["successors"].pop()
+        self.feedback["verdicts"] = ["counterexample"]*2
+        self.assertEqual(self.evaluate()["status"], "all_refuted")
+        self.rows[0]["history"] = [2]
+        self.feedback["verdicts"] = ["unknown"]*2
+        self.assertEqual(self.evaluate()["status"], "unread")
+
+    def test_reachable_but_not_selected_or_available(self):
+        self.contracts.clear()
+        self.assertEqual(self.evaluate()["status"], "missing_reader")
+        self.event["action"] = dict(id=2)
+        result = self.evaluate()
+        self.assertEqual((result["reachable"], result["executed"], result["status"]), (True, False, "not_issued"))
+        self.before["available_actions"] = [2]
+        self.assertFalse(self.evaluate()["reachable"])
+        self.assertEqual(self.evaluate()["status"], "menu_changed")
+
+    def test_changed_scope_and_wrong_event_cannot_supply_a_reader(self):
+        self.contracts[0]["projected_distinction"]["question"] = "other"
+        with self.assertRaisesRegex(ValueError, "scope"):
+            self.evaluate()
+        self.contracts[0] = deepcopy(self.proposal)
+        self.feedback["event"] = "borrowed"
+        with self.assertRaisesRegex(ValueError, "consumer"):
+            self.evaluate()
+
+    def test_abandoned_delayed_suffix_only_counts_when_menu_is_still_legal(self):
+        from scripts.v22_goal_effects import Distinctions
+
+        def abandoned():
+            monitor = Distinctions()
+            monitor.pending = dict(problem="goal", origin="old", definition="future", last="reset", index=1,
+                                   future=dict(steps=[{}, dict(action=[2, -1, -1])]))
+            decision = dict(question_contracts=[], task_arbitration=dict(candidates=[]))
+            return monitor.check(decision, self.event, {}, self.before, self.after, True)[0]
+
+        self.assertEqual(abandoned()["status"], "not_issued")
+        self.assertTrue(abandoned()["reachable"])
+        self.before["available_actions"] = [1]
+        self.assertEqual(abandoned()["status"], "menu_changed")
+        self.assertFalse(abandoned()["reachable"])
+
+    def test_joint_probe_checks_the_same_point_in_the_same_command(self):
+        self.note.update(operation="test_joint_interface", point=[0, 0], competing_values=[2, 3, 4])
+        self.marker.update(digest="definition", origin="prior", node=2)
+        self.contracts[0] = deepcopy(self.proposal)
+        self.feedback["verdicts"] = ["compatible", "counterexample", "counterexample"]
+        self.assertEqual(self.evaluate()["survivors"], [2])
+        self.note["point"] = [1, 0]
+        self.feedback["verdicts"] = ["unknown"]*3
+        self.assertEqual(self.evaluate()["status"], "unread")
+
+    def test_delayed_terminal_is_counted_once_with_a_real_predecessor(self):
+        from scripts.v22_goal_effects import Distinctions
+
+        started = identity(observable_successor(self.before))
+        command = [1, -1, -1]
+        steps = [dict(action=command, left=i, right=i+1, left_output=[a], right_output=[b],
+                      left_reads=["src"], right_reads=["src"], left_successor=i+2, right_successor=i+3)
+                 for i, a, b in ((1, started, started), (3, identity(self.expected), identity(self.other)))]
+        future = dict(steps=steps, reads=["src"], versions=dict(src="src"), qualification="declared_model",
+                      distinction=dict(kind="output", label=command, left=steps[-1]["left_output"],
+                                       right=steps[-1]["right_output"]))
+        proof = dict(delayed=dict(future=future, readout="final_frame_shape_and_menu"),
+                     nodes=[dict(id=1, rank=1), dict(id=2, rank=0)])
+        self.note.update(phase="preparation", preparation=proof)
+        self.marker.update(digest=identity(proof), phase="preparation", node=1, previous=None)
+        self.contracts[0] = deepcopy(self.proposal)
+        monitor = Distinctions()
+        first_check = dict(abstraction_feedback=dict(event="paid", node=1, preparation_sha256=identity(proof),
+                                                     next_node=2))
+        first = monitor.check(self.decision, self.event, first_check, self.before, self.before, True)
+        self.assertEqual([r["status"] for r in first], ["preparing"])
+        self.assertFalse(first[0]["executed"])
+        self.note.pop("preparation")
+        self.note["phase"] = "intervention"
+        self.marker.update(phase="intervention", previous="paid", origin="paid", node=2)
+        self.event.update(event_id="end", before_ref="paid")
+        self.proposal.update(before_ref="paid")
+        self.contracts[0] = deepcopy(self.proposal)
+        for source in self.rows:
+            source["history"] = [1]
+        self.feedback.update(event="end")
+        final_check = dict(abstraction_feedback=self.feedback)
+        last = monitor.check(self.decision, self.event, final_check, self.before, self.after, True)
+        self.assertEqual([r["status"] for r in last], ["distinguished"])
+        self.assertTrue(last[0]["executed"])
+        self.assertIsNone(monitor.pending)

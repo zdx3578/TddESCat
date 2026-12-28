@@ -391,8 +391,13 @@ def checker_inventory(commit):
     if b"\nVERIFIER_SCOPE = 2\n" not in raw:
         return None
     paths = git("ls-tree", "-r", "-z", "--name-only", commit, "--", *CHECKER_DIRS.values())
+    return checker_names(paths.decode().split("\0"))
+
+
+def checker_names(paths):
+    """Use the committed inventory for both the individual attempt and the sealed batch."""
     files = set()
-    for path in paths.decode().split("\0"):
+    for path in paths:
         if re.fullmatch(r"(?:(?:scripts|tests/bench)/[^/]+\.(?:py|jl)|python/src/tddesc_tools/[^/]+\.py"
                         r"|config/v2[12][^/]*\.(?:toml|json))", path):
             files.add(path)
@@ -1247,6 +1252,15 @@ def public_batch(root, kind, status, record, destination):
             (v22_health_review.VERSION if observed else None), "unbound step health")
     require(version == expected_version and (version is not None) == ("reflection" in summary),
             "Unbound independent review launch")
+    closed = observed and b'collection_evidence=file_digest(' in git(
+        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    require(("collection_evidence" in summary) == closed, "unbound independent collection")
+    if closed:
+        from scripts.v22_evidence_effects import verify_collection
+        expected = json.loads(evidence_file(root, "checks/collection-evidence.json", summary["collection_evidence"])[1])
+        require(expected == verify_collection(root, checks, launch=launch) and expected["status"] == "verified",
+                "missing or different evidence collection")
+        record((75,), ["independent"], seal=summary["collection_evidence"], readings=expected["rates"])
     if version is not None:
         batch = json.loads(evidence_file(root, "checks/batch/summary.json")[1])
         require(batch["complete"] is True and batch["launch_identity"] == launch and
