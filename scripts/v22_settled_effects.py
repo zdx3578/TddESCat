@@ -44,6 +44,9 @@ def attempt(report, *, require_complete=False):
             measured = score(fields, table["counts"])
             require(measured == table["rates"], "settled denominators do not match "+task)
             scores.update(measured)
+    if "phase_consumption" in report:
+        from scripts.v22_repair_review import verified_repairs
+        verified_repairs(report)
     goals = report["goal_effects"]
     proofs = report["proof_effects"]
     require(len(goals["receipts"]) == len(proofs["steps"]) == len(actions), "missing receipt comparison")

@@ -62,7 +62,12 @@ def reviewed_snapshot(file, report):
             original = json.loads(file.with_name("reflection.json").read_bytes())
             if diagnostic(original["feedback_effects"], report) != feedback:
                 raise ValueError("反馈来源或分母与实收不符")
-    return dict(matches[0], status="reviewed", relations=reading, effects=reviewed(report, feedback))
+    effects = reviewed(report, feedback)
+    repairs = None
+    if "phase_consumption" in report and "proof_effects" in report:
+        table = report["proof_effects"]["tasks"]["61"]
+        repairs = dict(table["counts"], pending=len(table["pending"]))
+    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs)
 
 
 def describe(info, key=None):
@@ -112,6 +117,12 @@ def describe(info, key=None):
         lines.append("待查 " + "，".join(warnings))
     if info["open_bindings"]:
         lines.append("待同一绑定复查 " + str(dict(Counter(x["metric"] for x in info["open_bindings"]))))
+    saved = info.get("repairs")
+    if saved and saved.get("failure_uses"):
+        lines.append(f'相位原问题通过后继验证 {saved["closed_problems"]}/{saved["failure_uses"]}，'
+                     f'部分验证 {saved["partial_problems"]}，成员 {fraction(info["effects"], "phase_member_verified")}，'
+                     f'待核 {saved["pending"]}，再错 {saved["reopened"]}，'
+                     f'独立再用 {saved["reused_versions"]} 版，实际 {saved["reuse_events"]} 次签发')
     recent = info.get("latest_check") or {}
     foundation = recent.get("foundation") or {}
     for name, point in foundation.get("endpoint", {}).get("first_by_origin", {}).items():
@@ -124,7 +135,8 @@ def describe(info, key=None):
         lines.append(f'在库规则 {watch["active"]}  {watch["state"]}')
     for key, reading in recent.get("growth_review", {}).items():
         if reading["status"] in ("lower", "lower_twice", "lost_observations"):
-            series = "→".join(f'{row["hits"]}/{row["trials"]}' for row in reversed(reading["windows"]))
+            series = "→".join(f'{row["hits"]}/{row["trials"]}' if row["trials"] else "未知"
+                              for row in reversed(reading["windows"]))
             lines.append(f'{key} 扩容同窗 {series}')
     return "  ".join(lines)
 

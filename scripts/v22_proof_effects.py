@@ -202,17 +202,15 @@ def summarize(task, rows, steps, width):
         histories.setdefault(key, History(width)).update(position, all(results))
         counts.update(compared_groups=1, correct_groups=int(all(results)))
     history = {key: h.read() for key, h in histories.items() if h.start or h.trials >= width}
-    scores = rates(task, counts)
-    pending = {}
+    pending, problem = {}, {}
     if task == "61":
-        reuse = {row["use"]: row["verdict"] for row in rows if row["kind"] == "reuse"}
-        for row in rows:
-            if row["kind"] == "grounding" and row["verdict"] == "refuted":
-                pending[row["use"]] = row["step"]
-            if row["kind"] == "revision" and any(reuse[u] == "supported" for u in row["reuses"]):
-                pending.pop(row["failure"], None)
+        from scripts.v22_repair_review import repair_review
+        additional, pending, cases = repair_review(rows, steps)
+        counts.update(additional)
+        problem = dict(problems=cases)
+    scores = rates(task, counts)
     last = steps[-1]["step"] if steps else None
-    return dict(counts=dict(counts), rates=scores, first_error=first, history=history, evidence=identity(rows),
+    return dict(**problem, counts=dict(counts), rates=scores, first_error=first, history=history, evidence=identity(rows),
                 last_checked=last, pending={key: dict(since=n, age=last-n) for key, n in pending.items()},
                 status="checked" if any(r["trials"] for r in scores.values()) else "no_opportunity")
 
@@ -230,6 +228,7 @@ class ProofEffects:
         self.steps, self.rows = [], {k: [] for k in TASK_RATES}
         self.records, self.offers, self.approvals = {}, {}, {}
         self.used_groups = set()
+        self.offered_revisions = defaultdict(list)
         self.lengths = defaultdict(set)
         self.seen = set()
         self.enabled = self.session.get("scoped_use_version") == 5 and not self.session["frozen"]
@@ -394,6 +393,13 @@ class ProofEffects:
                         self.images.pop(name)
                         self.grants.pop(name, None)
                 if not paid:
+                    if live and grant and bound and call["proposed"] and not chosen:
+                        # The unchosen command has no outcome. Only the earlier, public input
+                        # can show that a separate request for this version was possible.
+                        self.offered_revisions[name].append(dict(
+                            step=step["step"], event=step["event"], command=call["command"], slot=slot,
+                            approval=grant["id"], seal=response["seal"], before=step["before"],
+                            prior_group=self.sources.groups.get(step["before"])))
                     unpaid[reason] += 1
                     continue
                 valid = (bound and chosen and use["definition"] == name and use["slot"] == slot
@@ -406,7 +412,7 @@ class ProofEffects:
                             command=call["command"], slot=slot, bound=bound, selected=paid,
                             valid=valid, use=use["id"], reader=use["role"],
                             admission=part["admission"], verdict=verdict, reason=reason, stage=stage,
-                            first_wrong=wrong[0] if wrong else None)
+                            purpose=use["question"], wrong=wrong or [], first_wrong=wrong[0] if wrong else None)
             if unpaid:
                 # One reference to the original sealed call recovers all candidate slots.
                 self.append("61", "unpaid", problem=response["seal"], command=call["command"], reasons=dict(unpaid))
@@ -585,7 +591,8 @@ class ProofEffects:
                         and row["binding"] == item["binding"]
                         and row["admission"] == item["admission"] and row["phase"]["index"] == item["phase"]
                         and row["stage"] == item["decision"] and row["verdict"] == item["verdict"]
-                        and row["first_wrong"] == next(iter(item["wrong"]), None), "changed grounded phase result")
+                        and row["purpose"] == item["question"] and row["wrong"] == item["wrong"],
+                        "changed grounded phase result")
                 checked.add(use)
         require(checked == paid.keys(), "missing independent grounded result")
         reused, applications = set(), defaultdict(list)
@@ -602,8 +609,8 @@ class ProofEffects:
             uses = []
             if grant:
                 protected = set(grant["source_groups"]) | {grant["group"], by_event[failure["event"]]["group"]}
-                held = {grant["before"], grant["event"]} | {
-                    e for source in link["child"]["sources"] for e in source.values()}
+                training = {e for source in link["child"]["sources"] for e in source.values()}
+                held = {grant["before"], grant["event"]} | training
                 for row in applications[child]:
                     current = by_event[row["event"]]
                     require(grant["id"] == row["admission"] and current["step"] > by_event[grant["event"]]["step"]
@@ -623,7 +630,11 @@ class ProofEffects:
             self.rows["61"].append(dict(kind="revision", step=birth["step"], event=birth["event"],
                                         problem=failure["problem"], version=child, parent=parent,
                                         failure=failure["use"], witnesses=link["witnesses"],
-                                        approval=grant and grant["id"], reuses=uses))
+                                        approval=grant and grant["id"], reuses=uses,
+                                        validation=grant and link["validation"]["use"],
+                                        training_groups=grant["source_groups"] if grant else [],
+                                        training_inputs=sorted(training) if grant else [],
+                                        offers=self.offered_revisions.get(child, []) if grant else []))
         self.rows["61"].sort(key=lambda r: r["step"])
 
     def finish(self, summary):

@@ -40,7 +40,7 @@ skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.",
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
-          "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
+          "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",
           "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",

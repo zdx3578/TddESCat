@@ -135,7 +135,7 @@ def shift(prior, current):
 
 
 def revisit_failures(pending, detail, counts, step):
-    """Close a concrete error only when the same question is scored again."""
+    """Track identical-program retries. Cross-version effects require the paid phase review."""
     findings, observations = [], {}
     for claim in detail["claims"]:
         if claim["kind"] == "operational":

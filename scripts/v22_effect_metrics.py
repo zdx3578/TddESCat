@@ -70,6 +70,11 @@ PROOFS = {
         "grounding_valid": ("valid", "selected"),
         "grounding_realized": ("realized", "comparable"),
         "grounding_repaired": ("repaired", "independent_reuses"),
+        "phase_problem_revised": ("with_revision", "failure_uses"),
+        "phase_problem_verified": ("closed_problems", "failure_uses"),
+        "phase_problem_reopened": ("reopened", "ever_verified"),
+        "phase_member_verified": ("verified_members", "failed_members"),
+        "phase_revision_reuse": ("reused_versions", "eligible_versions"),
     },
 }
 

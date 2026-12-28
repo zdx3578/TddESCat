@@ -480,6 +480,7 @@ PYTHON_PROBES = {
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),
     "test_v22_proof_effects.Sources.": (60,),
+    "test_v22_repair_review.": (20, 35, 61),
     "test_v22_proof_effects.Grounding.": (61,),
     "test_v22_feedback_effects.": (30, 67, 68, 69, 77),
     "test_v22_foundation.": (7, 9, 23),
