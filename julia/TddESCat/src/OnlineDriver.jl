@@ -1688,6 +1688,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         if relation_tasks && haskey(backends,"circuit_query")
+            # Preserve the precondition even when the design yields no prediction.
+            # Isolated probes have no access to the ensemble.
+            available=!isnothing(responses.ensemble)
+            decision_record["special_circuit_duty"]=(;version=1,model_available=available,
+                scope=available ? responses.scope : nothing)
             design_key=action_key(item.action)
             selected_designs=haskey(output_distinctions.prepared,design_key) ? output_distinctions.prepared : circuit_designs
             control=(;choice=selected,proofs=decision_record["adopted_proofs"],program=program_note,
