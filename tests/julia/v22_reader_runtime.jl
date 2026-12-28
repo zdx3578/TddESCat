@@ -6,6 +6,59 @@ const N=T.NativeActionCategory
 include(joinpath(@__DIR__,"../bench/v22_response_fixture.jl"))
 
 N.with_backend(N.contract()) do
+    @testset "同一绑定的点击读数只限制有保持见证的竞争变化" begin
+        function trial(color;split=false)
+            k=T.OnlineKnowledge()
+            m=A.Memory(solve=N.solve)
+            initial=fill(UInt8(9),6,7)
+            initial[2:3,3].=1
+            initial[2,4]=7
+            split && (initial[2,2]=7)
+            after=copy(initial); after[2:3,3].=0
+            for (i,(x,image)) in enumerate(((3,after),(1,initial)))
+                root=observation("s$i",nothing,initial,Dict("id"=>0),2i-1)
+                step=observation("e$i","s$i",image,Dict("id"=>6,"x"=>x,"y"=>1),2i)
+                record!(k,root,step)
+            end
+            frame=circshift(initial,(1,1))
+            frame[3,5]=color
+            entry=observation("u",nothing,frame,Dict("id"=>0),5)
+            prefix=T.prepare_response_prefix!(m,k,entry,Dict();locked=false)
+            decision=T.ranked_public_actions(k,entry.observation,[0],Dict{T.PublicActionKey,Int}(),1;
+                role_points=prefix.points)
+            assigned=T.admit_response_roles(prefix,m,k,entry,decision,1)
+            report=T.freeze_response_domain(assigned,decision.ranked)
+            pack(t)=(;before=t.sample.before_id,event=t.sample.event_id,command=T.action_key(t.action),
+                prior=collect.(eachrow(t.sample.before)),after=collect.(eachrow(t.sample.after)))
+            (;report,history=pack.(k.trials),frame=collect.(eachrow(frame)),
+                candidates=[(;row.action) for row in decision.ranked])
+        end
+        samples=[trial(7),trial(9),trial(0),trial(7;split=true)]
+        for (sample,status,witness) in zip(samples,(:change,:hold,:unknown,:split),((1,0),(2,0),(0,0),(1,2)))
+            joint=sample.report.joint
+            @test joint.version==2 && sample.report.counts["contact_uses"]==1
+            @test only(joint.contacts)==(;slot=1,color=Int(sample.frame[3][5]),status,witness)
+            @test length(sample.report.offers)==Int(status!==:hold)
+            @test length(joint.rejected)==Int(status===:hold)
+            @test isempty(only(joint.proofs).core)==(status!==:hold)
+        end
+        # Relearn the same public program after a duplicate, then an
+        # opposing receipt. Retraction must re-enable the narrower image.
+        site=(0,0)
+        index=(;records=[(;prior=fill(UInt8(v),1,1),change=(;command=(6,0,0))) for v in (9,9,7,9)])
+        examples=[A.RoleExample(i,site,(6,0,0),0,[v,1]) for (i,v) in enumerate((1,1,0,0))]
+        function fit(examples)
+            role=(;examples,pattern=[(0,0,1),(0,1,1)])
+            A.contact_image(A.ACTIVE_QUOTIENT[],index,role)
+        end
+        split=fit(examples)
+        @test split.ids==[1,3,4]
+        @test split.ids[collect(split.proof.witness)]==[1,4]
+        restored=fit(examples[1:3])
+        @test restored.proof.witness==(0,0) && restored.ids==[1,3]
+        @test restored.labels[restored.proof.table]==[false,true]
+        isempty(ARGS) || T.atomic_json(only(ARGS)*".contact",samples)
+    end
     @testset "真实签发前的同距反例、生成程序、冻结与竞争贡献" begin
         k=T.OnlineKnowledge()
         m=A.Memory(solve=N.solve)

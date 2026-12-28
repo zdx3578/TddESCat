@@ -72,7 +72,7 @@ def _commands(pattern, examples, answers, inputs, axes, origin, moved, menu, fra
             yield hold, cmd, values
 
 
-def independent_roles(history, before, menu, version, previous):
+def independent_roles(history, before, menu, version, previous, *, holds=None):
     """Exhaust observed command fibres only. No supplied candidate, count or answer is an input."""
     prior = {r["event"]: r for r in history}
     targets, writers = {}, defaultdict(set)
@@ -85,6 +85,15 @@ def independent_roles(history, before, menu, version, previous):
                   for key in axes]
         positives = {(projection(v, axes[0]), v["command"]) for v, result in zip(inputs, answers, strict=True)
                      if result is not None and result != baseline}
+        contact = defaultdict(set)
+        if holds is not None:
+            for row, (u, v) in rows:
+                a, x, y = row["command"]
+                if a == 6:
+                    kept = all(row["after"][v+dy, u+dx] == old for dx, dy, old in pattern)
+                    contact[int(row["prior"][y, x])].add(bool(kept))
+            if any(len(answers_at) != 1 for answers_at in contact.values()):
+                contact.clear()
         for origin in locations:
             rivals, feasible = set(), {}
             for hold, cmd, values in _commands(pattern, rows, answers, inputs, axes, origin, moved, menu, before):
@@ -110,13 +119,17 @@ def independent_roles(history, before, menu, version, previous):
                     computed[answer] = identity(points)
                     targets[computed[answer]] = points
                 writers[computed[answer]].add(cmd)
+                if cmd[0] == 6 and contact.get(int(before[cmd[2], cmd[1]])) == {True}:
+                    holds.update((cmd, x, y, old) for x, y, old, _ in targets[computed[answer]])
     return targets, writers
 
 
-def joint_solutions(targets, writers):
+def joint_solutions(targets, writers, *, holds=()):
     """One command must meet all obligations even when overlapping writers disagree."""
     claims = defaultdict(dict)
     conflicts = defaultdict(set)
+    for cmd, x, y, old in holds:
+        claims[cmd][x, y] = old
     for goal, commands in writers.items():
         for cmd in commands:
             for x, y, _, value in targets[goal]:
@@ -138,9 +151,10 @@ def reconstructed_goals(report, history, prior, before, current, claims, arbitra
             "goal history contains a future or duplicate receipt")
     previous = history[before]["command"][0] if before in ids else 0
     frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
-    targets, writers = independent_roles([history[k] for k in ids], frame, prior["available_actions"],
-                                         report.get("member_version", 1), previous)
     joint = report.get("joint") or {}
+    holds = set() if joint.get("version") == 2 else None
+    targets, writers = independent_roles([history[k] for k in ids], frame, prior["available_actions"],
+                                         report.get("member_version", 1), previous, holds=holds)
     offers = report["offers"]
     prepared, retained, consumed, issued = (defaultdict(set) for _ in range(4))
     readers = {c["operational_probe"]["supplier"] for c in arbitration["candidates"]
@@ -164,7 +178,7 @@ def reconstructed_goals(report, history, prior, before, current, claims, arbitra
         anchor = offers[index-1] if index > 0 else joint["rejected"][-index-1]
         require(anchor["target"] not in cores, "repeated joint proof")
         cores[anchor["target"]] = proof["core"]
-    solutions = joint_solutions(targets, writers)
+    solutions = joint_solutions(targets, writers, holds=holds or ())
     records, totals = [], Counter()
     for goal in sorted(writers.keys() | prepared.keys()):
         possible, selected = writers[goal], solutions.get(goal, set())

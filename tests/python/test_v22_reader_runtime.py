@@ -69,3 +69,80 @@ class LivePolicy(unittest.TestCase):
             p["version"] = digest(dict(program=program, atoms=p["atoms"]))
             with self.assertRaisesRegex(ValueError, "unverified reader frontier"):
                 audit_domain(**changed, before="u", menu=[1, 2, 5, 6, 7])
+
+    def test_contact_competition_audited_before_ranking(self):
+        from collections import Counter
+        import numpy as np
+        from scripts.v22_foundation import contact_effects
+        from scripts.v22_goal_producers import independent_roles, joint_solutions
+
+        cases = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_contact.json").read_bytes())
+        menu = [1, 2, 5, 6, 7]
+        for data, status in zip(cases, ("change", "hold", "unknown", "split"), strict=True):
+            report = data["report"]
+            joint = report["joint"]
+            with self.subTest(status=status):
+                paid = audit_domain(**deepcopy(data), before="u", menu=menu)
+                self.assertEqual(len(paid), int(status != "hold"))
+                contact, = joint["contacts"]
+                self.assertEqual(contact["status"], status)
+                for name, value in (("witness", [0, 1]), ("status", "bad"), ("color", -1), ("slot", True)):
+                    changed = deepcopy(data)
+                    changed["report"]["joint"]["contacts"][0][name] = value
+                    with self.assertRaisesRegex(ValueError, "contact"):
+                        audit_domain(**changed, before="u", menu=menu)
+                before = np.asarray(data["frame"])
+                history = [dict(row, prior=np.asarray(row["prior"]), after=np.asarray(row["after"]))
+                           for row in data["history"]]
+                holds = set()
+                targets, writers = independent_roles(history, before, menu, report.get("member_version", 1), 0,
+                                                     holds=holds)
+                self.assertIn((6, 4, 2), set().union(*writers.values()))
+                actual = joint_solutions(targets, writers, holds=holds)
+                self.assertEqual((6, 4, 2) in set().union(*actual.values()), status != "hold")
+                counts = Counter()
+                result = contact_effects(report, [6, 0, 0], before, before, counts, {})
+                self.assertEqual((result["compared"], counts["contact_tested"]), (0, 0))
+                self.assertEqual(counts["contact_answers"], int(status in ("hold", "change")))
+                for changes in (False, True):
+                    after = before.copy()
+                    if changes:
+                        after[2, 3] = 0
+                    counts = Counter()
+                    result = contact_effects(report, [6, 4, 2], before, after, counts, {})
+                    valid = status in ("hold", "change")
+                    self.assertEqual(counts["contact_tested"], int(valid))
+                    self.assertEqual(counts["contact_correct"], int(valid and (changes == (status == "change"))))
+                    self.assertEqual(result["first"] is not None, valid and (changes != (status == "change")))
+
+    def test_legacy_joint_domain_has_no_contact_score(self):
+        data = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_runtime.json").read_bytes())
+        report = data["report"]
+        report["counts"].pop("contact_uses")
+        report["joint"].pop("contacts")
+        report["joint"]["version"] = 1
+        self.assertEqual(len(audit_domain(**data, before="u", menu=[1, 2, 5, 6, 7])), 1)
+
+    def test_conflict_does_not_suppress_unobserved_contact(self):
+        from collections import Counter
+        import numpy as np
+        from scripts.v22_foundation import contact_effects
+        from scripts.v22_operational import checked_contacts
+        case = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_contact.json").read_bytes())[-1]
+        report = case["report"]
+        program = report["programs"][0]
+        joint = report["joint"]
+        incoming = np.array(case["frame"])
+        incoming[2, 4] = 6
+        entry = joint["contacts"][0]
+        entry.update(color=6, status="split_unknown")
+        examples = [(dict(r, prior=np.array(r["prior"]), after=np.array(r["after"])), origin)
+                    for r, (_, origin) in zip(case["history"], program["atoms"], strict=True)]
+        proofs = [(program["pattern"], [], examples)]
+        rows = [(report["offers"][0], {})]
+        self.assertEqual(checked_contacts(rows, joint, proofs, [], incoming), set())
+        seen = contact_effects(report, [6, 4, 2], incoming, incoming, Counter(), {})
+        self.assertEqual(seen["pending"], {"split_unknown": 1})
+        entry["status"] = "split"
+        with self.assertRaisesRegex(ValueError, "counterexample"):
+            checked_contacts(rows, joint, proofs, [], incoming)

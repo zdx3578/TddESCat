@@ -208,7 +208,7 @@ SPECIALIST = {
     "julia-v22_checkpoint_edges": (6, 58),
     "julia-v22_checkpoint_chunks": (6, 58, 59),
     "julia-v22_revision_conditions": (23, 58, 59),
-    "julia-v22_reader_runtime": (12, 14, 17, 19, 25, 71),
+    "julia-v22_reader_runtime": (9, 12, 14, 17, 19, 25, 28, 71),
     "julia-v22_information_orders": (31, 32, 53, 55),
     "julia-v22_information_routes": (31, 32, 53, 55),
     "julia-v22_role_review": (12, 13, 15, 17, 35),

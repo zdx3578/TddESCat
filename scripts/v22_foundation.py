@@ -22,6 +22,9 @@ READINGS = {
     "return_coverage": ("return_truth", "restored"),
     "object_change": ("bound_change_right", "bound_change"),
     "object_hold": ("bound_hold_right", "bound_hold"),
+    "contact_coverage": ("contact_answers", "contact_queries"),
+    "contact_accuracy": ("contact_correct", "contact_tested"),
+    "contact_holds": ("contact_hold_correct", "contact_hold"),
     "object_joint": ("bound_intact", "bound_sets"),
     "object_mixed": ("bound_mixed_right", "bound_mixed"),
     "object_composed": ("bound_composed", "bound_sets"),
@@ -171,6 +174,55 @@ def bound_groups(claims, outputs, after, order, counts, signals):
         counts.update(bound_order_known=1, bound_order_right=int(matched))
         signals["object_and_process"] = matched
     return dict(status="passed" if ok else "failed", sets=len(groups), obligations=len(obligations), first=first)
+
+
+def contact_effects(report, command, before, after, counts, signals):
+    """Score the binary competitor only on the actual command.
+    A rejected alternative needs its own intervention unless the same command
+    was independently issued. A binary change is not a correct full target.
+    """
+    joint = report.get("joint") or {}
+    if joint.get("version") != 2:
+        return None
+    rows = joint["contacts"]
+    require(len(rows) == report["counts"]["contact_uses"], "unaccounted contact trial")
+    seen, tested, waiting, first = set(), {}, Counter(), None
+    for row in rows:
+        slot, answer = row["slot"], row["status"]
+        require(1 <= slot <= len(joint["order"]) and slot not in seen
+                and answer in ("unknown", "split", "split_unknown", "change", "hold"), "unbound contact claim")
+        seen.add(slot)
+        k = joint["order"][slot-1]
+        offer = report["offers"][k-1] if k > 0 else joint["rejected"][-k-1]
+        p = offer["program"]
+        program = report["programs"][p-1] if p > 0 else joint["programs"][-p-1]
+        a, u, v = offer["command"]
+        require(a == 6 and row["color"] == int(before[v, u]) and (answer != "hold" or k < 0),
+                "contact binding changed")
+        counts["contact_queries"] += 1
+        if answer in ("unknown", "split", "split_unknown"):
+            waiting[answer] += 1
+            continue
+        counts["contact_answers"] += 1
+        if tuple(offer["command"]) != tuple(command):
+            waiting["other_command/"+answer] += 1
+            continue
+        key = program["version"], tuple(offer["origin"])
+        if key in tested:
+            require(tested[key] == answer, "conflicting duplicate contact")
+            continue
+        tested[key] = answer
+        x, y = key[1]
+        changed = any(int(after[y+dy, x+dx]) != old for dx, dy, old in program["pattern"])
+        ok = changed == (answer == "change")
+        counts.update(contact_tested=1, contact_correct=int(ok), contact_hold=int(answer == "hold"),
+                      contact_hold_correct=int(answer == "hold" and ok))
+        if not ok and first is None:
+            first = dict(slot=slot, program=key[0], origin=list(key[1]), color=row["color"],
+                         answer=answer, witness=row["witness"], actual="change" if changed else "hold")
+    if tested:
+        signals["contact_correct"] = first is None
+    return dict(queries=len(rows), compared=len(tested), pending=dict(waiting), first=first)
 
 
 def observe_foundation(ticket, before, after, phases, truth, outputs, claims, counts, signals):

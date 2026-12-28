@@ -58,6 +58,6 @@
     "66": ["repeat_repaired"],
     "76": ["receipt_comparability"],
     "07": ["ordered", "ordered_coverage", "phase_precision", "phase_recall", "phase_change_coverage", "phase_all_recall", "participation_coverage", "participation_precision", "participation_recall", "return_coverage", "return_recall", "process_and_screen", "final_recall"],
-    "09": ["objects", "stable_group", "object_change", "object_hold", "object_joint", "object_mixed", "object_composed", "object_and_process", "object_process_coverage"]
+    "09": ["objects", "stable_group", "object_change", "object_hold", "object_joint", "contact_coverage", "contact_accuracy", "contact_holds", "object_mixed", "object_composed", "object_and_process", "object_process_coverage"]
   }
 }

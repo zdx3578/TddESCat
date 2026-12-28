@@ -78,7 +78,8 @@ function joint_admission(joint,index,slots,n)
         order[joint.rejected[j]]=-j
     end
     allunique(order) && !any(iszero,order) || error("Unbound preimage row")
-    (;version=1,order,rejected,programs,proofs=joint.proofs)
+    record=(;version=1,order,rejected,programs,proofs=joint.proofs)
+    hasproperty(joint,:contacts) ? merge(record,(;version=2,joint.contacts)) : record
 end
 
 function admit_response_roles(prefix,memory,knowledge,entry,decision,capacity)

@@ -117,7 +117,7 @@ class TestOperational(unittest.TestCase):
             elif key == "work":
                 report["counts"]["joint_columns"] += 1
             else:
-                report["joint"][key] = {"order": [1, 1], "proofs": [], "version": 2}[key]
+                report["joint"][key] = {"order": [1, 1], "proofs": [], "version": 1}[key]
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify(sample)
 

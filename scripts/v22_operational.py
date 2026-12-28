@@ -417,11 +417,66 @@ def check_capacity(report, frame, menu, candidates):
             {x[1:] for x in actual if x[0] == 6} == eligible, "capacity or compulsory click drift")
 
 
+def checked_contacts(rows, joint, proofs, local_checks, frame):
+    """Recover the competing change/hold relation from the original clicks.
+    A split anywhere defeats that reader. Unobserved values abstain.
+    """
+    data, holds = {}, set()
+    entries = iter(joint["contacts"])
+    for slot, (offer, actual) in enumerate(rows, 1):
+        command = tuple(offer["command"])
+        if command[0] != 6:
+            continue
+        entry = next(entries, None)
+        color = int(frame[command[2], command[1]])
+        require(entry and set(entry) == {"slot", "color", "status", "witness"}
+                and type(entry["slot"]) is type(entry["color"]) is int
+                and entry["slot"] == slot and entry["color"] == color, "changed contact query")
+        p = offer["program"]
+        if p not in data:
+            pattern, _, examples, *_ = proofs[p-1] if p > 0 else local_checks[-p-1]
+            image, records = defaultdict(dict), {}
+            for i, (row, (u, v)) in enumerate(examples, 1):
+                a, x, y = row["command"]
+                if a != 6:
+                    continue
+                value = int(row["prior"][y, x])
+                changed = any(int(row["after"][v+dy, u+dx]) != old for dx, dy, old in pattern)
+                image[value].setdefault(changed, i)
+                records[i] = (value, changed)
+            require(records, "absent contact sources")
+            data[p] = image, records, any(len(v) > 1 for v in image.values())
+        image, records, split = data[p]
+        pair = entry["witness"]
+        require(type(pair) is list and len(pair) == 2 and all(type(k) is int for k in pair),
+                "invalid contact witness")
+        i, j = pair
+        if split:
+            expected = "split" if color in image else "split_unknown"
+            require(entry["status"] == expected and i in records and j in records and i < j
+                    and records[i][0] == records[j][0] and records[i][1] != records[j][1],
+                    "lost contact counterexample")
+        elif color not in image:
+            require(entry["status"] == "unknown" and i == j == 0, "invented contact")
+        else:
+            (changed, source), = image[color].items()
+            require(entry["status"] == ("change" if changed else "hold")
+                    and i == source and j == 0, "unsupported contact answer")
+            if not changed:
+                holds.update((command, x, y, old) for x, y, old, _ in actual["targets"])
+    require(next(entries, None) is None, "extra contact query")
+    return holds
+
+
 def joint_images(report, accepted, programs, proofs, source, patterns, events, frame, menu, last, attempts):
     """Rebuild every pre-rank supplier from public frames, including removed rows."""
     joint = report["joint"]
-    require(set(joint) == {"version", "order", "programs", "rejected", "proofs"} and
-            type(joint["version"]) is int and joint["version"] == 1 and not report["stamp"]["locked"],
+    contact = "contact_uses" in report["counts"]
+    fields = {"version", "order", "programs", "rejected", "proofs"}
+    if contact:
+        fields.add("contacts")
+    require(set(joint) == fields and type(joint["version"]) is int and joint["version"] == (2 if contact else 1)
+            and not report["stamp"]["locked"],
             "invalid joint image")
     expected = list(range(1, len(accepted)+1)) + list(range(-len(joint["rejected"]), 0))
     require(expected and all(type(k) is int for k in joint["order"])
@@ -454,10 +509,15 @@ def joint_images(report, accepted, programs, proofs, source, patterns, events, f
             else rejected[-k-1] for k in joint["order"]]
     require(len({(r["program"], tuple(r["origin"]), r["group"], tuple(r["command"])) for r, _ in rows})
             == len(rows), "repeated preimage supplier")
-    verify_joint_images(rows, joint, report["counts"])
+    holds = set()
+    if contact:
+        n = report["counts"]["contact_uses"]
+        require(type(n) is int and n == len(joint["contacts"]), "lost contact readings")
+        holds = checked_contacts(rows, joint, proofs, local_checks, frame)
+    verify_joint_images(rows, joint, report["counts"], holds)
 
 
-def verify_joint_images(rows, joint, counts):
+def verify_joint_images(rows, joint, counts, holds=()):
     # Different observations of one site remain visible before deciding
     # whether any candidate has a simultaneous solution.
     scopes, writes = defaultdict(list), defaultdict(set)
@@ -465,6 +525,8 @@ def verify_joint_images(rows, joint, counts):
         scopes[tuple(t[:3] for t in actual["targets"])].append(i)
         for x, y, _, value in actual["targets"]:
             writes[tuple(offer["command"]), x, y].add(value)
+    for command, x, y, old in holds:
+        writes[command, x, y].add(old)
     evidence = iter(joint["proofs"])
     physical, chosen, totals = set(), set(), Counter()
     for domain, group in scopes.items():

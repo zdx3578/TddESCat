@@ -6,6 +6,16 @@ const A=Effects
 
 with_test_kernel(only(ARGS)) do worker
     @testset "同令同址的不相容输出拒绝全部作者，预测顺序保留首个最大范围" begin
+        # A split in the known region is evidence even when the current
+        # colour is new. Neither case produces a certified hold.
+        index=(;records=[(;prior=fill(UInt8(2),2,2),change=(;command=(6,0,0))) for i in 1:2])
+        examples=[A.RoleExample(i,(0,0),(6,0,0),0,[v,1]) for (i,v) in enumerate((1,0))]
+        model=(;examples,pattern=[(0,0,1),(0,1,1)])
+        proposal=(;role=model,command=(6,0,0),targets=[(0,0,1,0)])
+        blocked=Dict{Int,BitSet}()
+        readings=A.contact_reviews!(worker,index,fill(UInt8(3),2,2),[proposal],blocked)
+        @test only(readings)==(;slot=1,color=3,status=:split_unknown,witness=(1,2))
+        @test isempty(blocked)
         rng=MersenneTwister(503)
         for i in 1:250
             jobs=[(;pattern=1:rand(rng,1:6)) for _ in 1:rand(rng,1:7)]

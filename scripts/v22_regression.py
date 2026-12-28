@@ -281,6 +281,7 @@ class Checks:
         for sample, source in (("scoped_programs", "programs.json"), ("admission", "admission.json"), ("admission_phases", "admission.json.phases"),
                                ("admission_translated", "admission.json.translated"),
                                ("transfer", "transfer.json"), ("reader_runtime", "reader_runtime.json"),
+                               ("reader_contact", "reader_runtime.json.contact"),
                                ("guard_recovery", "guard_recovery.json"), ("position_recovery", "position_recovery.json"),
                                ("position_reuse", "position_reuse.json"), ("scoped_evidence", "scoped_evidence.json")):
             if json.loads((out/source).read_bytes()) != json.loads(

@@ -390,12 +390,94 @@ function joint_role_image!(plan,worker,pending,blocked)
     deleteat!(pending,rejected)
 end
 
-function apply_projection_review!(worker,work,plan,jobs,pending)
+# A click can have two sufficient readings on exactly the same original
+# rows. The directed offsets predict a change. A contact reading can refute
+# that *binary* part of the prediction, never certify the resulting colours.
+# Build the image once per fitted table, including disputed geometry and
+# exposures. A conflicting, unobserved or non-click fibre grants no veto.
+function contact_image(worker,index,role)
+    ids=Int[]
+    colors=Int[]
+    actions=Bool[]
+    anchors=Dict{Int,Int}()
+    seen=Set{Tuple{Int,Bool}}()
+    for (i,e) in pairs(role.examples)
+        a,x,y=e.command
+        a==6 || continue
+        source=index.records[e.id]
+        source.change.command==e.command || error("Unbound click source")
+        value=Int(source.prior[y+1,x+1])
+        changed=any(j->role.pattern[j][3]!=e.answer[j],eachindex(role.pattern))
+        # Equal (reading, effect) pairs have one equation, even on many
+        # bindings. Keep the first raw row of *each* side of a conflict.
+        pair=(value,changed)
+        pair in seen && continue
+        push!(seen,pair)
+        push!(ids,i)
+        push!(colors,value)
+        push!(actions,changed)
+        get!(anchors,value,length(ids))
+    end
+    isempty(ids) && error("No click source for a pointer proposal")
+    # Keep the original indices for retraction, even when the numeric
+    # partition and the two answer classes were already solved elsewhere.
+    labels=unique(actions)
+    proof=quotient_factor!(worker,[quotient_codes(colors)],quotient_codes(actions))
+    (;ids,anchors,proof,labels)
+end
+
+function contact_reviews!(worker,index,frame,pending,blocked)
+    images=IdDict{Any,NamedTuple}()
+    rows=NamedTuple[]
+    holds=Set{Tuple{Command,Address}}()
+    for (slot,offer) in pairs(pending)
+        a,x,y=offer.command
+        a==6 || continue
+        image=get!(images,offer.role.examples) do
+            contact_image(worker,index,offer.role)
+        end
+        color=Int(frame[y+1,x+1])
+        k=get(image.anchors,color,0)
+        conflict=image.proof.witness
+        if conflict!=(0,0)
+            status=k==0 ? :split_unknown : :split
+            witness=(image.ids[conflict[1]],image.ids[conflict[2]])
+        elseif k==0
+            status=:unknown
+            witness=(0,0)
+        else
+            status=image.labels[image.proof.table[image.proof.classes[k]]] ? :change : :hold
+            witness=(image.ids[k],0)
+            if status===:hold
+                for e in offer.targets
+                    push!(holds,(offer.command,e[1:2]))
+                end
+            end
+        end
+        push!(rows,(;slot,color,status,witness))
+    end
+    # Every writer of a changed site must respect the competing whole
+    # hold. Leave existing contradictions and obligations intact.
+    if !isempty(holds)
+        for (slot,offer) in pairs(pending), (j,e) in pairs(offer.targets)
+            e[3]!=e[4] && (offer.command,e[1:2]) in holds || continue
+            push!(get!(BitSet,blocked,slot),j)
+        end
+    end
+    rows
+end
+
+function apply_projection_review!(worker,work,plan,jobs,pending;index=nothing,frame=nothing)
     isempty(jobs) && return
     review=review_projections(worker,jobs,pending)
     next=jobs[review.job]
     work.expected=(next.pattern,first(next.origins))
+    contacts=isnothing(index) ? nothing : contact_reviews!(worker,index,frame,pending,review.blocked)
     joint_role_image!(plan,worker,pending,review.blocked)
+    if !isnothing(contacts) && !isnothing(plan.joint)
+        plan.joint=merge(plan.joint,(;contacts))
+        count_offer!(plan,:contact_uses,length(contacts))
+    end
 end
 
 # A translation is a question about this site, never a new structural
@@ -492,7 +574,7 @@ function propose_roles(worker,index,frame,menu,attempts;previous=0,bind=rebind_r
         end
         at==length(response)+1 || error("Trailing member responses")
     end
-    apply_projection_review!(worker,work,plan,jobs,pending)
+    apply_projection_review!(worker,work,plan,jobs,pending;index,frame)
     plan.projection=projection_diagnosis(index.work,work)
     haskey(index.counters,:multi_window) && (plan.projection=merge(plan.projection,(version=2,)))
     isnothing(translations) || (plan.projection=merge(plan.projection,(;translations)))

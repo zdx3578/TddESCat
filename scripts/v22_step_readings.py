@@ -6,7 +6,7 @@ import numpy as np
 from scripts.v14_public_prefix import receipt_boundary
 from scripts.v21_scoped_claims import final_programs
 from scripts.v22_commitment import comparison_ticket
-from scripts.v22_foundation import observe_foundation
+from scripts.v22_foundation import contact_effects, observe_foundation
 from scripts.v22_health import checked_changes, forecast_metrics, identity, observe, require
 from scripts.v22_object_history import classify_law, sufficient_readings
 from scripts.v22_operational import action, legal
@@ -432,6 +432,9 @@ def read_step(event, decision, prior, data, previous, laws, step):
     signals.update(checks)
     details["foundation"] = observe_foundation(ticket, before, frames[-1], phases, truth, outputs,
                                                 claims, counts, signals)
+    contacts = contact_effects(report, cmd, before, frames[-1], counts, signals)
+    if contacts is not None:
+        details["foundation"]["contact"] = contacts
     if measured["stable_compared"]:
         signals["stable_group"] = measured["stable_compared"] == measured["stable_hits"]
     if measured["retest_compared"]:
