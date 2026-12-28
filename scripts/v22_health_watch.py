@@ -30,6 +30,32 @@ def fraction(scores, key):
     return f'{value["hits"]}/{value["trials"]}'
 
 
+def calibration(part):
+    """Compare only settled, same-domain distributions on their original event."""
+    if part is None:
+        return None
+    from scripts.v22_health import identity, require
+    from scripts.v22_special_effects import summarize
+
+    table = part["tasks"]["52"]
+    audit = summarize("52", table["events"], part["steps"], part["width"])
+    require(identity(audit) == identity(table), "changed circuit calibration or first regression")
+    score = audit.get("brier")
+    if score is None:
+        return None
+    return dict(score, worse=audit["counts"]["worse"], first=audit["first_regression"])
+
+
+def probability_report(value):
+    if value is None:
+        return "概率误差 未知"
+    message = (f'概率误差 Brier {value["brier"]:.6f}，基线 {value["baseline_brier"]:.6f}，'
+               f'同域退化 {value["worse"]}/{value["events"]}')
+    if value["first"]:
+        message += f'，首次退化第 {value["first"]["step"]} 步'
+    return message
+
+
 def reviewed_snapshot(file, report):
     """A retry or another build must never settle a different attempt's live readings."""
     game = file.parent.name
@@ -67,7 +93,8 @@ def reviewed_snapshot(file, report):
     if "phase_consumption" in report and "proof_effects" in report:
         table = report["proof_effects"]["tasks"]["61"]
         repairs = dict(table["counts"], pending=len(table["pending"]))
-    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs)
+    return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs,
+                calibration=calibration(report.get("special_effects")))
 
 
 def describe(info, key=None):
@@ -91,6 +118,8 @@ def describe(info, key=None):
                 lines.append("实收后复算  " + "  ".join(name+" "+fraction(rates, name) for name in current["reviewed"]))
             else:
                 lines.append("待实收后复算  " + "  ".join(current["reviewed"]))
+        if key == "52" and info["status"] == "reviewed":
+            lines.append(probability_report(info.get("calibration")))
         lines.append("内核调用  " + (str(current["requests"]) if current["requests"] else "未观察到"))
         return "  ".join(lines)
     labels = [("变化精确", "final_precision"), ("变化召回", "final_recall"),
@@ -104,6 +133,8 @@ def describe(info, key=None):
               ("换位", "translated"), ("算子", "programs"), ("控制", "control"),
               ("控制且整屏", "control_and_frame"), ("计划到期", "goal_due")]
     lines.extend(label+" "+fraction(scores, field) for label, field in labels)
+    if info.get("calibration"):
+        lines.append(probability_report(info["calibration"]))
     warnings = []
     for name, state in info["signals"].items():
         if "/" in name:

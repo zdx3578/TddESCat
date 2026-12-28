@@ -237,6 +237,9 @@ def check(root, source=None):
     ordered = sorted(games, key=lambda g: digest([seed, g]))
     require([row["game"] for row in plan["schedule"]] == ordered, "changed target order")
     baseline = int(digest([seed, "order"]), 16) & 1
+    measured = "v22_transfer_effects.py" in pin["verifier"]["scripts"]
+    require(("transfer_effects" in report) == measured, "unbound transfer effects")
+    effects = []
     total = {"cold": Counter(), "sealed": Counter()}
     costs = {arm: Counter() for arm in total}
     wins = Counter()
@@ -296,9 +299,18 @@ def check(root, source=None):
             total[arm].update(audit["counts"])
             audits[arm] = audit["rows"]
         comparison = check_pairing(game, audits, pair["comparison"])
+        require(("transfer_effects" in pair) == measured, "missing paired effect review")
+        if measured:
+            from scripts.v22_transfer_effects import verify_transfer
+            item = verify_transfer(root, game, audits, pin["config"]["stages"]["diagnosis"])
+            require(digest(item) == digest(pair["transfer_effects"]), "changed paired effect evidence")
+            effects.append(item)
         aligned.update(comparison["aligned"])
         improvements.update(comparison["forecast_change"])
         unmatched.update(comparison["unmatched"])
+    if measured:
+        from scripts.v22_transfer_effects import transfer_batch
+        require(digest(transfer_batch(effects)) == digest(report["transfer_effects"]), "changed transfer effects")
     summary = stage["summary"]
     if windows.report_name(launch) == windows.ARCHIVE:
         require(all(windows.summary(archives[a]) == report["arms"][a]["window_archives"]
@@ -314,6 +326,7 @@ def check(root, source=None):
                                                   actual=costs[a]["charged_actions"], selected=total[a]["actions"],
                                                   wins=wins[a]) for a in total), "altered totals")
     return dict(games=len(games), commit=launch["commit"], actions={k: c["actions"] for k, c in total.items()},
+                transfer_effects=report.get("transfer_effects"),
                 aligned=aligned, counts=total, forecast_change=improvements, unmatched=unmatched)
 
 

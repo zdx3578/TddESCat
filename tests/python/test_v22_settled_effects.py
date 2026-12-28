@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 import unittest
 
-from scripts.v22_effect_metrics import FEEDBACK, SOURCES
+from scripts.v22_effect_metrics import EXTENSIONS, FEEDBACK, SOURCES
 from scripts.v22_health import rate
 from scripts.v22_health_catalog import CONFIG, bind, catalog, coverage, live_rates
 from scripts.v22_settled_effects import attempt, batch, diagnostic, goal_totals, reviewed, score
@@ -22,7 +22,10 @@ def sample():
         part = dict(game="g", last_prefix="p", actions=2, version=1, tasks={})
         for task, rates in group.items():
             item = dict(counts={}, rates=score(rates, {}))
-            if name == "reading_effects":
+            if name in EXTENSIONS:
+                item.update(events=[events[0].copy()])
+                part["steps"] = deepcopy(events)
+            elif name == "reading_effects":
                 item.update(events=[events[1].copy()])
             elif name == "proof_effects":
                 item.update(rows=[events[0].copy()])
@@ -69,6 +72,17 @@ class Reconcile(unittest.TestCase):
         report, _ = sample()
         report["evidence"]["events"][2]["event"] = "e1"
         self.assertRaises(ValueError, attempt, report)
+
+    def test_specialist_summaries_stay_on_the_exact_public_event(self):
+        for name, topics in EXTENSIONS.items():
+            with self.subTest(group=name):
+                for field in ("event", "decision", "action", "segment"):
+                    report, _ = sample()
+                    report[name]["steps"][1][field] = "foreign"
+                    self.assertRaises(ValueError, attempt, report)
+                report, _ = sample()
+                report[name]["tasks"][next(iter(topics))]["events"][0]["step"] = 2
+                self.assertRaises(ValueError, attempt, report)
 
     def test_service_attempt_and_original_question_are_separate(self):
         report, feedback = sample()

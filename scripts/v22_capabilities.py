@@ -167,7 +167,10 @@ SPECIALIST = {
     "julia-v21_role_functions": (41,),
     "julia-v22_position_recovery": (41,),
     "julia-v21_goal_probability": (54,),
+    "julia-v14_active_control": (51,),
+    "special-receipts": (50, 51, 54),
     "julia-v22_literal_batch": (50, 51),
+    "julia-v22_special_effects": (50, 51, 52),
     "transport": (1, 3, 6, 14, 25),
     "v22_authority_trial": (2, 3, 4, 6, 14, 25, 76),
     "julia-v21_scoped_claims": (4, 42, 69),
@@ -474,6 +477,11 @@ PYTHON_PROBES = {
     "test_v22_transfer_sequences.": (62, 63),
     "test_v19_action_category.": (25, 75, 76), "test_v22_read_applications.": (71, 72, 73, 74),
     "test_v22_relation_review.": (33, 36, 37, 59, 64, 76),
+    "test_v22_construct_effects.": (43, 44, 45, 46),
+    "test_v22_numeric_effects.": (47, 48, 49),
+    "test_v22_special_effects.": (50, 51, 52, 54),
+    "test_v22_transfer_effects.": (34, 62, 63),
+    "test_v22_growth_effects.": (53, 56, 57, 70),
     "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
@@ -547,6 +555,11 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "special-receipts": (("test_v22_native_effects.SpecialReceipts",),
+                         {"special.json", "design.json", "failure.json", "goal.json"},
+                         {"test_v22_native_effects.SpecialReceipts.test_role_order_and_slots",
+                          "test_v22_native_effects.SpecialReceipts.test_real_consumer_and_withdrawal",
+                          "test_v22_native_effects.SpecialReceipts.test_risk_offer_without_issuance"}),
     "process-receipts": (("test_v21_process_audit", "test_v21_repeated_coverage"),
                          {"process.json", "coverage.json"},
                          {"test_v21_process_audit.ProcessTests.test_native_signed_learning",
@@ -575,7 +588,7 @@ def paired_receipts(root, name, item, contents):
                     for part, full in ids), "missing, duplicated or skipped paired evidence")
     paired = item.get("paired")
     # The first process-only build did not seal the input digests in the command.
-    if paired is not None or name == "relation-receipts" or (root/"relation-receipts.command.json").is_file():
+    if paired is not None or name != "process-receipts" or (root/"relation-receipts.command.json").is_file():
         require(type(paired) is dict and paired.keys() == files, "missing paired receipt seals")
         for path, address in paired.items():
             require(evidence_file(root, path)[0] == address, "changed paired receipt "+path)
@@ -948,6 +961,9 @@ def transfer_batch(root, status, record):
                    unmatched=checked["unmatched"], forecast_change=checked["forecast_change"])
     record((62, 75, 76), ["independent"], **details)
     transfer_sources(sealed, details, record)
+    if checked.get("transfer_effects"):
+        for k, table in checked["transfer_effects"]["tasks"].items():
+            record((int(k),), ["independent"], readings=table["rates"], **details)
     return {key: source[key] for key in ("manifest", "status")}
 
 

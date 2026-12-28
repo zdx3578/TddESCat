@@ -197,7 +197,10 @@ def review_pair(work):
         reasons = Counter(reason for r in actions for reason in r.get("reasons", []))
         details[arm] = {k: v for k, v in study.items() if k != "rows"}
         details[arm].update(windows=windows, by_action=by_action, reasons=reasons)
-    result = dict(game=game, order=[j["arm"] for j in jobs], comparison=paired, targets=details)
+    from scripts.v22_transfer_effects import verify_transfer
+    effects = verify_transfer(directory.parent, game, {arm: study["rows"] for arm, study in audits.items()}, window)
+    result = dict(game=game, order=[j["arm"] for j in jobs], comparison=paired, targets=details,
+                  transfer_effects=effects)
     save(directory/(game+".json"), result)
     return result
 
@@ -206,27 +209,44 @@ def summarize(rows, launch, root):
     require(len(rows) == len(launch["games"]) and {r["game"] for r in rows} == set(launch["games"]),
             "incomplete transfer cohort")
     result = dict(planned_per_arm=launch["budget"]*len(rows), games=len(rows), arms={}, order={})
+    measured = "v22_transfer_effects.py" in launch.get("verifier", {}).get("scripts", {})
+    require(all(("transfer_effects" in row) == measured for row in rows), "incomplete transfer effect review")
+    if measured:
+        from scripts.v22_transfer_effects import transfer_batch
+        require(all(row["game"] == row["transfer_effects"]["game"] for row in rows), "swapped transfer cohort")
+        result["transfer_effects"] = transfer_batch([row["transfer_effects"] for row in rows])
     for arm in ARMS:
         cases = [r["targets"][arm] for r in rows]
+        require(all(row["game"] == case["game"] for row, case in zip(rows, cases, strict=True)),
+                "different target game")
         receipts = []
         for case in cases:
             summary = read(root/arm/"checks"/case["game"]/"receipts"/"summary.json")
+            # Balance each signed case before adding counters. Otherwise one
+            # game's missing rejection can be hidden by an unrelated repeat.
+            evidence = Counter(case["counts"])
+            paid = case["charges"]
+            require(summary["game"] == case["game"]
+                    and evidence["actions"] == summary["actions"] == paid["charged_actions"]-paid["earlier_actions"]
+                    and evidence["correct"] + evidence["wrong"] == evidence["added"]
+                    and evidence["groups"] == evidence["exact"] + evidence["failed"] + evidence["unknown"]
+                    and 0 <= evidence["continuation_questions"] <= evidence["trials"],
+                    "unbalanced target payments")
+            for label in ("game", "level"):
+                side = Counter(case["providers"][label])
+                trials = evidence["trials"] - (evidence["continuation_questions"] if label == "game" else 0)
+                require(all(type(n) is int and n >= 0 for n in side.values())
+                        and side["queries"] == side["misbinding_rejected"] == side["empty_rejected"] == trials
+                        and side["used"] == side["failed"]+side["exact"] == side["shared"]+side["exclusive"],
+                        "unbalanced prior or ablation")
             action_keys = summary["by_action"]
             summary["by_action"] = {int(k): v for k, v in action_keys.items()}
             receipts.append(summary)
         totals = aggregate(receipts)
         counts = sum((Counter(r["counts"]) for r in cases), Counter())
         costs = sum((Counter(r["charges"]) for r in cases), Counter())
-        require(counts["actions"] == totals["actions"] == costs["charged_actions"]-costs["earlier_actions"]
-                and counts["correct"] + counts["wrong"] == counts["added"]
-                and counts["groups"] == counts["exact"] + counts["failed"] + counts["unknown"],
-                "unbalanced target payments")
         providers = {key: sum((Counter(r["providers"][key]) for r in cases), Counter())
                      for key in ("game", "level")}
-        for side in providers.values():
-            require(side["queries"] == side["misbinding_rejected"] == side["empty_rejected"] == counts["trials"]
-                    and side["used"] == side["failed"]+side["exact"] == side["shared"]+side["exclusive"],
-                    "unbalanced prior or ablation")
         for side in providers.values():
             for key in ("queries", "misbinding_rejected", "empty_rejected", "withheld", "applicable", "used",
                         "exact", "failed", "unknown", "exclusive", "shared", "added", "correct", "wrong"):

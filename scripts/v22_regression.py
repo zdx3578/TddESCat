@@ -41,6 +41,11 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.",
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
+          "test_v22_construct_effects.",
+          "test_v22_numeric_effects.",
+          "test_v22_special_effects.",
+          "test_v22_transfer_effects.",
+          "test_v22_growth_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",
           "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",
@@ -78,7 +83,9 @@ class Checks:
             item["paired"] = {str(src.relative_to(self.root)): file_digest(src) for src in map(Path, command[-2:])}
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
-                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS") if key in env]
+                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
+                                                "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
+                                                "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
         save(path, item)
         with log.open("xb") as stream:
@@ -122,6 +129,11 @@ class Checks:
             env["TDDE_CONTEXT_CASE"] = str(self.root/"context.json")
         elif name == "v18_partition_rewrite":
             env["TDDE_PARTITION_READERS"] = str(self.root/"partition-readers.json")
+        elif name == "v14_active_control":
+            env.update(TD_TEST_FACTOR_KERNEL=str(ROOT/"target/release/factor-kernel"), TD_TEST_PYTHON=sys.executable,
+                       TD_TEST_LITERAL_DESIGN=str(self.root/"design.json"), TD_TEST_LITERAL_FAILURE=str(self.root/"failure.json"))
+        elif name == "v21_goal_probability":
+            env["TDDE_GOAL_PROBABILITY"] = str(self.root/"goal.json")
         self.run("julia-"+name, argv, env=env)
 
     def bench(self, name, *args):
@@ -187,7 +199,7 @@ class Checks:
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
             ("v18_partition_rewrite",), ("v21_role_vectors", out/"guard_recovery.json"), ("v21_role_functions",),
             ("v22_position_recovery", out/"position_recovery.json", out/"position_reuse.json"),
-            ("v21_goal_probability",), ("v22_literal_batch",),
+            ("v14_active_control",), ("v21_goal_probability",), ("v22_literal_batch",), ("v22_special_effects", out/"special.json"),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
@@ -235,6 +247,13 @@ class Checks:
         relation = (out/"relation-receipts.log").read_text()
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
+        self.run("special-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_native_effects.SpecialReceipts"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_SPECIAL_CASE=str(out/"special.json"),
+                          TD_TEST_LITERAL_DESIGN=str(out/"design.json"), TD_TEST_LITERAL_FAILURE=str(out/"failure.json"),
+                          TDDE_GOAL_PROBABILITY=str(out/"goal.json")))
+        special = (out/"special-receipts.log").read_text()
+        if "skipped" in special or not special.rstrip().endswith("OK"):
+            raise ValueError("Missing native special receipts")
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)

@@ -92,7 +92,137 @@ FEEDBACK = {
            "independent_replies": ("independent", "with_opportunity"), "gap_resolved": ("resolved", "independent")},
 }
 
+CONSTRUCT = {
+    "43": {"construct_reachable": ("reachable_correct", "reachable"),
+           "construct_unreachable": ("unreachable_correct", "unreachable"),
+           "construct_delivered": ("consumed", "reachable"),
+           "construct_removed_equal": ("removed_equal", "removed_compared")},
+    "44": {"construct_join_pairs": ("correct", "expected"),
+           "construct_join_consumed": ("consumed", "complete"),
+           "construct_join_coverage": ("audited", "requests")},
+    "45": {"construct_closed": ("seed_hits", "seeds"),
+           "construct_rank": ("rank_hits", "matrices"),
+           "construct_concept_hit": ("hits", "comparable"),
+           "construct_concept_reuse": ("reuse_hits", "reuses")},
+    "46": {"construct_solution": ("verified", "returned"),
+           "construct_all_minima": ("matched", "closed_small"),
+           "construct_search_used": ("selected", "solved"),
+           "construct_search_hit": ("hits", "comparable")},
+}
+
+NUMERIC = {
+    "47": {
+        "numeric_guard_verified": ("verified", "eligible"),
+        "numeric_guard_adopted": ("used_guards", "verified"),
+        "numeric_guard_permitted_failure": ("permitted_failed", "permitted_compared"),
+        "numeric_guard_false_refusal": ("refused_success", "refused_controls"),
+    },
+    "48": {
+        "numeric_projected_cursor": ("projected_valid", "projected_compared"),
+        "numeric_projected_completion": ("projected_completed", "projected_due"),
+        "numeric_common_dispatched": ("common_dispatched", "common_fragments"),
+        "numeric_common_cursor": ("common_valid", "common_compared"),
+        "numeric_common_completion": ("common_completed", "common_due"),
+    },
+    "49": {
+        "numeric_integer_binding": ("bound", "selected_calculations"),
+        "numeric_integer_first": ("first_exact", "first_compared"),
+        "numeric_integer_reuse": ("reused_exact", "reused_compared"),
+    },
+}
+
+SPECIAL = {
+    "50": {"special_role_coverage": ("compared", "duties"),
+           "special_role_correct": ("correct", "compared"),
+           "special_role_false_accept": ("false_accept", "negative"),
+           "special_role_false_reject": ("false_reject", "positive"),
+           "special_role_blocked": ("blocked", "eligible"),
+           "special_role_consumed": ("consumed", "accepted"),
+           "special_role_realized": ("realized", "comparable")},
+    "51": {"special_literal_exact": ("matched", "returned_slots"),
+           "special_literal_delivery": ("delivered", "requested"),
+           "special_literal_reader": ("read", "delivered"),
+           "special_literal_served": ("paid", "read"),
+           "special_literal_changed": ("changed", "reranked"),
+           "special_literal_distinction": ("distinguished", "comparable")},
+    "52": {"special_circuit_frozen": ("declared_frozen", "due"),
+           "special_circuit_scored": ("scored", "frozen"),
+           "special_circuit_brier_win": ("better", "paired"),
+           "special_circuit_realized": ("hits", "scored"),
+           "special_circuit_overconfidence": ("overconfident", "scored"),
+           "special_circuit_changed": ("changed", "alternatives"),
+           "special_circuit_revision_win": ("revision_win", "revision_paired"),
+           "special_circuit_reuse": ("reused", "reusable")},
+    "54": {"special_risk_review": ("reviewed", "requested"),
+           "special_risk_false_admission": ("false_admission", "ineligible"),
+           "special_risk_fulfilled": ("realized", "due"),
+           "special_risk_failure": ("failed", "comparable"),
+           "special_risk_verified": ("comparable", "due")},
+}
+
+TRANSFER = {
+    "34": {
+        "transfer_rebinding": ("rebound", "questions"),
+        "transfer_adoption": ("used", "rebound"),
+        "transfer_members_and_holds": ("exact", "compared"),
+        "transfer_recheck": ("withdrawn", "vetoes"),
+    },
+    "62": {
+        "transfer_pair_coverage": ("comparable", "aligned"),
+        "transfer_sealed_only": ("sealed_only", "comparable"),
+        "transfer_cold_only": ("cold_only", "comparable"),
+        "transfer_adopted_gain": ("beneficial", "used_comparable"),
+    },
+    "63": {
+        "transfer_attribution": ("evaluated", "issued"),
+        "transfer_knowledge_only": ("knowledge_unique", "evaluated"),
+        "transfer_method_only": ("method_unique", "evaluated"),
+        "transfer_joint": ("joint", "evaluated"),
+        "transfer_shared": ("redundant", "evaluated"),
+        "transfer_method_reuse": ("reuse_gain", "reuses"),
+    },
+}
+
+GROWTH = {
+    "53": {
+        "growth_information_rank": ("ranked", "scored"),
+        "growth_information_choice": ("selected", "scored"),
+        "growth_information_command": ("changed_command", "scored"),
+        "growth_information_pairs": ("excluded", "comparable_pairs"),
+        "growth_information_revision_use": ("reused", "later_ranking_opportunities"),
+        "growth_information_revision_coverage": ("reused", "updated"),
+    },
+    "56": {
+        "growth_pattern_replay": ("exact", "generated"),
+        "growth_pattern_read": ("used_patterns", "patterns"),
+        "growth_pattern_group": ("hits", "applications"),
+        "growth_pattern_revision_use": ("reused", "qualified_opportunities"),
+        "growth_pattern_repair": ("repaired", "reused"),
+    },
+    "57": {
+        "growth_sequence_search": ("terminal", "submitted"),
+        "growth_sequence_fixed": ("fixed", "submitted"),
+        "growth_sequence_expansion": ("exact", "replacements"),
+        "growth_sequence_use": ("used", "published"),
+    },
+    "70": {
+        "growth_gap_diagnosis": ("located", "requests"),
+        "growth_gap_release": ("released", "supplied"),
+        "growth_gap_retry": ("retried", "ready"),
+        "growth_gap_reuse": ("independent", "consumers"),
+    },
+}
+
+EXTENSIONS = {
+    "construct_effects": CONSTRUCT,
+    "numeric_effects": NUMERIC,
+    "special_effects": SPECIAL,
+    "transfer_effects": TRANSFER,
+    "growth_effects": GROWTH,
+}
+
 SOURCES = {
+    **EXTENSIONS,
     "evidence": EVIDENCE,
     "reading_effects": READINGS,
     "goal_effects": GOALS,

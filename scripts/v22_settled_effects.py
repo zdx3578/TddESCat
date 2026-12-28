@@ -1,7 +1,7 @@
 """Reconcile separately checked effects on one public attempt before pooling any fractions."""
 from collections import Counter
 
-from scripts.v22_effect_metrics import FEEDBACK, GOALS, SOURCES
+from scripts.v22_effect_metrics import EXTENSIONS, FEEDBACK, GOALS, SOURCES
 from scripts.v22_health import identity, rate, require
 
 
@@ -12,6 +12,26 @@ def score(fields, counts):
         require(type(x) is type(y) is int and 0 <= x <= y, "invalid settled population "+metric)
         out[metric] = rate(x, y)
     return out
+
+
+def providers():
+    # The catalogue is inert. Only a verifier that will actually consume
+    # the measurements needs to load the specialist and transfer readers.
+    from importlib import import_module
+    for name in EXTENSIONS:
+        yield name, import_module("scripts.v22_"+name)
+
+
+def check_steps(part, actions):
+    steps = part["steps"]
+    require(len(steps) == len(actions), "missing specialist step")
+    for i, row in enumerate(steps, 1):
+        require(row["step"] == i, "reordered specialist step")
+        keys = ("event", "step", "decision", "action", "segment")
+        match(row, actions, keys)
+    for table in part["tasks"].values():
+        for row in table["events"]:
+            match(row, actions, ("step", "event"))
 
 
 def match(row, actions, fields):
@@ -39,6 +59,8 @@ def attempt(report, *, require_complete=False):
         require(part["game"] == report["game"] and part["actions"] == len(actions) and part["version"] == 1
                 and part["last_prefix"] == origin["last_prefix"] and part["tasks"].keys() == definitions.keys(),
                 "foreign effect report "+section)
+        if section in EXTENSIONS:
+            check_steps(part, actions)
         for task, fields in definitions.items():
             table = part["tasks"][task]
             measured = score(fields, table["counts"])
@@ -133,6 +155,8 @@ def batch(rows, *, formal=False):
         return {}, {}
     output["reading_effects"] = reading_batch(rows)
     output.update(proof_batch(rows))
+    for section, reader in providers():
+        output[section] = reader.batch(rows)
     available = ["feedback_effects" in r.get("reflection", {}) for r in rows]
     require(all(available) or (not formal and not any(available)), "missing per-game feedback")
     goals = {task: Counter() for task in GOALS}

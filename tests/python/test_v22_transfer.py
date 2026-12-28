@@ -216,6 +216,27 @@ class Pairing(unittest.TestCase):
                         summarize(rows, dict(games=games, budget=4), root)
                     rows[0]["targets"]["cold"] = old
 
+            # Continuations have a level provider only. A fabricated game query
+            # or a missing level rejection is still an accounting error.
+            sealed = rows[0]["targets"]["sealed"]
+            sealed["counts"].update(trials=1, continuation_questions=1)
+            provider = dict(queries=1, misbinding_rejected=1, empty_rejected=1)
+            sealed["providers"]["level"] = provider
+            valid = summarize(rows, dict(games=games, budget=4), root)
+            self.assertEqual(valid["arms"]["sealed"]["providers"]["game"]["queries"], 0)
+            with self.assertRaisesRegex(ValueError, "incomplete transfer effect"):
+                summarize(rows, dict(games=games, budget=4,
+                                     verifier=dict(scripts={"v22_transfer_effects.py": "pinned"})), root)
+            foreign = rows[1]["targets"]["sealed"]["providers"]
+            foreign["level"] = sealed["providers"].pop("level")
+            sealed["providers"]["level"] = {}
+            with self.assertRaises(ValueError):
+                summarize(rows, dict(games=games, budget=4), root)
+            sealed["providers"]["level"], foreign["level"] = foreign["level"], {}
+            sealed["providers"]["game"] = provider
+            with self.assertRaisesRegex(ValueError, "unbalanced prior"):
+                summarize(rows, dict(games=games, budget=4), root)
+
     def test_transfer_frozen_questions(self):
         import json
         from tests.bench.v22_transfer_recheck import frozen

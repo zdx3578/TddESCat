@@ -172,16 +172,19 @@ function check_factor_formula(term,bits)
 end
 
 """Scoped implication of two executable formulas over the same typed legal domain."""
-function lower_finite_relation(worker,snapshot,encoding::FiniteEncoding,left,right;definition,reads)
+function lower_finite_relation(worker,snapshot,encoding::FiniteEncoding,left,right;definition,reads,
+                               retain_inputs=false)
     legal = legal_factor_domain(encoding)
     domain = [[(string(finite_value_sort(k)),k,n) for (k,n) in sort!(collect(d);by=last)] for d in encoding.columns]
     dependency = (;definition,source_reads=unique(collect(reads)),domain_sha256=semantic_hash(domain))
     handles = []
+    compiled = NamedTuple[]
     try
         for formula in (left,right)
             result = factor_compile!(worker,snapshot,encoding,factor_and([legal,formula]))
             compute_has_value(result) || return merge(result,dependency)
             push!(handles,result.value)
+            retain_inputs && push!(compiled,(scope=result.requested_scope,handle=result.value))
             if length(handles)==1
                 count = compute_request!(worker,snapshot,"count_models",(;value=result.value))
                 compute_has_value(count) || return merge(count,dependency)
@@ -201,7 +204,8 @@ function lower_finite_relation(worker,snapshot,encoding::FiniteEncoding,left,rig
                 error("Decoded factor counterexample fails the original finite query")
             decoded
         end
-        return merge(result,dependency,(;binding,domain_status="nonempty"))
+        proof=merge(result,dependency,(;binding,domain_status="nonempty"))
+        return retain_inputs ? merge(proof,(;compiled)) : proof
     finally
         for handle in handles
             compute_request!(worker,snapshot,"release",(;value=handle))
@@ -210,9 +214,9 @@ function lower_finite_relation(worker,snapshot,encoding::FiniteEncoding,left,rig
 end
 
 function factor_membership_proof!(worker,snapshot,encoding::FiniteEncoding,required,observed;
-                                  definition="bound_membership",reads=[snapshot])
+                                  definition="bound_membership",reads=[snapshot],retain_inputs=false)
     return lower_finite_relation(worker,snapshot,encoding,factor_rows(encoding,required),
-        factor_rows(encoding,observed);definition,reads)
+        factor_rows(encoding,observed);definition,reads,retain_inputs)
 end
 
 function factor_frame_formula(frame,encoding::FiniteEncoding)
@@ -263,7 +267,9 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
             actual = read_meter(before,part.binding)
             isnothing(actual) && return unavailable_computation("incomplete",
                 compute_scope(snapshot,"entails_bool",nothing),"declared measurement is not readable")
-            push!(meters,(;instance=part.instance,expected=part.basis,actual))
+            part.instance==meter_identity(part.binding) || return unavailable_computation("invalid_input",
+                compute_scope(snapshot,"entails_bool",nothing),"declared measurement instance disagrees with binding")
+            push!(meters,(;instance=part.instance,expected=part.basis,actual,binding=part.binding))
         else
             return unavailable_computation("unsupported",compute_scope(snapshot,"entails_bool",nothing),
                 "no declared finite role support or public measurement")
@@ -274,12 +280,16 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
     meter_proof = if !isempty(meters)
         encoding = finite_encoding((unique(m.instance for m in meters),
             unique(v for m in meters for v in (m.expected,m.actual))))
-        factor_membership_proof!(worker,snapshot,encoding,[(m.instance,m.expected) for m in meters],
-            [(m.instance,m.actual) for m in meters];definition="public_measurement_roles")
+        started=time_ns()
+        proof=factor_membership_proof!(worker,snapshot,encoding,[(m.instance,m.expected) for m in meters],
+            [(m.instance,m.actual) for m in meters];definition="public_measurement_roles",retain_inputs=true)
+        merge(proof,(meter_query=(;version=1,bindings=getproperty.(meters,:binding),
+            evaluation_ns=Int(time_ns()-started)),))
     end
     if !isnothing(meter_proof) && (!compute_has_value(meter_proof) || !meter_proof.value["entailed"])
         return merge(meter_proof,(;proof_scope="bound_measurements",receipt=snapshot,reused=false))
     end
+    with_measurements(proof)=isnothing(meter_proof) ? proof : merge(proof,(;meter_proof))
     required = sort!(unique!([(x,y,c) for basis in supports for (x,y,c) in basis]))
     isempty(required) && return isnothing(meter_proof) ? nothing :
         merge(meter_proof,(;proof_scope="bound_measurements",receipt=snapshot,reused=false))
@@ -289,7 +299,6 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
     origin = (minimum(first,required),minimum(row->row[2],required))
     local_required = [(x-origin[1],y-origin[2],c) for (x,y,c) in required]
     local_observed = [(x-origin[1],y-origin[2],before[y+1,x+1]) for (x,y,_) in required]
-    key = (size(before),Tuple(local_required),Tuple(local_observed))
     # The direct read cost is bounded by the public frame. Switch the
     # physical operation when even the explicit cube descriptions exceed it.
     bits_per_cell = ndigits(size(before,1)-1;base=2)+ndigits(size(before,2)-1;base=2)+4
@@ -298,17 +307,34 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
         miss = findfirst(row->row ∉ observed,local_required)
         scope = compute_scope(snapshot,"finite_membership",nothing)
         value = Dict("entailed"=>isnothing(miss),"counterexample"=>isnothing(miss) ? nothing : required[miss])
-        return (;execution_status="completed",semantic_status=isnothing(miss) ? "true" : "false",
+        return with_measurements((;execution_status="completed",semantic_status=isnothing(miss) ? "true" : "false",
             result_kind="Boolean",requested_scope=scope,covered_scope=scope,completeness="complete",
             value,remaining_work=[],read_dependencies=[snapshot],reused=false,origin,
             proof_scope="bound_public_support",physical_plan="direct_membership",receipt=snapshot,
-            proved_at=snapshot,proof_origin=origin)
+            proved_at=snapshot,proof_origin=origin))
     end
+    # Translation may preserve a role, but identical support does not identify
+    # its producer, the ordered ports or the live compiler generation.
+    ports=map(test.fragments) do part
+        cells=get(part,:token_support,nothing)
+        isnothing(cells) && part.basis isa AbstractVector && (cells=part.basis)
+        relative=isnothing(cells) ? nothing : sort!([(x-origin[1],y-origin[2],c) for (x,y,c) in cells])
+        (string(part.family),part.family in (:count,:measurement) ? part.instance : nothing,relative)
+    end
+    role=semantic_hash([get(test,:key,nothing),string(test.scope),ports])
+    key = (worker.generation,worker.pin,worker.config_digest,role,size(before),Tuple(local_required))
+    observation=Tuple(local_observed)
     cached = isnothing(memo) || !worker.available ? nothing : get(memo,key,nothing)
+    if !isnothing(cached) && cached.observation!=observation
+        delete!(memo,key)
+        cached=nothing
+    end
     function evaluate_role()
         encoding = finite_encoding((0:size(before,2)-1,0:size(before,1)-1,UInt8(0):UInt8(15)))
-        proof = factor_membership_proof!(worker,snapshot,encoding,local_required,local_observed)
-        return (;proof,proved_at=snapshot,proof_origin=origin)
+        started=time_ns()
+        proof = factor_membership_proof!(worker,snapshot,encoding,local_required,local_observed;retain_inputs=true)
+        query=(;version=1,role,evaluation_ns=Int(time_ns()-started))
+        return (;proof,proved_at=snapshot,proof_origin=origin,observation,query)
     end
     reused = !isnothing(cached)
     checked = if !reused
@@ -326,13 +352,13 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
         end
         # Proofs keep their original receipt. Only the translated finite
         # algebraic query, under this live worker, is reused.
-        choice = compression_choice(:algebra,"translated-role-entailment",[semantic_hash(key),cached.proved_at],
+        choice = compression_choice(:algebra,"translated-role-entailment",[semantic_hash((key,observation)),cached.proved_at],
             evaluate_role,()->cached,agrees;consumer="role-proof-admission",current=()->worker.available)
         reused = choice.alternate
         choice.value
     end
-    return merge(checked.proof,(;reused,origin,proof_scope="translated_bound_role",receipt=snapshot,
-        checked.proved_at,checked.proof_origin))
+    return with_measurements(merge(checked.proof,(;reused,origin,proof_scope="translated_bound_role",receipt=snapshot,
+        checked.proved_at,checked.proof_origin,role_query=checked.query)))
 end
 
 """Test the finite observed destination palettes against the learned entry condition."""

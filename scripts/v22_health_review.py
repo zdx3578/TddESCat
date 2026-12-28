@@ -168,6 +168,7 @@ class Review:
         from scripts.v22_evidence_effects import EvidenceEffects
         self.evidence = EvidenceEffects(public, width)
         self.effects = []
+        self.specialists = {}
         if self.evidence.enabled:
             from scripts.v22_goal_effects import GoalEffects
             from scripts.v22_reading_effects import ReadingEffects
@@ -176,7 +177,10 @@ class Review:
             self.readings = ReadingEffects(public, width)
             self.proofs = ProofEffects(public, width)
             self.proofs.sources = getattr(self.relations, "sources", None)
-            self.effects = [self.evidence, self.goals, self.readings, self.proofs]
+            from scripts.v22_settled_effects import providers
+            self.specialists = {section: module.Effects(public, width) for section, module in providers()}
+            self.specialists["construct_effects"].sources = self.proofs.sources
+            self.effects = [self.evidence, self.goals, self.readings, self.proofs, *self.specialists.values()]
 
     def check(self, event, decision, check, prior, data, ledger):
         if self.observer is None:
@@ -269,6 +273,7 @@ class Review:
             self.proofs.phase_report = self.phases.report
             effects = dict(evidence=self.evidence.finish(summary), goal_effects=self.goals.finish(summary),
                            reading_effects=self.readings.finish(summary), **self.proofs.finish(summary))
+            effects.update((key, module.finish(summary)) for key, module in self.specialists.items())
         result = dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
                     requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],
