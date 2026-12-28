@@ -9,6 +9,7 @@ from scripts.v14_public_prefix import public_blob, read_public_file
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_operational import action
 from scripts.v22_special_audit import literals, preimages, risk_test, role
+from scripts.v22_special_calibration import ResponseReader, origin, response_measure, response_scores
 from scripts.v22_special_circuit import circuit, score
 from scripts.v22_special_cost import Pricing
 from tests.bench.v14_computation_process import response_context
@@ -28,16 +29,19 @@ def rates(task, counts):
 
 def paired(rows):
     comparisons = [r for r in rows if r.get("gain") is not None]
-    risks = [r for r in rows if r.get("paid") and r.get("eligible") and r.get("actual") is not None]
-    result = {}
+    risks = [r for r in rows if r.get("paid") and r.get("eligible") and r.get("admitted")
+             and r.get("actual") is not None]
+    result = response_scores(rows)
     if comparisons:
         result["brier"] = dict(events=len(comparisons),
             **{key: math.fsum(r[key] for r in comparisons)/len(comparisons)
                for key in ("brier", "baseline_brier", "gain")})
-    if risks:
-        forecast = sum(Fraction(*r["risk"]) for r in risks)/len(risks)
-        result["risk"] = dict(events=len(risks), predicted=float(forecast),
-                              actual=sum(not r["actual"] for r in risks)/len(risks))
+    independent = [r for r in risks if r.get("risk_origin") == "separate"]
+    for key, cases in (("risk", risks), ("independent_risk", independent)):
+        if cases:
+            forecast = sum(Fraction(*r["risk"]) for r in cases)/len(cases)
+            result[key] = dict(events=len(cases), predicted=float(forecast),
+                               actual=sum(not r["actual"] for r in cases)/len(cases))
     return result
 
 
@@ -129,6 +133,8 @@ def summarize(task, rows, steps, width):
     counts = Counter()
     pending, histories, groups, seen, charged = {}, {}, defaultdict(list), set(), {}
     revisions, opportunities, references = {}, set(), []
+    origins, trials, response_reads, risk_reads, risk_priors = {}, {}, [], [], {}
+    response_layers = defaultdict(list)
     first = first_regression = first_counterexample = None
     deficits, unresolved, followups = {}, {}, []
     previous_step = 0
@@ -139,12 +145,39 @@ def summarize(task, rows, steps, width):
         step = steps[index-1]
         require(item["event"] == step["event"] and item["step"] == step["step"], "special foreign event")
         require(index >= previous_step, "special unordered observations")
+        if task in ("52", "54") and index > previous_step:
+            for j in range(max(previous_step-1, 0), index-1):
+                origins[steps[j]["event"]] = steps[j]["group"]
         previous_step = index
         unique = (index, item["problem"], item.get("version"))
         require(unique not in seen, "special repeated observation")
         seen.add(unique)
         reasons[item["reason"] or "checked"] += 1
         value = measure(task, item, counts)
+        if task == "52":
+            response_measure(item, step, origins, trials, counts, response_reads)
+            if (item.get("choice") or {}).get("key"):
+                response_layers[step["segment"], item["choice"]["key"]].append(item)
+        elif task == "54" and item.get("risk_scope"):
+            key = step["segment"], item["risk_scope"]
+            previous = risk_priors.get(key)
+            status = origin(item["event"], step["group"], item["risk_sources"], origins)
+            if status == "separate" and step["group"] != item["event"]:
+                status = "repeat"
+            independent = status == "separate"
+            require(status == item["risk_origin"] and (not independent or step["group"] not in
+                    {s["group"] for s in item["samples"]}), "54 changed independent risk population")
+            if value is not None and independent:
+                counts.update(independent_due=1, independent_failed=int(value is False))
+            if previous and previous["step"] < index:
+                risk_reads.append(dict(source=previous["event"], event=item["event"], step=index,
+                                       changed_outcomes=previous["outcomes"] != item["outcomes"],
+                                       changed_samples=previous["samples"] != item["samples"],
+                                       admitted=item["admitted"], paid=item["paid"], independent=independent,
+                                       checked=value if independent else None,
+                                       reused_group=any(s["group"] == steps[previous["step"]-1]["group"]
+                                                        for s in item["samples"])))
+            risk_priors[key] = item
         problem = (step["segment"], tuple(step["action"]), item["problem"], item.get("role", item.get("scope")))
         if task == "50" and item.get("assignment") and first_counterexample is None:
             first_counterexample = dict(step=index, event=item["event"], assignment=item["assignment"],
@@ -233,7 +266,14 @@ def summarize(task, rows, steps, width):
     counts.update(timed=len(charged))
     if charged:
         counts.update(elapsed_ns=sum(charged.values()))
-    return dict(counts=dict(counts), rates=rates(task, counts), events=rows, reasons=dict(reasons),
+    extra = {}
+    if task == "52":
+        extra["response_reads"] = response_reads
+        extra["response_strata"] = [dict(segment=segment, key=key, model=cases[0]["model"],
+            steps=[r["step"] for r in cases], **response_scores(cases)) for (segment, key), cases in response_layers.items()]
+    elif task == "54":
+        extra["risk_followups"] = risk_reads
+    return dict(counts=dict(counts), rates=rates(task, counts), events=rows, reasons=dict(reasons), **extra,
                 status=dict(Counter(s["states"][task] for s in steps)), first_error=first, revisions=references,
                 first_counterexample=first_counterexample, followups=followups,
                 outstanding=[dict(event=item["event"], step=item["step"],
@@ -250,6 +290,7 @@ class Effects:
         self.steps, self.groups, self.sources, self.visits = [], {}, {}, defaultdict(list)
         self.events = {task: [] for task in TASK_RATES}
         self.pricing = Pricing(public)
+        self.responses = ResponseReader(public)
         self.parents = {}
         self.game = None
         self.resets = 0
@@ -268,6 +309,7 @@ class Effects:
         if not event["action"]["id"]:
             self.resets += 1
             self.parents.clear()
+            self.responses.reset()
             self.sources[ref] = event["response_blob"]
             self.groups[ref] = None
             return
@@ -289,7 +331,8 @@ class Effects:
         calls = {
             "50": lambda: role(event, prior, data, decision, check, prediction, self.receipt),
             "51": lambda: literals(event, prior, data, decision, check),
-            "52": lambda: circuit(self.public, event, prior, data, decision, check, prediction, self.groups, self.parents),
+            "52": lambda: circuit(self.public, event, prior, data, decision, check, prediction, self.groups,
+                                  self.parents, self.responses, self.receipt),
             "54": lambda: preimages(event, prior, data, decision, check, prediction, self.receipt, self.visits, self.groups),
         }
         links = {}
@@ -308,6 +351,7 @@ class Effects:
         self.steps.append(state)
         self.sources[ref] = event["response_blob"]
         self.groups[ref] = group
+        self.responses.remember(event, prior, data)
         self.visits[response_context(prior)].append(ref)
 
     def finish(self, summary):

@@ -868,6 +868,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         control=(;arbitration.choice,proofs=decision_record["adopted_proofs"],program=program_note,preparation)
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
             event,declarations=get(item,:forecasts,()),checks=query_checks,control,
+            response_gate=(groups=confirmations.seen,invalid=knowledge.dependencies.invalid),
             experiment_sources=get(decision_record,"control_experiment_sources",()),
             change_process=circuit_change_process(config),
             control_readable=query_window(boundary,:final,-1;global_extent=true).readable,

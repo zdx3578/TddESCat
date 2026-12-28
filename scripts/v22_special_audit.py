@@ -5,6 +5,7 @@ import re
 from scripts.v21_goal_probability import check_offers, ratio
 from scripts.v21_literal_routes import check_literal_route
 from scripts.v22_health import identity, require
+from scripts.v22_special_calibration import origin
 from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest, response_context
 
 
@@ -410,7 +411,15 @@ def preimages(event, prior, data, decision, check, prediction, receipt, visits, 
                 actual = answer[1] == "preparation_observed"
         reason = ("selected_not_signed" if selected else "not_selected") if not paid else (
             "unread" if actual is None else "settled")
+        scope = identity([definition, d["game"], d["level"], d["context"], d["history"], d["action"]])
+        outcomes = identity([{k: g[k] for k in ("frame", "shape", "actions")} for g in d["partition"]])
+        sources = sorted(set(w["reads"]) | set(probe["goal"]["reads"]))
+        group = (check.get("coverage") or {}).get("confirmation_group")
+        status = origin(event["event_id"], group, sources, groups)
+        if status == "separate" and event["event_id"] != group:
+            status = "repeat"
         rows.append(dict(problem=w["query"]["risk"]["parent"], version=key, definition=definition,
+                         risk_scope=scope, outcomes=outcomes, risk_sources=sources, risk_origin=status,
                          reason=reason, fit=d["fit"], check=d["check"], threshold=fraction(threshold),
                          hits=hits, partition=identity(d["partition"]), samples=d["samples"], admitted=w["control"],
                          paid=bool(paid), selected=selected, actual=actual, **result))

@@ -37,8 +37,41 @@ function successor_frequencies(partition,sequences,groups,cutoff;invalid=())
     return (;samples,fit,check,weights)
 end
 
+# Re-open the chronological split at each reader. An alias or a withdrawn
+# confirmation group must not survive in a cached vector of pooled weights.
+function valid_goal_split(proof;invalid=())
+    all(k->hasproperty(proof,k),(:samples,:partition,:fit,:check,:cutoff)) || return false
+    n=length(proof.samples)
+    width=length(proof.partition)
+    n>0 && width>1 && width==length(proof.fit)==length(proof.check) || return false
+    strict_integer(proof.cutoff) && all(strict_integer,proof.fit) && all(strict_integer,proof.check) || return false
+    events=Dict{String,Tuple{String,Int}}()
+    for (i,branch) in pairs(proof.partition)
+        isempty(branch.sources) && return false
+        for (;before,event) in branch.sources
+            before!=event && isdisjoint((before,event),invalid) &&
+                get!(events,event,(before,i))==(before,i) || return false
+        end
+    end
+    length(events)>=n || return false
+    origins=Set{String}()
+    fit,check=zeros(Int,width),zeros(Int,width)
+    previous=0
+    for (j,s) in pairs(proof.samples)
+        s.group isa String && !isempty(s.group) && s.group ∉ origins && s.group ∉ invalid &&
+            strict_integer(s.sequence) && previous<s.sequence<proof.cutoff &&
+            strict_integer(s.outcome) && 1<=s.outcome<=width &&
+            (!haskey(events,s.group) || events[s.group][2]==s.outcome) || return false
+        push!(origins,s.group)
+        previous=s.sequence
+        counts=j<=n÷2 ? fit : check
+        counts[s.outcome]+=1
+    end
+    return fit==proof.fit && check==proof.check
+end
+
 function verified_goal_weights(proof,weights)
-    isnothing(weights) && return nothing
+    !isnothing(weights) && valid_goal_split(proof) || return nothing
     n=length(proof.samples)
     n>0 && length(weights)==length(proof.partition)==length(proof.fit)==length(proof.check) || return nothing
     for i in eachindex(proof.partition)
@@ -51,9 +84,14 @@ end
 # A risk decision can use a measured frequency only when each predicted
 # class already had a witness before the independent check interval, and
 # both periods meet the same threshold. This is not a guarantee of success.
-function supported_goal_risk(answer,distribution)
+function supported_goal_risk(answer,distribution;invalid=())
     answer.probability==proven && !isempty(answer.hits) && !isnothing(distribution) || return false
-    all(>(0),distribution.fit) || return false
+    valid_goal_split(distribution;invalid) && all(>(0),distribution.fit) &&
+        answer.threshold isa Rational && 0<answer.threshold<=1 &&
+        allunique(answer.hits) && all(i->strict_integer(i) && 1<=i<=length(distribution.fit),answer.hits) ||
+        return false
+    hits=sum(distribution.fit[i]+distribution.check[i] for i in answer.hits)
+    answer.mass isa Rational && answer.mass==hits//length(distribution.samples) || return false
     return all((distribution.fit,distribution.check)) do counts
         sum(counts)>0 && sum(counts[i] for i in answer.hits)//sum(counts)>=answer.threshold
     end

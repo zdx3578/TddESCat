@@ -148,6 +148,10 @@ SPECIAL = {
     "52": {"special_circuit_frozen": ("declared_frozen", "due"),
            "special_circuit_scored": ("scored", "frozen"),
            "special_circuit_brier_win": ("better", "paired"),
+           "special_circuit_selected_win": ("selected_better", "selected_paired"),
+           "special_circuit_fallback": ("fallback", "selected_paired"),
+           "special_circuit_independent_gain": ("independent_better", "independent_reuse"),
+           "special_circuit_independent_loss": ("independent_worse", "independent_reuse"),
            "special_circuit_realized": ("hits", "scored"),
            "special_circuit_overconfidence": ("overconfident", "scored"),
            "special_circuit_changed": ("changed", "alternatives"),
@@ -157,6 +161,7 @@ SPECIAL = {
            "special_risk_false_admission": ("false_admission", "ineligible"),
            "special_risk_fulfilled": ("realized", "due"),
            "special_risk_failure": ("failed", "comparable"),
+           "special_risk_independent_failure": ("independent_failed", "independent_due"),
            "special_risk_verified": ("comparable", "due")},
 }
 

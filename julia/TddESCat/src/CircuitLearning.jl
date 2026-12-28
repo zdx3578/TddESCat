@@ -3318,9 +3318,11 @@ function verify_frozen_variational_contract(ticket)
     return version
 end
 
+include("CircuitCalibration.jl")
+
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
         provenance="live_decision",preference=nothing,control=nothing,experiment_sources=(),change_process=nothing,
-        public_output_contract=1)
+        public_output_contract=1,response_gate=nothing)
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
@@ -3373,6 +3375,10 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     isnothing(change_rate) || (prediction=merge(prediction,(;change_rate)))
     variational_contract=frozen_variational_contract(prediction)
     isnothing(variational_contract) || (prediction=merge(prediction,(;variational_contract)))
+    if !isnothing(response_gate) && provenance=="live_decision"
+        response_choice=freeze_response_choice(memory,agenda,prediction,job,response_gate)
+        prediction=merge(prediction,(;response_choice))
+    end
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -3500,7 +3506,8 @@ function circuit_confidence_comparison(references,active,bayesian;extended=true)
 end
 
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing,
-                                    control=nothing,control_readable=true,experiment_sources=(),change_process=nothing)
+                                    control=nothing,control_readable=true,experiment_sources=(),change_process=nothing,
+                                    response_gate=nothing)
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
@@ -3718,6 +3725,12 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
+    if haskey(p,"response_choice")
+        !isnothing(response_gate) && p["provenance"]=="live_decision" ||
+            error("Response choice has no confirmed group reader")
+        response_trial=settle_response_choice(memory,agenda,p,job,response_gate,id,checksum,actual,accuracy)
+        row=merge(row,(;response_trial))
+    end
     parameter_conditioning && (row=merge(row,(;parameter_predictive_update)))
     isempty(control_checks) || (row=merge(row,(;control_output_checks=control_checks)))
     metrics=surprise_catalog(p,row)
@@ -5134,8 +5147,10 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
     schemas=Dict{String,Any}()
     session=store_path(store,"learning","session.json")
     closure_version=isfile(session) ? get(read_json(session),"cognitive_closure_version",0) : 0
-    for row in agenda.samples
+    groups=Dict{String,Union{Nothing,String}}()
+    for (index,row) in pairs(agenda.samples)
         event=relation_ref(row)
+        groups[event]=get(agenda.confirmation_groups,index,nothing)
         ref=get(saved,event,nothing)
         isnothing(ref) && continue
         recovered=circuit_blob(store,ref)
@@ -5149,6 +5164,13 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
             get(frozen,"public_output_contract",nothing)===2 || error("Restored circuit lost its public output contract")
         end
         verify_frozen_change_rate(frozen,change_process)
+        haskey(frozen,"response_choice")==haskey(recovered,"response_trial") ||
+            error("Restored feedback lost its response choice")
+        if haskey(frozen,"response_choice")
+            ticket,_=confirmed_circuit_ticket(store,recovered)
+            job=circuit_blob(store,frozen["model_ref"])["job"]
+            verify_restored_response(prior,groups,ticket,job,row,recovered)
+        end
         if verify_frozen_variational_contract(frozen)==2
             ticket,_=confirmed_circuit_ticket(store,recovered)
             fit=variational_free_energy(ticket,recovered)
