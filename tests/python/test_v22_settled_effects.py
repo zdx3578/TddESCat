@@ -7,7 +7,7 @@ import unittest
 from scripts.v22_effect_metrics import EXTENSIONS, FEEDBACK, SOURCES
 from scripts.v22_health import rate
 from scripts.v22_health_catalog import CONFIG, bind, catalog, coverage, live_rates
-from scripts.v22_settled_effects import attempt, batch, diagnostic, goal_totals, reviewed, score
+from scripts.v22_settled_effects import EVENT_STREAMS, attempt, batch, diagnostic, goal_totals, reviewed, score
 
 
 def sample():
@@ -16,13 +16,17 @@ def sample():
                    sequence=i+2, decision=f"d{i}", boundary="continuous", group=f"g{i}",
                    response=f"r{i}", root=f"root{i}", prefix=f"prefix{i}", checkpoint=f"v{i}", segment=1)
               for i in (1, 2)]
+    reset = dict(event="e0", step=0, action=[0, -1, -1], command="c0", before=None, response="r0",
+                 segment=1, boundary="reset")
     for name, group in SOURCES.items():
         if name == "feedback_effects":
             continue
         part = dict(game="g", last_prefix="p", actions=2, version=1, tasks={})
         for task, rates in group.items():
             item = dict(counts={}, rates=score(rates, {}))
-            if name in EXTENSIONS:
+            if name in EVENT_STREAMS:
+                item["events"] = deepcopy([reset, *events] if name == "rewrite_effects" else events)
+            elif name in EXTENSIONS:
                 item.update(events=[events[0].copy()])
                 part["steps"] = deepcopy(events)
             elif name == "reading_effects":
@@ -33,7 +37,7 @@ def sample():
                 item.update(events=[dict(row, counts={}) for row in events])
             part["tasks"][task] = item
         report[name] = part
-    report["evidence"]["events"] = [dict(action=[0, -1, -1])]+deepcopy(events)
+    report["evidence"]["events"] = [reset.copy()]+deepcopy(events)
     report["proof_effects"]["steps"] = deepcopy(events)
     report["goal_effects"].update(receipts=deepcopy(events), revisions=[], control_gain=None, causal_authority=False)
     feedback = dict(game="g", ordinary=2, counts={k: {} for k in FEEDBACK},
@@ -78,7 +82,10 @@ class Reconcile(unittest.TestCase):
             with self.subTest(group=name):
                 for field in ("event", "decision", "action", "segment"):
                     report, _ = sample()
-                    report[name]["steps"][1][field] = "foreign"
+                    if name in EVENT_STREAMS:
+                        report[name]["tasks"][EVENT_STREAMS[name]]["events"][-1][field] = "foreign"
+                    else:
+                        report[name]["steps"][1][field] = "foreign"
                     self.assertRaises(ValueError, attempt, report)
                 report, _ = sample()
                 report[name]["tasks"][next(iter(topics))]["events"][0]["step"] = 2

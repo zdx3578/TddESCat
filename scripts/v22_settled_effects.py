@@ -22,7 +22,22 @@ def providers():
         yield name, import_module("scripts.v22_"+name)
 
 
-def check_steps(part, actions):
+# Each of these single-task readers already records the complete stream.
+# Reuse it to avoid duplicating the snapshots in every persisted report.
+EVENT_STREAMS = {"rewrite_effects": "38", "incremental_effects": "58"}
+
+
+def check_steps(section, part, actions, events):
+    if section in EVENT_STREAMS:
+        table = part["tasks"][EVENT_STREAMS[section]]["events"]
+        anchors = events if section == "rewrite_effects" else actions
+        require(len(table) == len(anchors), "missing specialist source")
+        keys = ("event", "step", "segment", "before", "action", "command", "response", "boundary")
+        for row, anchor in zip(table, anchors, strict=True):
+            require(all(row[k] == anchor[k] for k in keys)
+                    and (not anchor["action"][0] or row["decision"] == anchor["decision"]),
+                    "foreign specialist source")
+        return
     steps = part["steps"]
     require(len(steps) == len(actions), "missing specialist step")
     for i, row in enumerate(steps, 1):
@@ -60,7 +75,7 @@ def attempt(report, *, require_complete=False):
                 and part["last_prefix"] == origin["last_prefix"] and part["tasks"].keys() == definitions.keys(),
                 "foreign effect report "+section)
         if section in EXTENSIONS:
-            check_steps(part, actions)
+            check_steps(section, part, actions, origin["events"])
         for task, fields in definitions.items():
             table = part["tasks"][task]
             measured = score(fields, table["counts"])

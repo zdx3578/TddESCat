@@ -179,7 +179,11 @@ class Review:
             self.proofs.sources = getattr(self.relations, "sources", None)
             from scripts.v22_settled_effects import providers
             self.specialists = {section: module.Effects(public, width) for section, module in providers()}
-            self.specialists["construct_effects"].sources = self.proofs.sources
+            construction = self.specialists["construct_effects"]
+            construction.sources = self.proofs.sources
+            # Share the already authenticated original count snapshot. Finish
+            # its reader first, before incremental settlement closes the ledger.
+            construction.on_count = self.specialists["incremental_effects"].on_count
             self.effects = [self.evidence, self.goals, self.readings, self.proofs, *self.specialists.values()]
 
     def check(self, event, decision, check, prior, data, ledger):
@@ -273,7 +277,9 @@ class Review:
             self.proofs.phase_report = self.phases.report
             effects = dict(evidence=self.evidence.finish(summary), goal_effects=self.goals.finish(summary),
                            reading_effects=self.readings.finish(summary), **self.proofs.finish(summary))
-            effects.update((key, module.finish(summary)) for key, module in self.specialists.items())
+            effects["construct_effects"] = self.specialists["construct_effects"].finish(summary)
+            effects.update((key, module.finish(summary)) for key, module in self.specialists.items()
+                           if key != "construct_effects")
         result = dict(version=VERSION, game=snapshot["game"], actions=snapshot["steps"], chain=snapshot["chain"],
                     totals=dict(totals), programs=dict(self.settlements), rates=live_rates(totals),
                     requests=snapshot["requests"], native=verified, capabilities=snapshot["capabilities"],

@@ -213,12 +213,35 @@ GROWTH = {
     },
 }
 
+REWRITE = {"38": {
+    "rewrite_fidelity": ("preserved", "comparable"),
+    "rewrite_withdrawal": ("cuts_preserved", "cuts"),
+    "rewrite_consumption": ("consumed", "requests"),
+    "rewrite_coverage": ("settled", "consumed"),
+    "rewrite_effect": ("hits", "requests"),
+    "rewrite_accuracy": ("hits", "settled"),
+    "rewrite_revision": ("repaired", "revision_reuses"),
+}}
+
+INCREMENTAL = {
+    "58": {
+        "incremental_count_exact": ("exact", "rebuildable"),
+        "incremental_count_used": ("used", "delivered"),
+        "incremental_proof_read": ("revision_reads", "proof_revisions"),
+        "incremental_rebind_read": ("rebound_reads", "rebound"),
+        "incremental_ticket_exact": ("ticket_exact", "ticket_checked"),
+        "incremental_ticket_coverage": ("ticket_checked", "ticket_due"),
+    },
+}
+
 EXTENSIONS = {
     "construct_effects": CONSTRUCT,
     "numeric_effects": NUMERIC,
     "special_effects": SPECIAL,
     "transfer_effects": TRANSFER,
     "growth_effects": GROWTH,
+    "rewrite_effects": REWRITE,
+    "incremental_effects": INCREMENTAL,
 }
 
 SOURCES = {

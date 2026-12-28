@@ -84,6 +84,7 @@ class Checks:
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
+                                                "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
                                                 "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
@@ -197,6 +198,7 @@ class Checks:
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
+            ("v22_rewrite_effects", out/"rewrite.json"), ("v22_incremental_effects", out/"incremental.json"),
             ("v18_partition_rewrite",), ("v21_role_vectors", out/"guard_recovery.json"), ("v21_role_functions",),
             ("v22_position_recovery", out/"position_recovery.json", out/"position_reuse.json"),
             ("v14_active_control",), ("v21_goal_probability",), ("v22_literal_batch",), ("v22_special_effects", out/"special.json"),
@@ -247,6 +249,14 @@ class Checks:
         relation = (out/"relation-receipts.log").read_text()
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
+        self.run("reuse-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_rewrite_effects",
+                                   "tests.python.test_v22_incremental_effects"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_REWRITE_EFFECTS=str(out/"rewrite.json"),
+                          V22_INCREMENTAL_FIXTURE=str(out/"incremental.json"),
+                          TDDE_PARTITION_READERS=str(out/"partition-readers.json")))
+        reuse = (out/"reuse-receipts.log").read_text()
+        if "skipped" in reuse or not reuse.rstrip().endswith("OK"):
+            raise ValueError("Missing native partition or incremental receipts")
         self.run("special-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_native_effects.SpecialReceipts"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_SPECIAL_CASE=str(out/"special.json"),
                           TD_TEST_LITERAL_DESIGN=str(out/"design.json"), TD_TEST_LITERAL_FAILURE=str(out/"failure.json"),

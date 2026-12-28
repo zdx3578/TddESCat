@@ -18,7 +18,9 @@
     "numeric_effects": ["47", "48", "49"],
     "special_effects": ["50", "51", "52", "54"],
     "transfer_effects": ["34", "62", "63"],
-    "growth_effects": ["53", "56", "57", "70"]
+    "growth_effects": ["53", "56", "57", "70"],
+    "rewrite_effects": ["38"],
+    "incremental_effects": ["58"]
   },
   "reviewed": {
     "33": ["order_separation", "order_reordered", "order_changed_first"],

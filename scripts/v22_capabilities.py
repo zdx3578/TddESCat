@@ -162,6 +162,9 @@ SPECIALIST = {
     "julia-v21_stroke_clocks": (8,),
     "julia-v21_role_interfaces": (36,),
     "julia-v18_partition_rewrite": (38,),
+    "julia-v22_rewrite_effects": (38,),
+    "julia-v22_incremental_effects": (58,),
+    "reuse-receipts": (38, 58),
     "julia-v19_numeric_partitions": (49, 58, 59),
     "julia-v21_role_vectors": (40,),
     "julia-v21_role_functions": (41,),
@@ -555,6 +558,11 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "reuse-receipts": (("test_v22_rewrite_effects", "test_v22_incremental_effects"),
+                       {"rewrite.json", "partition-readers.json", "incremental.json"},
+                       {"test_v22_rewrite_effects.RewriteEffects.test_native_readers",
+                        "test_v22_rewrite_effects.RewriteEffects.test_native_replay",
+                        "test_v22_incremental_effects.ContinuationTests.test_sealed_julia_stage_order_and_corruption"}),
     "special-receipts": (("test_v22_native_effects.SpecialReceipts",),
                          {"special.json", "design.json", "failure.json", "goal.json"},
                          {"test_v22_native_effects.SpecialReceipts.test_role_order_and_slots",
