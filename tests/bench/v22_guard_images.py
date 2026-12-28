@@ -1,6 +1,7 @@
 """Audit numeric guard rebuilds. PYTHONPATH=python/src python -m tests.bench.v22_guard_images
 PUBLIC OLD NEW [OLD NEW ...] for ordered prefixes, --scope PUBLIC OLD NEW for one scope fit,
---contrasts PUBLIC OLD NEW ROUNDS for scoped readout revisions, or --signed PUBLIC EVENT for one dispatch.
+--contrasts PUBLIC OLD NEW ROUNDS for scoped readout revisions, --seeds PUBLIC OLD NEW ROUNDS
+for a work-preserving refit, or --signed PUBLIC EVENT for one dispatch.
 """
 
 from collections import Counter
@@ -261,15 +262,19 @@ def contrast_sample(before, after, index):
                 old_rows=a["contrast_rows_indexed"], revised={k: b[k] for k in sorted(CONTRAST)})
 
 
+def verify_scope_origin(public, original, label):
+    raw = read_public_file(public, f"learning/{original['name']}/batch.json")[0]
+    require(sha256(raw).hexdigest() == original["raw_batch"]
+            and json.loads(raw)["inputs"][-1][1] == original["ref"], f"unbound {label} job")
+    read_prefix(public, original["ref"]+"-settled.json", original["digest"])
+
+
 def review_contrasts(public, old, new, rounds):
     original, revised = (json.loads((folder/"identity.json").read_bytes()) for folder in (old, new))
     require(type(rounds) is int and rounds >= 1 and
             original | {k: revised[k] for k in ("measurement", "relevance")} == revised
             and original["relevance"] != revised["relevance"], "different contrast input or unchanged build")
-    raw = read_public_file(public, f"learning/{original['name']}/batch.json")[0]
-    require(sha256(raw).hexdigest() == original["raw_batch"]
-            and json.loads(raw)["inputs"][-1][1] == original["ref"], "unbound contrast job")
-    read_prefix(public, original["ref"]+"-settled.json", original["digest"])
+    verify_scope_origin(public, original, "contrast")
     measures, first = [], None
     for i in range(1, rounds+1):
         pair = [json.loads((folder/f"scope-{i}.json").read_bytes()) for folder in (old, new)]
@@ -282,6 +287,66 @@ def review_contrasts(public, old, new, rounds):
                for k in (*COSTS, "peak_bytes")}
     return dict(source=original, candidate=revised, rounds=rounds, medians=medians, measures=measures,
                 online_prediction=None, online_control=None, **first)
+
+
+def review_seeds(public, old, new, rounds):
+    """Only the measurement implementation and physical costs may change.
+
+    Training-frame caches can warm across rounds. Require equal actual work
+    within each pair, including the small warm-up, and one full result seal.
+    """
+    original, revised = (json.loads((folder/"identity.json").read_bytes()) for folder in (old, new))
+    require(type(rounds) is int and rounds > 0 and type(original["work"]) is int and original["work"] >= 0
+            and {"gap", "batch", "julia", "driver", "relevance", "measurement"} <= original.keys()
+            and original["measurement"] != revised["measurement"] and
+            identity(original | {"measurement": revised["measurement"]}) == identity(revised),
+            "different seed replay or unchanged build")
+    verify_scope_origin(public, original, "seed")
+    measures, work = [], []
+    seal = None
+    costs = (*COSTS, "peak_bytes")
+    for index in range(rounds+1):
+        pair = [json.loads((p/f"scope-{index}.json").read_bytes()) for p in (old, new)]
+        for record in pair:
+            require(type(record["run"]) is int and record["run"] == index
+                    and type(record["work"]) is int and record["work"] == original["work"]
+                    and all(type(record[k]) in (int, float) and isfinite(record[k])
+                            and (k == "heap_growth" or record[k] >= 0) for k in costs),
+                    f"invalid seed budget or cost at round {index}")
+        a, b = pair
+        require(identity({k: v for k, v in a.items() if k not in costs}) ==
+                identity({k: v for k, v in b.items() if k not in costs}),
+                f"changed guard work or scope at round {index}")
+        counters = a["counters"]
+        require(all(type(n) is int and n >= 0 for n in counters.values())
+                and {"numeric_refit_singletons_requested", "numeric_refit_singletons_scheduled",
+                     "numeric_cover_proof_opportunities", "numeric_cover_guard_visits"} <= counters.keys()
+                and counters["numeric_refit_singletons_requested"] >= counters["numeric_refit_singletons_scheduled"]
+                and counters["numeric_cover_proof_opportunities"] >= counters["numeric_cover_guard_visits"],
+                "invalid guard work")
+        checked_counts({k.removeprefix(PREFIX): v for k, v in counters.items() if k.startswith(PREFIX)}, "refit")
+        if not index:
+            continue
+        current = identity(a["signature"])
+        require(seal is None or current == seal, f"non-reproducible seed replay {index}")
+        seal = current
+        measures.append([{k: record[k] for k in costs} for record in pair])
+        work.append(counters)
+    totals = Counter()
+    keys = ("claims", "queue", "images", "answers", "qualified")
+    for rule in a["signature"]:
+        totals["rules"] += 1
+        for port in rule["effects"]:
+            require(rule["id"] and port["scoped_digest"] and port["readings"]
+                    and type(port["slot"]) is int and port["slot"] > 0
+                    and all(type(port[k]) is int and port[k] >= 0 for k in keys)
+                    and max(port["qualified"], port["images"]) <= port["claims"], "unverified seed result")
+            totals.update({k: port[k] for k in keys})
+            totals["ports"] += 1
+    require(totals["ports"] and totals["answers"], "no seed result")
+    medians = {k: [median(s[k] for s in side) for side in zip(*measures, strict=True)] for k in costs}
+    return dict(source=original, candidate=revised, rounds=rounds, summary=dict(totals), seal=seal,
+                work_by_round=work, medians=medians, measures=measures, online_prediction=None, online_control=None)
 
 
 def check_users(pairs, proof, observed, seen):
@@ -413,6 +478,8 @@ if __name__ == "__main__":
         result = review_signed(Path(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "--contrasts":
         result = review_contrasts(*map(Path, sys.argv[2:5]), int(sys.argv[5]))
+    elif sys.argv[1] == "--seeds":
+        result = review_seeds(*map(Path, sys.argv[2:5]), int(sys.argv[5]))
     elif sys.argv[1] == "--scope":
         result = review_scope(*map(Path, sys.argv[2:]))
     else:

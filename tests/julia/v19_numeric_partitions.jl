@@ -1,5 +1,54 @@
 using Test,TddESCat
 
+@testset "重拟合键、缺测与覆盖接管保持原始判决次序" begin
+    T=TddESCat
+    # Existing checkpoints use the nested tuple hash, including the seed
+    # supplied by a surrounding dictionary key.
+    for code in BigInt[0,1,-1,big(2)^129+1], ports in ((),("a",),("","b"),ntuple(string,39)),
+        seed in (UInt(0),UInt(1),typemax(UInt))
+        term=T.ScalarProgram(code,ports)
+        @test hash(term,seed)==hash((term.code,term.ports),seed)
+        @test hash((term,(("k",0),)),seed)==hash(((term.code,term.ports),(("k",0),)),seed)
+    end
+    f=T.ScalarFrontier()
+    term=T.ScalarProgram(0)
+    guards=[(),(("a",0),),(("a",1),),(("missing",0),),(("missing",0),("a",1))]
+    # Each key gets its own history, even when several give the same answer.
+    for g in guards
+        T.schedule_numeric!(f,term,g;immediate=true)
+    end
+    ordered=copy(f.work)
+    for (e,x,y,v) in (("e2",0,0,0),("e1",1,0,1),("e2",0,nothing,1),("e1",1,1,nothing))
+        state=(;features=isnothing(v) ? Dict{String,Int}() : Dict("a"=>v),slots=Dict{String,Int}())
+        T.observe_numeric!(f,e,x,y,state)
+        @test f.work[eachindex(ordered)]==ordered
+        for g in guards, event in f.order
+            @test f.claims[(term,g)].answers[event]===T.numeric_verdict(term,g,f.rows[event])
+        end
+    end
+    @test allunique(objectid(f.claims[(term,g)].answers) for g in guards)
+    # A fixed-length map with a missing row cannot own a reusable plan.
+    answers=Dict("e2"=>:positive,"stale"=>:counterexample)
+    batch=T.RefitSeedBatch(T.RefitSingletons(f))
+    T.seed_singletons!(f,term,(;answers),nothing,batch)
+    @test isempty(batch.plans) && isempty(batch.run.issued)
+    @test batch.run.requested==batch.run.scheduled==0
+    # A partial answer already visible to another frontier must split
+    # before completing a cover, even if ordinary syntax later finds it.
+    source=T.ScalarFrontier()
+    guard=(("a",0),("missing",0))
+    key=(term,guard)
+    partial=T.NumericHistory()
+    partial["e2"]=T.numeric_verdict(term,guard,f.rows["e2"])
+    source.claims[key]=f.claims[key]=(;answers=partial,cover_only=true)
+    work=copy(f.work)
+    T.schedule_numeric!(f,term,guard;immediate=true,cover_only=true,source)
+    @test haskey(f.claims[key].answers,"e1") && !haskey(source.claims[key].answers,"e1")
+    @test f.claims[key].answers!==partial && f.claims[key].cover_only
+    T.schedule_numeric!(f,term,guard;immediate=true,source)
+    @test !f.claims[key].cover_only && source.claims[key].cover_only && f.work==work
+end
+
 @testset "数值守卫只共享同一前缀的完整回答，缺测、证据顺序与许可独立" begin
     T=TddESCat
     function panel()
@@ -666,6 +715,14 @@ end
             reductions+=plan.opportunities-length(plan.visits)
             actual=Dict(g=>c for ((m,g),c) in f.claims if m==term)
             @test keys(actual)==keys(expected)
+            for (a,b) in plan.visits
+                anchor,partition=plan.anchors[a]
+                (;proof,guard)=partition.alternatives[b]
+                cover=actual[guard].numeric_cover
+                @test keys(cover)==(:expression,:anchor,:negatives,:path,:literals,:cover)
+                @test cover.anchor==anchor && cover.negatives===partition.negatives
+                @test cover.literals===proof.literals && cover.cover===proof.cover
+            end
             for (g,record) in expected
                 c=actual[g]
                 p=c.numeric_cover
@@ -695,4 +752,18 @@ end
     T.seed_numeric_covers!(f,term,answers;batch=T.numeric_partition_batch())
     @test collect(keys(f.claims))==[(term,mask)]
     @test f.work==[(term,mask)] && isempty(f.claims[term,mask].answers)
+    # A future proof with another field must retain its complete witness.
+    expanded=panel([(0,0),(0,0),(1,0),(0,1)],12)
+    plan=T.numeric_guard_schedule(expanded,["e3","e4"])
+    a,b=only(plan.visits)
+    anchor,partition=plan.anchors[a]
+    alternative=partition.alternatives[b]
+    proof=merge(alternative.proof,(;witness="extended"))
+    k=T.schedule_numeric!(expanded,term,alternative.guard;immediate=true)
+    expanded.claims[k]=merge(expanded.claims[k],(;parent="original"))
+    T.apply_numeric_cover!(expanded,term,anchor,partition.negatives,merge(alternative,(;proof)),nothing,nothing,nothing)
+    extended=expanded.claims[k]
+    @test extended.parent=="original" && extended.numeric_cover.witness=="extended"
+    @test extended.numeric_cover.cover===proof.cover
+    @test keys(extended.numeric_cover)==(:expression,:anchor,:negatives,keys(proof)...)
 end
