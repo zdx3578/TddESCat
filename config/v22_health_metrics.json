@@ -20,7 +20,8 @@
     "transfer_effects": ["34", "62", "63"],
     "growth_effects": ["53", "56", "57", "70"],
     "rewrite_effects": ["38"],
-    "incremental_effects": ["58"]
+    "incremental_effects": ["58"],
+    "self_effects": ["65"]
   },
   "reviewed": {
     "33": ["order_separation", "order_reordered", "order_changed_first"],

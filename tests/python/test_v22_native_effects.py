@@ -37,3 +37,20 @@ class SpecialReceipts(unittest.TestCase):
         self.assertIsNone(offer["actual"])
         self.assertEqual((offer["fit_mass"], offer["check_mass"]), ([1, 2], [1, 2]))
         self.assertEqual(len({s["group"] for s in offer["samples"]}), 4)
+
+@unittest.skipUnless(os.environ.get("TDDE_SELF_FORECAST"), "requires independently collected window")
+class ForecastReceipts(unittest.TestCase):
+    def test_held_out_parent_errors(self):
+        from scripts.v22_self_effects import application, fit, grade
+        cases = [dict(action=[6 if i <= 3 else 2, -1, -1], group=f"g{i}", event=f"e{i}",
+                      actual=dict(wrong_write=i % 2 == 1, ordered_path=False)) for i in range(1, 6)]
+        model = fit("fixture", "w1", 5, 2, 1, "parent", cases)
+        receipt = load("TDDE_SELF_FORECAST")
+        self.assertEqual(receipt["model"], model)
+        base = dict(version=1, before="e5", command="c6", action=6, level=1,
+                    work=dict(tested=7, offered=0, probes=0))
+        readout = application(base, "epoch", "proof", model, "read")
+        self.assertEqual(receipt["readout"], readout)
+        results = dict(wrong_write=False, missed_change=True, ordered_path=True,
+                       bound_members=True, empty_expansion=True)
+        self.assertEqual(grade(readout, "g6", results), receipt["grade"])

@@ -93,7 +93,16 @@ def reviewed_snapshot(file, report):
     if "phase_consumption" in report and "proof_effects" in report:
         table = report["proof_effects"]["tasks"]["61"]
         repairs = dict(table["counts"], pending=len(table["pending"]))
+    forecast = None
+    section = report.get("self_effects")
+    if section and section["enabled"]:
+        from scripts.v22_health import identity, require
+        from scripts.v22_self_effects import summarize
+        restored = summarize(game, section["steps"], section["width"])
+        require(identity(restored) == identity(section["tasks"]["65"]), "changed diagnostic trend")
+        forecast = dict(counts=restored["counts"], first=restored["first_error"])
     return dict(matches[0], status="reviewed", relations=reading, effects=effects, repairs=repairs,
+                self_audit=forecast,
                 calibration=calibration(report.get("special_effects")))
 
 
@@ -106,6 +115,17 @@ def describe(info, key=None):
     stage = {"observed_tail": "已读至末尾，待独立验收", "reviewed": "已逐步复核"}
     lines = [f'{info["game"]} 第 {info["steps"]} 步 ' +
              stage.get(info["status"], "观察中")]
+    if key in (None, "65"):
+        audited = info.get("self_audit")
+        pending = (info.get("latest_check") or {}).get("self_forecast")
+        if audited:
+            counts, first = Counter(audited["counts"]), audited["first"]
+            lines.append(f'独立预警命中 {counts["true_alarm"]}，误报 {counts["false_alarm"]}，漏报 {counts["missed"]}')
+            if first:
+                lines.append(f'首错第 {first["step"]} 步 {first["task"]} {first["outcome"]}')
+        elif pending:
+            lines.append(f'窗前预警 {pending["status"]} {pending["alarms"]}，疑似漏报 {pending["missed"]}，'
+                         f'疑似误报 {pending["false"]}，待核父本及独立组')
     if key:
         current = coverage(scores, info["requests"], expanded=True)["tasks"][key]
         lines.append(current["name"] + "，" + current["review"])

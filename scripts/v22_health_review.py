@@ -179,6 +179,7 @@ class Review:
             self.proofs.sources = getattr(self.relations, "sources", None)
             from scripts.v22_settled_effects import providers
             self.specialists = {section: module.Effects(public, width) for section, module in providers()}
+            self.specialists["self_effects"].evidence = self.evidence
             construction = self.specialists["construct_effects"]
             construction.sources = self.proofs.sources
             # Share the already authenticated original count snapshot. Finish
@@ -198,6 +199,11 @@ class Review:
         for review in self.effects:
             if review is self.readings:
                 review.check(event, decision, check, prior, data, ledger, difference=difference)
+            elif review is self.specialists["self_effects"]:
+                # The ordered path was independently reconstructed from raw
+                # frames before this point. Never score it from a solver flag.
+                verified = measured["details"].get("foundation") if measured else None
+                review.check(event, decision, check, prior, data, ledger, verified=verified)
             else:
                 review.check(event, decision, check, prior, data, ledger)
         if measured is None:

@@ -165,7 +165,8 @@ class CapabilityEvidence(unittest.TestCase):
             ids = sorted(required)
             def output(names):
                 rows = "".join(f"{test.split('.')[-1]} (tests.python.{test}) ... ok\n" for test in names)
-                return (rows+f"\n---\nRan {len(names)} tests in 0.99s\n\nOK\n").encode()
+                unit = "test" if len(names) == 1 else "tests"
+                return (rows+f"\n---\nRan {len(names)} {unit} in 0.99s\n\nOK\n").encode()
             raw = output(ids)
             self.assertEqual(C.paired_receipts(self.root, name, item, raw)["checked"], ids)
             for bad in (output(ids[:-1]), output(ids+ids[:1]), raw.replace(b"ok", b"skipped", 1)):

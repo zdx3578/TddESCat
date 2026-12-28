@@ -1,6 +1,7 @@
 const PUBLIC_DIAGNOSIS_INTERVAL = 5
 
 include("GeneratorPublication.jl")
+include("SelfForecast.jl")
 
 function diagnosis_receipts(store,event,steps)
     receipts=Dict{String,Any}[]
@@ -45,7 +46,7 @@ function diagnosis_public_observation(store,event)
             after=Dict(k=>get(after,k,nothing) for k in fields),phases)
 end
 
-function diagnosis_intervention(store,event,state,progress;version=1,reference_version=0)
+function diagnosis_intervention(store,event,state,progress;version=1,reference_version=0,observations=nothing)
     ref=event["event_id"]
     path=store_path(store,"checks",event["command_ref"]*".json")
     result=(;event=ref,command=event["command_ref"],before=event["before_ref"],response=event["response_blob"],
@@ -101,6 +102,9 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     proof=parse_json(String(read_blob(store,verdict.proof)))
     proof["event"]==ref && proof["check"]==check_digest && proof["verdict"]==verdict.verdict ||
         error("Window diagnosis changed the original adjudication")
+    if !isnothing(observations)
+        observations[ref]=check["self_assessment"]
+    end
     if haskey(check,"operator_judgment")
         record=check["operator_judgment"]
         get(proof,"window_request_feedback",Dict())["operator"]==record && record["event"]==ref ||
@@ -1001,7 +1005,8 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     start_ns=time_ns()
     receipts=n==0 ? Dict{String,Any}[] : diagnosis_receipts(store,event,n-prior_step)
     reference_version=get(run,:window_effect_reference_version,0)
-    interventions=[diagnosis_intervention(store,e,run.state,progress;version,reference_version) for e in receipts]
+    observations=get(run,:self_forecast_version,0)===1 ? Dict{String,Any}() : nothing
+    interventions=[diagnosis_intervention(store,e,run.state,progress;version,reference_version,observations) for e in receipts]
     first_event=isempty(receipts) ? event["event_id"] : first(receipts)["event_id"]
     last_event=isempty(receipts) ? event["event_id"] : last(receipts)["event_id"]
     game=event["version_refs"]["game"]
@@ -1015,6 +1020,7 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     proposed=NamedTuple[]
     problems=NamedTuple[]
     discovery=nothing
+    forecast_parent=nothing
     if phase=="settled"
         if version>=3
             # Freeze the committed parent before either preservation solve. No
@@ -1043,6 +1049,10 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
             end
             method_pairs=get(run,:method_pair_version,0)===METHOD_PAIR_VERSION && !isnothing(learned)
             parent_generator=isnothing(lineage) ? cover_generator() : lineage.generator
+            if !isnothing(observations)
+                isnothing(lineage) && error("Missing self-forecast lineage")
+                forecast_parent=parent_generator.definition
+            end
             frozen_modifier=if !isnothing(lineage) && get(run,:cover_modifier_version,0)===COVER_MODIFIER_VERSION
                 @timed modifier_state(lineage,run.state.generator,run.state.knowledge.dependencies.invalid)
             end
@@ -1147,6 +1157,11 @@ Base.@nospecializeinfer function next_window_diagnosis(store,event,phase,progres
     retry && (record=merge(record,(;construction_superseded=superseded)))
     version>=3 && (record=merge(record,(;preservation_problems=problems,preservation_retirements=removed)))
     isnothing(discovery) || (record=merge(record,(;discovery,request_routing=routing)))
+    if !isnothing(forecast_parent)
+        model=self_forecast_publication(record,observations,run.state.confirmations.seen,
+            run.state.knowledge.dependencies.invalid,forecast_parent)
+        isnothing(model) || (record=merge(record,(self_forecast=model,)))
+    end
     serialized=JSON.json(Vector{UInt8},record)
     written=time_ns()
     ref=write_blob(store,serialized)

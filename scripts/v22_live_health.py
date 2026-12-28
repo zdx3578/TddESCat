@@ -44,6 +44,37 @@ def check_scorecard_open(public, event, game):
             "reset from another scorecard")
 
 
+def self_alerts(decision, detail, counts, status):
+    """Show what the solver had already predicted. Group eligibility and
+    the active lineage are verified separately after the paid checkpoint."""
+    use = decision.get("self_application")
+    if not use:
+        return None
+    require(use["version"] == 1 and use["before"] == decision["before_ref"] and
+            use["command"] == decision["command_id"] and use["action"] == decision["action"]["id"],
+            "detached diagnostic forecast")
+    rules = {x["task"]: x["warn"] for x in use["rules"]}
+    require(len(rules) == len(use["rules"]) and all(v is None or type(v) is bool for v in rules.values()),
+            "diagnostic truth values")
+    results = {}
+    if status == "continuous" and use["status"] == "read":
+        if counts["final_predicted"]:
+            results["wrong_write"] = counts["final_predicted"] > counts["final_hits"]
+        if counts["final_actual"]:
+            results["missed_change"] = counts["final_actual"] > counts["final_hits"]
+        order = detail["foundation"]["order"]["status"]
+        if order in ("passed", "failed"):
+            results["ordered_path"] = order == "failed"
+        work = use["work"]
+        if work and work["tested"]:
+            results["empty_expansion"] = not (work["offered"] or work["probes"])
+    return dict(status=use["status"], record=use["record"], generator=use["generator"],
+                alarms=sorted(k for k, v in rules.items() if v is True),
+                missed=sorted(k for k, failed in results.items() if failed and not rules.get(k)),
+                false=sorted(k for k, failed in results.items() if not failed and rules.get(k)),
+                pending_lineage=True)
+
+
 def feedback(row):
     """Diagnostic work only. Preserve the originating step and scope on every recheck."""
     output = []
@@ -302,6 +333,9 @@ class LiveHealth:
                 for name, finding in detail["growth_review"].items():
                     counts["growth_"+name+"_"+finding["status"]] = 1
             detail["role_recovery"] = self.roles.consume(event, decision, prior, data, status, counts, signals)
+            preview = self_alerts(decision, detail, counts, status)
+            if preview is not None:
+                detail["self_forecast"] = preview
             row = self.monitor.record(event["event_id"], cmd, prior["available_actions"], status, counts, signals, detail)
             row["feedback"] = feedback(row)
             self.last_check = dict(step=step, boundary=status, action=cmd, feedback=row["feedback"],
@@ -310,6 +344,8 @@ class LiveHealth:
                                    binding_reviews=detail.get("binding_reviews", []),
                                    capacity_watch=detail.get("capacity_watch"), capacity_delta=detail.get("capacity_delta"),
                                    capacity=detail["capacity"])
+            if preview is not None:
+                self.last_check["self_forecast"] = preview
             row["response"] = event["response_blob"]
             row["parent"] = self.chain
             row["version"] = VERSION

@@ -8,7 +8,7 @@ using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational,
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
-using ..TddESCat: bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
+using ..TddESCat: bind_self_forecast!, bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
@@ -2226,6 +2226,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 primary=hasproperty(selected,:effect_probe),served=any(c->hasproperty(c,:effect_probe),contracts))
         end
         finalize_scoped_uses!(decision_record,knowledge.dependencies;memory=adjacent_memory)
+        bind_self_forecast!(decision_record,session_contract,rec.store,epoch.parent,state,obs)
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
         decision_digest = write_public_decision(rec.store,id * ".json",decision_record)

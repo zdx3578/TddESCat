@@ -46,6 +46,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.",
           "test_v22_special_effects.",
           "test_v22_transfer_effects.",
           "test_v22_growth_effects.",
+          "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",
           "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",
@@ -84,7 +85,7 @@ class Checks:
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
-                                                "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE",
+                                                "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
                                                 "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
@@ -213,6 +214,7 @@ class Checks:
             ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",), ("v177_training_components",),
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
+            ("v22_self_forecast", out/"self-forecast.json"),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims", out/"scoped_evidence.json"), ("v21_membership_learning",),
@@ -249,6 +251,12 @@ class Checks:
         relation = (out/"relation-receipts.log").read_text()
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
+        self.run("forecast-receipts", [*PY, "-m", "unittest", "-v",
+                                       "tests.python.test_v22_native_effects.ForecastReceipts"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_SELF_FORECAST=str(out/"self-forecast.json")))
+        forecasts = (out/"forecast-receipts.log").read_text()
+        if "skipped" in forecasts or not forecasts.rstrip().endswith("OK"):
+            raise ValueError("Missing native forecast receipts")
         self.run("reuse-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_rewrite_effects",
                                    "tests.python.test_v22_incremental_effects"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_REWRITE_EFFECTS=str(out/"rewrite.json"),

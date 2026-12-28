@@ -162,6 +162,8 @@ SPECIALIST = {
     "julia-v21_stroke_clocks": (8,),
     "julia-v21_role_interfaces": (36,),
     "julia-v18_partition_rewrite": (38,),
+    "julia-v22_self_forecast": (65,),
+    "forecast-receipts": (65,),
     "julia-v22_rewrite_effects": (38,),
     "julia-v22_incremental_effects": (58,),
     "reuse-receipts": (38, 58),
@@ -485,6 +487,7 @@ PYTHON_PROBES = {
     "test_v22_special_effects.": (50, 51, 52, 54),
     "test_v22_transfer_effects.": (34, 62, 63),
     "test_v22_growth_effects.": (53, 56, 57, 70),
+    "test_v22_self_effects.": (65,),
     "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
@@ -558,6 +561,9 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "forecast-receipts": (("test_v22_native_effects.ForecastReceipts",),
+                          {"self-forecast.json"},
+                          {"test_v22_native_effects.ForecastReceipts.test_held_out_parent_errors"}),
     "reuse-receipts": (("test_v22_rewrite_effects", "test_v22_incremental_effects"),
                        {"rewrite.json", "partition-readers.json", "incremental.json"},
                        {"test_v22_rewrite_effects.RewriteEffects.test_native_readers",
@@ -590,8 +596,9 @@ def paired_receipts(root, name, item, contents):
     ids = re.findall(r"^(test_\w+) \(tests\.python\.([\w.]+)\) \.\.\. ok$", text, re.M)
     lines = text.rstrip().splitlines()
     names = {test for _, test in ids}
+    unit = "test" if len(names) == 1 else "tests"
     require(len(lines) >= 3 and lines[-1] == "OK" and len(names) == len(ids) and required <= names
-            and re.fullmatch(rf"Ran {len(names)} tests in [\d.]+s", lines[-3])
+            and re.fullmatch(rf"Ran {len(names)} {unit} in [\d.]+s", lines[-3])
             and all(full.endswith("."+part) and any(full == sel or full.startswith(sel+".") for sel in selectors)
                     for part, full in ids), "missing, duplicated or skipped paired evidence")
     paired = item.get("paired")

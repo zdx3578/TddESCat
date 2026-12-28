@@ -234,6 +234,18 @@ INCREMENTAL = {
     },
 }
 
+SELF = {"65": {
+    "self_forecast_used": ("answers", "opportunities"),
+    "self_forecast_correct": ("correct", "answers"),
+    "self_forecast_precision": ("true_alarm", "alarms"),
+    "self_forecast_recall": ("true_alarm", "failures"),
+    "self_forecast_waste_recall": ("flagged_empty", "empty"),
+    "self_forecast_settled": ("settled", "due"),
+    "self_forecast_revised": ("addressed", "errors"),
+    "self_forecast_reused": ("reused", "reusable"),
+    "self_forecast_repaired": ("improved", "reused"),
+}}
+
 EXTENSIONS = {
     "construct_effects": CONSTRUCT,
     "numeric_effects": NUMERIC,
@@ -242,6 +254,7 @@ EXTENSIONS = {
     "growth_effects": GROWTH,
     "rewrite_effects": REWRITE,
     "incremental_effects": INCREMENTAL,
+    "self_effects": SELF,
 }
 
 SOURCES = {

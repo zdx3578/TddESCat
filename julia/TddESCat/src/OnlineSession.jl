@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "self_application", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1638,6 +1638,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         isnothing(paid) || recorded_source_charges!(source_groups,paid.row["source_independence"])
         check_record["source_independence"]=source_independence_record(source_groups)
     end
+    if haskey(decision_record,"self_application")
+        check_record["self_assessment"]=settle_self_forecast(decision_record["self_application"],check_record)
+    end
     if !isnothing(paid) && haskey(check_record,"receipt_guard")
         check_record["receipt_guard"]=recorded_cost(check_record["receipt_guard"],paid.row["receipt_guard"])
     end
@@ -2114,6 +2117,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     cancelled=unsent_revisions(rec)
     isempty(cancelled) || (record["unsent_revisions"]=cancelled)
     record_member_decision!(record;tentative=true)
+    bind_self_forecast!(record,session_contract,rec.store,nothing,state,obs)
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
     receipt=receipt_dispatch_inputs(record,content_hash(bytes),before,prediction,ar.choice)
