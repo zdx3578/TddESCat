@@ -29,6 +29,55 @@ def sample():
 
 
 class TestGuardImages(unittest.TestCase):
+    def test_contrast_replay_binds_columns_to_real_producer_order(self):
+        raw = json.dumps(dict(inputs=[["p", "e"]])).encode()
+        a = dict(name="job-000001", ref="e", digest="d", work=1, raw_batch=sha256(raw).hexdigest(),
+                 measurement="old", relevance="indexed", driver="test")
+        b = dict(a, measurement="new", relevance="columns")
+        port = dict(slot=1, qualified=2, answers=10, queue=1, images=1, claims=2,
+                    scoped_digest="a"*64, readings="r")
+        full = dict(run=1, work=1, time=1., gctime=0., bytes=100, heap_growth=25,
+                    compile_time=0., peak_bytes=320, signature=[dict(id="r", effects=[port])],
+                    counters=dict(contrast_rows_indexed=15, numeric_cover_guard_visits=3))
+        delta = deepcopy(full)
+        delta["time"] = 2.  # Less indexing may still take longer.
+        delta["counters"].update(contrast_rows_indexed=6, contrast_fields_indexed=7,
+                                 contrast_revision_fields=5, contrast_revision_columns=3,
+                                 contrast_revision_probes=2)
+        with tempfile.TemporaryDirectory() as root, patch.object(audit, "read_prefix") as check, \
+                patch.object(audit, "read_public_file", return_value=(raw, None)):
+            paths = [Path(root)/tag for tag in ("old", "new")]
+            for path, head, record in zip(paths, (a, b), (full, delta), strict=True):
+                path.mkdir()
+                (path/"identity.json").write_text(json.dumps(head))
+                (path/"scope-1.json").write_text(json.dumps(record))
+            out = audit.review_contrasts(None, *paths, 1)
+            check.assert_called_once_with(None, "e-settled.json", "d")
+            self.assertEqual(out["medians"]["time"], [1., 2.])
+            self.assertEqual(out["summary"]["answers"], 10)
+            self.assertIsNone(out["online_control"])
+            for key in ("raw_batch", "work", "ref", "driver"):
+                (paths[1]/"identity.json").write_text(json.dumps(dict(b, **{key: "other"})))
+                with self.assertRaisesRegex(ValueError, "different contrast input"):
+                    audit.review_contrasts(None, *paths, 1)
+            for path, head in zip(paths, (a, b), strict=True):
+                (path/"identity.json").write_text(json.dumps(dict(head, raw_batch="stale")))
+            with self.assertRaisesRegex(ValueError, "unbound contrast job"):
+                audit.review_contrasts(None, *paths, 1)
+        for key in port:
+            altered = deepcopy(delta)
+            altered["signature"][0]["effects"][0][key] = "different"
+            with self.assertRaisesRegex(ValueError, "rule 1 slot 1"):
+                audit.contrast_sample(full, altered, 1)
+        for key in audit.CONTRAST | {"numeric_cover_guard_visits"}:
+            altered = deepcopy(delta)
+            del altered["counters"][key]
+            with self.assertRaises(ValueError):
+                audit.contrast_sample(full, altered, 1)
+        for key, value in (("work", 0), ("run", 2), ("time", float("inf"))):
+            with self.assertRaises(ValueError):
+                audit.contrast_sample(full, dict(delta, **{key: value}), 1)
+
     def test_filter_and_rejection(self):
         old, new = sample()
         self.assertEqual(audit.compare_sample(old, new)["reuses"], 1)

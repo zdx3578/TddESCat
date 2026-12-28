@@ -1,6 +1,6 @@
 """Audit numeric guard rebuilds. PYTHONPATH=python/src python -m tests.bench.v22_guard_images
 PUBLIC OLD NEW [OLD NEW ...] for ordered prefixes, --scope PUBLIC OLD NEW for one scope fit,
-or --signed PUBLIC EVENT for consumers and outcomes in one settled dispatch.
+--contrasts PUBLIC OLD NEW ROUNDS for scoped readout revisions, or --signed PUBLIC EVENT for one dispatch.
 """
 
 from collections import Counter
@@ -225,6 +225,65 @@ def review_scope(public, old, new, rounds=4):
                 work_by_round=work_by_round, medians=medians, online_control=None, online_prediction=None, **first)
 
 
+# Scope refits also use an incremental contrast index. It has a different
+# intervention from guard-image sharing. Require the same storage, queue,
+# work on unrelated stages and all scoped checkpoint digests on both arms.
+CONTRAST = {"contrast_rows_indexed", "contrast_fields_indexed", "contrast_revision_fields",
+            "contrast_revision_probes", "contrast_revision_columns"}
+
+
+def contrast_sample(before, after, index):
+    require(before["run"] == after["run"] == index and before["work"] == after["work"],
+            f"mislabeled contrast round {index}")
+    a, b = before["counters"], after["counters"]
+    require("contrast_rows_indexed" in a and not (set(a) & (CONTRAST-{"contrast_rows_indexed"}))
+            and CONTRAST <= b.keys(), "incomplete contrast comparison")
+    for c in (a, b):
+        require(all(type(c[k]) is int and c[k] >= 0 for k in CONTRAST & c.keys()), "invalid contrast counts")
+    require({k: v for k, v in a.items() if k not in CONTRAST} ==
+            {k: v for k, v in b.items() if k not in CONTRAST}, "unrelated work changed in contrast replay")
+    require(b["contrast_revision_columns"] <= b["contrast_revision_fields"]
+            and b["contrast_rows_indexed"] <= a["contrast_rows_indexed"], "impossible contrast work")
+    require(all(type(t[k]) in (int, float) and isfinite(t[k]) and (k == "heap_growth" or t[k] >= 0)
+                for t in (before, after) for k in (*COSTS, "peak_bytes")), "invalid contrast costs")
+    totals = Counter()
+    for i, (left, right) in enumerate(zip(before["signature"], after["signature"], strict=True), 1):
+        require(left["id"] == right["id"], f"contrast rule {i} changed")
+        totals["rules"] += 1
+        for x, y in zip(left["effects"], right["effects"], strict=True):
+            require(x == y and x["scoped_digest"] and x["readings"], f"changed contrast rule {i} slot {x['slot']}")
+            require(0 <= x["qualified"] <= x["claims"] and 0 <= x["images"] <= x["claims"],
+                    "invalid contrast qualifications")
+            totals.update({k: x[k] for k in ("claims", "queue", "images", "answers", "qualified")})
+            totals["ports"] += 1
+    require(totals["ports"] and totals["answers"], "empty contrast refit")
+    return dict(summary=dict(totals), seal=identity(before["signature"]),
+                old_rows=a["contrast_rows_indexed"], revised={k: b[k] for k in sorted(CONTRAST)})
+
+
+def review_contrasts(public, old, new, rounds):
+    original, revised = (json.loads((folder/"identity.json").read_bytes()) for folder in (old, new))
+    require(type(rounds) is int and rounds >= 1 and
+            original | {k: revised[k] for k in ("measurement", "relevance")} == revised
+            and original["relevance"] != revised["relevance"], "different contrast input or unchanged build")
+    raw = read_public_file(public, f"learning/{original['name']}/batch.json")[0]
+    require(sha256(raw).hexdigest() == original["raw_batch"]
+            and json.loads(raw)["inputs"][-1][1] == original["ref"], "unbound contrast job")
+    read_prefix(public, original["ref"]+"-settled.json", original["digest"])
+    measures, first = [], None
+    for i in range(1, rounds+1):
+        pair = [json.loads((folder/f"scope-{i}.json").read_bytes()) for folder in (old, new)]
+        require(pair[0]["work"] == original["work"], "changed refit budget")
+        summary = contrast_sample(*pair, i)
+        require(first is None or first == summary, f"unstable contrast refit {i}")
+        first = summary
+        measures.append([{k: v[k] for k in (*COSTS, "peak_bytes")} for v in pair])
+    medians = {k: [median(s[k] for s in side) for side in zip(*measures, strict=True)]
+               for k in (*COSTS, "peak_bytes")}
+    return dict(source=original, candidate=revised, rounds=rounds, medians=medians, measures=measures,
+                online_prediction=None, online_control=None, **first)
+
+
 def check_users(pairs, proof, observed, seen):
     require(proof["queries"], "unconsumed guard")
     result = Counter()
@@ -352,6 +411,8 @@ def review_signed(public, ref):
 if __name__ == "__main__":
     if sys.argv[1] == "--signed":
         result = review_signed(Path(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "--contrasts":
+        result = review_contrasts(*map(Path, sys.argv[2:5]), int(sys.argv[5]))
     elif sys.argv[1] == "--scope":
         result = review_scope(*map(Path, sys.argv[2:]))
     else:

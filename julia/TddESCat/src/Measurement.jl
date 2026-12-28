@@ -668,7 +668,8 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         haskey(f.role_language,name) && push!(new_role_slots,name)
     end
     if NUMERIC_RELEVANCE[]
-        extend_contrasting_literals!(f,state.features;corrected=!isnothing(old))
+        previous=isnothing(old) || isnothing(refit) ? nothing : old.state.features
+        extend_contrasting_literals!(f,state.features;corrected=!isnothing(old),previous)
     else
         for (k,v) in sort!(collect(state.features);by=first)
             if color_count_feature(k) && !any(literal->first(literal)==k,f.literals)

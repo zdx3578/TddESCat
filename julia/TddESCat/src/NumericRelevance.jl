@@ -192,52 +192,111 @@ end
 # A predicate must have a readable contrast. Missing values are not zero.
 # On its first contrast, register *both* sides in deterministic order, so
 # an earlier zero can become the necessary condition of a new explanation.
-# Derived and deliberately absent from checkpoints. The frontier is the
-# single writer. A same-event correction invalidates even absent entries.
-# Only uniform columns need a witness. Rebuild once on copy or restore.
+# A column keeps its first readable value and the first subsequent value
+# distinct from it. The pair (v,v) is uniform. A correction at any position
+# needs at most these two witnesses to reproduce an ordered history scan.
+# This index belongs to one detached frontier and never enters a checkpoint.
 mutable struct ContrastIndex
     through::Int
-    uniform::Dict{String,Int}
+    witnesses::Dict{String,Tuple{Int,Int}}
     seen::Set{NumericAtom}
 end
 const CONTRAST_INDEX=WeakKeyDict{ScalarFrontier,ContrastIndex}()
 
-function extend_contrasting_literals!(f,features;corrected=false)
-    index=get(CONTRAST_INDEX,f,nothing)
-    if corrected || isnothing(index) || index.through!=length(f.order)-1 || length(index.seen)!=length(f.literals)
-        uniform=Dict{String,Int}()
-        for event in f.order
-            for (name,value) in f.rows[event].state.features
-                get!(uniform,name,value)
-            end
+function index_contrast_row!(columns,features)
+    for (name,value) in features
+        a,b=get!(columns,name,(value,value))
+        a==b && a!=value && (columns[name]=(a,value))
+    end
+    length(features)
+end
+
+function reindex_contrast_column!(columns,f,name)
+    first_value=nothing
+    probes=0
+    for event in f.order
+        probes+=1
+        value=get(f.rows[event].state.features,name,nothing)
+        isnothing(value) && continue
+        if isnothing(first_value)
+            first_value=value
+        elseif value!=first_value
+            columns[name]=(first_value,value)
+            return probes
         end
-        index=ContrastIndex(0,uniform,Set(f.literals))
+    end
+    if isnothing(first_value)
+        delete!(columns,name)
+    else
+        columns[name]=(first_value,first_value)
+    end
+    probes
+end
+
+# A missing feature and an observed zero are different. A newly readable
+# uniform column cannot lose a previous witness. Replacement or deletion can
+# move either witness, so revisit that column in the original event order.
+function revise_contrasts!(columns,f,previous,features)
+    changed=probes=0
+    for name in keys(previous)
+        haskey(features,name) && continue
+        changed+=1
+        probes+=reindex_contrast_column!(columns,f,name)
+    end
+    for (name,value) in features
+        old=get(previous,name,nothing)
+        old==value && continue
+        changed+=1
+        if isnothing(old) && get!(columns,name,(value,value))==(value,value)
+            continue
+        end
+        probes+=reindex_contrast_column!(columns,f,name)
+    end
+    count_work!("contrast_revision_columns",changed)
+    count_work!("contrast_revision_probes",probes)
+    count_work!("contrast_revision_fields",length(previous)+length(features))
+end
+
+function extend_contrasting_literals!(f,features;corrected=false,previous=nothing)
+    index=get(CONTRAST_INDEX,f,nothing)
+    if isnothing(index) || index.through!=length(f.order)-Int(!corrected) ||
+            length(index.seen)!=length(f.literals) || (corrected && isnothing(previous))
+        columns=Dict{String,Tuple{Int,Int}}()
+        fields=0
+        for event in f.order
+            fields+=index_contrast_row!(columns,f.rows[event].state.features)
+        end
+        index=ContrastIndex(0,columns,Set(f.literals))
         CONTRAST_INDEX[f]=index
         count_work!("contrast_rows_indexed",length(f.order))
-    else
+        count_work!("contrast_fields_indexed",fields)
+    elseif corrected
+        revise_contrasts!(index.witnesses,f,previous,features)
         count_work!("contrast_rows_indexed")
+    else
+        fields=index_contrast_row!(index.witnesses,features)
+        count_work!("contrast_rows_indexed")
+        count_work!("contrast_fields_indexed",fields)
     end
     index.through=length(f.order)
-    for (name,value) in sort!(collect(features);by=first)
-        atom=(name,value)
-        atom in index.seen && continue
-        witness=get!(index.uniform,name,value)
-        witness==value && !corrected && continue
-        # A corrected row can introduce a value ahead of an older witness.
-        if corrected && witness==value
-            for e in f.order
-                v=get(f.rows[e].state.features,name,nothing)
-                isnothing(v) || v==value || (witness=v;break)
-            end
-            witness==value && continue
-        end
-        prior=(name,witness)
-        for a in (prior,atom)
-            a in index.seen && continue
-            push!(f.literals,a)
-            push!(index.seen,a)
+    # Only new contrasts need ordering. Witness then current value is the
+    # grammar order, even if the correction is earlier than its witness.
+    fresh=NumericAtom[]
+    for (name,value) in features
+        (name,value) in index.seen && continue
+        a,b=index.witnesses[name]
+        (a!=value || (corrected && b!=value)) && push!(fresh,(name,value))
+    end
+    sort!(fresh;by=first)
+    for atom in fresh
+        name,value=atom
+        a,b=index.witnesses[name]
+        prior=(name,a==value ? b : a)
+        for literal in (prior,atom)
+            in!(literal,index.seen) || push!(f.literals,literal)
         end
     end
+    nothing
 end
 
 # Only integer equalities on a single state use this gate. A false or unknown

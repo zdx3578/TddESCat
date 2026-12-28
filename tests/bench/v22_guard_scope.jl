@@ -83,6 +83,8 @@ function replay(folder,name,output,repeats="4")
     @assert h.entry.event["event_id"]==ref
     work=get(TOML.parsefile(joinpath(folder,"agent.toml"))["search"],"guard_work_per_receipt",1)
     metadata=(;name,ref,digest,work,batch=T.semantic_hash(batch),julia=string(VERSION),
+        raw_batch=bytes2hex(sha256(read(joinpath(job,"batch.json")))),
+        relevance=bytes2hex(sha256(read(joinpath(dirname(pathof(T)),"NumericRelevance.jl")))),
         gap=T.NativeActionCategory.package_digest(),driver=bytes2hex(sha256(read(@__FILE__))),
         measurement=bytes2hex(sha256(read(joinpath(dirname(pathof(T)),"Measurement.jl")))))
     T.atomic_json(joinpath(output,"identity.json"),metadata)
