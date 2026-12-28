@@ -601,6 +601,7 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
     # Geometry is shared by all qualifications. Declarations, verdicts and
     # their exact ports are still checked one by one.
     images, ports, support, verified, seen = {}, {}, {}, {}, set()
+    ambiguous = {}
     for row in candidates:
         ref = row["query_ref"]
         q = declarations[ref]
@@ -636,9 +637,17 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
                     continue
                 actual = motion["values"]
             elif new - old:
-                # A new image of the same shape might be the destination.
-                # A missing log row alone cannot establish its absence.
-                continue
+                # Multiple departing copies compete for the new support. Without
+                # an identified origin, no one copy inherits the displacement.
+                # A unique departure with a new image still requires its receipt.
+                if key not in ambiguous:
+                    departed = old - new
+                    if len(departed) < 2 or any(tuple((x, y, color) for x, y in sorted(group)) in motions
+                                                for group in departed):
+                        departed = set()
+                    ambiguous[key] = departed
+                if cells not in ambiguous[key]:
+                    continue
             x, y = min(a for a, _ in cells), min(b for _, b in cells)
             images[basis] = f"translation-{x}-{y}", actual
         name, actual = images[basis]

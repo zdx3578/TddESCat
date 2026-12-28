@@ -1,6 +1,7 @@
 """Audit numeric guard rebuilds. PYTHONPATH=python/src python -m tests.bench.v22_guard_images
 PUBLIC OLD NEW [OLD NEW ...] for ordered prefixes, --scope PUBLIC OLD NEW for one scope fit,
---contrasts PUBLIC OLD NEW ROUNDS for scoped readout revisions, or --signed PUBLIC EVENT for one dispatch.
+--contrasts PUBLIC OLD NEW ROUNDS for scoped readout revisions, --seeds PUBLIC OLD NEW ROUNDS
+for a work-preserving refit, or --signed PUBLIC EVENT for one dispatch.
 """
 
 from collections import Counter
@@ -261,15 +262,19 @@ def contrast_sample(before, after, index):
                 old_rows=a["contrast_rows_indexed"], revised={k: b[k] for k in sorted(CONTRAST)})
 
 
+def verify_scope_origin(public, original, label):
+    raw = read_public_file(public, f"learning/{original['name']}/batch.json")[0]
+    require(sha256(raw).hexdigest() == original["raw_batch"]
+            and json.loads(raw)["inputs"][-1][1] == original["ref"], f"unbound {label} job")
+    read_prefix(public, original["ref"]+"-settled.json", original["digest"])
+
+
 def review_contrasts(public, old, new, rounds):
     original, revised = (json.loads((folder/"identity.json").read_bytes()) for folder in (old, new))
     require(type(rounds) is int and rounds >= 1 and
             original | {k: revised[k] for k in ("measurement", "relevance")} == revised
             and original["relevance"] != revised["relevance"], "different contrast input or unchanged build")
-    raw = read_public_file(public, f"learning/{original['name']}/batch.json")[0]
-    require(sha256(raw).hexdigest() == original["raw_batch"]
-            and json.loads(raw)["inputs"][-1][1] == original["ref"], "unbound contrast job")
-    read_prefix(public, original["ref"]+"-settled.json", original["digest"])
+    verify_scope_origin(public, original, "contrast")
     measures, first = [], None
     for i in range(1, rounds+1):
         pair = [json.loads((folder/f"scope-{i}.json").read_bytes()) for folder in (old, new)]
@@ -284,7 +289,67 @@ def review_contrasts(public, old, new, rounds):
                 online_prediction=None, online_control=None, **first)
 
 
-def check_users(pairs, proof, observed, seen):
+def review_seeds(public, old, new, rounds):
+    """Only the measurement implementation and physical costs may change.
+
+    Training-frame caches can warm across rounds. Require equal actual work
+    within each pair, including the small warm-up, and one full result seal.
+    """
+    original, revised = (json.loads((folder/"identity.json").read_bytes()) for folder in (old, new))
+    require(type(rounds) is int and rounds > 0 and type(original["work"]) is int and original["work"] >= 0
+            and {"gap", "batch", "julia", "driver", "relevance", "measurement"} <= original.keys()
+            and original["measurement"] != revised["measurement"] and
+            identity(original | {"measurement": revised["measurement"]}) == identity(revised),
+            "different seed replay or unchanged build")
+    verify_scope_origin(public, original, "seed")
+    measures, work = [], []
+    seal = None
+    costs = (*COSTS, "peak_bytes")
+    for index in range(rounds+1):
+        pair = [json.loads((p/f"scope-{index}.json").read_bytes()) for p in (old, new)]
+        for record in pair:
+            require(type(record["run"]) is int and record["run"] == index
+                    and type(record["work"]) is int and record["work"] == original["work"]
+                    and all(type(record[k]) in (int, float) and isfinite(record[k])
+                            and (k == "heap_growth" or record[k] >= 0) for k in costs),
+                    f"invalid seed budget or cost at round {index}")
+        a, b = pair
+        require(identity({k: v for k, v in a.items() if k not in costs}) ==
+                identity({k: v for k, v in b.items() if k not in costs}),
+                f"changed guard work or scope at round {index}")
+        counters = a["counters"]
+        require(all(type(n) is int and n >= 0 for n in counters.values())
+                and {"numeric_refit_singletons_requested", "numeric_refit_singletons_scheduled",
+                     "numeric_cover_proof_opportunities", "numeric_cover_guard_visits"} <= counters.keys()
+                and counters["numeric_refit_singletons_requested"] >= counters["numeric_refit_singletons_scheduled"]
+                and counters["numeric_cover_proof_opportunities"] >= counters["numeric_cover_guard_visits"],
+                "invalid guard work")
+        checked_counts({k.removeprefix(PREFIX): v for k, v in counters.items() if k.startswith(PREFIX)}, "refit")
+        if not index:
+            continue
+        current = identity(a["signature"])
+        require(seal is None or current == seal, f"non-reproducible seed replay {index}")
+        seal = current
+        measures.append([{k: record[k] for k in costs} for record in pair])
+        work.append(counters)
+    totals = Counter()
+    keys = ("claims", "queue", "images", "answers", "qualified")
+    for rule in a["signature"]:
+        totals["rules"] += 1
+        for port in rule["effects"]:
+            require(rule["id"] and port["scoped_digest"] and port["readings"]
+                    and type(port["slot"]) is int and port["slot"] > 0
+                    and all(type(port[k]) is int and port[k] >= 0 for k in keys)
+                    and max(port["qualified"], port["images"]) <= port["claims"], "unverified seed result")
+            totals.update({k: port[k] for k in keys})
+            totals["ports"] += 1
+    require(totals["ports"] and totals["answers"], "no seed result")
+    medians = {k: [median(s[k] for s in side) for side in zip(*measures, strict=True)] for k in costs}
+    return dict(source=original, candidate=revised, rounds=rounds, summary=dict(totals), seal=seal,
+                work_by_round=work, medians=medians, measures=measures, online_prediction=None, online_control=None)
+
+
+def check_users(pairs, proof, observed, seen, *, exclusions=None):
     require(proof["queries"], "unconsumed guard")
     result = Counter()
     rejected = set()
@@ -299,7 +364,21 @@ def check_users(pairs, proof, observed, seen):
             result["unobserved"] += 1
             continue
         require(v["actual"] == observed, "guard receipt disagrees with public frame")
-        if q["guard"] != "proven" or q["holds"] is not True or q["value"] is None:
+        if q["guard"] == "disproven" and q["holds"] is False and q.get("semantics") == "total" and q["value"] is not None:
+            # The signed exclusion has its own polarity even if a positive
+            # alias uses exactly the same scalar expression and public frame.
+            same = q["value"] == observed
+            expected = "refuted" if same else "supported"
+            if v.get("independent") is False and v["status"] == "unknown":
+                expected = "unknown"
+            require(type(observed) is type(q["value"]) is type(v["raw_value"]) is type(v["actual"]) is int
+                    and observed == v["raw_value"] and v["raw_effect"] is same
+                    and v["agreement"] == v["status"] == expected and v["applicability"] == "inapplicable",
+                    "invalid negative guard settlement")
+            if expected == "refuted" and exclusions is not None:
+                exclusions.add(ref)
+            result["exclusion_" + expected] += 1
+        elif q["guard"] != "proven" or q["holds"] is not True or q["value"] is None:
             result["unqualified"] += 1
         elif q["value"] == observed:
             result["confirmed"] += 1
@@ -311,15 +390,16 @@ def check_users(pairs, proof, observed, seen):
     return result, first_error, rejected
 
 
-def revision_links(event, revisions, pairs, seen, rejected):
+def revision_links(event, revisions, pairs, seen, rejected, *, exclusions=frozenset()):
     """Link actual counterexamples to their own version, independent of any later re-use."""
     changes = []
     linked = set()
+    require(rejected.isdisjoint(exclusions) and rejected | exclusions <= seen, "mixed guard obligations")
     for row in revisions:
         refs = [ref for ref in row["refuted_queries"] if ref in seen]
         if not refs:
             continue
-        require(row["event_ref"] == event and set(refs) <= rejected and not linked.intersection(refs)
+        require(row["event_ref"] == event and set(refs) <= rejected | exclusions and not linked.intersection(refs)
                 and len(set(refs)) == len(refs), "unrelated or repeated guard refutation")
         parent, child = row["parent_meaning"], row["replacement_meaning"]
         require(identity(parent) == row["parent_semantics"] and identity(child) == row["replacement_semantics"],
@@ -332,8 +412,12 @@ def revision_links(event, revisions, pairs, seen, rejected):
             require(verdict["event"] == event and verdict["status"] == "refuted"
                     and q["definition_version"] == row["withdrawn"] and q["semantic_digest"] == row["parent_semantics"]
                     and term in old, "guard revision lost the rejected parent")
-            examples[term] += 1
+            if ref in rejected:
+                examples[term] += 1
         linked.update(refs)
+        refs = [ref for ref in refs if ref in rejected]
+        if not refs:
+            continue
         # A term that remains in any other column has not provably disappeared.
         absent = examples.keys() - new
         changes.append(dict(first=refs[0], parent=row["withdrawn"], replacement=row["replacement"],
@@ -341,7 +425,10 @@ def revision_links(event, revisions, pairs, seen, rejected):
                             continuous=row["domain_continuous"], linked=len(refs), expressions=len(examples),
                             absent=len(absent), absent_queries=sum(examples[t] for t in absent),
                             all_removed=len(old - new), all_added=len(new - old)))
-    return dict(linked=len(linked), pending=len(rejected - linked), changes=changes)
+    result = dict(linked=len(rejected & linked), pending=len(rejected - linked), changes=changes)
+    if exclusions:
+        result.update(exclusion_links=sorted(exclusions & linked), exclusion_pending=sorted(exclusions - linked))
+    return result
 
 
 def review_signed(public, ref):
@@ -388,21 +475,21 @@ def review_signed(public, ref):
     frame = receipt(ref)[1]["frame"][-1]
     groups = ComponentIndex(components(frame))
     observed = {}
-    seen, rejected = set(), set()
+    seen, rejected, exclusions = set(), set(), set()
     report = []
     for proof in proofs:
         scope = prediction["predicted_values"]["numeric-scope-" + proof["scope"]]
         if proof["scope"] not in observed:
             observed[proof["scope"]] = scoped_read(scope, frame, groups)[0]
         actual = observed[proof["scope"]]
-        counts, first_error, errors = check_users(pairs, proof, actual, seen)
+        counts, first_error, errors = check_users(pairs, proof, actual, seen, exclusions=exclusions)
         rejected.update(errors)
         report.append(dict(scope=proof["scope"], instance=scope["instance"], actual=actual,
                            sources=proof["training"], anchor=proof["anchor"], negatives=proof["negatives"],
                            first=proof["question"], expression=proof["expression"], counts=counts,
                            first_error=first_error))
     outcomes = Counter(next(iter(r["counts"])) if len(r["counts"]) == 1 else "mixed" for r in report)
-    revisions = revision_links(ref, settlement.get("revisions", []), pairs, seen, rejected)
+    revisions = revision_links(ref, settlement.get("revisions", []), pairs, seen, rejected, exclusions=exclusions)
     return dict(event=ref, action=event["action"], ledger=ledger, proof_uses=report, consumers=len(seen),
                 revisions=revisions,
                 proof_outcomes=outcomes, audit=dispatch.report(), added_control=None, added_prediction=None)
@@ -413,6 +500,8 @@ if __name__ == "__main__":
         result = review_signed(Path(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "--contrasts":
         result = review_contrasts(*map(Path, sys.argv[2:5]), int(sys.argv[5]))
+    elif sys.argv[1] == "--seeds":
+        result = review_seeds(*map(Path, sys.argv[2:5]), int(sys.argv[5]))
     elif sys.argv[1] == "--scope":
         result = review_scope(*map(Path, sys.argv[2:]))
     else:

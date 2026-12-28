@@ -1,8 +1,12 @@
 """The same reading can decide contradictory conditions without granting control."""
 from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from scripts.v21_question_readings import local_motion_votes
+from scripts.v22_growth_readers import dependent_motions, measured
 
 
 class MotionVotes(TestCase):
@@ -100,6 +104,54 @@ class MotionVotes(TestCase):
         self.declared["p"]["port"] = self.frozen["claim-p"]["port"] = 1
         with self.assertRaises(ValueError):
             self.partial_votes(scenario)
+
+    def ambiguous(self):
+        check, base, result = self.partial()
+        # Two indistinguishable supports leave, and one new copy appears.
+        result["frame"][-1][0] = [0, 0, 0, 0, 2, 0]
+        check["evidence"]["public_delta"]["response_trace"][1]["changed_pixels"] = 3
+        return check, base, result
+
+    def test_competing_sources_allow_no_member_credit(self):
+        check, base, result = self.ambiguous()
+        self.assertEqual(self.partial_votes((check, base, result)), {"n": "unknown", "p": "unknown"})
+        self.declared["n"]["definition_reads"] = ["op"]
+        event = dict(self.event, command_ref="c")
+        payments = {r["query_ref"]: r for r in self.rows}
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            (public/"predictions").mkdir()
+            (public/"predictions/c.json").write_text(json.dumps(self.prediction))
+            blocked = dependent_motions(public, event, check, list(self.declared.values()), payments, {"op"}, base, result)
+            self.assertEqual(blocked, {"n"})
+            args = self.declared["n"], payments["n"], check["evidence"]["effects"], base, result
+            with self.assertRaisesRegex(ValueError, "verdict"):
+                measured(*args)
+            self.assertIsNone(measured(*args, deferred=blocked))
+            payments["n"].update(status="supported", agreement="supported")
+            with self.assertRaisesRegex(ValueError, "abstention"):
+                measured(*args, deferred=blocked)
+            with self.assertRaisesRegex(ValueError, "partial motion"):
+                dependent_motions(public, event, check, list(self.declared.values()), payments, {"op"}, base, result)
+
+    def test_ambiguity_does_not_hide_a_logged_assignment(self):
+        check, base, result = self.ambiguous()
+        check["evidence"]["effects"].append(dict(family="translation", before=[[5, 0, 2]], after=[[4, 0, 2]],
+                                                 changed=[[4, 0], [5, 0]], values=[-1, 0]))
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, result))
+
+    def test_filtered_or_foreign_sibling_gives_no_abstention(self):
+        check, base, result = self.ambiguous()
+        q = self.declared["n"]
+        q["definition_reads"] = ["op"]
+        payments = {r["query_ref"]: r for r in self.rows}
+        for active in (set(), {"other"}, {"op"}):
+            if active == {"op"}:
+                payments["p"].update(context="elsewhere")
+                self.declared["p"].update(context="elsewhere")
+            self.assertFalse(dependent_motions(None, self.event, check, list(self.declared.values()),
+                                               payments, active, base, result))
 
     def test_wrong_partial_motion_is_not_a_pending_answer(self):
         scenario = self.partial()

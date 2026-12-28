@@ -19,7 +19,9 @@ end
 ScalarProgram(code::Integer) = ScalarProgram(big(code),())
 Base.:(==)(a::ScalarProgram,b::ScalarProgram) = a.code == b.code && a.ports == b.ports
 Base.isequal(a::ScalarProgram,b::ScalarProgram) = a == b
-Base.hash(p::ScalarProgram,h::UInt) = hash((p.code,p.ports),h)
+# Fold the same two tuple fields without constructing an abstract tuple
+# for each claim lookup. Keep the original key hash and dictionary order.
+Base.hash(p::ScalarProgram,h::UInt) = hash(p.code,hash(p.ports,hash((),h)))
 
 function scalar_children(payload)
     diagonal = (isqrt(8payload+1)-1)÷2
@@ -260,8 +262,9 @@ end
 
 function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,cover_only=false,
                            initial_answers=nothing,projection=nothing)
-    key = (term,guard)
-    if !haskey(frontier.claims,key)
+    key=(term,guard)
+    # A fresh claim and its independent history only need one insertion.
+    claim=get!(frontier.claims,key) do
         answers=if !isnothing(initial_answers)
             copy(initial_answers)
         elseif !isnothing(projection) && immediate && !isempty(guard)
@@ -269,28 +272,24 @@ function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing,co
         else
             NumericHistory()
         end
-        frontier.claims[key] = (;answers)
-        # A cover seed is assessed now. It must not displace scheduled work.
         if cover_only
             immediate || error("A numerical cover must check its original rows")
-            frontier.claims[key]=merge(frontier.claims[key],(;cover_only))
-        else
-            push!(frontier.work,key)
+            return (;answers,cover_only)
         end
-    elseif !cover_only && get(frontier.claims[key],:cover_only,false)
+        push!(frontier.work,key)
+        (;answers)
+    end
+    if !cover_only && get(claim,:cover_only,false)
         # Ordinary syntax eventually reaches the same expression independently.
-        frontier.claims[key]=merge(frontier.claims[key],(;cover_only=false))
+        claim=frontier.claims[key]=merge(claim,(;cover_only=false))
     end
-    claim = frontier.claims[key]
-    if immediate
-        if length(claim.answers)<length(frontier.order)
-            claim = writable_claim!(frontier,key,source)
-            for event in frontier.order
-                haskey(claim.answers,event) || assess_numeric_row!(claim,term,guard,event,frontier.rows[event])
-            end
+    if immediate && length(claim.answers)<length(frontier.order)
+        isnothing(source) || (claim=writable_claim!(frontier,key,source))
+        for event in frontier.order
+            haskey(claim.answers,event) || assess_numeric_row!(claim,term,guard,event,frontier.rows[event])
         end
     end
-    return key
+    key
 end
 
 """Construct one sufficient conjunction when no single readable atom
@@ -414,24 +413,40 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
-        (;proof,guard,mask_order)=partition.alternatives[j]
-        key=(term,guard)
-        existing=get(f.claims,key,nothing)
-        isnothing(existing) && length(guard)==1 && member_alias(f,only(guard)...,batch) && continue
-        !isnothing(existing) && !isnothing(get(existing,:numeric_cover,nothing)) && continue
-        isnothing(existing) && mask_order!=guard && haskey(f.claims,(term,mask_order)) && continue
-        claim=existing
-        if isnothing(existing) || length(existing.answers)<length(f.order)
-            schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
-            claim=f.claims[key]
-        end
-        claim.answers[anchor]==:positive && all(e->claim.answers[e]==:outside,negatives) ||
-            error("Numerical cover did not separate its original conflict")
-        isnothing(code) && (code=string(term.code))
-        expression=(;code,ports=term.ports,guard)
-        numeric_cover=(;expression,anchor,partition.negatives,proof...)
-        f.claims[key]=merge(claim,(;numeric_cover))
+        code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
     end
+end
+
+# Specialize on a single frozen alternative, retaining the selected
+# anchor, the ordered conflicts and the original proof columns.
+function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,code)
+    (;proof,guard,mask_order)=alternative
+    key=(term,guard)
+    claim=get(f.claims,key,nothing)
+    if isnothing(claim)
+        length(guard)==1 && member_alias(f,only(guard)...,batch) && return code
+        mask_order!=guard && haskey(f.claims,(term,mask_order)) && return code
+    elseif !isnothing(get(claim,:numeric_cover,nothing))
+        return code
+    end
+    if isnothing(claim) || length(claim.answers)<length(f.order)
+        schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
+        claim=f.claims[key]
+    end
+    answers=claim.answers
+    answers[anchor]==:positive && all(e->answers[e]==:outside,negatives) ||
+        error("Numerical cover did not separate its original conflict")
+    isnothing(code) && (code=string(term.code))
+    expression=(;code,ports=term.ports,guard)
+    # Reuse the frozen proof fields in order. Keep the general
+    # expansion for extended proofs so no future witness can be dropped.
+    numeric_cover=if proof isa NamedTuple{(:path,:literals,:cover)}
+        (;expression,anchor,negatives,proof.path,proof.literals,proof.cover)
+    else
+        (;expression,anchor,negatives,proof...)
+    end
+    f.claims[key]=merge(claim,(;numeric_cover))
+    code
 end
 
 """Freeze each active expression once per port, even if several predicates or
@@ -573,21 +588,24 @@ RefitSeedBatch(run::RefitSingletons)=RefitSeedBatch(run,Dict(),Dict(),nothing,no
 
 function refit_atom_row(f,event,batch)
     get!(batch.rows,event) do
-        features=f.rows[event].state.features
-        witnesses=Int[]
-        excludes=BitSet()
-        for (i,(k,v)) in pairs(f.literals)
-            value=get(features,k,nothing)
-            isnothing(value) && continue
-            if value!=v
-                push!(excludes,i)
-            elseif !member_alias(f,k,v,batch)
-                push!(witnesses,i)
-            end
-        end
-        sort!(witnesses;by=i->first(f.literals[i]))
-        RefitAtomRow(witnesses,excludes)
+        project_refit_atoms(f,batch,f.rows[event].state.features)
     end
+end
+
+function project_refit_atoms(f,batch::RefitSeedBatch,features)
+    witnesses=Int[]
+    excludes=BitSet()
+    for (i,(k,v)) in pairs(f.literals)
+        value=get(features,k,nothing)
+        isnothing(value) && continue
+        if value!=v
+            push!(excludes,i)
+        elseif !member_alias(f,k,v,batch)
+            push!(witnesses,i)
+        end
+    end
+    sort!(witnesses;by=i->first(f.literals[i]))
+    RefitAtomRow(witnesses,excludes)
 end
 
 function refit_plan(f,term,answers,batch)
@@ -615,10 +633,13 @@ function seed_singletons!(f,term,claim,source,batch::RefitSeedBatch)
     run=batch.run
     f===run.owner && isnothing(source) || error("Unowned numeric refit")
     answers=claim.answers
-    if length(answers)!=length(f.order) || !all(e->haskey(answers,e),f.order)
-        return seed_singletons!(f,term,claim,source,nothing)
+    length(answers)==length(f.order) || return seed_singletons!(f,term,claim,source,nothing)
+    key=Vector{Symbol}(undef,length(f.order))
+    for (i,e) in pairs(f.order)
+        answer=get(answers,e,nothing)
+        isnothing(answer) && return seed_singletons!(f,term,claim,source,nothing)
+        key[i]=answer
     end
-    key=Symbol[answers[e] for e in f.order]
     plan=get!(() -> refit_plan(f,term,answers,batch),batch.plans,key)
     isempty(plan.order) && return
     issued=get!(BitSet,run.issued,term)
@@ -642,6 +663,16 @@ function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
     any(==(:counterexample),values(claim.answers)) || return
     seed_singletons!(f,term,claim,source,seeds)
     NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source,batch)
+end
+
+# Each claim can have a different key and proof layout. Specialize the
+# row evaluation once on those layouts, using the original guard evaluator.
+function observe_numeric_claim!(key,claim,event,row,results,extensions)
+    term,guard=key
+    g=scalar_guard(guard,row.state)
+    answer=g==disproven ? :outside : g==unknown_truth ? :unresolved :
+        get!(() -> numeric_verdict(term,(),row),results,term)
+    record_numeric_verdict!(extensions,claim.answers,event,answer)
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
@@ -695,14 +726,11 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     # Keep a separate answer cell (including :outside) for each formula.
     results=Dict{ScalarProgram,Symbol}()
     extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
-    for ((term,guard),claim) in f.claims
+    for (key,claim) in f.claims
         if hasproperty(claim,:contrast_only) && (!isnothing(old) || (!isnothing(x) && x!=claim.contrast_only))
-            f.claims[(term,guard)]=Base.structdiff(claim,(contrast_only=nothing,))
+            f.claims[key]=Base.structdiff(claim,(contrast_only=nothing,))
         end
-        g=scalar_guard(guard,row.state)
-        answer=g==disproven ? :outside : g==unknown_truth ? :unresolved :
-            get!(() -> numeric_verdict(term,(),row),results,term)
-        record_numeric_verdict!(extensions,claim.answers,event,answer)
+        observe_numeric_claim!(key,claim,event,row,results,extensions)
     end
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)

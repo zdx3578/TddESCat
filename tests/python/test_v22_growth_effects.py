@@ -115,6 +115,25 @@ class Growth(unittest.TestCase):
         with self.assertRaises(ValueError):
             measured(q, dict(paid, actual=[0, 1]), [effect], prior, data)
 
+    def test_observed_displacement_without_joint_binding_confers_no_credit(self):
+        steps = [step(i) for i in range(1, 4)]
+        row = use(3)
+        reader = row["uses"][0]
+        reader.update(dependent_motions=["e3"], parts=[["e3", 1, "translation-a", "obj", [0, 0], False, [1, 1], None]])
+        result = summarize("56", [row], steps, 5)
+        self.assertEqual(result["counts"]["dependent_motion_observations"], 1)
+        self.assertIn("dependent_motion_without_joint_binding", result["reasons"])
+        for key in ("predicate", "joint", "issued"):
+            self.assertEqual(result["rates"]["growth_pattern_"+key]["trials"], 0)
+        for invalid in (["missing"], ["e3", "e3"]):
+            reader["dependent_motions"] = invalid
+            with self.assertRaises(ValueError):
+                summarize("56", [row], steps, 5)
+        reader["dependent_motions"] = ["e3"]
+        reader["parts"][0][-1] = True
+        with self.assertRaisesRegex(ValueError, "received credit"):
+            summarize("56", [row], steps, 5)
+
     def test_unknown_predicate_never_hides_a_failed_group_or_manufactures_a_hit(self):
         steps = [step(i) for i in range(1, 7)]
         rows = [use(3, False), use(4, True), use(5, False), use(6, True)]
@@ -170,6 +189,22 @@ class Growth(unittest.TestCase):
         row["uses"][0].update(roots=["reset"], reset_reads=["reset"], separate=False, new_binding=False)
         with self.assertRaisesRegex(ValueError, "unverified reset"):
             summarize("56", [row], steps, 5)
+
+    def test_fresh_history_does_not_repair_an_unchanged_meaning(self):
+        steps = [step(i) for i in range(1, 7)]
+        rows = [use(3, False, edit=True), use(4, True, "child"), use(6, True, "child", approval="e4")]
+        edit = rows[0]["uses"][0]["revisions"][0]
+        edit["semantics"] = "parent-hash"
+        for row in rows[1:]:
+            row["uses"][0]["semantics"] = "parent-hash"
+        table = summarize("56", rows, steps, 5)
+        self.assertEqual(table["counts"]["evidence_only_replacements"], 1)
+        self.assertEqual(table["revisions"], [])
+        self.assertIn("e3", table["pending"])
+        self.assertIsNone(table["rates"]["growth_pattern_repair"]["rate"])
+        edit["child"] = "parent"
+        with self.assertRaisesRegex(ValueError, "empty mechanism revision"):
+            summarize("56", rows, steps, 5)
 
     def test_failure_needs_child_approval_and_independent_reuse(self):
         steps = [step(i) for i in range(1, 7)]

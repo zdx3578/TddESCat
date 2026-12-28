@@ -29,6 +29,53 @@ def sample():
 
 
 class TestGuardImages(unittest.TestCase):
+    def test_seed_refit_binds_every_round_to_real_work_and_order(self):
+        raw = json.dumps(dict(inputs=[["p", "e"]])).encode()
+        common = dict(name="job-000001", ref="e", digest="d", work=1, raw_batch=sha256(raw).hexdigest(),
+                      relevance="columns", driver="test", gap="gap", julia="julia", batch="batch")
+        port = dict(slot=1, qualified=2, answers=10, queue=1, images=1, claims=2,
+                    scoped_digest="a"*64, readings="r")
+        scope = dict(work=1, time=1., gctime=0., bytes=100, heap_growth=-1, peak_bytes=320, compile_time=0.,
+                     signature=[dict(id="r", effects=[port])],
+                     counters=dict(numeric_refit_singletons_requested=10, numeric_refit_singletons_scheduled=3,
+                                   numeric_cover_proof_opportunities=8, numeric_cover_guard_visits=2,
+                                   numeric_guard_image_opportunities=2, numeric_guard_image_builds=2,
+                                   numeric_guard_image_rows=6, numeric_guard_image_evaluations_saved=4))
+        with tempfile.TemporaryDirectory() as root, patch.object(audit, "read_prefix") as check, \
+                patch.object(audit, "read_public_file", return_value=(raw, None)):
+            paths = [Path(root)/name for name in ("old", "new")]
+            for i, path in enumerate(paths):
+                path.mkdir()
+                (path/"identity.json").write_text(json.dumps(dict(common, measurement=path.name)))
+                for run in range(3):
+                    counters = dict(scope["counters"], numeric_training_frames_reused=run)
+                    record = dict(scope, run=run, counters=counters, time=run+i)
+                    (path/f"scope-{run}.json").write_text(json.dumps(record))
+            report = audit.review_seeds(None, *paths, 2)
+            check.assert_called_once_with(None, "e-settled.json", "d")
+            self.assertEqual(report["medians"]["time"], [1.5, 2.5])
+            self.assertEqual(report["summary"]["answers"], 10)
+            self.assertEqual(len(report["work_by_round"]), 2)
+            self.assertIsNone(report["online_control"])
+            for file, key, value in (("identity", "relevance", "other"), ("identity", "measurement", "old"),
+                                     ("scope-0", "work", 2), ("scope-1", "bytes", True),
+                                     ("scope-2", "run", 1), ("scope-2", "time", float("inf")),
+                                     ("scope-2", "counters", scope["counters"])):
+                target = paths[1]/f"{file}.json"
+                saved = target.read_bytes()
+                target.write_text(json.dumps(dict(json.loads(saved), **{key: value})))
+                with self.assertRaises(ValueError):
+                    audit.review_seeds(None, *paths, 2)
+                target.write_bytes(saved)
+            for i, path in enumerate(paths):
+                target = path/"scope-1.json"
+                record = json.loads(target.read_bytes())
+                record["signature"][0]["effects"][0]["scoped_digest"] = "b"*64
+                target.write_text(json.dumps(record))
+                message = "non-reproducible" if i else "changed guard work"
+                with self.assertRaisesRegex(ValueError, message):
+                    audit.review_seeds(None, *paths, 2)
+
     def test_contrast_replay_binds_columns_to_real_producer_order(self):
         raw = json.dumps(dict(inputs=[["p", "e"]])).encode()
         a = dict(name="job-000001", ref="e", digest="d", work=1, raw_batch=sha256(raw).hexdigest(),

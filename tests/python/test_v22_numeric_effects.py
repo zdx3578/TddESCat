@@ -188,6 +188,66 @@ class NumericCase(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.step(numeric=(1, "r1", [1]), script=change)
 
+    @staticmethod
+    def exclude(e, d, c, ticket):
+        first = d["effect_declarations"][0]
+        first.update(guard="disproven", semantics="total", holds=False)
+        ticket["predicted_values"]["claim-q1"] = {k: first[k] for k in EFFECT_CLAIM_FIELDS}
+        c["effect_query_checks"][0].update(status="refuted", agreement="refuted", raw_effect=True,
+                                           applicability="inapplicable")
+        c["revisions"] = [dict(parent_meaning=meaning(1), replacement_meaning=meaning(2),
+            parent_semantics=identity(meaning(1)), replacement_semantics=identity(meaning(2)),
+            event_ref=e["event_id"], withdrawn="version1", replacement="version2",
+            refuted_queries=["q1"], domain_continuous=True)]
+
+    def test_excluded_value_was_observed_without_a_positive_forecast(self):
+        self.step()
+        self.step(numeric=(1, "r1", [1]), script=self.exclude)
+        table = self.report()[0]["49"]
+        self.assertEqual(table["counts"]["refuted_exclusions"], 1)
+        self.assertEqual(table["counts"]["withdrawals"], 0)
+        self.assertEqual(table["counts"].get("compared", 0), 0)
+        self.assertIsNone(table["rates"]["numeric_integer_reuse"]["rate"])
+        self.assertNotIn("withdrawal", table["events"][0])
+
+    def test_both_polarities_on_one_value_preserve_individual_outcomes(self):
+        self.step()
+        self.step(numeric=(1, "r1", [1, 2]), script=self.exclude)
+        table = self.report()[0]["49"]
+        self.assertEqual(table["events"][0]["votes"], {"confirmed": 1, "exclusion_refuted": 1})
+        self.assertEqual((table["counts"]["exact"], table["counts"]["compared"]), (1, 1))
+
+    def test_distinct_value_supports_exclusion_only(self):
+        def different(e, d, c, t):
+            self.exclude(e, d, c, t)
+            c["effect_query_checks"][0].update(status="supported", agreement="supported", raw_effect=False)
+            c["revisions"] = []
+        self.step()
+        self.step(numeric=(1, "r1", [1]), observed=2, script=different)
+        table = self.report()[0]["49"]
+        self.assertEqual(table["counts"]["supported_exclusions"], 1)
+        self.assertEqual(table["counts"].get("compared", 0), 0)
+        self.assertIsNone(table["rates"]["numeric_integer_reuse"]["rate"])
+
+    def test_exclusion_cannot_hide_refutation_by_changing_agreement(self):
+        def tamper(e, d, c, t):
+            self.exclude(e, d, c, t)
+            c["effect_query_checks"][0].update(status="supported", agreement="supported")
+            c["revisions"] = []
+        self.step()
+        # q0 sorts before q1 and is checked by the frame comparator.
+        # The other polarity on q1 still needs its own verdict check.
+        with self.assertRaisesRegex(ValueError, "negative guard"):
+            self.step(numeric=(1, "r1", [1, 0]), script=tamper)
+
+    def test_forged_negative_evidence_cannot_pay_an_exclusion(self):
+        def tamper(e, d, c, t):
+            self.exclude(e, d, c, t)
+            c["effect_query_checks"][0].update(raw_effect=False)
+        self.step()
+        with self.assertRaisesRegex(ValueError, "negative guard"):
+            self.step(numeric=(1, "r1", [1]), script=tamper)
+
     def test_counterexample_replacement_fresh_check_then_independent_reuse(self):
         def revise(e, d, c, t):
             c["revisions"] = [dict(parent_meaning=meaning(1), replacement_meaning=meaning(2),

@@ -142,6 +142,15 @@ def _expressions(row, step, counts, groups, seen, failures):
     require(row["first"] is (independent and key not in seen), "repeated or omitted first independent reading")
     counts.update(declarations=row["declarations"], expressions=1, selected_readers=row["selected"],
                   control_readers=row["controlled"], withdrawals=int("withdrawal" in row))
+    for polarity in ("refuted", "supported", "unknown"):
+        if "exclusion_" + polarity not in row["votes"]:
+            continue
+        exclusions = row["votes"]["exclusion_" + polarity]
+        require(type(exclusions) is int and 0 < exclusions <= row["declarations"]
+                and type(row["expected"]) is type(row["actual"]) is int
+                and (polarity == "unknown" or (row["expected"] == row["actual"]) is (polarity == "refuted")),
+                "invalid signed exclusion")
+        counts[polarity + "_exclusions"] += exclusions
     if not comparable:
         require(row["status"] in ("outside", "no_answer", "boundary"), "invalid integer outcome")
         counts[row["status"]] += 1

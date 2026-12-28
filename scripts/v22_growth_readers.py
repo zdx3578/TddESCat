@@ -4,7 +4,8 @@ from hashlib import sha256
 import json
 import re
 
-from scripts.v14_public_prefix import effect_declaration_rows, public_blob, read_public_file
+from scripts.v14_public_prefix import effect_declaration_rows, public_blob, read_public_file, read_public_prediction
+from scripts.v21_question_readings import count_owner, partial_motion_votes
 from scripts.v21_cover_revisions import checked_revision_window, revision_roots
 from scripts.v21_generator_lineage import parent_from_records
 from scripts.v22_growth_terms import job_report, pattern, registry
@@ -63,7 +64,26 @@ def programs(public, index):
                            key=submission["key"], assessment=result.get("result", "uncollected"))
 
 
-def measured(q, paid, effects, prior, data):
+def dependent_motions(public, event, check, queries, payments, active, prior, data):
+    """Reconstruct dependent abstentions only for readers of an incomplete joint mechanism."""
+    missing = {count_owner(row) for row in payments.values()
+               if row.get("observation_reason") == "local_receipt_incomplete" and row.get("joint_status") == "refuted"
+               and row["channel"].startswith("translation-")}
+    if not missing:
+        return frozenset()
+    owners = {count_owner(q) for q in queries if q["holds"] is not None and q["channel"].startswith("translation-")
+              and count_owner(q) in missing and not active.isdisjoint(q.get("definition_reads", ()))}
+    if not owners:
+        return frozenset()
+    declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith("translation-")
+                    and q["window"] == "final" and q["phase"] == -1 and count_owner(q) in owners}
+    prediction = read_public_prediction(public, event["command_ref"]+".json")
+    votes = partial_motion_votes(declarations.keys(), declarations, check, prediction, event, prior, data,
+                                 set(prediction["query_scope"]), set(prediction["event_reads"]))
+    return frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
+
+
+def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
     """A whole object must be identified on both sides. No endpoint agreement is inferred from its count."""
     if q["holds"] is None or q["window"] != "final" or q["phase"] != -1 or not q.get("operand"):
         return None
@@ -90,9 +110,13 @@ def measured(q, paid, effects, prior, data):
         old, actual = effect["values"]
         require(all(c == old for _, _, c in before)
                 and {(x, y, actual) for x, y, _ in before} == set(after), "changed object recoloring")
+    require(paid["observable"] is True and paid["raw_value"] == paid["actual"] == actual, "changed pattern observation")
+    if deferred and q["query_ref"] in deferred:
+        require(family == "translation" and paid["status"] == "unknown" and paid["independent"] is False
+                and paid["joint_status"] == "refuted", "unsupported joint abstention")
+        return None
     success = (actual == q["value"]) is q["holds"]
-    require(paid["observable"] is True and paid["raw_value"] == paid["actual"] == actual
-            and paid["status"] == ("supported" if success else "refuted"), "changed pattern verdict")
+    require(paid["status"] == ("supported" if success else "refuted"), "changed pattern verdict")
     return success
 
 
@@ -160,6 +184,8 @@ class Patterns:
         billed = set(decision.get("definition_refs", ()))
         require(billed == set(check.get("definition_refs", ())), "changed issued definition")
         effects = (check.get("evidence") or {}).get("effects", ())
+        deferred = (dependent_motions(self.public, event, check, queries, payments, self.active, prior, data)
+                    if continuous else frozenset())
         readers, unbound = {}, 0
         validations = {p["query_ref"]: (p.get("control_validation") or {}).get("event")
                        for p in decision.get("adopted_proofs", ()) if p["kind"] == "effect"}
@@ -180,12 +206,16 @@ class Patterns:
             row = readers.setdefault(key, dict(definitions=list(definitions), version=q["definition_version"],
                     semantics=q["semantic_digest"], issued=set(definitions) <= billed, parts=[], roots=set()))
             row["roots"].update(q["reads"])
-            result = measured(q, paid, effects, prior, data) if continuous else None
+            result = measured(q, paid, effects, prior, data, deferred=deferred) if continuous else None
+            if q["query_ref"] in deferred:
+                row.setdefault("dependent_motions", []).append(q["query_ref"])
             row["parts"].append([q["query_ref"], q["port"], q["channel"], identity(q["operand"]),
                                  q["value"], q["holds"], paid["actual"], result])
         invalid = Dependencies(self.public, before).invalid if readers else set()
         for (definitions, version, semantics), row in readers.items():
             row["parts"].sort()
+            if "dependent_motions" in row:
+                row["dependent_motions"].sort()
             row["roots"] = sorted(row["roots"])
             required = set(row["roots"])
             for name in definitions:

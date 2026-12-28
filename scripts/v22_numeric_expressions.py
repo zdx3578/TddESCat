@@ -172,7 +172,7 @@ class Expressions:
                 indexes[i] = ComponentIndex(components(f))
             return indexes[i]
 
-        rows, seen, rejected = [], set(), set()
+        rows, seen, rejected, exclusions = [], set(), set(), set()
         by_query = {}
         for (key, semantic, syntax), queries in sorted(buckets.items()):
             queries.sort()
@@ -196,7 +196,7 @@ class Expressions:
             call_key = (version, slot, sample["channel"], expr["code"], tuple(expr["ports"]))
             linked = binding(calls.get(call_key), scope, primary, state, expr)
             proof = dict(scope=key, expression=expr, event=ref, queries=queries)
-            votes, first_error, failures = check_users(pairs, proof, observed, seen)
+            votes, first_error, failures = check_users(pairs, proof, observed, seen, exclusions=exclusions)
             rejected.update(failures)
             sources = set()
             applicable = []
@@ -243,7 +243,7 @@ class Expressions:
             rows.append(row)
             for query in failures:
                 by_query[query] = row
-        linked = revision_links(ref, check.get("revisions", ()), pairs, seen, rejected)
+        linked = revision_links(ref, check.get("revisions", ()), pairs, seen, rejected, exclusions=exclusions)
         changes = {c["first"]: c for c in linked["changes"]}
         for change in check.get("revisions", ()):
             before = change["withdrawn"]

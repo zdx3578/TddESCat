@@ -286,11 +286,19 @@ def summarize(task, rows, steps, width):
                         "wrong pattern origin")
                 c.update(readers=1, declarations=len(use["parts"]), issued=int(use["issued"]))
                 used.update(defs)
+                deferred = set(use.get("dependent_motions", ()))
+                require(len(deferred) == len(use.get("dependent_motions", ())), "duplicate dependent motion")
                 for part in use["parts"]:
                     unique((e, part[0]))
+                    if part[0] in deferred:
+                        deferred.remove(part[0])
+                        require(part[2].startswith("translation-") and part[6] is not None and part[-1] is None,
+                                "dependent reading received credit")
+                        c["dependent_motion_observations"] += 1
                     if part[-1] is not None:
                         require(part[-1] is ((part[4] == part[6]) is part[5]), "changed group member")
                         c.update(compared=1, correct=int(part[-1]))
+                require(not deferred, "unknown dependent motion")
                 wrong = [p for p in use["parts"] if p[-1] is False]
                 whole = all(p[-1] is not None for p in use["parts"])
                 # A known counterexample settles the conjunction even when
@@ -343,8 +351,12 @@ def summarize(task, rows, steps, width):
                     if not edit["causes"] or not edit["same_domain"] or edit["restored"]:
                         c["other_replacements"] += 1
                         continue
-                    require(edit["child"] != version and edit["semantics"] != use["semantics"],
-                            "empty mechanism revision")
+                    require(edit["child"] != version, "empty mechanism revision")
+                    # A new history changes the version even when the executable
+                    # meaning is unchanged. Its original failure remains open.
+                    if edit["semantics"] == use["semantics"]:
+                        c["evidence_only_replacements"] += 1
+                        continue
                     key = segment, edit["child"]
                     require(key not in claims, "ambiguous revision ancestry")
                     link = dict(event=e, parent=version, causes=edit["causes"], child=edit["child"],
@@ -509,6 +521,10 @@ def summarize(task, rows, steps, width):
             reasons.append("reset_condition_without_confirmation")
         if c["partially_observed"]:
             reasons.append("missing_predicate_observation")
+        if c["dependent_motion_observations"]:
+            reasons.append("dependent_motion_without_joint_binding")
+        if c["evidence_only_replacements"]:
+            reasons.append("unchanged_executable_meaning")
         if c["issued"] and not c["applications"]:
             reasons.append("no_independent_issued_group")
     if task == "57":
