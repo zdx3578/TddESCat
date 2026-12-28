@@ -80,3 +80,5 @@ end
     @test isempty(T.settle_self_forecast(readout,receipt).rows)
 end
 end
+
+include("v22_self_witnesses.jl")

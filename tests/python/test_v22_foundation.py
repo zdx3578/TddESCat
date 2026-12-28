@@ -1,11 +1,13 @@
 """Independent checks of first error, downstream repair and censored opportunities."""
 from copy import deepcopy
 from itertools import product
+import json
+from pathlib import Path
 import unittest
 
 import numpy as np
 
-from scripts.v22_foundation import FoundationWindows, observe_foundation
+from scripts.v22_foundation import FoundationWindows, contact_effects, observe_foundation
 from scripts.v22_foundation_review import verify_foundation
 from scripts.v22_health import forecast_metrics, observe
 from scripts.v22_health_catalog import live_rates
@@ -33,9 +35,10 @@ def ticket(local, generated, members, registered, final, windows=(), claims=()):
                 operational=dict(claims=list(claims)) if claims else None)
 
 
-def measure(proposal, steps):
-    frames = [np.array([row], dtype=np.uint8) for row in steps]
-    start = np.zeros_like(frames[-1])
+def measure(proposal, steps, *, start=None, domain=None):
+    frames = [np.array([row] if start is None else row, dtype=np.uint8) for row in steps]
+    if start is None:
+        start = np.zeros_like(frames[-1])
     actual, phases, restored = observe(start, frames)
     images, pairs = layers(proposal, start)
     counts, signals, _ = forecast_metrics(images, actual, final="final", pairs=pairs)
@@ -43,15 +46,74 @@ def measure(proposal, steps):
     order_result(proposal["generation"], phases, counts, signals, {})
     detail = observe_foundation(proposal, start, frames[-1], phases, actual, images,
                                 (proposal["operational"] or {}).get("claims", ()), counts, signals)
+    if domain is not None:
+        outcome = contact_effects(domain, proposal["forecast"]["command"], start, frames[-1], counts, signals)
+        if outcome is not None:
+            detail["contact"] = outcome
     prior = dict(frame=[start.tolist()])
     data = dict(frame=[frame.tolist() for frame in frames])
     def verify(score=counts, row=detail):
-        verify_foundation(prior, data, proposal, score, row)
+        verify_foundation(prior, data, proposal, score, row, domain=domain)
     verify()
     return counts, signals, detail, verify
 
 
 class FoundationTests(unittest.TestCase):
+    def test_contact_settlement_survives_full_foundation_review(self):
+        cases = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_contact.json").read_bytes())
+        for data, expected in zip(cases, ("change", "hold", "unknown", "split"), strict=True):
+            before = np.asarray(data["frame"])
+            domain = data["report"]
+            for changed, issued in product((True, False), repeat=2):
+                with self.subTest(answer=expected, changed=changed, issued=issued):
+                    after = before.copy()
+                    if changed:
+                        after[2, 3] = 0
+                    proposal = ticket(0, 0, 0, 0, 0)
+                    proposal["forecast"]["command"] = [6, 4, 2] if issued else [6, 0, 0]
+                    counts, _, detail, check = measure(proposal, [after], start=before, domain=domain)
+                    tested = issued and expected in ("change", "hold")
+                    self.assertEqual(counts["contact_tested"], int(tested))
+                    self.assertEqual(counts["contact_correct"], int(tested and (changed == (expected == "change"))))
+                    for name in ("queries", "answers", "tested", "correct", "hold", "hold_correct"):
+                        wrong = counts.copy()
+                        wrong["contact_"+name] += 1
+                        with self.assertRaisesRegex(ValueError, "independent foundation count contact_"):
+                            check(score=wrong)
+                    with self.assertRaisesRegex(ValueError, "foundation count contact_queries"):
+                        check(score=dict(counts, contact_queries=True))
+                    corrupt = deepcopy(detail)
+                    corrupt["contact"]["first"] = None if corrupt["contact"]["first"] else {"slot": 1}
+                    with self.assertRaisesRegex(ValueError, "contact outcome"):
+                        check(row=corrupt)
+                    if not tested:
+                        corrupt = deepcopy(detail)
+                        corrupt["contact"]["pending"] = {}
+                        with self.assertRaisesRegex(ValueError, "contact outcome"):
+                            check(row=corrupt)
+
+    def test_contact_aliases_share_one_outcome_and_never_hide_omitted_slots(self):
+        data = json.loads((Path(__file__).parents[1]/"fixtures/v22_reader_contact.json").read_bytes())[0]
+        before = np.asarray(data["frame"])
+        domain = data["report"]
+        joint = domain["joint"]
+        joint["order"].append(-1)
+        joint["rejected"].append(dict(domain["offers"][0], group=98))
+        joint["contacts"].append(dict(joint["contacts"][0], slot=2))
+        domain["counts"]["contact_uses"] = 2
+        proposal = ticket(0, 0, 0, 0, 0)
+        proposal["forecast"]["command"] = [6, 4, 2]
+        counts, _, detail, check = measure(proposal, [before], start=before, domain=domain)
+        self.assertEqual((counts["contact_answers"], counts["contact_tested"], counts["contact_correct"]), (2, 1, 0))
+        self.assertEqual(detail["contact"]["first"]["slot"], 1)
+        joint["contacts"].reverse()
+        with self.assertRaisesRegex(ValueError, "contact scope"):
+            check()
+        joint["contacts"].pop()
+        domain["counts"]["contact_uses"] = 1
+        with self.assertRaisesRegex(ValueError, "missing contact query"):
+            check()
+
     def test_all_valid_scalar_stages_and_return_to_error(self):
         tested = 0
         for a, b, c, d, e, actual in product(range(3), repeat=6):

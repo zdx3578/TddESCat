@@ -322,6 +322,20 @@ class ProofEffects:
                         withdrawn=sorted(self.scoped.removed & prior_rows.keys()), revision=answer["revision"])
         return cuts
 
+    def observe_length(self, command, size):
+        """Only the issued command provides a new sample for its timing law."""
+        lengths = self.lengths[tuple(command)]
+        if len(lengths) == 1 and size not in lengths:
+            # Menus include other actions and other click positions. Losing a
+            # fixed phase for this command cannot retire their definitions.
+            stale = [key for key, image in self.images.items()
+                     if image["binding"]["command"] == command and image["program"]["phase"]["index"] is not None]
+            for key in stale:
+                del self.images[key]
+                self.grants.pop(key, None)
+        lengths.add(size)
+        return len(lengths) == 1
+
     def grounding(self, event, decision, check, prior, data):
         step = self.steps[-1]
         ticket, result = decision["effect_invention"], check["effect_invention"]
@@ -429,16 +443,12 @@ class ProofEffects:
             self.grants.clear()
             self.lengths.clear()
             return cuts
-        lengths = self.lengths[tuple(command)]
-        lengths.add(len(data["frame"]))
-        if len(lengths) > 1:
-            # A formerly fixed-length phase cannot be read as the new endpoint.
-            for name in observed & self.images.keys():
-                if self.images[name]["program"]["phase"]["index"] is not None:
-                    self.images.pop(name)
-                    self.grants.pop(name, None)
+        fixed = self.observe_length(command, len(data["frame"]))
         for image in generation["accepted"]:
             name = image["definition"]
+            require(image["binding"]["command"] == command and image["binding"]["extent"] == extent
+                    and fixed == (image["program"]["phase"]["index"] is not None),
+                    f"foreign command or phase for generated program {name}")
             require(name not in self.images and name not in cuts and name not in self.denied
                     and all(r["event"] in self.seen and r["before"] in self.seen for r in image["sources"]),
                     f"foreign or stale generated program {name}")

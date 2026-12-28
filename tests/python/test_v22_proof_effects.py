@@ -1,4 +1,5 @@
 """Adversarial proof checks and optional replay of archived native receipts."""
+from collections import defaultdict
 from copy import deepcopy
 import json
 import os
@@ -168,6 +169,29 @@ class Grounding(unittest.TestCase):
                 check(image, invalid=[name])
         # A genuinely unconditional definition needs no role.
         self.assertEqual(check(dict(image, ports=[], program=dict(p, readers=[]))), "binding")
+
+    def test_mixed_menu_retires_only_the_issued_commands_indexed_phase(self):
+        # g50t, actions 8..10: ACTION4 took seven frames then one.
+        # All 130 indexed ACTION2 definitions must survive in the same menu.
+        for a, b in (([2, -1, -1], [4, -1, -1]), ([6, 4, 3], [6, 4, 2])):
+            reader = ProofEffects.__new__(ProofEffects)
+            reader.lengths = defaultdict(set)
+            reader.images, reader.grants = {}, {}
+            self.assertTrue(reader.observe_length(a, 7))
+            self.assertTrue(reader.observe_length(b, 7))
+            for key, command, index in (("a", a, 6), ("b", b, 0)):
+                reader.images[key] = dict(binding=dict(command=command), program=dict(phase=dict(index=index)))
+                reader.grants[key] = {"id": key}
+            self.assertFalse(reader.observe_length(b, 1))
+            self.assertEqual(set(reader.images), {"a"})
+            self.assertEqual(set(reader.grants), {"a"})
+            reader.images["terminal"] = dict(binding=dict(command=b), program=dict(phase=dict(index=None)))
+            self.assertFalse(reader.observe_length(b, 7))
+            self.assertTrue(reader.observe_length(a, 7))
+            self.assertEqual(set(reader.images), {"terminal", "a"})
+            self.assertFalse(reader.observe_length(a, 2))
+            self.assertEqual(set(reader.images), {"terminal"})
+            self.assertEqual(reader.grants, {})
 
     def test_rebind_stage_and_public_receipt(self):
         receipt = dict(frame=[[[2]], [[1]]])

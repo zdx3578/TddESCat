@@ -144,7 +144,7 @@ def checkpoint_protocol(run, session, manifest):
         expected["reader_derivation_version"] = derivation
     if "self_forecast_version" in session or "self_forecast_version" in run:
         version = session.get("self_forecast_version")
-        require(type(version) is int and version == int(not session["frozen"]) and
+        require(type(version) is int and (version == 0 if session["frozen"] else version in (1, 2)) and
                 (not version or session.get("window_carry_version") == 3 and session["generator_lineage_version"] == 1),
                 "Changed self-forecast protocol")
         expected["self_forecast_version"] = version

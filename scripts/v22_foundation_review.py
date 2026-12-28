@@ -3,7 +3,7 @@ from collections import Counter
 
 import numpy as np
 
-from scripts.v22_health import require
+from scripts.v22_health import identity, require
 
 
 def surfaces(before, ticket):
@@ -188,7 +188,70 @@ def check_members(ticket, final, after, detail, expected):
     require(detail["objects"] == result, "contradictory group obligation")
 
 
-def verify_foundation(prior, data, ticket, scores, detail):
+def check_contacts(domain, command, before, after, detail, expected):
+    """Settle issued contact predictions from the pre-rank domain and raw pixels.
+
+    The receipt audit authenticates the training witnesses in checked_contacts.
+    Here the signed offer order determines which queries must exist, including
+    rejected offers. Only the actual command supplies an outcome.
+    """
+    joint = domain.get("joint") or {}
+    if joint.get("version") != 2:
+        require("contact" not in detail and "contacts" not in joint and
+                not domain.get("counts", {}).get("contact_uses"), "unbacked contact readings")
+        return
+    offers = {i: row for i, row in enumerate(domain["offers"], 1)}
+    offers.update({-i: row for i, row in enumerate(joint["rejected"], 1)})
+    programs = {i: row for i, row in enumerate(domain["programs"], 1)}
+    programs.update({-i: row for i, row in enumerate(joint["programs"], 1)})
+    indices = joint["order"]
+    require(len(indices) == len(offers) and all(type(i) is int for i in indices)
+            and set(indices) == offers.keys(), "wrong contact domain")
+    queries = [(slot, k, offers[k]) for slot, k in enumerate(indices, 1) if offers[k]["command"][0] == 6]
+    count = domain["counts"]["contact_uses"]
+    require(type(count) is int and count == len(queries) == len(joint["contacts"]), "missing contact query")
+    expected["contact_queries"] = count
+    pending, answers = Counter(), {}
+    for (slot, k, offer), row in zip(queries, joint["contacts"], strict=True):
+        _, u, v = offer["command"]
+        answer = row["status"]
+        require(0 <= v < before.shape[0] and 0 <= u < before.shape[1]
+                and type(row["slot"]) is type(row["color"]) is int and slot == row["slot"]
+                and row["color"] == before[v, u] and (k < 0 or answer != "hold"), "wrong contact scope")
+        if answer not in ("change", "hold"):
+            require(answer in ("unknown", "split", "split_unknown"), "invalid contact response")
+            pending[answer] += 1
+            continue
+        expected["contact_answers"] += 1
+        if offer["command"] != command:
+            pending["other_command/"+answer] += 1
+            continue
+        p = offer["program"]
+        require(type(p) is int and p in programs, "missing contact program")
+        program = programs[p]
+        anchor = (program["version"], tuple(offer["origin"]))
+        prior = answers.setdefault(anchor, (row, program["pattern"]))
+        require(prior[0]["status"] == answer and prior[1] == program["pattern"], "inconsistent contact alias")
+
+    first = None
+    for (version, (x, y)), (row, pattern) in answers.items():
+        pixels = [(x+dx, y+dy, old) for dx, dy, old in pattern]
+        require(pixels and all(0 <= u < before.shape[1] and 0 <= v < before.shape[0] and before[v, u] == old
+                               for u, v, old in pixels), "stale contact member")
+        held = all(after[v, u] == before[v, u] for u, v, _ in pixels)
+        promised = row["status"] == "hold"
+        expected["contact_hold"] += int(promised)
+        expected["contact_hold_correct"] += int(promised and held)
+        expected["contact_correct"] += int(promised == held)
+        if promised != held and first is None:
+            first = dict(slot=row["slot"], program=version, origin=[x, y], color=row["color"],
+                         answer=row["status"], witness=row["witness"], actual="hold" if held else "change")
+    expected["contact_tested"] = len(answers)
+    summary = dict(queries=count, compared=len(answers), pending=dict(pending), first=first)
+    require(identity(detail.get("contact")) == identity(summary), "contradictory contact outcome")
+
+
+def verify_foundation(prior, data, ticket, scores, detail, *, domain=None):
     before = np.asarray(prior["frame"][-1])
     frames = [np.asarray(frame) for frame in data["frame"]]
     boards = surfaces(before, ticket)
@@ -196,7 +259,10 @@ def verify_foundation(prior, data, ticket, scores, detail):
     expected = Counter(check_endpoints(scores, before, boards, frames[-1], detail["endpoint"], comparison))
     check_order(before, frames, ticket, detail["order"], expected)
     check_members(ticket, boards["final"], frames[-1], detail, expected)
+    check_contacts(domain or {}, ticket["forecast"].get("command"), before, frames[-1], detail, expected)
     from scripts.v22_foundation import READINGS
     for field in set(expected) | {field for pair in READINGS.values() for field in pair}:
-        require(scores.get(field, 0) == expected[field], "independent foundation count "+field)
+        value = scores.get(field, 0)
+        require((not field.startswith("contact_") or type(value) is int) and value == expected[field],
+                "independent foundation count "+field)
     return multi_difference(before, boards, frames[-1], comparison)

@@ -66,6 +66,14 @@ class HealthCatalogTests(unittest.TestCase):
         pending["tasks"]["79"] = dict(pending["tasks"]["01"])
         with self.assertRaises(ValueError):
             bind(pending, config)
+        tagged = deepcopy(config)
+        next(iter(tagged["review"].values())).append(79)
+        with self.assertRaisesRegex(ValueError, "no outcome reader for capability 79"):
+            bind(pending, tagged)
+        unmeasured = deepcopy(config)
+        unmeasured["readings"].pop("01")
+        with self.assertRaisesRegex(ValueError, "no outcome reader for capability 01"):
+            bind(plan, unmeasured)
         missing = deepcopy(config)
         next(iter(missing["review"].values())).pop()
         with self.assertRaises(ValueError):

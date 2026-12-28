@@ -247,6 +247,25 @@ class LiveHealthTests(unittest.TestCase):
             observer.clear()
             self.assertFalse(observer.recent)
 
+    def test_dense_replay_stops_bad_step_before_feedback(self):
+        from unittest.mock import patch
+
+        rows = list(self.feed(2))
+        observer = LiveHealth(self.public, atomic_json, self.game, 5)
+        observer.consume(*rows[0])
+        from scripts.v22_step_readings import read_step
+
+        def broken(*args):
+            result = read_step(*args)
+            result[1]["contact_correct"] += 1
+            return result
+
+        with patch("scripts.v22_live_health.read_step", side_effect=broken):
+            with self.assertRaisesRegex(ValueError, "foundation count contact_correct"):
+                observer.consume(*rows[1])
+        self.assertEqual(observer.monitor.steps, 0)
+        self.assertIsNone(observer.last_check)
+
     def test_gap_and_altered_prediction_cannot_resume(self):
         rows = list(self.feed(3))
         observer = LiveHealth(self.public, atomic_json, self.game, 5)

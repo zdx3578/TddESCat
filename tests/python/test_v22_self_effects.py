@@ -1,11 +1,14 @@
 """Counterexamples for prospective error prediction, temporal order and reuse."""
 from collections import Counter
 from copy import deepcopy
+import json
 import unittest
+from unittest.mock import patch
 
+from scripts.v21_generator_ledger import checkpoint_protocol
 from scripts.v22_health import identity
 from scripts.v22_live_health import self_alerts
-from scripts.v22_self_effects import (application, available, batch, fit, grade, measurements, scope,
+from scripts.v22_self_effects import (Effects, application, available, batch, fit, grade, measurements, scope,
                                      summarize, training_slice, verify_window)
 
 
@@ -142,3 +145,167 @@ class SelfTests(unittest.TestCase):
         proof["tasks"]["65"]["counts"]["false_alarm"] = 0
         with self.assertRaises(ValueError):
             batch([row])
+
+
+class WitnessTests(unittest.TestCase):
+    def test_only_matching_registered_versions(self):
+        keys = dict(preservation_feedback_version=1, method_pair_version=1, generator_lineage_version=1,
+                    recursive_discovery_version=7, window_effect_reference_version=1)
+        session = dict(keys, frozen=False, self_diagnosis_version=3, window_carry_version=3)
+        run = dict(keys, track_source_prefix=True, enforce_ordinary_closure=True,
+                   diagnosis_version=3, intervention=None, ticket=None, diagnosis_final=False)
+
+        def version(data):
+            with patch("scripts.v22_self_effects.read_public_file", return_value=(json.dumps(data).encode(),)):
+                return Effects(None, 5).version
+
+        checkpoint_protocol(run, session, {})
+        self.assertEqual(version(session), 0)
+        self.assertEqual(version(dict(session, frozen=True, self_forecast_version=0)), 0)
+        for v in (1, 2):
+            current = dict(session, self_forecast_version=v)
+            self.assertEqual(version(current), v)
+            issued = dict(run, self_forecast_version=v)
+            checkpoint_protocol(issued, current, {})
+            for other in (session, dict(current, self_forecast_version=3-v), dict(current, frozen=True)):
+                with self.assertRaises(ValueError):
+                    checkpoint_protocol(issued, other, {})
+            with self.assertRaises(ValueError):
+                checkpoint_protocol(run, current, {})
+        for v in (0, True, 3, None):
+            current = dict(session, self_forecast_version=v)
+            with self.assertRaises(ValueError):
+                checkpoint_protocol(dict(run, self_forecast_version=v), current, {})
+            with self.assertRaises(ValueError):
+                version(current)
+
+    def test_previous_window_expiry_is_not_retroactive(self):
+        steps = self.sample()
+        model = steps[4]["publication"]["model"]
+        row = dict(steps[5], step=11, sequence=13)
+        self.assertEqual(available(row, model, row["prior"], set(), "G"), "expired")
+        self.assertEqual(available(row, dict(model, version=1), row["prior"], set(), "G"), "read")
+
+    @staticmethod
+    def decision(empty=False):
+        command = [6, 2, 3]
+        operator = dict(before="e5", command=command, status="forecast", sources=["e1"], scope=[],
+                        parts=[dict(kind="strip", writes=[[0, 0, 1, 2], [1, 0, 1, 2]])])
+        endpoint = dict(command=command, edits=[] if empty else [[0, 1, 0, 1, 2]])
+        return dict(before_ref="e5", command_id="c6", action=dict(id=6, x=2, y=3),
+                    response_operator=operator, adjacent_effect=dict(before="e5", forecast=endpoint,
+                        generation=dict(ordered=dict(windows=[[[1, 0, 1, 2]]]))))
+
+    @staticmethod
+    def sample():
+        from scripts import v22_self_witnesses as w
+        steps = prefix([dict(missed_change=i == 1 or i == 6) for i in range(1, 7)],
+                       votes={i: f"e{i}" for i in range(1, 7)})
+        origins, model = {}, None
+        for s in steps:
+            profile = w.frozen(WitnessTests.decision(empty=True)) if s["step"] in (1, 6) else []
+            view = w.application(s["used"], profile, model, "G", origins, set())
+            result = w.assessment(grade(view, s["group"], s["actual"]), view, s["actual"], s["event"], None)
+            s.update(profile=profile, used=view, assessment=result, part_confirmed=None, generator="G")
+            origins[s["event"]] = s["group"]
+            if s["publication"]:
+                model = w.publication(s["publication"]["model"], training_slice(steps, 5, 5, set()), "game", set())
+                s["publication"]["model"] = model
+        return steps
+
+    def test_frozen_point_cannot_be_chosen_after_observation(self):
+        from scripts import v22_self_witnesses as w
+        d = self.decision()
+        profile = w.frozen(d)
+        self.assertEqual([x["task"] for x in profile], ["missed_change", "ordered_path"])
+        self.assertEqual(profile[0]["point"], [0, 0, 1, 2])
+        check = dict(response_operator=dict(event="e6", status="refuted", parts=[dict(correct=1)]))
+        before = dict(frame=[[[1, 1]]])
+        after = dict(frame=[[[1, 2]]])
+        self.assertFalse(w.write_result(profile, d, check, "e6", before, after, True))
+        check["response_operator"]["parts"][0]["correct"] = 2
+        with self.assertRaises(ValueError):
+            w.write_result(profile, d, check, "e6", before, after, True)
+        self.assertIsNone(w.write_result(profile, d, check, "e6", before, after, False))
+        d["adjacent_effect"]["generation"]["ordered"]["windows"].append([[0, 0, 1, 2]])
+        self.assertEqual(len(w.frozen(d)), 1)
+        d["response_operator"]["status"] = "partial"
+        self.assertEqual(w.frozen(d), [])
+        d["response_operator"].update(status="forecast", before="future")
+        with self.assertRaises(ValueError):
+            w.frozen(d)
+
+    def test_only_prior_qualified_group_supplies_a_rule(self):
+        steps = self.sample()
+        table = summarize("game", steps, 5)
+        comparison = table["counterfactual"]
+        self.assertEqual(comparison["baseline"]["missed_change"]["missed"], 1)
+        self.assertEqual(table["counts"]["missed"], 0)
+        self.assertEqual(comparison["uses"][0]["parents"], ["e1"])
+        self.assertIsNone(comparison["control_gain"])
+        for change in (lambda rows: rows[-1]["used"]["candidates"][0].update(source="future"),
+                       lambda rows: rows[-1]["used"]["baseline"][0].update(warn=True),
+                       lambda rows: rows[-1].update(group="e1"),
+                       lambda rows: rows[0]["assessment"]["trials"][0].update(support=False),
+                       lambda rows: rows[4]["publication"]["model"]["challenges"][0].update(admitted=False),
+                       lambda rows: rows[-1].update(withdrawn=["e1"]),
+                       lambda rows: rows[-1]["used"].update(control=True),
+                       lambda rows: rows[-1].pop("profile")):
+            altered = deepcopy(steps)
+            change(altered)
+            with self.assertRaises(ValueError):
+                summarize("game", altered, 5)
+
+    def test_batch_reconstructs_both_increment_and_original(self):
+        steps = self.sample()
+        actions = [dict(steps[0]["prior"], action=[0, -1, -1])] + deepcopy(steps)
+        proof = dict(version=1, forecast_version=2, game="game", width=5, enabled=True, actions=6,
+                     steps=steps, last_prefix=identity(steps), tasks={"65":summarize("game", steps, 5)})
+        row = dict(game="game", receipts=dict(game="game", last_prefix=proof["last_prefix"], actions=6),
+                   health=dict(self_effects=proof, evidence=dict(events=actions, width=5)))
+        self.assertEqual(batch([row])["tasks"]["65"]["counts"]["true_alarm"], 1)
+        for change in (lambda x: x.update(forecast_version=1), lambda x: x.pop("forecast_version"),
+                       lambda x: x.update(forecast_version=True), lambda x: x.update(forecast_version=3),
+                       lambda x: x["tasks"]["65"]["counterfactual"]["baseline"]["missed_change"].update(missed=0),
+                       lambda x: x["tasks"]["65"]["counterfactual"]["changes"]["missed_change"].update(hit=0)):
+            altered = deepcopy(row)
+            change(altered["health"]["self_effects"])
+            with self.assertRaises(ValueError):
+                batch([altered])
+
+    def test_withdrawal_missing_sources_and_unrelated_failures(self):
+        from scripts import v22_self_witnesses as w
+        base = dict(rules=[], status="read", excluded=[], record="window")
+        profile = w.frozen(self.decision())
+        model = dict(challenges=[])
+        def apply(origins, bad=()):
+            return w.application(base, profile, model, "G", origins, set(bad))
+        self.assertEqual(apply({})["candidates"][0]["status"], "unbound")
+        self.assertEqual(apply({"e1": "a"}, ["a"])["candidates"][0]["status"], "withdrawn")
+        trial = apply({"e1": "e1"})
+        self.assertEqual(trial["candidates"][0]["status"], "probe")
+        outcomes = dict(missed_change=True, ordered_path=True)
+        for group in ("e1", None, "other"):
+            result = w.assessment(grade(trial, group, outcomes), trial, outcomes, "e6", True)
+            self.assertTrue(all(row["support"] is None for row in result["trials"]))
+        result = w.assessment(grade(trial, "e6", outcomes), trial, outcomes, "e6", False)
+        self.assertTrue(all(row["support"] is False for row in result["trials"]))
+        template = dict(window="w1", segment=1, level=0, generator="G")
+        sample = dict(event="e6", group="e6", assessment=result)
+        lessons = w.publication(template, [sample], "game", set())
+        self.assertTrue(all(not c["admitted"] for c in lessons["challenges"]))
+        self.assertFalse(w.publication(template, [sample], "game", {"e1"})["challenges"])
+        self.assertFalse(w.publication(dict(template, generator="other"), [sample], "game", set())["challenges"])
+        with self.assertRaises(ValueError):
+            w.publication(template, [sample, sample], "game", set())
+
+    def test_live_version_is_bound_and_old_application_unchanged(self):
+        data = self.sample()[-1]
+        d = dict(self.decision(empty=True), self_application=data["used"])
+        result = self_alerts(d, dict(foundation=dict(order=dict(status="unknown"))), Counter(final_actual=1),
+                             "continuous")
+        self.assertEqual(result["alarms"], ["missed_change"])
+        for invalid in (0, 3, True):
+            d["self_application"]["version"] = invalid
+            with self.assertRaises(ValueError):
+                self_alerts(d, {}, Counter(), "reset")

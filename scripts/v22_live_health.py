@@ -5,6 +5,7 @@ import json
 import sys
 
 from scripts.v22_foundation import FoundationWindows
+from scripts.v22_foundation_review import verify_foundation
 from scripts.v22_health import Monitor, identity, rate, require
 from scripts.v22_health_catalog import capture_native, catalog, coverage, live_rates
 from scripts.v22_operational import action
@@ -50,7 +51,11 @@ def self_alerts(decision, detail, counts, status):
     use = decision.get("self_application")
     if not use:
         return None
-    require(use["version"] == 1 and use["before"] == decision["before_ref"] and
+    require(type(use["version"]) is int and use["version"] in (1, 2)
+            and ("baseline" not in use and "candidates" not in use if use["version"] == 1 else
+                 use.get("control") is False and isinstance(use.get("baseline"), list)
+                 and isinstance(use.get("candidates"), list))
+            and use["before"] == decision["before_ref"] and
             use["command"] == decision["command_id"] and use["action"] == decision["action"]["id"],
             "detached diagnostic forecast")
     rules = {x["task"]: x["warn"] for x in use["rules"]}
@@ -296,6 +301,11 @@ class LiveHealth:
                 counts["distinct_click_coordinates"] = int(point not in self.clicks)
                 self.clicks.add(point)
             if status == "continuous":
+                if not self.verify:
+                    # A separate replay also runs at receipt closure. Reject
+                    # inconsistent observations before they can steer learning.
+                    verify_foundation(prior, data, decision["adjacent_effect"], counts, detail["foundation"],
+                                      domain=decision.get("operational_domain"))
                 detail["foundation_alerts"] = self.foundation.update(step, cmd[0], counts)
                 revisit_programs(detail["programs"], self.programs, counts, signals, step)
                 detail["binding_reviews"] = revisit_failures(self.unresolved, detail, counts, step)

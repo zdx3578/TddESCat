@@ -11,6 +11,7 @@ from scripts.v14_public_prefix import public_blob, read_public_file
 from scripts.v21_generator_ledger import logical_ledger, read_state
 from scripts.v21_generator_lineage import active_lineage
 from scripts.v22_health import History, identity, rate, require
+from scripts import v22_self_witnesses as witnesses
 
 
 from scripts.v22_effect_metrics import SELF as TASK_RATES
@@ -139,6 +140,8 @@ def available(row, model, previous, invalid, generator):
         return "unavailable"
     if row["level"] != model["level"] or row["sequence"]-row["step"] != model["segment"]:
         return "changed_scope"
+    if model["version"] == 2 and not 0 < row["step"]-model["through"] <= 5:
+        return "expired"
     if generator != model["generator"]:
         return "changed_generator"
     if not invalid.isdisjoint(model["sources"]) or not invalid.isdisjoint(model["groups"]):
@@ -154,6 +157,8 @@ def verify_window(game, current, steps, width):
     samples = training_slice(steps, end, width, set(block["invalid"]))
     expected = fit(game, block["window"], end, current["sequence"]-end, current["next_level"],
                    block["parent"], samples)
+    if "profile" in current:
+        expected = witnesses.publication(expected, samples, game, set(block["invalid"]))
     require(identity(expected) == identity(block["model"]), "65 altered fit or parent")
     return expected
 
@@ -167,10 +172,13 @@ def summarize(game, steps, width):
     histories, scoped, latest = {}, defaultdict(Counter), {}
     first = None
     used_groups = set()
+    modern = bool(steps and "profile" in steps[0])
+    origins, comparison = {}, witnesses.Comparison()
     for index, row in enumerate(steps, 1):
         ref, code = row["event"], row["action"][0]
         require(row["step"] == index and ref not in events, "65 repeated receipt")
         events[ref] = row
+        require(("profile" in row) == modern and not (modern and row.get("legacy")), "65 mixed protocols")
         if row.get("legacy"):
             reasons["predates_forecast"] += 1
             continue
@@ -183,8 +191,14 @@ def summarize(game, steps, width):
                                     action=code, work=row["work"]),
                                None if row["isolated"] else prior["checkpoint"],
                                None if row["isolated"] else prior["head"], model, status)
+        if modern:
+            expected = witnesses.application(expected, row["profile"], model, row["generator"], origins,
+                                             set(row["withdrawn"]))
+            origins[ref] = row["group"]
         require(identity(view) == identity(expected), "65 forecast not bound to committed parent")
         settlement = grade(view, row["group"], row["actual"])
+        if modern:
+            settlement = witnesses.assessment(settlement, view, row["actual"], ref, row["part_confirmed"])
         require(identity(settlement) == identity(row["assessment"]), "65 changed feedback")
         if status != "read":
             reasons[status] += 1
@@ -204,6 +218,8 @@ def summarize(game, steps, width):
                 reasons[("not_independent" if outcome == "unscored" else "repeated_group")+"/"+task] += 1
                 continue
             used_groups.add(once)
+            if modern:
+                comparison.add(row, result, model)
             applied = rule is not None and rule["warn"] is not None
             correct = outcome in ("hit", "clear")
             missed = outcome == "miss"
@@ -254,7 +270,8 @@ def summarize(game, steps, width):
                     counts.update(revisions=1, addressed=len(parents))
     require(counts["failures"] == counts["true_alarm"]+counts["missed"] and
             counts["alarms"] == counts["true_alarm"]+counts["false_alarm"], "65 incomplete error matrix")
-    return dict(counts=dict(counts), rates=rates(counts), events=problems, first_error=first,
+    extra = dict(counterfactual=comparison.report()) if modern else {}
+    return dict(counts=dict(counts), rates=rates(counts), events=problems, first_error=first, **extra,
                 per_task={k: dict(v) for k, v in scoped.items()}, pending=dict(reasons),
                 revisions=revisions, trends={k: h.read() for k, h in histories.items()}, alerts=timeline,
                 control_gain=None, object_repair=None)
@@ -265,10 +282,12 @@ class Effects:
         self.public, self.width = public, width
         self.session = json.loads(read_public_file(public, "learning/session.json")[0])
         flag = self.session.get("self_forecast_version", 0)
-        require(type(flag) is int and flag in (0, 1) and
+        require(type(flag) is int and flag in (0, 1, 2) and
+                (flag or "self_forecast_version" not in self.session or self.session["frozen"]) and
                 (not flag or (not self.session["frozen"] and self.session["window_carry_version"] == 3
                               and self.session["generator_lineage_version"] == 1)), "65 invalid session")
         self.enabled = bool(flag)
+        self.version = flag
         self.samples = []
         self.order = []
         self.result = None
@@ -293,14 +312,20 @@ class Effects:
             return
         row = ledger.rows[-1]
         used, assessment = decision["self_application"], check["self_assessment"]
+        require(used["version"] == assessment["version"] == self.version, "65 changed session protocol")
         sample = dict(level=prior["levels_completed"], next_level=data["levels_completed"],
                       isolated="isolated_probe" in decision, used=used, assessment=assessment)
         work = scope(dict(row, level=sample["level"]), decision)["work"]
         actual = measurements(prior, data, decision, row, work, verified)
+        if self.version == 2:
+            profile = witnesses.frozen(decision)
+            supported = witnesses.write_result(profile, decision, check, event["event_id"], prior, data,
+                                               row["boundary"] == "continuous")
+            sample.update(profile=profile, part_confirmed=supported)
         self.samples.append(dict(sample, work=work, actual=actual))
 
     def reconstruct(self, game, evidence):
-        steps, previous, model = [], None, None
+        steps, previous, model, origins = [], None, None, {}
         for source in evidence:
             current = self.load(source["checkpoint"])
             ref = (current.get("self_diagnosis") or {}).get("record")
@@ -313,10 +338,14 @@ class Effects:
                             prior=previous, publication=None, generator=None, withdrawn=[])
                 require(previous and previous["event"] == step["before"] and previous["sequence"]+1 == step["sequence"],
                         "65 stale predecessor")
-                if model and not previous["open_count"] and not step["isolated"]:
+                if (model or step.get("profile")) and not previous["open_count"] and not step["isolated"]:
                     before = self.load(previous["checkpoint"])
                     parent, invalid = self.lineage(before)
-                    step.update(generator=parent, withdrawn=sorted(invalid.intersection(model["sources"]+model["groups"])))
+                    refs = witnesses.dependencies(step.get("profile", []), origins, model)
+                    if model:
+                        refs.update(model["sources"]+model["groups"])
+                    step.update(generator=parent, withdrawn=sorted(invalid.intersection(refs)))
+                origins[step["event"]] = step["group"]
                 steps.append(step)
                 if ref != previous["head"]:
                     require(ref, "65 dropped diagnosis")
@@ -337,7 +366,10 @@ class Effects:
                         for item, s in zip(body["interventions"], cases, strict=True):
                             require(all(item[k] == s[k] for k in ("event","command","sequence","before","check","verdict"))
                                     and item["action"]["id"] == s["action"][0], "65 source evidence")
-                        removed = sorted({s[k] for s in cases for k in ("event","group") if s[k] in invalid})
+                        refs = {s[k] for s in cases for k in ("event","group")}
+                        for s in cases:
+                            refs.update(witnesses.dependencies(s.get("profile", []), origins, None))
+                        removed = sorted(refs & invalid)
                         step["publication"] = dict(window=body["id"], record=ref, model=model, parent=parent,
                                                    invalid=removed)
                         model = verify_window(game, step, steps, self.width)
@@ -359,6 +391,8 @@ class Effects:
         table = summarize(summary["game"], steps, self.width)
         self.result = dict(version=1, game=summary["game"], steps=steps, width=self.width, enabled=self.enabled,
                            actions=len(steps), last_prefix=summary["last_prefix"], tasks={"65":table})
+        if self.version == 2:
+            self.result["forecast_version"] = 2
         return self.result
 
 
@@ -368,6 +402,9 @@ def batch(rows):
         game, health, summary = row["game"], row["health"], row["receipts"]
         section, evidence = health["self_effects"], health["evidence"]
         steps = section["steps"]
+        version = section.get("forecast_version", int(section["enabled"]))
+        require(type(version) is int and version in (0, 1, 2) and bool(version) == section["enabled"] and
+                all(("profile" in s) == (version == 2) for s in steps), "65 changed batch protocol")
         require(game not in seen and game == section["game"] == summary["game"]
                 and section["width"] == evidence["width"] and section["version"] == 1
                 and section["last_prefix"] == summary["last_prefix"]

@@ -134,8 +134,10 @@ def bind(plan, configuration):
         metrics = configuration["readings"].get(key, [])
         require(task["check"] and task["owner"] and set(metrics) <= known.keys()
                 and len(set(metrics)) == len(metrics), "invalid opportunity measure")
+        independent = after.get(key, []) + list(settled.get(key, {}))
+        require(metrics or independent, "no outcome reader for capability "+key)
         table[key] = dict(name=task["name"], owner=task["owner"], check=task["check"],
-                          review=assignments[key], rates=metrics, reviewed=after.get(key, []) + list(settled.get(key, {})),
+                          review=assignments[key], rates=metrics, reviewed=independent,
                           kernel=sorted(operations[key]))
     categories = plan["categories"]
     require(len({item["id"] for item in categories}) == len(categories) == 20

@@ -195,7 +195,7 @@ class Review:
         difference = None
         if measured and measured["boundary"] == "continuous":
             difference = verify_foundation(prior, data, decision["adjacent_effect"], Counter(measured["counts"]),
-                                           measured["details"]["foundation"])
+                                           measured["details"]["foundation"], domain=decision.get("operational_domain"))
         for review in self.effects:
             if review is self.readings:
                 review.check(event, decision, check, prior, data, ledger, difference=difference)
