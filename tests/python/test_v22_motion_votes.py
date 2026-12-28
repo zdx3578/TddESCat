@@ -105,6 +105,60 @@ class MotionVotes(TestCase):
         with self.assertRaises(ValueError):
             self.partial_votes(scenario)
 
+    def mixed(self):
+        check, base, result = self.partial()
+        motion, color = self.declared["n"], self.declared["p"]
+        motion.update(value=[0, 1], definition_reads=["op"])
+        color.update(operand=deepcopy(motion["operand"]), channel="pigment-0-0", value=2)
+        for row in self.rows:
+            q = self.declared[row["query_ref"]]
+            self.frozen["claim-"+row["query_ref"]] = deepcopy(q)
+            row.update(joint_status="unresolved", channel=q["channel"])
+        self.rows[0]["raw_effect"] = True
+        return check, base, result
+
+    def test_moved_role_and_unobservable_color_do_not_confirm_each_other(self):
+        scenario = self.mixed()
+        check, base, result = scenario
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+        self.rows.reverse()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+        payments = {r["query_ref"]: r for r in self.rows}
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            (public/"predictions").mkdir()
+            (public/"predictions/c.json").write_text(json.dumps(self.prediction))
+            blocked = dependent_motions(public, dict(self.event, command_ref="c"), check,
+                                        list(self.declared.values()), payments, {"op"}, base, result)
+            self.assertEqual(blocked, {"n"})
+            self.assertIsNone(measured(self.declared["n"], payments["n"], check["evidence"]["effects"],
+                                       base, result, deferred=blocked))
+
+    def test_mixed_abstention_cannot_cover_a_stationary_color_or_a_recorded_reading(self):
+        check, base, result = self.mixed()
+        # An exact replacement component prevents treating the vacated
+        # origin as background. No grant follows without its local verdict.
+        exact = deepcopy(result)
+        for frame in exact["frame"]:
+            frame[0][:2] = [3, 3]
+        self.assertFalse(self.partial_votes((check, base, exact)))
+        check["evidence"]["effects"].append(dict(family="pigment", before=self.declared["p"]["operand"]))
+        self.assertFalse(self.partial_votes((check, base, result)))
+
+    def test_mixed_abstention_needs_its_own_port_and_joint_state(self):
+        scenario = self.mixed()
+        for field, value in (("actual", 0), ("raw_effect", True), ("joint_status", "refuted")):
+            changed = deepcopy(scenario)
+            changed[0]["effect_query_checks"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.partial_votes(changed)
+        for row in self.rows:
+            row["joint_status"] = "refuted"
+        self.assertFalse(self.partial_votes(scenario))
+        self.declared["p"]["port"] = self.frozen["claim-p"]["port"] = 1
+        with self.assertRaisesRegex(ValueError, "port changed binding"):
+            self.partial_votes(scenario)
+
     def ambiguous(self):
         check, base, result = self.partial()
         # Two indistinguishable supports leave, and one new copy appears.

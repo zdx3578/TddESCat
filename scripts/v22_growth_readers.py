@@ -67,15 +67,16 @@ def programs(public, index):
 def dependent_motions(public, event, check, queries, payments, active, prior, data):
     """Reconstruct dependent abstentions only for readers of an incomplete joint mechanism."""
     missing = {count_owner(row) for row in payments.values()
-               if row.get("observation_reason") == "local_receipt_incomplete" and row.get("joint_status") == "refuted"
-               and row["channel"].startswith("translation-")}
+               if row.get("observation_reason") == "local_receipt_incomplete"
+               and row.get("joint_status") in ("refuted", "unresolved")
+               and row["channel"].startswith(("translation-", "pigment-"))}
     if not missing:
         return frozenset()
     owners = {count_owner(q) for q in queries if q["holds"] is not None and q["channel"].startswith("translation-")
               and count_owner(q) in missing and not active.isdisjoint(q.get("definition_reads", ()))}
     if not owners:
         return frozenset()
-    declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith("translation-")
+    declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith(("translation-", "pigment-"))
                     and q["window"] == "final" and q["phase"] == -1 and count_owner(q) in owners}
     prediction = read_public_prediction(public, event["command_ref"]+".json")
     votes = partial_motion_votes(declarations.keys(), declarations, check, prediction, event, prior, data,
@@ -113,7 +114,7 @@ def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
     require(paid["observable"] is True and paid["raw_value"] == paid["actual"] == actual, "changed pattern observation")
     if deferred and q["query_ref"] in deferred:
         require(family == "translation" and paid["status"] == "unknown" and paid["independent"] is False
-                and paid["joint_status"] == "refuted", "unsupported joint abstention")
+                and paid["joint_status"] in ("refuted", "unresolved"), "unsupported joint abstention")
         return None
     success = (actual == q["value"]) is q["holds"]
     require(paid["status"] == ("supported" if success else "refuted"), "changed pattern verdict")

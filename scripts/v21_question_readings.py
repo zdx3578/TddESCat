@@ -572,15 +572,21 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
     """A visible counterexample and an unmeasured sibling can coexist.
 
     Rebuild both component assignments before accepting an abstention. The
-    contrary displacement refutes the tuple, but a dependent question about
-    either member remains unknown. A qualification cannot be its own sibling.
+    contrary displacement can refute the tuple. A matching displacement
+    can also leave a stationary pigment reading unresolved. A qualification
+    cannot be its own sibling. Neither observation grants individual credit.
     """
     from scripts.v21_revisit_proofs import _visible_trace
     from tests.bench.v14_numeric_process import components, shape
 
     candidates = [r for r in check["effect_query_checks"] if r["query_ref"] in wanted]
     owners = {count_owner(declarations[r["query_ref"]]) for r in candidates
-              if r.get("observation_reason") == "local_receipt_incomplete" and r["joint_status"] == "refuted"}
+              if r.get("observation_reason") == "local_receipt_incomplete"
+              and r["joint_status"] in ("refuted", "unresolved") and r.get("independent") is False}
+    if owners:
+        owners.intersection_update(count_owner(declarations[r["query_ref"]]) for r in candidates
+                                   if r["channel"].startswith("translation-") and r.get("independent") is False
+                                   and r.get("observation_reason") == "observed")
     if not owners:
         return {}
     evidence = check["evidence"]
@@ -593,20 +599,22 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
         for color, cells in components(frame):
             table.setdefault(shape(color, cells), set()).add(cells)
         tables.append(table)
-    motions = {}
+    motions, pigments = {}, set()
     for effect in evidence["effects"]:
         if effect["family"] == "translation":
             motions.setdefault(tuple(map(tuple, effect["before"])), []).append(effect)
+        elif effect["family"] == "pigment":
+            pigments.add(tuple(map(tuple, effect["before"])))
 
     # Geometry is shared by all qualifications. Declarations, verdicts and
     # their exact ports are still checked one by one.
     images, ports, support, verified, seen = {}, {}, {}, {}, set()
-    ambiguous = {}
+    ambiguous, joint, stationary = {}, {}, {}
     for row in candidates:
         ref = row["query_ref"]
         q = declarations[ref]
         owner = count_owner(q)
-        if owner not in owners or row.get("joint_status") != "refuted" or row.get("independent") is not False:
+        if owner not in owners or row.get("independent") is not False:
             continue
         if any(q.get(k) is not None for k in ("numeric_scope", "binding", "expression", "joint_prediction", "source_slice")):
             continue
@@ -620,6 +628,8 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
                 or row["applicability"] != ("applicable" if positive else "inapplicable")):
             raise ValueError("Changed partial motion port")
         seen.add(ref)
+        if joint.setdefault(owner, row["joint_status"]) != row["joint_status"]:
+            raise ValueError("Inconsistent partial motion joint status")
         basis = tuple(map(tuple, q["operand"]))
         if not basis or any(len(cell) != 3 or any(type(n) is not int for n in cell) for cell in basis):
             raise ValueError("Invalid partial motion basis")
@@ -651,6 +661,22 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
             x, y = min(a for a, _ in cells), min(b for _, b in cells)
             images[basis] = f"translation-{x}-{y}", actual
         name, actual = images[basis]
+        pigment = q["channel"].startswith("pigment-")
+        if pigment:
+            # A displacement does not establish a recolouring in place.
+            # Reconstruct the *entire* origin in the final component table.
+            # A uniform background covering the old cells need not be a
+            # component with exactly that support.
+            if actual is None or basis in pigments:
+                continue
+            if basis not in stationary:
+                cells = frozenset((x, y) for x, y, _ in basis)
+                x, y, _ = basis[0]
+                final = response["frame"][-1][y][x]
+                stationary[basis] = cells in tables[1].get(shape(final, cells), ())
+            if stationary[basis]:
+                continue
+            name, actual = "pigment-" + name.removeprefix("translation-"), None
         present = actual is not None
         if (q["channel"] != name or row["observable"] is not present
                 or row["observation_reason"] != ("observed" if present else "local_receipt_incomplete")
@@ -659,15 +685,25 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
                 or row["raw_effect"] is not (actual == q["value"] if present else None)):
             raise ValueError("Inconsistent partial motion evidence")
         group = ports.setdefault(owner, {})
-        if group.setdefault(port, (basis, q["value"])) != (basis, q["value"]):
+        binding = (name, basis, q["value"])
+        if group.setdefault(port, binding) != binding:
             raise ValueError("A joint motion port changed binding")
         verified[ref] = owner
-        contrary, absent = support.setdefault(owner, (set(), set()))
-        if not present:
+        contrary, absent, observed, missing_color = support.setdefault(owner, (set(), set(), set(), set()))
+        if pigment:
+            missing_color.add(basis)
+        elif not present:
             absent.add(basis)
-        elif actual != q["value"]:
-            contrary.add(basis)
-    complete = {owner for owner, (a, b) in support.items() if a and b and len(a | b) >= 2}
+        else:
+            observed.add(basis)
+            if actual != q["value"]:
+                contrary.add(basis)
+    complete = set()
+    for owner, (contrary, absent, observed, missing_color) in support.items():
+        if not observed or not (absent or missing_color) or not missing_color <= observed:
+            continue
+        if joint[owner] == ("refuted" if contrary else "unresolved"):
+            complete.add(owner)
     return {ref: "unknown" for ref, owner in verified.items() if owner in complete}
 
 
@@ -680,14 +716,14 @@ def local_motion_votes(missing, declarations, check, prediction, event, prior, r
     from scripts.v14_public_prefix import receipt_boundary
     from scripts.v14_public_validation import PublicPortReads
 
-    wanted = {k for k in missing if declarations[k]["channel"].startswith("translation-")
+    wanted = {k for k in missing if declarations[k]["channel"].startswith(("translation-", "pigment-"))
               and declarations[k].get("window") == "final" and declarations[k].get("phase") == -1}
     if not wanted or receipt_boundary(event, prior, response) != "continuous":
         return {}
     images = PublicPortReads(prior["frame"][-1], response["frame"][-1])
     scope, reads = set(prediction["query_scope"]), set(prediction["event_reads"])
     votes = partial_motion_votes(wanted, declarations, check, prediction, event, prior, response, scope, reads)
-    wanted.difference_update(votes)
+    wanted = {k for k in wanted - votes.keys() if declarations[k]["channel"].startswith("translation-")}
     observed = {}
     for row in check["effect_query_checks"]:
         ref = row["query_ref"]
