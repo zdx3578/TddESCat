@@ -174,6 +174,75 @@ end,[]);
 
 这个形状只有一个步骤，故意只验证一道方块。误映射将状态 1 送到 0。具体先见原色再投影得 2，先错误投影再见原色得 0。必须交回这个反例。多个生成元须共享分量。原生构造位置见 [FunctorCategories.gi 363–372](https://github.com/homalg-project/CategoricalTowers/blob/c1d912a1eff52b9ab2f36edba187dcd2a55dd4b8/FunctorCategories/gap/FunctorCategories.gi#L363-L372)、[FunctorCategories.gi 517–525](https://github.com/homalg-project/CategoricalTowers/blob/c1d912a1eff52b9ab2f36edba187dcd2a55dd4b8/FunctorCategories/gap/FunctorCategories.gi#L517-L525)、[FunctorCategories.gi 678–708](https://github.com/homalg-project/CategoricalTowers/blob/c1d912a1eff52b9ab2f36edba187dcd2a55dd4b8/FunctorCategories/gap/FunctorCategories.gi#L678-L708)。本例形状为协变函子，不能用任意相似包名代替。签名顺序见[官方函子手册](https://homalg-project.github.io/CategoricalTowers/FunctorCategories/doc/chap1_mj.html)。
 
+### 第四段　直接从有序差分产生更新表，再求出新的验证任务
+
+[公开复算第四节](32-公开动作的自主提问、两轮修订与范畴映射复算.md)不提供任何状态机，独立程序发现两个四态读法共同需要五态。在这个联合用途下，当前三个布尔读数的组合已经足以区分五态。可用更短的原生路径复核。把前组自动找到的十条公开前缀作为覆盖每条转移的最短例子，加入所有更短的前缀。只提供原始符号和三个独立问题。程序从每一笔前后读数反求两张转移表，并在全体给定前缀回代。这个较小的输入用于验收数学构造，在线必须从当前已确认前缀取数。
+
+```gap
+SetPackagePath("ActionCognition","gap/ActionCognition/");
+if LoadPackage("ActionCognition",false) <> true then Error("ActionCognition missing"); fi;
+CallFuncList(function()
+    local samples, prefixes, word, size, observe, values, identify, symbol,
+          rows, before, after, reference, conflict, action, states, quotient,
+          result, extracted, current, repeated, domain, source, target, prior;
+    samples:=["0","1","10","11","100","101","01010","1011","01101100","1110001110001"];
+    prefixes:=[""];
+    for word in samples do
+        for size in [1..Length(word)] do
+            Add(prefixes,word{[1..size]});
+        od;
+    od;
+    prefixes:=Set(prefixes);
+    observe:=function(sequence)
+        local changes, now, again;
+        changes:=Filtered([2..Length(sequence)],
+            index -> sequence[index-1]='1' and sequence[index]='0');
+        now:=Length(sequence)>0 and sequence[Length(sequence)]='1';
+        again:=Length(changes)>0 and
+            ForAny([changes[1]+1..Length(sequence)],index -> sequence[index]='1');
+        return [Length(changes)>0,now,again];
+    end;
+    values:=Set(List(prefixes,observe));
+    identify:=sequence -> Position(values,observe(sequence));
+    states:=Length(values);
+    Assert(0,states=5);
+    domain:=FinSet1(states);
+    for symbol in "01" do
+        rows:=Filtered(prefixes,sequence -> Length(sequence)>0 and
+            sequence[Length(sequence)]=symbol);
+        prior:=List(rows,sequence -> sequence{[1..Length(sequence)-1]});
+        before:=List(prior,identify);
+        after:=List(rows,identify);
+        Assert(0,Set(before)=[1..states]);
+        result:=ACFiniteAction(before,after,after,List(rows,sequence -> 1));
+        Assert(0,result[1]=1 and result[2]=Length(rows));
+        source:=FinSet1(Length(rows));
+        quotient:=MapOfFinSets(source,before,domain);
+        target:=MapOfFinSets(source,after,domain);
+        Assert(0,IsColiftable(quotient,target));
+        action:=Colift(quotient,target);
+        Assert(0,PreCompose(quotient,action)=target);
+        extracted:=List([1..states],state -> after[Position(before,state)]);
+        Assert(0,MapOfFinSets(domain,extracted,domain)=action);
+        Print(symbol,"  ",values," -> ",List(extracted,state -> values[state]),"\n");
+    od;
+    current:=List(values,answer->answer{[1,2]});
+    reference:=Set(current);
+    repeated:=List(values,answer->answer[3]);
+    conflict:=ACFactor(List(current,item->Position(reference,item)),
+                       List(repeated,item->Position([false,true],item)));
+    Assert(0,conflict[2]<>0 and conflict[3]<>0);
+    Assert(0,current[conflict[2]]=current[conflict[3]]);
+    Assert(0,repeated[conflict[2]]<>repeated[conflict[3]]);
+end,[]);
+```
+
+`observe` 只回答曾恢复、当前偏离、恢复后又偏离过。三个字段依此排列。`values` 按 GAP 集合顺序编号，必须比较解码后的内容。每条已见边的起点和终点被分送到 `before` 和 `after`，分别提供向当前状态和后继状态的映射。这里下一步读出就是后继状态自身，故在 `ACFiniteAction` 中两列相同。每个符号单独求从当前状态到后继的唯一诱导映射。缺起点时禁止把这个测试的满射前提照搬到生产。应只在实际像上构造，并明确受限域。
+
+最后一段让当前两项读数回答第三项。必须返回同读异答，再沿两个下标取回真实前缀，自动生成旧读法不能覆盖的检查。读者只要“曾恢复”时，布尔输出自身不够维护下一次读数，应走第 32 篇的共同后缀分离。五态例的快捷路径不能把状态等同于当前答案推广到所有任务。
+
+**原生验收。** 先用前组十条最短例复现，随后对前组全部前缀重求，向后组仅交付冻结程序。将每一条转移分别改到另一个靶，自动选择有真实来源的测试，要求四十个单处错误全部被捕捉。隐藏一个来源后，另查是否还有实例支持同一转移。最后一个支持消失时停止经验授权，保存仍有独立代数证明的部分。对照[跨格过程的拉回及内部范畴检查](34-跨格过程的原生CAP检验与闭环对接.md)，确保同一程序也能识别投影会丢失的另一种用途。
+
 ## 四、怎样从一个失效的验证器产生新验证方法
 
 ### 从反例生成检查项
