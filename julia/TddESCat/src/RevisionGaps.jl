@@ -19,8 +19,8 @@ function revision_views!(history,events,frame)
     end
 end
 
-function revision_inputs(frame,n,command,earlier,item,profile;ports=nothing)
-    row=client_input(frame,n,command,earlier,item.purpose,item.rows[1][1];ports,profile)
+function revision_inputs(frame,n,command,earlier,item,profile;ports=nothing,observed=nothing)
+    row=client_input(frame,n,command,earlier,item.purpose,item.rows[1][1];ports,profile,observed)
     if haskey(item,:sensors)
         for site in item.sensors
             push!(row,revision_at(frame,site))
@@ -154,14 +154,18 @@ function verify_revision_gaps(k,h)
         size(snapshot.frame)==h.previous.size && content_hash(vec(snapshot.frame))==snapshot.seal ||
             error("Changed revision preimage")
     end
+    allunique(g.order for g in values(h.gaps)) || error("Repeated gap order")
     for (id,gap) in h.gaps
         r=gap.request
         scope=revision_scope(r,r.members,r.ports)
         images=String[h.snapshots[e].seal for e in r.events]
         origin=(;kind=:revision_gap,scope,images,gap.order,r.parent)
         entry=get(k.dependencies.owners,id,nothing)
-        !isnothing(entry) && entry.origin==origin && gap.id==id=="revision-gap/"*response_digest((;scope,images)) &&
-            first(gap.order)==r.at<=2h.sequence+1 && isnothing(revision_extension(r.rows,r.target,r.ports)) &&
+        sources=String[r.events;r.groups;r.dependencies]
+        isnothing(r.parent) || push!(sources,r.parent)
+        revision_edges(k.dependencies,id,entry,sort!(unique!(sources))) && entry.origin==origin &&
+            gap.id==id=="revision-gap/"*response_digest((;scope,images)) &&
+            last(gap.order)>0 && 0<first(gap.order)==r.at<=2h.sequence+1 && isnothing(revision_extension(r.rows,r.target,r.ports)) &&
             !isempty(remaining_pairs(r)) || error("Changed revision obstruction")
     end
     for t in values(h.active)

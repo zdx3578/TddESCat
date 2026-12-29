@@ -6,6 +6,7 @@ from statistics import mean
 from scripts.v21_collect import save
 from scripts.v21_capture_identity import file_digest
 from scripts.v22_generated_methods import MethodReview, review_method_payment
+from scripts.v22_paid_chain import payment_evidence
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
@@ -419,6 +420,7 @@ class Receipts:
         if methods is not None:
             row["generated_methods"] = methods
             row["method_evidence"] = self.generated_methods.evidence
+            row["paid_chain"] = payment_evidence(event, decision, check, row)
         feedback = None
         if recovered is not None:
             feedback = position_feedback(recovered, prior, previous, event["action"],

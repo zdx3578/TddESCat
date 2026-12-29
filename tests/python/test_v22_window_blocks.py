@@ -166,3 +166,86 @@ class WindowPages(unittest.TestCase):
                     archive.restore(root, seal, dict(row, window_archive=altered), root/"tampered")
                 self.assertFalse((root/"tampered").exists())
             self.assertEqual(list(root.glob(".windows-*")), [])
+
+    @staticmethod
+    def offers():
+        ids = [f"{i % 43:064x}" for i in range(1025)]
+        return [
+            dict(source="endpoint", reason="test_endpoint_transform", action=dict(id=6, x=1, y=2),
+                 subject=[None, "记录", ids, {}, 0], comparison_domain=dict(target=list(reversed(ids))), ready=False),
+            dict(source="measurement", reason="distinguish_effect_definitions", action=dict(id=6, x=1, y=2),
+                 subject=ids.copy(), comparison_domain=dict(target=ids.copy()), ready=True),
+            dict(source="public_goal", reason="hold", subject="unchanged", action=dict(id=1)),
+        ]
+
+    def test_candidate_page_preserves_every_id_offer_and_original_after_restart(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v14_public_validation import publish_diagnostic
+        from scripts.v21_collect import save
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seal = self.command(root, archive.FORMAT)
+            public = root/"public"
+            (public/"decisions").mkdir(parents=True)
+            (public/"blobs").mkdir()
+            offers = self.offers()
+            raw = json.dumps(offers).encode()
+            decision = public/"decisions"/"c01.json"
+            decision.write_bytes(raw)
+            binary = bytes.fromhex("".join(offers[1]["subject"]))
+            key = sha256(binary).hexdigest()
+            blob = public/"blobs"/key
+            blob.write_bytes(binary)
+            compact = archive.candidate_page(offers, source=(public, "c01", sha256(raw).hexdigest()))
+            self.assertEqual(compact.columns[0], key)
+            self.assertEqual(len(compact.columns), 2)
+            self.assertEqual(len(compact), len(offers))
+            rebound = list(compact)
+            self.assertEqual(rebound, offers)
+            rebound[0]["subject"][2].pop()
+            self.assertEqual(rebound[1]["subject"], offers[1]["subject"])
+            self.assertEqual(list(compact), offers)
+            original = b"".join(archive.archive_chunks(dict(a=dict(candidates=offers))))
+            report = dict(a=dict(candidates=compact))
+            self.assertEqual(b"".join(archive.archive_chunks(report)), original)
+            blob.write_bytes(binary[:-1] + b"x")
+            with self.assertRaisesRegex(ValueError, "blob changed"):
+                list(archive.archive_chunks(report, pack=True))
+            blob.write_bytes(binary)
+            decision.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "decision changed"):
+                list(archive.archive_chunks(report, pack=True))
+            decision.write_bytes(raw)
+            proof = archive.publish(root/archive.ARCHIVE, archive.archive_chunks(report, pack=True), publish_diagnostic)
+            self.assertEqual((proof["json_bytes"], proof["json_sha256"]), (len(original), sha256(original).hexdigest()))
+            self.assertEqual(len(proof["pages"]), 1)
+            row = dict(game="g", window_archive=proof)
+            save(root/"status.json", row)
+            public.rename(root/"detached")
+            restored = BytesIO()
+            self.assertEqual(archive.verify(root, seal, row, sink=restored), proof)
+            self.assertEqual(restored.getvalue(), original)
+
+    def test_candidate_page_rejects_missing_unused_and_reordered_columns(self):
+        offers = self.offers()
+        compact = archive.candidate_page(offers)
+        block, = compact.chunks(2, pack=True)
+        original = json.loads(block)
+        self.assertEqual(len(original["columns"]), 2)
+        for ref in (-1, True, 2, 1, 0.0):
+            edited = json.loads(block)
+            edited["candidates"][0]["subject"][2][archive._COLUMN_REF] = ref
+            with self.assertRaises(ValueError):
+                list(archive._page_chunks(archive._encoded_page(edited), 2))
+        for fields in (dict(columns=[]), dict(columns=original["columns"][:1]),
+                       dict(columns=original["columns"]*2), dict(columns=["%%%"]),
+                       dict(candidates=[]), dict(foreign=True)):
+            with self.assertRaises(ValueError):
+                list(archive._page_chunks(archive._encoded_page(dict(original, **fields)), 2))
+        for literal in (["F"*64]*128, ["not a digest"]*129, ["0"*64]*63, {archive._COLUMN_REF: 0}):
+            plain = [dict(reason="distinguish_effect_definitions", subject=literal)]
+            self.assertIs(archive.candidate_page(plain), plain)
+        offers[1]["subject"] = {archive._COLUMN_REF: 0}
+        self.assertIs(archive.candidate_page(offers), offers)

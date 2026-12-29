@@ -202,7 +202,7 @@ function verify_revision_history(k,history)
         entry=get(index.owners,id,nothing)
         roots=sort!(unique(String[t.events;t.groups;t.dependencies]))
         sources=isnothing(t.invocation) ? roots : sort!(unique([roots;t.invocation]))
-        !isnothing(entry) && entry.reads==sources && id==expected==t.id && !isempty(t.members) &&
+        revision_edges(index,id,entry,sources) && id==expected==t.id && !isempty(t.members) &&
             issorted(t.members) && allunique(t.members) && issubset(t.members,t.initial) &&
             all(i->1<=i<=(t.purpose===:aggregate ? t.binding[2] : prod(h.size)),t.initial) && t.scope==scope &&
             entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
@@ -216,7 +216,8 @@ function verify_revision_history(k,history)
                 method.article.body.version==t.generation==call.origin.body.version &&
                 method.parent==t.parent && call.origin.kind===:knowledge_use &&
                 call.origin.body.argument==response_digest(query) && call.origin.body.purpose===:computation &&
-                call.origin.body.reads==call.reads==sort!(unique([roots;t.method])) &&
+                revision_edges(index,t.invocation,call,sort!(unique([roots;t.method]))) &&
+                call.origin.body.reads==call.reads &&
                 call.origin.body.source==t.method && call.origin.body.reader==scope &&
                 call.origin.body.at==t.at && call.origin.body.answer==response_digest(program) &&
                 "knowledge-use/"*response_digest(call.origin.body)==t.invocation ||

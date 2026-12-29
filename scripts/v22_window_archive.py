@@ -1,5 +1,6 @@
 """Stream, fingerprint and replay the full public window report without expanding it in RAM."""
 from array import array
+from base64 import b64decode, b64encode
 import gzip
 from hashlib import sha256
 import json
@@ -112,6 +113,142 @@ def _revision_chunks(check, depth, *, packed=False):
     yield from _indented(rows, depth)
 
 
+_CANDIDATE_FORMAT = "effect-question-candidates/v1"
+_COLUMN_REF = "window_effect_column"
+
+
+def _map_candidates(rows, rewrite):
+    if __package__:
+        from scripts.v14_public_prefix import map_effect_question_lists
+    else:
+        from v14_public_prefix import map_effect_question_lists
+    record = dict(task_arbitration=dict(candidates=rows))
+    return map_effect_question_lists(record, rewrite)["task_arbitration"]["candidates"]
+
+
+class _DigestColumn:
+    """An ordered sequence of literal 32-byte ids. No sorting or set conversion."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def values(self):
+        return [self.raw[i:i + 32].hex() for i in range(0, len(self.raw), 32)]
+
+    def chunks(self, depth):
+        prefix = b"\n" + b" " * (depth + 2)
+        separator = b'",' + prefix + b'"'
+        yield b"[" + prefix + b'"'
+        for start in range(0, len(self.raw), 32*1024):
+            data = self.raw[start:start+32*1024].hex().encode("ascii")
+            if start:
+                yield separator
+            yield separator.join(data[i:i+64] for i in range(0, len(data), 64))
+        yield b'"\n' + b" " * depth + b"]"
+
+
+def _expand_candidates(rows, columns, *, stream):
+    seen = set()
+
+    def expand(value):
+        if not isinstance(value, dict) or _COLUMN_REF not in value:
+            return value
+        index = value[_COLUMN_REF]
+        require(len(value) == 1 and type(index) is int and 0 <= index < len(columns)
+                and index <= len(seen), "invalid candidate column reference")
+        seen.add(index)
+        return columns[index] if stream else columns[index].values()
+
+    result = _map_candidates(rows, expand)
+    require(len(seen) == len(columns), "unused candidate column")
+    return result
+
+
+class _CandidatePage:
+    """Released only after every original offer has been audited."""
+
+    def __init__(self, rows, columns, source):
+        self.rows, self.columns, self.source = rows, columns, source
+
+    def _checked(self):
+        if self.source is None:
+            return self.columns
+        from scripts.v14_public_prefix import public_blob, read_public_file
+        public, command, digest = self.source
+        actual, _ = read_public_file(public, Path("decisions") / (command + ".json"), digest=True)
+        require(actual == digest, "candidate decision changed before export")
+        return [_DigestColumn(public_blob(public, c)) if isinstance(c, str) else c for c in self.columns]
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __iter__(self):
+        return iter(_expand_candidates(self.rows, self._checked(), stream=False))
+
+    def chunks(self, depth, *, pack=False):
+        columns = self._checked()
+        if not pack:
+            yield from _indented(_expand_candidates(self.rows, columns, stream=True), depth)
+            return
+        page = dict(format=_CANDIDATE_FORMAT, columns=[b64encode(c.raw).decode("ascii") for c in columns],
+                    candidates=self.rows)
+        block = _PageBlock(_encoded_page(page))
+        block.depth = depth
+        yield block
+
+
+def candidate_page(offers, *, source=None):
+    """Intern complete id arrays, leaving choice, readiness and offer order intact."""
+    if not isinstance(offers, list) or not offers:
+        return offers
+    indices = {}
+    columns = []
+    collision = False
+
+    def rewrite(value):
+        nonlocal collision
+        if isinstance(value, dict) and _COLUMN_REF in value:
+            collision = True  # A literal application value must stay a literal.
+            return value
+        if (not isinstance(value, list) or len(value) < 64
+                or not all(isinstance(v, str) and len(v) == 64 for v in value)):
+            return value
+        text = "".join(value)
+        try:
+            raw = bytes.fromhex(text)
+        except ValueError:
+            return value
+        if raw.hex() != text:
+            return value
+        if raw not in indices:
+            indices[raw] = len(columns)
+            digest = sha256(raw).hexdigest()
+            # Existing content-addressed arrays need no second resident
+            # copy across the whole run. Reauthenticate them before use.
+            stored = source is not None and (source[0] / "blobs" / digest).is_file()
+            columns.append(digest if stored else _DigestColumn(raw))
+        return {_COLUMN_REF: indices[raw]}
+
+    rows = _map_candidates(offers, rewrite)
+    return offers if collision or not columns else _CandidatePage(rows, columns, source)
+
+
+def _candidate_chunks(page, depth):
+    require(list(page) == ["format", "columns", "candidates"] and isinstance(page["columns"], list)
+            and page["columns"] and isinstance(page["candidates"], list)
+            and all(isinstance(row, dict) for row in page["candidates"]), "invalid candidate page")
+    columns = []
+    seen = set()
+    for text in page["columns"]:
+        require(isinstance(text, str), "invalid candidate column")
+        raw = b64decode(text, validate=True)
+        require(len(raw) >= 32*64 and len(raw) % 32 == 0 and b64encode(raw).decode("ascii") == text
+                and raw not in seen, "invalid or repeated candidate column")
+        seen.add(raw)
+        columns.append(_DigestColumn(raw))
+    yield from _indented(_expand_candidates(page["candidates"], columns, stream=True), depth)
+
+
 class _PageBlock(bytes):
     """A page whose byte boundaries come only from the JSON encoder."""
 
@@ -122,6 +259,10 @@ def _encoded_page(page):
 
 def _page_chunks(raw, depth):
     page = json.loads(raw)
+    if isinstance(page, dict) and page.get("format") == _CANDIDATE_FORMAT:
+        require(raw == _encoded_page(page), "changed candidate page encoding")
+        yield from _candidate_chunks(page, depth)
+        return
     require(isinstance(page, dict) and list(page) == ["revision_terms", "revisions"]
             and isinstance(page["revision_terms"], dict)
             and page["revision_terms"].get("format") == "mechanism-numeric-terms/v2"
@@ -229,7 +370,7 @@ def _indented(value, base, *, pack=False):
     pending = []
 
     def page(obj):
-        if not isinstance(obj, (RevisionPage, _Column, _ConditionList)):
+        if not isinstance(obj, (RevisionPage, _Column, _ConditionList, _CandidatePage, _DigestColumn)):
             raise TypeError(f"Unexpected window field: {type(obj).__name__}")
         pending.append(obj)
         return None
@@ -246,7 +387,7 @@ def _indented(value, base, *, pack=False):
                 yield "".join(buffer).encode()
                 buffer.clear()
             obj = pending.pop()
-            if isinstance(obj, RevisionPage):
+            if isinstance(obj, (RevisionPage, _CandidatePage)):
                 yield from obj.chunks(depth, pack=pack)
             else:
                 yield from obj.chunks(depth)

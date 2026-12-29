@@ -54,13 +54,13 @@ function client_available(requests,item,n,profile)
     haskey(requests,group) && insorted(n,requests[group])
 end
 
-function client_input(frame,n,command,earlier,purpose,required;delta=nothing,ports=nothing,profile=nothing)
+function client_input(frame,n,command,earlier,purpose,required;delta=nothing,ports=nothing,profile=nothing,observed=nothing)
     if purpose===:aggregate
         prior=isnothing(earlier) ? -1 : revision_command(earlier)
         return Int[required;revision_command(command);profile.requested;prior]
     end
     raw=isnothing(ports) ? revision_observation(frame,n,command,earlier;delta) :
-        revision_observation(frame,n,command,earlier;delta,ports)
+        revision_observation(frame,n,command,earlier;delta,ports,observed)
     purpose===:terminal && return raw
     # The operand forgotten by the cache is available for rediscovery.
     push!(raw,raw[1])
