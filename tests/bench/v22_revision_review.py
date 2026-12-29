@@ -138,7 +138,7 @@ def review_revisions(directory, pop, build):
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6),
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"
