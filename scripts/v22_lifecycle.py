@@ -23,6 +23,7 @@ from scripts.v22_generated_methods import checked_counts, method_totals
 from scripts.v22_generated_routes import summary as route_summary, by_action
 from scripts.v22_timing import measure
 from scripts.v22_paid_revisions import Revisions, summarize
+from scripts.v22_ordered_payments import OrderedPayments
 
 
 def counts(rows):
@@ -303,6 +304,21 @@ def timeline(root, *, preview, public):
                 m4=methods)
 
 
+def attach_ordered(game, detail):
+    cases = iter(detail["cases"])
+    current = next(cases, None)
+    for window in game["windows"]:
+        total = Counter()
+        while current is not None and current["step"] <= window["last"]:
+            require(current["step"] >= window["first"], "reordered phase measurement")
+            total.update(current["counts"])
+            current = next(cases, None)
+        window["ordered"] = dict(total)
+    require(current is None and counts(w["ordered"] for w in game["windows"]) == Counter(detail["counts"]),
+            "lost phase measurement or tail")
+    game["m2"]["ordered"] = detail
+
+
 def population(games):
     require(bool(games), "empty four-stage review")
     result = counts(dict(commands=g["actions"], resets=g["resets"], windows=len(g["windows"]),
@@ -311,7 +327,8 @@ def population(games):
     result["games"] = len(games)
     amounts = {k: counts(g[k]["totals"] for g in games.values()) for k in ("m1", "m2", "m3")}
     methods = method_totals({name: [game["m4"]] for name, game in games.items()})
-    return dict(observed=result, **amounts, m4=methods)
+    ordered = counts(g["m2"]["ordered"]["counts"] for g in games.values())
+    return dict(observed=result, **amounts, m4=methods, ordered=ordered)
 
 
 def review(checks, captures, papers, *, build=None, preview=False, challenge=False):
@@ -337,6 +354,7 @@ def review(checks, captures, papers, *, build=None, preview=False, challenge=Fal
                 sum(f["actions"] for f in inputs) == manifest["summary"]["selected"],
                 "unsealed or incomplete receipt population")
     measurements = defaultdict(Counter)
+    ordered = defaultdict(OrderedPayments)
 
     snapshots = {}
     active = None
@@ -355,6 +373,8 @@ def review(checks, captures, papers, *, build=None, preview=False, challenge=Fal
             active = Revisions(game, decision["generated_methods"]["version"])
         active.consume(row, event, decision, check, previous, data)
         measurements[game].update(member_review(row, decision, check, data))
+        if ledger.evidence.ordered.get(game) or "region" in (decision.get("generated_reads") or {}):
+            ordered[game].observe(row, decision, check, previous, data)
 
     paid = chain.review(checks, captures=captures, preview=preview, on_verified=collect, challenge=challenge)
     retire()
@@ -386,7 +406,11 @@ def review(checks, captures, papers, *, build=None, preview=False, challenge=Fal
         require(observed["representatives"] == sum(n for k, n in game["m2"]["witness_counts"].items()
                                                   if k != "unavailable"), "unverified member payment")
         game["m2"]["representative_coverage"] = observed
+        detail = ordered.pop(name, OrderedPayments()).report()
+        ledger.evidence.paid_windows(name, detail)
+        attach_ordered(game, detail)
         games[name] = game
+    require(not ordered, "unassigned ordered response")
     require(games.keys() == paid["games"].keys(), "unmatched program evidence")
     revised = summarize(snapshots, ledger)
     dimensions, layers = reference(papers, 11), reference(papers, 13)

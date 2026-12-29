@@ -54,7 +54,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_generated_control.", "test_v22_generated_routes.", "test_v22_generated_utility.",
           "test_v22_generated_outcome.", "test_v22_handoff_arms.", "test_v22_handoff_scope.",
           "test_v22_handoff_candidates.", "test_v22_handoff_dispute.", "test_v22_handoff_limits.",
-          "test_v22_handoff_refinement.", "test_v22_phase_regions.", "test_v22_phase_contract.",
+          "test_v22_handoff_refinement.", "test_v22_phase_regions.", "test_v22_phase_contract.", "test_v22_ordered_payments.",
           "test_v22_whole_role.", "test_v22_command_regions.", "test_v22_fresh_regions.",
           "test_v22_region_feedback.", "test_v22_context_regions.", "test_v22_capacity.",
           "test_v22_revision_constraints.", "test_v22_projection_limits.", "test_v22_visible_maps.",

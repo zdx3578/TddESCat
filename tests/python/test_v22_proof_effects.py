@@ -236,6 +236,7 @@ class Grounding(unittest.TestCase):
 class NativeProofReplay(unittest.TestCase):
     def test_sealed_actions_and_independent_reuse(self):
         from scripts.v22_receipts import Receipts, audit
+        from scripts.v22_phase_contract import public_contract
         from scripts.v22_relation_review import RelationReview
 
         root = Path(os.environ["TDDE_V22_PROOF_CAPTURES"])
@@ -246,7 +247,8 @@ class NativeProofReplay(unittest.TestCase):
         ):
             with self.subTest(game=name):
                 path, = root.glob(f"integrated-pilot{run}/captures/{name}-*/*/public")
-                review, ledger, relations = ProofEffects(path, 5), Receipts(), RelationReview(path, 5)
+                ledger = Receipts(strict_regions=public_contract(path))
+                review, relations = ProofEffects(path, 5), RelationReview(path, 5)
                 review.sources = relations.sources
 
                 def inspect(event, decision, check, prior, response):
