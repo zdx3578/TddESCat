@@ -290,17 +290,22 @@ end
 
 function register_finite_requirement!(knowledge,sig,scope,sources)
     !isempty(sources) || throw(ArgumentError("No observed demand"))
-    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
     domain=[sig.inputs;sig.outputs]
+    batch=Dict{String,NamedTuple}()
     for source in sources
         (;at,before,event,rows)=source
         at isa Int && at>=0 && before isa String && event isa String && !isempty(before) && !isempty(event) &&
             before!=event && !isempty(rows) || throw(ArgumentError("Unbound finite evidence"))
         foreach(r->finite_arguments(sig,r,domain),rows)
         evidence=(;at,before,event,rows=sort!(unique([collect(Int,r) for r in rows])))
-        prior=get!(request.evidence,event,evidence)
-        evidence==prior || error("Rewritten finite receipt")
+        get!(batch,event,evidence)==evidence || error("Rewritten finite receipt")
     end
+    # Reject a rewritten receipt before changing any of the stored evidence.
+    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
+    for (event,evidence) in batch
+        get(request.evidence,event,evidence)==evidence || error("Rewritten finite receipt")
+    end
+    merge!(request.evidence,batch)
     request
 end
 
@@ -323,6 +328,7 @@ function finite_proofs!(knowledge,definition,program,witnesses)
 end
 
 function construct_finite!(knowledge,sig,scope,sources;work=128)
+    work isa Int && work>0 || throw(ArgumentError("Missing finite work"))
     request=register_finite_requirement!(knowledge,sig,scope,sources)
     index=knowledge.dependencies
     live=sort!([r for r in values(request.evidence) if r.before ∉ index.invalid && r.event ∉ index.invalid];
@@ -335,6 +341,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     keys=Dict{Vector{Int},Int}()
     rows=Vector{Int}[]
     references=String[]
+    disputed=BitSet()
     p=length(sig.inputs)
     # A source is unique by event. Bind it once per input fibre while
     # collecting representatives. Different names for the same atom can
@@ -347,12 +354,31 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
             paths=get!(Vector{Vector{String}},witnesses,shape)
             (isempty(paths) || last(paths)!==inputs) && push!(paths,inputs)
             k=get!(keys,shape,length(rows)+1)
-            if k<=length(rows) && @views(rows[k][p+1:end]==row[p+1:end])
-                continue
+            if k<=length(rows)
+                @views(rows[k][p+1:end]==row[p+1:end]) && continue
+                push!(disputed,k)
             end
             push!(rows,row)
             push!(references,source.event)
         end
+    end
+    # Two different paid answers on a single input fibre refute *every*
+    # deterministic release covering that fibre. A synthesis page can end
+    # before its first term. Revoke callers now, even if the new search is
+    # interrupted. An unanswered fibre never refutes a partial release.
+    invalidated=String[]
+    if !isempty(disputed)
+        affected=String[]
+        for id in request.definitions
+            old=get(bank.capabilities,id,nothing)
+            isnothing(old) && continue
+            old.support in index.invalid && continue
+            old.article.body.definition==response_digest(old.program) || error("Changed finite program during withdrawal")
+            if any(i->!isnothing(execute_finite(old.program,rows[i][1:p])),disputed)
+                push!(affected,old.support)
+            end
+        end
+        isempty(affected) || (invalidated=invalidate_dependents!(index,affected))
     end
     # Rebinding a new witness must not run the synthesizer a second time.
     for id in Iterators.reverse(request.definitions)
@@ -371,22 +397,12 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     result=finite_synthesis(sig,rows;work,cursor)
     if result.status==:pending
         bank.demands[request.question]=merge(request,(;status=:pending,pending=result))
-        return result
+        return isempty(invalidated) ? result : (;result...,removed=invalidated)
     end
     if result.status in (:conflict,:unexpressed)
         witness=result.status==:conflict ? references[collect(result.witness)] : String[]
-        removed=String[]
-        for id in request.definitions
-            prior=get(bank.capabilities,id,nothing)
-            isnothing(prior) && continue
-            any(r->begin
-                value=execute_finite(prior.program,r[1:p])
-                !isnothing(value) && value!=r[p+1:end]
-            end,rows) || continue
-            append!(removed,invalidate_dependents!(index,[prior.support]))
-        end
         bank.demands[request.question]=merge(request,(;result.status,pending=nothing,witness))
-        return (;result...,sources=witness,removed)
+        return (;result...,sources=witness,removed=invalidated)
     end
     program=result.program
     definition=program_digest((request.question,program))
