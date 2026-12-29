@@ -10,6 +10,7 @@ from scripts.v21_cover_revisions import checked_revision_window, revision_roots
 from scripts.v21_generator_lineage import parent_from_records
 from scripts.v22_growth_terms import job_report, pattern, registry
 from scripts.v22_health import identity, require
+from scripts.v22_joint_settlement import pending_quantity_refs
 from scripts.v22_proof_replay import Dependencies, active_consumers
 from tests.bench.v14_numeric_process import grounded_inputs, term_text, unpack_term
 
@@ -66,22 +67,25 @@ def programs(public, index):
 
 def dependent_motions(public, event, check, queries, payments, active, prior, data):
     """Reconstruct dependent abstentions only for readers of an incomplete joint mechanism."""
+    wanted = {q["query_ref"] for q in queries if q["channel"].startswith("translation-")
+              and q["holds"] is not None and not active.isdisjoint(q.get("definition_reads", ()))}
+    numeric = pending_quantity_refs(public, event, queries, payments, prior, data, wanted)
     missing = {count_owner(row) for row in payments.values()
                if row.get("observation_reason") == "local_receipt_incomplete"
                and row.get("joint_status") in ("refuted", "unresolved")
                and row["channel"].startswith(("translation-", "pigment-"))}
     if not missing:
-        return frozenset()
+        return numeric
     owners = {count_owner(q) for q in queries if q["holds"] is not None and q["channel"].startswith("translation-")
               and count_owner(q) in missing and not active.isdisjoint(q.get("definition_reads", ()))}
     if not owners:
-        return frozenset()
+        return numeric
     declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith(("translation-", "pigment-"))
                     and q["window"] == "final" and q["phase"] == -1 and count_owner(q) in owners}
     prediction = read_public_prediction(public, event["command_ref"]+".json")
     votes = partial_motion_votes(declarations.keys(), declarations, check, prediction, event, prior, data,
                                  set(prediction["query_scope"]), set(prediction["event_reads"]))
-    return frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
+    return numeric | frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
 
 
 def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
