@@ -10,6 +10,7 @@ sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
 from scripts.v22_generated_methods import syntax
 from tests.bench.v22_method_ancestry import Ancestry, shape
 from tests.bench.v22_method_chains import History, aggregate
+from tests.bench.v22_method_public_chain import focused
 from tests.python.test_v22_generated_methods import episode
 
 
@@ -42,6 +43,16 @@ class MethodChains(unittest.TestCase):
         self.assertEqual(row["witnesses"]["counterexample"]["payment"]["status"], "refuted")
         self.assertEqual(aggregate({"one": row, "two": row}, "one")["excluding"]["counts"], dict(c))
         self.assertRaises(ValueError, aggregate, {"one": row}, "foreign")
+
+    def test_specific_failure_can_repair_a_reader_without_teaching_a_new_method(self):
+        run = study()
+        key = next(iter(run.proofs.failures.values()))["id"]
+        match = focused(run, key)
+        self.assertTrue(match["failures"])
+        self.assertEqual(match["claims"], {})
+        self.assertFalse(match["revised_method"])
+        self.assertEqual(match["descendants"], [])
+        self.assertRaises(ValueError, focused, run, "altered")
 
     def test_same_event_different_member_cannot_teach(self):
         state = study().proofs

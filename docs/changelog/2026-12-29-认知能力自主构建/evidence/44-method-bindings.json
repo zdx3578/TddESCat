@@ -1,0 +1,4547 @@
+{
+  "all": {
+    "binding_controls": {
+      "concrete_changed": 311,
+      "concrete_method_absent": 2492,
+      "concrete_method_different": 154,
+      "concrete_method_same": 8046,
+      "concrete_obligations": 34376,
+      "concrete_only": 8592,
+      "concrete_only_supported": 7737,
+      "concrete_supported": 27767,
+      "concrete_wide_absent": 70,
+      "concrete_wide_same": 462,
+      "eager_changed": 2,
+      "eager_method_absent": 8,
+      "eager_method_different": 2,
+      "eager_method_same": 10682,
+      "eager_obligations": 30012,
+      "eager_only": 21,
+      "eager_only_supported": 20,
+      "eager_supported": 22804,
+      "eager_wide_same": 532,
+      "legacy_changed": 0,
+      "legacy_method_absent": 14,
+      "legacy_method_same": 10678,
+      "legacy_obligations": 29985,
+      "legacy_only": 0,
+      "legacy_only_supported": 0,
+      "legacy_supported": 22777,
+      "legacy_wide_absent": 14,
+      "legacy_wide_same": 518,
+      "neutral_changed": 0,
+      "neutral_method_same": 10692,
+      "neutral_obligations": 29999,
+      "neutral_only": 0,
+      "neutral_only_supported": 0,
+      "neutral_supported": 22791,
+      "neutral_wide_same": 532,
+      "without_concrete": 4215,
+      "without_concrete_supported": 2994,
+      "without_eager": 8,
+      "without_eager_supported": 6,
+      "without_legacy": 14,
+      "without_legacy_supported": 14,
+      "without_neutral": 0,
+      "without_neutral_supported": 0
+    },
+    "comparisons": {
+      "alternative_paid": 5780,
+      "alternative_rebuilt": 785,
+      "common_changed": 36,
+      "descendant_cases": 5,
+      "descendant_missing_outputs": 405,
+      "descendant_removed_calls": 157,
+      "descendant_removed_outputs": 405,
+      "direct_only": 858,
+      "direct_only_refuted": 255,
+      "direct_only_supported": 603,
+      "direct_payments": 27187,
+      "direct_repairs": 6195,
+      "direct_supported": 20075,
+      "improved": 22,
+      "initial_cases": 16,
+      "initial_missing_outputs": 555,
+      "initial_removed_calls": 97,
+      "initial_removed_outputs": 555,
+      "live_competing": 1,
+      "live_only": 3670,
+      "live_only_competing": 1,
+      "live_only_refuted": 364,
+      "live_only_supported": 3305,
+      "live_payments": 29999,
+      "live_supported": 22791,
+      "neither": 6,
+      "regressed": 8
+    },
+    "counts": {
+      "after_same_claim": 69,
+      "after_third": 69,
+      "after_third_direct_absent": 69,
+      "after_third_first_syntax": 6,
+      "after_third_new_case": 36,
+      "after_third_rebound": 36,
+      "after_third_supported": 69,
+      "alternative_absent": 2098,
+      "alternative_different": 6,
+      "alternative_same": 8588,
+      "binding_comparisons": 34507,
+      "binding_predicates": 109,
+      "binding_probes": 34559,
+      "bound": 2700,
+      "changed_binding_payments": 544,
+      "changed_binding_supported": 544,
+      "changed_readers": 756,
+      "correction": 672,
+      "counterexamples_revising_method": 39,
+      "descendant": 290,
+      "descendant_direct_absent": 270,
+      "descendant_direct_same": 20,
+      "descendant_never_paid": 11,
+      "descendant_readers": 84,
+      "descendant_refuted": 3,
+      "descendant_supported": 287,
+      "different_from_concrete": 22,
+      "direct_absent": 314,
+      "direct_different": 3,
+      "direct_same": 10375,
+      "events": 1250,
+      "extended": 14,
+      "extended_supported": 532,
+      "first_role_binding": 1834,
+      "generated": 2700,
+      "literal": 3363,
+      "literal_probes": 4529,
+      "never_called": 1447,
+      "never_paid": 1447,
+      "new_definition_in_game": 45,
+      "new_method_shape_in_game": 26,
+      "paid_readers": 1253,
+      "published": 45,
+      "rebound": 408,
+      "refuted": 2566,
+      "reproved": 9,
+      "same_binding": 2292,
+      "same_shape_new_parameters": 19,
+      "search_with_anchor": 21,
+      "search_with_preferences": 26,
+      "search_with_test": 10,
+      "structural_published": 17,
+      "structural_reproved": 3,
+      "supported": 8126,
+      "third": 286,
+      "third_never_paid": 103,
+      "third_readers": 151,
+      "third_readers_revising_method": 3,
+      "third_rebound": 67,
+      "third_refuted": 100,
+      "third_supported": 186,
+      "unknown": 35,
+      "unseen_ports": 3223,
+      "unused_methods": 22,
+      "unused_proofs": 31,
+      "used": 10692,
+      "wide_probes": 29990
+    },
+    "games": 25,
+    "shapes": {
+      "0e5e73f9687172856a1ccc26039eb9813042f2a696bf090a0e2d983df9500df2": 1,
+      "112d77eacf4ca815b599cf2990ef341199e70030478748e0653413df19891030": 2,
+      "1c601b54a630aef9f20334d380505c1b3ae403df036210b3bed1cd53e92e8952": 2,
+      "3e1596f06f808e1cd45fdeab7ed77aa588abe94ab9f82a347c46cca352256846": 1,
+      "5c85f927024a8bd91ea110e87a139f8eff6b25932a704d4d26a65dd7bf73f67b": 2,
+      "673a8e2e349a9ace5cbdf0aac44c8525b07fc806c1ca8f86fbc514382bedb5a1": 2,
+      "6867c2a1f08cbe0013e90f78e4d92184a825c2fe5fb935eb418937d0106b8023": 1,
+      "6c0509632a93683e634c85ae83154aabcc7e0dc5ffe22f447442c5371993851a": 2,
+      "7f7470075d67948f449d910e4b8c5051c9d8a2e6b88780b69def2a8ac7a90697": 1,
+      "8659774e66e2de99d0b91c3e8bf36891dc55cb1cea92ec0a676fee74b98ae4b6": 2,
+      "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc": 1,
+      "cc5704d439462d0428a6c162295f6aa567cfe72fa620218f2fbfe0fed5854e35": 2,
+      "d6919cf1d1f7a2ac16ed315322160d906244cd77f0580bf39ff5d348e2b8a62b": 1,
+      "e2b182d19c8549aabee10360c13ca0b5b307ab53d8abc6823ba6e33c2e4eb43c": 2,
+      "e544858f777d8be22d167292e9cdd5fd843ed971063393cac968bf07792cdb1e": 2,
+      "e7eed39dbbb03605c588c2a1e8cfc5c33a0f760c9925285dae96853abfecf3d2": 2
+    }
+  },
+  "cases": {
+    "ar25-e3c63847": {
+      "controls": {
+        "concrete_changed": 52,
+        "concrete_obligations": 4221,
+        "concrete_only_supported": 958,
+        "concrete_supported": 2998,
+        "eager_obligations": 3799,
+        "eager_only_supported": 20,
+        "eager_supported": 2460,
+        "legacy_obligations": 3779,
+        "legacy_supported": 2440,
+        "neutral_obligations": 3779,
+        "neutral_supported": 2440,
+        "without_concrete_supported": 436
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 572,
+        "extended": 0,
+        "generated": 572,
+        "never_paid": 210,
+        "refuted": 651,
+        "supported": 1362,
+        "used": 2013
+      },
+      "deletions": {
+        "descendant": {
+          "after": "f972d291f5b46bc6ebba96a1beb3a9300654b7c47bcdfbc06f1ad062d83e6c56",
+          "before": "53dae5c5428b11c52570bd9e6404d7d5a0c146ba2250db4917cd8c9a6d325660",
+          "child": "knowledge-source/d7be6f8506fbd5eeeb84dfa4957725867cc2f470d7bd8e103acda20ff0f0b28f",
+          "disabled": [
+            "knowledge-source/93e7cc477d0c3243e42a0e8c3cd4935c29cb78cd87c66b3afc9ccab054875ce2"
+          ],
+          "excluded_shape": [
+            "knowledge-source/0143c31c1803e3d500a793126389ac36299a37010f34b2ba7be316515b5137db",
+            "knowledge-source/7a2bd57f868b8fa61d2236cacfe3787d1eb447fa3c9768eb3db54dec2e5b4196",
+            "knowledge-source/93e7cc477d0c3243e42a0e8c3cd4935c29cb78cd87c66b3afc9ccab054875ce2"
+          ],
+          "members": 194,
+          "reader": "revision-reader/0216e7f58a57831f4c019ddbbf14775380644fa7290f71f81d755d1f4569b896",
+          "removed": 72,
+          "retained": 29,
+          "retained_members": 61,
+          "retired_gap_readers": 4,
+          "sequence": 44,
+          "shape_remaining": 29,
+          "shape_seal": "f972d291f5b46bc6ebba96a1beb3a9300654b7c47bcdfbc06f1ad062d83e6c56",
+          "unknown": 365,
+          "without_alternative": 194
+        },
+        "initial": {
+          "after": "fb52d11163020d4aff400ca954cd5d82e5ceccb8cf8e000570adffa95f0950a1",
+          "before": "3045c1023d3ec78bc83679cf31c7e579faecb585bbaf266b1376734411534384",
+          "child": "knowledge-source/93e7cc477d0c3243e42a0e8c3cd4935c29cb78cd87c66b3afc9ccab054875ce2",
+          "disabled": [
+            "knowledge-source/93e7cc477d0c3243e42a0e8c3cd4935c29cb78cd87c66b3afc9ccab054875ce2"
+          ],
+          "excluded_shape": [
+            "knowledge-source/93e7cc477d0c3243e42a0e8c3cd4935c29cb78cd87c66b3afc9ccab054875ce2"
+          ],
+          "members": 72,
+          "reader": "revision-reader/6c4bbf254886de556266dde0a6b04835d8a4bc360aac5cec806622e64bdcc4d1",
+          "removed": 16,
+          "retained": 6,
+          "retained_members": 12,
+          "retired_gap_readers": 0,
+          "sequence": 23,
+          "shape_remaining": 6,
+          "shape_seal": "fb52d11163020d4aff400ca954cd5d82e5ceccb8cf8e000570adffa95f0950a1",
+          "unknown": 302,
+          "without_alternative": 72
+        }
+      },
+      "outcomes": {
+        "direct_payments": 3298,
+        "direct_supported": 1984,
+        "live_payments": 3779,
+        "live_supported": 2440
+      }
+    },
+    "bp35-0a0ad940": {
+      "controls": {
+        "concrete_changed": 1,
+        "concrete_obligations": 621,
+        "concrete_supported": 508,
+        "eager_obligations": 638,
+        "eager_supported": 519,
+        "legacy_obligations": 638,
+        "legacy_supported": 519,
+        "neutral_obligations": 638,
+        "neutral_supported": 519,
+        "without_concrete_supported": 11
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 360,
+        "extended": 0,
+        "generated": 360,
+        "never_paid": 250,
+        "refuted": 59,
+        "supported": 287,
+        "used": 346
+      },
+      "deletions": {
+        "initial": {
+          "after": "21e9684c6a5225c89b87186c5aeebae2515b1c9fc871062bb3816fcc324eff3b",
+          "before": "957ccd4e03799e98dd5b7fdd5af5c7af4d3fc004e31f8ff5dfab991e71c3cfaa",
+          "child": "knowledge-source/630eb554e996a0adfa8a6d55acbb90c427b4aec88933d8eda5e1513f378218d5",
+          "disabled": [
+            "knowledge-source/630eb554e996a0adfa8a6d55acbb90c427b4aec88933d8eda5e1513f378218d5"
+          ],
+          "excluded_shape": [
+            "knowledge-source/630eb554e996a0adfa8a6d55acbb90c427b4aec88933d8eda5e1513f378218d5"
+          ],
+          "members": 11,
+          "reader": "revision-reader/7ed277893f39236cb69d0f455b246ca17f68669505e11cb9450baff46df66f80",
+          "removed": 7,
+          "retained": 6,
+          "retained_members": 12,
+          "retired_gap_readers": 0,
+          "sequence": 20,
+          "shape_remaining": 6,
+          "shape_seal": "21e9684c6a5225c89b87186c5aeebae2515b1c9fc871062bb3816fcc324eff3b",
+          "unknown": 1244,
+          "without_alternative": 11
+        }
+      },
+      "outcomes": {
+        "direct_payments": 652,
+        "direct_supported": 530,
+        "live_payments": 638,
+        "live_supported": 519
+      }
+    },
+    "cd82-fb555c5d": {
+      "controls": {
+        "concrete_changed": 10,
+        "concrete_obligations": 4336,
+        "concrete_only_supported": 522,
+        "concrete_supported": 3378,
+        "eager_obligations": 3877,
+        "eager_supported": 3005,
+        "legacy_obligations": 3877,
+        "legacy_supported": 3005,
+        "neutral_obligations": 3877,
+        "neutral_supported": 3005,
+        "without_concrete_supported": 157
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 219,
+        "extended": 0,
+        "generated": 219,
+        "never_paid": 127,
+        "refuted": 341,
+        "supported": 927,
+        "used": 1268
+      },
+      "deletions": {
+        "initial": {
+          "after": "23998f2f8df4d4ee8e80aa248d6a6ccb47fe0c8994fb2fdda6cc406ccc2983a0",
+          "before": "1daac20ed28f279ed734f1fdec7981634f1748155e88a7697be887655157fe01",
+          "child": "knowledge-source/4dc675be2c4f84e16a15666fb4815fa20a21f932d67c5aead4c9efb0b1409e55",
+          "disabled": [
+            "knowledge-source/4dc675be2c4f84e16a15666fb4815fa20a21f932d67c5aead4c9efb0b1409e55"
+          ],
+          "excluded_shape": [
+            "knowledge-source/4dc675be2c4f84e16a15666fb4815fa20a21f932d67c5aead4c9efb0b1409e55"
+          ],
+          "members": 202,
+          "reader": "revision-reader/11b116f4e2ccce777a162cd030f538d7b5542c87fa040f01f109fd1acf24ea7d",
+          "removed": 36,
+          "retained": 0,
+          "retained_members": 0,
+          "retired_gap_readers": 0,
+          "sequence": 28,
+          "shape_remaining": 0,
+          "shape_seal": "23998f2f8df4d4ee8e80aa248d6a6ccb47fe0c8994fb2fdda6cc406ccc2983a0",
+          "unknown": 712,
+          "without_alternative": 202
+        }
+      },
+      "outcomes": {
+        "direct_payments": 3850,
+        "direct_supported": 2985,
+        "live_payments": 3877,
+        "live_supported": 3005
+      }
+    },
+    "cn04-65d47d14": {
+      "controls": {
+        "concrete_changed": 13,
+        "concrete_obligations": 1380,
+        "concrete_only_supported": 712,
+        "concrete_supported": 896,
+        "eager_obligations": 610,
+        "eager_supported": 181,
+        "legacy_obligations": 610,
+        "legacy_supported": 181,
+        "neutral_obligations": 610,
+        "neutral_supported": 181,
+        "without_concrete_supported": 9
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 124,
+        "extended": 0,
+        "generated": 124,
+        "never_paid": 123,
+        "refuted": 1,
+        "supported": 0,
+        "used": 1
+      },
+      "deletions": {
+        "initial": {
+          "after": "0a17f64e552fbc8756252644ba04856426b2257f9565381fec42848a8882dc52",
+          "before": "0074e3868f145dbc2487bac488f67caf050d49bfff25e02a0f67e4408bd6d3ae",
+          "child": "knowledge-source/3a27c31a48630a6552beb44d1803f3757341682f066136681452e6f2e185ffc1",
+          "disabled": [
+            "knowledge-source/3a27c31a48630a6552beb44d1803f3757341682f066136681452e6f2e185ffc1"
+          ],
+          "excluded_shape": [
+            "knowledge-source/3a27c31a48630a6552beb44d1803f3757341682f066136681452e6f2e185ffc1"
+          ],
+          "members": 1,
+          "reader": "revision-reader/92b163d8ba0fd1f0271f6d3bb7dce441d769560c41befbda572f881413632dc2",
+          "removed": 1,
+          "retained": 0,
+          "retained_members": 0,
+          "retired_gap_readers": 0,
+          "sequence": 32,
+          "shape_remaining": 0,
+          "shape_seal": "0a17f64e552fbc8756252644ba04856426b2257f9565381fec42848a8882dc52",
+          "unknown": 366,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 614,
+        "direct_supported": 182,
+        "live_payments": 610,
+        "live_supported": 181
+      }
+    },
+    "dc22-4c9bff3e": {
+      "controls": {
+        "concrete_changed": 10,
+        "concrete_obligations": 499,
+        "concrete_only_supported": 192,
+        "concrete_supported": 425,
+        "eager_obligations": 397,
+        "eager_supported": 307,
+        "legacy_obligations": 397,
+        "legacy_supported": 307,
+        "neutral_obligations": 397,
+        "neutral_supported": 307,
+        "without_concrete_supported": 83
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 69,
+        "extended": 0,
+        "generated": 69,
+        "never_paid": 43,
+        "refuted": 9,
+        "supported": 158,
+        "used": 167
+      },
+      "deletions": {
+        "initial": {
+          "after": "cadfb85d97763c63996f46b6ad575505699c3c9ea68c214661d9487d2ee9ac3f",
+          "before": "0cba6ca352e35c3b0bed2c826fe31a37fdd48d4cf376df5b749ea88d13d33a51",
+          "child": "knowledge-source/db548ef919bc021b4b4374e024020475c6d0a3ecce50658267007c55a58a00dd",
+          "disabled": [
+            "knowledge-source/db548ef919bc021b4b4374e024020475c6d0a3ecce50658267007c55a58a00dd"
+          ],
+          "excluded_shape": [
+            "knowledge-source/db548ef919bc021b4b4374e024020475c6d0a3ecce50658267007c55a58a00dd"
+          ],
+          "members": 1,
+          "reader": "revision-reader/15f25aef5e44b8dd60aa71d9ebe05c7b68689cae45cb4632a22241bbf3cfad3b",
+          "removed": 1,
+          "retained": 4,
+          "retained_members": 4,
+          "retired_gap_readers": 0,
+          "sequence": 25,
+          "shape_remaining": 4,
+          "shape_seal": "cadfb85d97763c63996f46b6ad575505699c3c9ea68c214661d9487d2ee9ac3f",
+          "unknown": 30,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 368,
+        "direct_supported": 275,
+        "live_payments": 397,
+        "live_supported": 307
+      }
+    },
+    "ft09-0d8bbf25": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "g50t-5849a774": {
+      "controls": {
+        "concrete_obligations": 1918,
+        "concrete_only_supported": 96,
+        "concrete_supported": 1651,
+        "eager_obligations": 1945,
+        "eager_supported": 1673,
+        "legacy_obligations": 1945,
+        "legacy_supported": 1673,
+        "neutral_obligations": 1945,
+        "neutral_supported": 1673,
+        "without_concrete_supported": 118
+      },
+      "counts": {
+        "after_third": 69,
+        "bound": 139,
+        "extended": 0,
+        "generated": 139,
+        "never_paid": 36,
+        "refuted": 196,
+        "supported": 526,
+        "used": 722
+      },
+      "deletions": {
+        "descendant": {
+          "after": "b74c9e987873c9cd3c323470e23bcc3ac8c4630e8a75de7b8de8543c9f1b8539",
+          "before": "d21331abb44a68e8c16ed391a7ac2f81e913d516563053437f277a5a724c593c",
+          "child": "knowledge-source/1f5c8fc172013baa71cbadf71464645fe1c4270c69e6ec17d38d6d5101437b16",
+          "disabled": [
+            "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15"
+          ],
+          "excluded_shape": [
+            "knowledge-source/25526b4f220102d49438a73a62f7d606536157511d75abdabc5b7a5e63f51168",
+            "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15"
+          ],
+          "members": 70,
+          "reader": "revision-reader/05654028f3d21609b139e841137015d31f34c6251f27972ed52da7d2ab4c28a4",
+          "removed": 39,
+          "retained": 12,
+          "retained_members": 96,
+          "retired_gap_readers": 0,
+          "sequence": 40,
+          "shape_remaining": 12,
+          "shape_seal": "b74c9e987873c9cd3c323470e23bcc3ac8c4630e8a75de7b8de8543c9f1b8539",
+          "unknown": 151,
+          "without_alternative": 70
+        },
+        "initial": {
+          "after": "ab286b82235d24f29d93e96e23ae5ad59527865958e97c2fe4a7cca7fbaf82a1",
+          "before": "f7c2b32677bf562dfcf2dc5cb18df9361fb430245083e3401eeec3122ae576e7",
+          "child": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "disabled": [
+            "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15"
+          ],
+          "excluded_shape": [
+            "knowledge-source/25526b4f220102d49438a73a62f7d606536157511d75abdabc5b7a5e63f51168",
+            "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15"
+          ],
+          "members": 25,
+          "reader": "revision-reader/79539faea6124f6ca09a74d65d308053a77f4dfe3e9eba22b35eed4ac3ea6286",
+          "removed": 10,
+          "retained": 17,
+          "retained_members": 23,
+          "retired_gap_readers": 0,
+          "sequence": 18,
+          "shape_remaining": 17,
+          "shape_seal": "ab286b82235d24f29d93e96e23ae5ad59527865958e97c2fe4a7cca7fbaf82a1",
+          "unknown": 126,
+          "without_alternative": 25
+        }
+      },
+      "outcomes": {
+        "direct_payments": 1780,
+        "direct_supported": 1506,
+        "live_payments": 1945,
+        "live_supported": 1673
+      }
+    },
+    "ka59-9f096b4a": {
+      "controls": {
+        "concrete_changed": 1,
+        "concrete_obligations": 747,
+        "concrete_only_supported": 133,
+        "concrete_supported": 672,
+        "eager_obligations": 685,
+        "eager_supported": 601,
+        "legacy_obligations": 685,
+        "legacy_supported": 601,
+        "neutral_obligations": 685,
+        "neutral_supported": 601,
+        "without_concrete_supported": 62
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 81,
+        "extended": 0,
+        "generated": 81,
+        "never_paid": 47,
+        "refuted": 46,
+        "supported": 206,
+        "used": 252
+      },
+      "deletions": {
+        "initial": {
+          "after": "9494dde034bb29ded83edd710906f0e5922d56f5de155934cd079be1c2b3f4a3",
+          "before": "021d314980edf6953a770f06a151291609465302907d01f94906dabe837501a3",
+          "child": "knowledge-source/9ddb91cf1b6b8a6ea38d8c5bfd621441b7e866630526e108b239ccc110bb598c",
+          "disabled": [
+            "knowledge-source/9ddb91cf1b6b8a6ea38d8c5bfd621441b7e866630526e108b239ccc110bb598c"
+          ],
+          "excluded_shape": [
+            "knowledge-source/9ddb91cf1b6b8a6ea38d8c5bfd621441b7e866630526e108b239ccc110bb598c"
+          ],
+          "members": 1,
+          "reader": "revision-reader/e93095433cdf9d3b06060f18b7d85da64de0ef4c46e60fbc6815e7c825199ef2",
+          "removed": 1,
+          "retained": 8,
+          "retained_members": 10,
+          "retired_gap_readers": 0,
+          "sequence": 25,
+          "shape_remaining": 8,
+          "shape_seal": "9494dde034bb29ded83edd710906f0e5922d56f5de155934cd079be1c2b3f4a3",
+          "unknown": 40,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 473,
+        "direct_supported": 388,
+        "live_payments": 685,
+        "live_supported": 601
+      }
+    },
+    "lf52-271a04aa": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "lp85-305b61c3": {
+      "controls": {
+        "concrete_obligations": 1,
+        "concrete_supported": 1,
+        "eager_obligations": 1,
+        "eager_supported": 1,
+        "legacy_obligations": 1,
+        "legacy_supported": 1,
+        "neutral_obligations": 1,
+        "neutral_supported": 1
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 1,
+        "direct_supported": 1,
+        "live_payments": 1,
+        "live_supported": 1
+      }
+    },
+    "ls20-9607627b": {
+      "controls": {
+        "concrete_changed": 16,
+        "concrete_obligations": 3650,
+        "concrete_only_supported": 1093,
+        "concrete_supported": 3140,
+        "eager_obligations": 2687,
+        "eager_supported": 2216,
+        "legacy_obligations": 2687,
+        "legacy_supported": 2216,
+        "neutral_obligations": 2687,
+        "neutral_supported": 2216,
+        "without_concrete_supported": 185
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 172,
+        "extended": 0,
+        "generated": 172,
+        "never_paid": 45,
+        "refuted": 210,
+        "supported": 703,
+        "used": 913
+      },
+      "deletions": {
+        "initial": {
+          "after": "e6a23399ab6c2aa1ffe4f804e3d97c819ce1acba0eb2e99572c3c7054bdf0044",
+          "before": "bae04766c8d096c49f6b9ab3119a472dab7f1a627c486a31e0d04b9029b7841d",
+          "child": "knowledge-source/35fe0901906ab6d3eac446a48110158c289c0e8011e22175de2747b2dbddde8e",
+          "disabled": [
+            "knowledge-source/35fe0901906ab6d3eac446a48110158c289c0e8011e22175de2747b2dbddde8e"
+          ],
+          "excluded_shape": [
+            "knowledge-source/35fe0901906ab6d3eac446a48110158c289c0e8011e22175de2747b2dbddde8e"
+          ],
+          "members": 36,
+          "reader": "revision-reader/8bd565e4408556651f2ca8ad719406e70c3bd6846140b073a6d2a559069e8f6c",
+          "removed": 7,
+          "retained": 7,
+          "retained_members": 45,
+          "retired_gap_readers": 0,
+          "sequence": 23,
+          "shape_remaining": 7,
+          "shape_seal": "e6a23399ab6c2aa1ffe4f804e3d97c819ce1acba0eb2e99572c3c7054bdf0044",
+          "unknown": 102,
+          "without_alternative": 36
+        }
+      },
+      "outcomes": {
+        "direct_payments": 2294,
+        "direct_supported": 1796,
+        "live_payments": 2687,
+        "live_supported": 2216
+      }
+    },
+    "m0r0-dadda488": {
+      "controls": {
+        "concrete_changed": 16,
+        "concrete_obligations": 3162,
+        "concrete_only_supported": 827,
+        "concrete_supported": 2403,
+        "eager_obligations": 3355,
+        "eager_supported": 2188,
+        "legacy_obligations": 3355,
+        "legacy_supported": 2188,
+        "neutral_obligations": 3355,
+        "neutral_supported": 2188,
+        "without_concrete_supported": 628
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 117,
+        "extended": 0,
+        "generated": 117,
+        "never_paid": 60,
+        "refuted": 363,
+        "supported": 910,
+        "used": 1273
+      },
+      "deletions": {
+        "initial": {
+          "after": "5e2e09cd04a230b41e32c8baf0851f894417d2e44c4f67788bb9da5a1825c482",
+          "before": "5eb1ebfe6b31ead6665414dd6417aec3dca4c938cd3c297d96f9fc618284b174",
+          "child": "knowledge-source/7deacf090a8ef1ad000c1a141edf8e1b1e71fd05cf09216d25f213cadbf164c9",
+          "disabled": [
+            "knowledge-source/7deacf090a8ef1ad000c1a141edf8e1b1e71fd05cf09216d25f213cadbf164c9"
+          ],
+          "excluded_shape": [
+            "knowledge-source/7deacf090a8ef1ad000c1a141edf8e1b1e71fd05cf09216d25f213cadbf164c9"
+          ],
+          "members": 50,
+          "reader": "revision-reader/0473e09b610928c6216f636f94d861c80f9e58027fb9b011e31a7b771a11e33f",
+          "removed": 3,
+          "retained": 3,
+          "retained_members": 10,
+          "retired_gap_readers": 0,
+          "sequence": 28,
+          "shape_remaining": 3,
+          "shape_seal": "5e2e09cd04a230b41e32c8baf0851f894417d2e44c4f67788bb9da5a1825c482",
+          "unknown": 269,
+          "without_alternative": 50
+        }
+      },
+      "outcomes": {
+        "direct_payments": 3145,
+        "direct_supported": 1972,
+        "live_payments": 3355,
+        "live_supported": 2188
+      }
+    },
+    "r11l-aa269680": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "re86-4e57566e": {
+      "controls": {
+        "concrete_changed": 72,
+        "concrete_obligations": 2919,
+        "concrete_only_supported": 698,
+        "concrete_supported": 1949,
+        "eager_obligations": 2874,
+        "eager_supported": 1884,
+        "legacy_obligations": 2874,
+        "legacy_supported": 1884,
+        "neutral_obligations": 2874,
+        "neutral_supported": 1884,
+        "without_concrete_supported": 657
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 245,
+        "extended": 10,
+        "generated": 245,
+        "never_paid": 100,
+        "refuted": 364,
+        "supported": 811,
+        "used": 1175
+      },
+      "deletions": {
+        "descendant": {
+          "after": "bf609a669ccfd279f49ed5053f7f57ae64687bfc4a33dc67fa2c7bd0400d281d",
+          "before": "166519388fea24d2bd6a9c48eae9b1ce22c0caa567a745ca114d5773ce27ab16",
+          "child": "knowledge-source/1e336575aa444380e52d7ccb9bd7ddad58f556d55525a67160124bcd1be558b0",
+          "disabled": [
+            "knowledge-source/b2c4a34319560e125e61e630b6108f98aef83977e557cd4ce2f61bbdb9c67b12"
+          ],
+          "excluded_shape": [
+            "knowledge-source/b2c4a34319560e125e61e630b6108f98aef83977e557cd4ce2f61bbdb9c67b12",
+            "knowledge-source/bf8fb2b50aba362c80cf0a3002f3fe74ab50ebdf3cf5173d1b898d27d9854253",
+            "knowledge-source/c6b0e0031188bb8767ba89a9b0371607d954dc757f6b3950aa4ea8581488d134"
+          ],
+          "members": 90,
+          "reader": "revision-reader/cc10f8bb7fdce5d4d3450a98173dbe2f4ddd82c50d591b312be00e16183f207e",
+          "removed": 28,
+          "retained": 2,
+          "retained_members": 2,
+          "retired_gap_readers": 0,
+          "sequence": 48,
+          "shape_remaining": 2,
+          "shape_seal": "bf609a669ccfd279f49ed5053f7f57ae64687bfc4a33dc67fa2c7bd0400d281d",
+          "unknown": 193,
+          "without_alternative": 90
+        },
+        "initial": {
+          "after": "4633a055e75a0d749f6a5199ae4e6aeb985ef92c933f9dc36315d1ea95b7efd5",
+          "before": "80ad7bec4fc3ecb3c86747b428bfbe1b32750886c11b5a68d956025e40e32d73",
+          "child": "knowledge-source/b2c4a34319560e125e61e630b6108f98aef83977e557cd4ce2f61bbdb9c67b12",
+          "disabled": [
+            "knowledge-source/b2c4a34319560e125e61e630b6108f98aef83977e557cd4ce2f61bbdb9c67b12"
+          ],
+          "excluded_shape": [
+            "knowledge-source/b2c4a34319560e125e61e630b6108f98aef83977e557cd4ce2f61bbdb9c67b12"
+          ],
+          "members": 1,
+          "reader": "revision-reader/3c98689b766672d194ea6dd1f471959e10d80e16391981b3158d2d28981f80df",
+          "removed": 1,
+          "retained": 6,
+          "retained_members": 24,
+          "retired_gap_readers": 0,
+          "sequence": 20,
+          "shape_remaining": 6,
+          "shape_seal": "4633a055e75a0d749f6a5199ae4e6aeb985ef92c933f9dc36315d1ea95b7efd5",
+          "unknown": 244,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 2270,
+        "direct_supported": 1429,
+        "live_payments": 2874,
+        "live_supported": 1884
+      }
+    },
+    "s5i5-a48e4b1d": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "sb26-7fbdac44": {
+      "controls": {
+        "concrete_obligations": 44,
+        "concrete_supported": 44,
+        "eager_obligations": 44,
+        "eager_supported": 44,
+        "legacy_obligations": 44,
+        "legacy_supported": 44,
+        "neutral_obligations": 44,
+        "neutral_supported": 44
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 44,
+        "direct_supported": 44,
+        "live_payments": 44,
+        "live_supported": 44
+      }
+    },
+    "sc25-f9b21a2f": {
+      "controls": {
+        "concrete_obligations": 1102,
+        "concrete_only_supported": 19,
+        "concrete_supported": 1046,
+        "eager_obligations": 1076,
+        "eager_supported": 1027,
+        "legacy_obligations": 1076,
+        "legacy_supported": 1027,
+        "neutral_obligations": 1076,
+        "neutral_supported": 1027
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 152,
+        "extended": 0,
+        "generated": 152,
+        "never_paid": 104,
+        "refuted": 29,
+        "supported": 198,
+        "used": 227
+      },
+      "deletions": {
+        "initial": {
+          "after": "5dbbc2af9669ada43dd744d4e4d3d253ebf7776c06325be293b2a1c0abbeefcc",
+          "before": "a7e9afebaba1401bcd2b839820ab84d5e8a5a6b4952793d7149545c9dbff1324",
+          "child": "knowledge-source/d608121a6ab17a43ea318f537be44a1a1d40d84f986f7f35e88b48a15cf9219b",
+          "disabled": [
+            "knowledge-source/d608121a6ab17a43ea318f537be44a1a1d40d84f986f7f35e88b48a15cf9219b"
+          ],
+          "excluded_shape": [
+            "knowledge-source/d608121a6ab17a43ea318f537be44a1a1d40d84f986f7f35e88b48a15cf9219b"
+          ],
+          "members": 1,
+          "reader": "revision-reader/d93f9e544b475f397791d6a813afdaed655e1fdadd61e2e303024e86cc3f9e9a",
+          "removed": 1,
+          "retained": 8,
+          "retained_members": 8,
+          "retired_gap_readers": 0,
+          "sequence": 18,
+          "shape_remaining": 8,
+          "shape_seal": "5dbbc2af9669ada43dd744d4e4d3d253ebf7776c06325be293b2a1c0abbeefcc",
+          "unknown": 88,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 919,
+        "direct_supported": 859,
+        "live_payments": 1076,
+        "live_supported": 1027
+      }
+    },
+    "sk48-41055498": {
+      "controls": {
+        "concrete_changed": 13,
+        "concrete_obligations": 3613,
+        "concrete_only_supported": 1411,
+        "concrete_supported": 3465,
+        "eager_obligations": 2263,
+        "eager_supported": 2085,
+        "legacy_obligations": 2263,
+        "legacy_supported": 2085,
+        "neutral_obligations": 2263,
+        "neutral_supported": 2085,
+        "without_concrete_supported": 44
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 107,
+        "extended": 0,
+        "generated": 107,
+        "never_paid": 92,
+        "refuted": 3,
+        "supported": 132,
+        "used": 135
+      },
+      "deletions": {
+        "initial": {
+          "after": "753f4570b44ebfec5f750f26a27eb29bfdd5202fb4ae413d317e65fd1184c5c9",
+          "before": "f4165b5bc67e916514a53585ac094a22a1bb8523bc071826a22c147c20d2c982",
+          "child": "knowledge-source/d077eb01de18434385305fd2068eed8fd394ab063bf9710bdb4edca09f1a002c",
+          "disabled": [
+            "knowledge-source/d077eb01de18434385305fd2068eed8fd394ab063bf9710bdb4edca09f1a002c"
+          ],
+          "excluded_shape": [
+            "knowledge-source/d077eb01de18434385305fd2068eed8fd394ab063bf9710bdb4edca09f1a002c"
+          ],
+          "members": 1,
+          "reader": "revision-reader/5dead442d4daa4c9bebc0844e62cd0ee375cb67ac1c791ac54d877a6fe67c6c4",
+          "removed": 1,
+          "retained": 22,
+          "retained_members": 36,
+          "retired_gap_readers": 0,
+          "sequence": 24,
+          "shape_remaining": 22,
+          "shape_seal": "753f4570b44ebfec5f750f26a27eb29bfdd5202fb4ae413d317e65fd1184c5c9",
+          "unknown": 197,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 2243,
+        "direct_supported": 2065,
+        "live_payments": 2263,
+        "live_supported": 2085
+      }
+    },
+    "sp80-0ee2d095": {
+      "controls": {
+        "concrete_changed": 8,
+        "concrete_obligations": 1780,
+        "concrete_only_supported": 78,
+        "concrete_supported": 1309,
+        "eager_obligations": 1847,
+        "eager_supported": 1320,
+        "legacy_obligations": 1847,
+        "legacy_supported": 1320,
+        "neutral_obligations": 1847,
+        "neutral_supported": 1320,
+        "without_concrete_supported": 97
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 163,
+        "extended": 0,
+        "generated": 163,
+        "never_paid": 115,
+        "refuted": 101,
+        "supported": 536,
+        "used": 637
+      },
+      "deletions": {
+        "initial": {
+          "after": "2ccaf429695fae93a7e7d9070c97a861bef7b2f99513207bdfbb0934394eff8e",
+          "before": "3d9b4b61b9f6a70fed321c31830bab30559288fc459a8b4f76d0e501204a4caa",
+          "child": "knowledge-source/8b247c089c9d27dd01ad382c61cabd47d2037517402dc4b0e060fbeb71b9854a",
+          "disabled": [
+            "knowledge-source/8b247c089c9d27dd01ad382c61cabd47d2037517402dc4b0e060fbeb71b9854a"
+          ],
+          "excluded_shape": [
+            "knowledge-source/339ea210d0059903cec7da0422143f6329c064238d07bc94812c4c9f932df191",
+            "knowledge-source/8b247c089c9d27dd01ad382c61cabd47d2037517402dc4b0e060fbeb71b9854a"
+          ],
+          "members": 144,
+          "reader": "revision-reader/a92127ae14a6dd11668e384779bda4a1d2a3a002fe316e7d123eef96fde3b5dd",
+          "removed": 6,
+          "retained": 1,
+          "retained_members": 4,
+          "retired_gap_readers": 0,
+          "sequence": 28,
+          "shape_remaining": 1,
+          "shape_seal": "2ccaf429695fae93a7e7d9070c97a861bef7b2f99513207bdfbb0934394eff8e",
+          "unknown": 396,
+          "without_alternative": 144
+        }
+      },
+      "outcomes": {
+        "direct_payments": 1841,
+        "direct_supported": 1308,
+        "live_payments": 1847,
+        "live_supported": 1320
+      }
+    },
+    "su15-4c352900": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "tn36-ab4f63cc": {
+      "controls": {
+        "concrete_obligations": 1,
+        "concrete_supported": 1,
+        "eager_obligations": 1,
+        "eager_supported": 1,
+        "legacy_obligations": 1,
+        "legacy_supported": 1,
+        "neutral_obligations": 1,
+        "neutral_supported": 1
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 1,
+        "direct_supported": 1,
+        "live_payments": 1,
+        "live_supported": 1
+      }
+    },
+    "tr87-cd924810": {
+      "controls": {
+        "concrete_changed": 32,
+        "concrete_obligations": 1925,
+        "concrete_only_supported": 314,
+        "concrete_supported": 1745,
+        "eager_changed": 2,
+        "eager_obligations": 1820,
+        "eager_supported": 1614,
+        "legacy_obligations": 1813,
+        "legacy_supported": 1607,
+        "neutral_obligations": 1827,
+        "neutral_supported": 1621,
+        "without_concrete_supported": 217,
+        "without_eager_supported": 6,
+        "without_legacy_supported": 14
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 73,
+        "extended": 4,
+        "generated": 73,
+        "never_paid": 35,
+        "refuted": 86,
+        "supported": 889,
+        "used": 975
+      },
+      "deletions": {
+        "descendant": {
+          "after": "24f4a4f801cb6b4658d8d0abedf6e7cb193b8b48d052c833f6c15f75d6c62044",
+          "before": "c8bb0684ee63bc837b27d9a01711d43ca79d18e22a0e10a6b009f8c0aaaf7752",
+          "child": "knowledge-source/68aaa7873e2956036544af55b22b4b77781a4fa7dd0b8ebfda979ce528f52fbe",
+          "disabled": [
+            "knowledge-source/53aaa13ce8da8c32c763060311ef61d780409ef990f16a96107fdafe0187ff89"
+          ],
+          "excluded_shape": [
+            "knowledge-source/53aaa13ce8da8c32c763060311ef61d780409ef990f16a96107fdafe0187ff89"
+          ],
+          "members": 49,
+          "reader": "revision-reader/8051ddf31101f2855f2bc7b582c94427536e971e4a30e88fc3dfc281a3544c78",
+          "removed": 16,
+          "retained": 7,
+          "retained_members": 14,
+          "retired_gap_readers": 0,
+          "sequence": 38,
+          "shape_remaining": 7,
+          "shape_seal": "24f4a4f801cb6b4658d8d0abedf6e7cb193b8b48d052c833f6c15f75d6c62044",
+          "unknown": 86,
+          "without_alternative": 49
+        },
+        "initial": {
+          "after": "696b6ec3633a2e8657a3c1a7d9abf54d8f896e70d64183685e3eda01194e7d7c",
+          "before": "f0ddacdb90f210626c2684f0de2a02244543f8d3afef4e2a440c1f1b36336df7",
+          "child": "knowledge-source/53aaa13ce8da8c32c763060311ef61d780409ef990f16a96107fdafe0187ff89",
+          "disabled": [
+            "knowledge-source/53aaa13ce8da8c32c763060311ef61d780409ef990f16a96107fdafe0187ff89"
+          ],
+          "excluded_shape": [
+            "knowledge-source/53aaa13ce8da8c32c763060311ef61d780409ef990f16a96107fdafe0187ff89"
+          ],
+          "members": 2,
+          "reader": "revision-reader/e527870a58c862cf6def328d3eb0ae17a334ab2be61def269365257a22997537",
+          "removed": 2,
+          "retained": 7,
+          "retained_members": 14,
+          "retired_gap_readers": 0,
+          "sequence": 16,
+          "shape_remaining": 7,
+          "shape_seal": "696b6ec3633a2e8657a3c1a7d9abf54d8f896e70d64183685e3eda01194e7d7c",
+          "unknown": 82,
+          "without_alternative": 2
+        }
+      },
+      "outcomes": {
+        "direct_payments": 1639,
+        "direct_supported": 1437,
+        "live_payments": 1827,
+        "live_supported": 1621
+      }
+    },
+    "tu93-2b534c15": {
+      "controls": {
+        "concrete_changed": 10,
+        "concrete_obligations": 507,
+        "concrete_only_supported": 26,
+        "concrete_supported": 490,
+        "eager_obligations": 513,
+        "eager_supported": 479,
+        "legacy_obligations": 513,
+        "legacy_supported": 479,
+        "neutral_obligations": 513,
+        "neutral_supported": 479,
+        "without_concrete_supported": 23
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 54,
+        "extended": 0,
+        "generated": 54,
+        "never_paid": 39,
+        "refuted": 15,
+        "supported": 18,
+        "used": 33
+      },
+      "deletions": {
+        "descendant": {
+          "after": "040580ad7bf6c90ceb7f9b766654e6a4d433154dd7f5212dd029665c2e259372",
+          "before": "057ef84d1243eb520ac0f099b6ca81a675146258090a4158210147a2f72d9054",
+          "child": "knowledge-source/138730ec772226977a08bfb1f69eae3247d2fb7b70a1f37f202e846110606b22",
+          "disabled": [
+            "knowledge-source/d8d7bd1c48739abd66a32814cee7a65b617293b015fd8f44053967313b0017b5"
+          ],
+          "excluded_shape": [
+            "knowledge-source/aec49196354d5270577d7568d96caccb4ca8cce560e92c89846cbcce7e3584dc",
+            "knowledge-source/d8d7bd1c48739abd66a32814cee7a65b617293b015fd8f44053967313b0017b5"
+          ],
+          "members": 2,
+          "reader": "revision-reader/7c8872ddd26c966e31236b072098a9d45c816bf27275936d891c05f87cf5696c",
+          "removed": 2,
+          "retained": 18,
+          "retained_members": 18,
+          "retired_gap_readers": 0,
+          "sequence": 44,
+          "shape_remaining": 18,
+          "shape_seal": "040580ad7bf6c90ceb7f9b766654e6a4d433154dd7f5212dd029665c2e259372",
+          "unknown": 54,
+          "without_alternative": 2
+        },
+        "initial": {
+          "after": "1c2c1e425da6260f175aa1889fd012da60e1651d9fb85b39a53fe27fc879e8f0",
+          "before": "ad1f539ab69506b1e999184f5c13f21763ff2ae73bb99abfbea4e8bd985a1c34",
+          "child": "knowledge-source/d8d7bd1c48739abd66a32814cee7a65b617293b015fd8f44053967313b0017b5",
+          "disabled": [
+            "knowledge-source/d8d7bd1c48739abd66a32814cee7a65b617293b015fd8f44053967313b0017b5"
+          ],
+          "excluded_shape": [
+            "knowledge-source/d8d7bd1c48739abd66a32814cee7a65b617293b015fd8f44053967313b0017b5"
+          ],
+          "members": 1,
+          "reader": "revision-reader/a8e3df278f18dc5a1e20b95d015867402bbeb29d77a09b0b866218a5c0245da7",
+          "removed": 1,
+          "retained": 36,
+          "retained_members": 36,
+          "retired_gap_readers": 0,
+          "sequence": 21,
+          "shape_remaining": 36,
+          "shape_seal": "1c2c1e425da6260f175aa1889fd012da60e1651d9fb85b39a53fe27fc879e8f0",
+          "unknown": 46,
+          "without_alternative": 1
+        }
+      },
+      "outcomes": {
+        "direct_payments": 512,
+        "direct_supported": 468,
+        "live_payments": 513,
+        "live_supported": 479
+      }
+    },
+    "vc33-9851e02b": {
+      "controls": {},
+      "counts": {
+        "after_third": 0,
+        "bound": 0,
+        "extended": 0,
+        "generated": 0,
+        "never_paid": 0,
+        "refuted": 0,
+        "supported": 0,
+        "used": 0
+      },
+      "deletions": {},
+      "outcomes": {
+        "direct_payments": 0,
+        "direct_supported": 0,
+        "live_payments": 0,
+        "live_supported": 0
+      }
+    },
+    "wa30-ee6fef47": {
+      "controls": {
+        "concrete_changed": 57,
+        "concrete_obligations": 1950,
+        "concrete_only_supported": 658,
+        "concrete_supported": 1646,
+        "eager_obligations": 1580,
+        "eager_supported": 1199,
+        "legacy_obligations": 1580,
+        "legacy_supported": 1199,
+        "neutral_obligations": 1580,
+        "neutral_supported": 1199,
+        "without_concrete_supported": 267
+      },
+      "counts": {
+        "after_third": 0,
+        "bound": 53,
+        "extended": 0,
+        "generated": 53,
+        "never_paid": 21,
+        "refuted": 92,
+        "supported": 463,
+        "used": 555
+      },
+      "deletions": {
+        "initial": {
+          "after": "80635c2af2208dcd2bd8f8bd3c7d26d4dd422bd2d5ae7bbe92e009b227a12144",
+          "before": "15c3c33ae35e0aa7bece685dee5dda7fc39b102ab4edbf332152368b6eaf299f",
+          "child": "knowledge-source/06c6789e9f9a9e705f9f5cdb07bf2a7ff214ba92915c1a680014b008ab33696f",
+          "disabled": [
+            "knowledge-source/06c6789e9f9a9e705f9f5cdb07bf2a7ff214ba92915c1a680014b008ab33696f"
+          ],
+          "excluded_shape": [
+            "knowledge-source/06c6789e9f9a9e705f9f5cdb07bf2a7ff214ba92915c1a680014b008ab33696f"
+          ],
+          "members": 6,
+          "reader": "revision-reader/fd8f2c3738822424b59b990d840f6cb40907375238a37af2cf53f70db9c0c401",
+          "removed": 3,
+          "retained": 10,
+          "retained_members": 24,
+          "retired_gap_readers": 0,
+          "sequence": 26,
+          "shape_remaining": 10,
+          "shape_seal": "80635c2af2208dcd2bd8f8bd3c7d26d4dd422bd2d5ae7bbe92e009b227a12144",
+          "unknown": 81,
+          "without_alternative": 6
+        }
+      },
+      "outcomes": {
+        "direct_payments": 1243,
+        "direct_supported": 845,
+        "live_payments": 1580,
+        "live_supported": 1199
+      }
+    }
+  },
+  "claim": "paired_on_observed_commands_only",
+  "commit_pinned_by_study": null,
+  "control_authority": false,
+  "controls": {
+    "concrete": {
+      "after_deferment": {},
+      "before_deferment": {
+        "dense_columns": 1171432,
+        "local_columns": 14447,
+        "wide_attempts": 286,
+        "wide_columns": 509139
+      },
+      "total_wide_columns": 509139
+    },
+    "immediate": {
+      "after_deferment": {},
+      "before_deferment": {
+        "dense_columns": 241664,
+        "local_columns": 10847,
+        "wide_attempts": 59,
+        "wide_columns": 154264
+      },
+      "total_wide_columns": 154264
+    },
+    "legacy": {
+      "after_deferment": {
+        "dense_columns": 184320,
+        "wide_attempts": 45,
+        "wide_columns": 98252
+      },
+      "before_deferment": {},
+      "total_wide_columns": 98252
+    },
+    "live": {
+      "after_deferment": {
+        "dense_columns": 126976,
+        "wide_attempts": 31,
+        "wide_columns": 68337
+      },
+      "before_deferment": {
+        "attempts": 2700,
+        "comparisons": 109,
+        "local_columns": 4644,
+        "wide_attempts": 14,
+        "wide_columns": 29915
+      },
+      "total_wide_columns": 98252
+    },
+    "neutral": {
+      "after_deferment": {
+        "dense_columns": 126976,
+        "wide_attempts": 31,
+        "wide_columns": 68337
+      },
+      "before_deferment": {
+        "attempts": 2700,
+        "local_columns": 4529,
+        "wide_attempts": 14,
+        "wide_columns": 29915
+      },
+      "total_wide_columns": 98252
+    }
+  },
+  "excluding": {
+    "binding_controls": {
+      "concrete_changed": 311,
+      "concrete_method_absent": 2372,
+      "concrete_method_different": 154,
+      "concrete_method_same": 7444,
+      "concrete_obligations": 32458,
+      "concrete_only": 8495,
+      "concrete_only_supported": 7641,
+      "concrete_supported": 26116,
+      "concrete_wide_absent": 70,
+      "concrete_wide_same": 462,
+      "eager_changed": 2,
+      "eager_method_absent": 8,
+      "eager_method_different": 2,
+      "eager_method_same": 9960,
+      "eager_obligations": 28067,
+      "eager_only": 21,
+      "eager_only_supported": 20,
+      "eager_supported": 21131,
+      "eager_wide_same": 532,
+      "legacy_changed": 0,
+      "legacy_method_absent": 14,
+      "legacy_method_same": 9956,
+      "legacy_obligations": 28040,
+      "legacy_only": 0,
+      "legacy_only_supported": 0,
+      "legacy_supported": 21104,
+      "legacy_wide_absent": 14,
+      "legacy_wide_same": 518,
+      "neutral_changed": 0,
+      "neutral_method_same": 9970,
+      "neutral_obligations": 28054,
+      "neutral_only": 0,
+      "neutral_only_supported": 0,
+      "neutral_supported": 21118,
+      "neutral_wide_same": 532,
+      "without_concrete": 4091,
+      "without_concrete_supported": 2876,
+      "without_eager": 8,
+      "without_eager_supported": 6,
+      "without_legacy": 14,
+      "without_legacy_supported": 14,
+      "without_neutral": 0,
+      "without_neutral_supported": 0
+    },
+    "comparisons": {
+      "alternative_paid": 5198,
+      "alternative_rebuilt": 785,
+      "common_changed": 35,
+      "descendant_cases": 4,
+      "descendant_missing_outputs": 335,
+      "descendant_removed_calls": 118,
+      "descendant_removed_outputs": 335,
+      "direct_only": 806,
+      "direct_only_refuted": 228,
+      "direct_only_supported": 578,
+      "direct_payments": 25407,
+      "direct_repairs": 5993,
+      "direct_supported": 18569,
+      "improved": 22,
+      "initial_cases": 15,
+      "initial_missing_outputs": 530,
+      "initial_removed_calls": 87,
+      "initial_removed_outputs": 530,
+      "live_competing": 1,
+      "live_only": 3453,
+      "live_only_competing": 1,
+      "live_only_refuted": 339,
+      "live_only_supported": 3113,
+      "live_payments": 28054,
+      "live_supported": 21118,
+      "neither": 5,
+      "regressed": 8
+    },
+    "counts": {
+      "alternative_absent": 2024,
+      "alternative_different": 6,
+      "alternative_same": 7940,
+      "binding_comparisons": 34316,
+      "binding_predicates": 109,
+      "binding_probes": 34363,
+      "bound": 2561,
+      "changed_binding_payments": 544,
+      "changed_binding_supported": 544,
+      "changed_readers": 715,
+      "correction": 652,
+      "counterexamples_revising_method": 35,
+      "descendant": 221,
+      "descendant_direct_absent": 201,
+      "descendant_direct_same": 20,
+      "descendant_never_paid": 11,
+      "descendant_readers": 63,
+      "descendant_refuted": 3,
+      "descendant_supported": 218,
+      "different_from_concrete": 22,
+      "direct_absent": 245,
+      "direct_different": 3,
+      "direct_same": 9722,
+      "events": 1200,
+      "extended": 14,
+      "extended_supported": 532,
+      "first_role_binding": 1825,
+      "generated": 2561,
+      "literal": 3288,
+      "literal_probes": 4333,
+      "never_called": 1411,
+      "never_paid": 1411,
+      "new_definition_in_game": 41,
+      "new_method_shape_in_game": 24,
+      "paid_readers": 1150,
+      "published": 41,
+      "rebound": 387,
+      "refuted": 2370,
+      "reproved": 9,
+      "same_binding": 2174,
+      "same_shape_new_parameters": 17,
+      "search_with_anchor": 19,
+      "search_with_preferences": 24,
+      "search_with_test": 10,
+      "structural_published": 15,
+      "structural_reproved": 3,
+      "supported": 7600,
+      "third": 71,
+      "third_never_paid": 94,
+      "third_readers": 105,
+      "third_readers_revising_method": 1,
+      "third_rebound": 67,
+      "third_refuted": 5,
+      "third_supported": 66,
+      "unknown": 34,
+      "unseen_ports": 3112,
+      "unused_methods": 20,
+      "unused_proofs": 29,
+      "used": 9970,
+      "wide_probes": 29990
+    },
+    "games": 24,
+    "shapes": {
+      "0e5e73f9687172856a1ccc26039eb9813042f2a696bf090a0e2d983df9500df2": 1,
+      "112d77eacf4ca815b599cf2990ef341199e70030478748e0653413df19891030": 2,
+      "1c601b54a630aef9f20334d380505c1b3ae403df036210b3bed1cd53e92e8952": 2,
+      "3e1596f06f808e1cd45fdeab7ed77aa588abe94ab9f82a347c46cca352256846": 1,
+      "5c85f927024a8bd91ea110e87a139f8eff6b25932a704d4d26a65dd7bf73f67b": 2,
+      "673a8e2e349a9ace5cbdf0aac44c8525b07fc806c1ca8f86fbc514382bedb5a1": 2,
+      "6867c2a1f08cbe0013e90f78e4d92184a825c2fe5fb935eb418937d0106b8023": 1,
+      "6c0509632a93683e634c85ae83154aabcc7e0dc5ffe22f447442c5371993851a": 2,
+      "7f7470075d67948f449d910e4b8c5051c9d8a2e6b88780b69def2a8ac7a90697": 1,
+      "8659774e66e2de99d0b91c3e8bf36891dc55cb1cea92ec0a676fee74b98ae4b6": 2,
+      "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc": 1,
+      "cc5704d439462d0428a6c162295f6aa567cfe72fa620218f2fbfe0fed5854e35": 2,
+      "d6919cf1d1f7a2ac16ed315322160d906244cd77f0580bf39ff5d348e2b8a62b": 1,
+      "e2b182d19c8549aabee10360c13ca0b5b307ab53d8abc6823ba6e33c2e4eb43c": 2,
+      "e544858f777d8be22d167292e9cdd5fd843ed971063393cac968bf07792cdb1e": 2,
+      "e7eed39dbbb03605c588c2a1e8cfc5c33a0f760c9925285dae96853abfecf3d2": 2
+    }
+  },
+  "omitted": "g50t-5849a774",
+  "originals": {
+    "frozen.json": "0e67874d53953052f276edebdee08913c575811dedf1fc7890102e6bff821350",
+    "lineages.json": "6f5c10d4a41063a42b6374080010b88f3e06d0e9587d389ea987c6cfece5fbf8",
+    "report.json": "9d358e065797a0d05bbeca20104ba6276ccc779076e55a21dfefc6285c32e2fd",
+    "review.jsonl.gz": "c89da34170eb469836ec77fbdeb5d49da9f654a076d4c121a1fd7f1908d6c295"
+  },
+  "pilot03": {
+    "checked": 50,
+    "commit": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+    "control_authority": false,
+    "events_beyond_prefix": 0,
+    "game": "g50t-5849a774",
+    "partial": true,
+    "prefix": "8c182d1e1aad2fb7e14da20fcf21fc192b866293d5148dcecf6fbed31f08b034",
+    "protocol": 1,
+    "receipt_evidence": null,
+    "result": {
+      "comparisons": {
+        "common_changed": 1,
+        "direct_only": 58,
+        "direct_only_refuted": 9,
+        "direct_only_supported": 49,
+        "direct_payments": 1080,
+        "direct_repairs": 164,
+        "direct_supported": 843,
+        "improved": 1,
+        "live_only": 102,
+        "live_only_refuted": 2,
+        "live_only_supported": 100,
+        "live_payments": 1124,
+        "live_supported": 895
+      },
+      "counts": {
+        "changed_readers": 34,
+        "correction": 33,
+        "counterexamples_revising_method": 4,
+        "descendant_never_paid": 1,
+        "descendant_readers": 1,
+        "direct_same": 313,
+        "events": 50,
+        "generated": 91,
+        "literal": 43,
+        "never_called": 29,
+        "never_paid": 30,
+        "new_method_shape_in_game": 2,
+        "paid_readers": 61,
+        "published": 2,
+        "refuted": 100,
+        "reproved": 2,
+        "same_binding": 91,
+        "structural_published": 1,
+        "structural_reproved": 1,
+        "supported": 213,
+        "third": 72,
+        "third_readers": 9,
+        "third_refuted": 24,
+        "third_supported": 48,
+        "unknown": 1,
+        "unknown_only": 1,
+        "unused_methods": 1,
+        "unused_proofs": 3,
+        "used": 313
+      },
+      "deletions": {},
+      "first_divergences": {
+        "direct_only": {
+          "actual": 0,
+          "event": "e-8984fb83deec2548-c000000032",
+          "expected": [
+            0
+          ],
+          "ordinal": 30,
+          "question": [
+            "aggregate",
+            [
+              "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+              3,
+              4
+            ],
+            4096,
+            1
+          ],
+          "sequence": 32
+        },
+        "live_only": {
+          "actual": 0,
+          "event": "e-8984fb83deec2548-c000000028",
+          "expected": [
+            0
+          ],
+          "ordinal": 26,
+          "question": [
+            "aggregate",
+            [
+              "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+              3,
+              4
+            ],
+            4096,
+            1
+          ],
+          "sequence": 28
+        }
+      },
+      "focus": {
+        "claims": {
+          "533d34ec1cf9a875c97d8681f45b7c728e2ad984c8b0c39c453bacfc6ca93a79": {
+            "arity": 2,
+            "claim": "533d34ec1cf9a875c97d8681f45b7c728e2ad984c8b0c39c453bacfc6ca93a79",
+            "counterexamples": [
+              {
+                "actual": 0,
+                "before": "e-8984fb83deec2548-c000000025",
+                "command": [
+                  4,
+                  -1,
+                  -1
+                ],
+                "direct": "same",
+                "event": "e-8984fb83deec2548-c000000026",
+                "expected": 48,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000026",
+                "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+                "inputs": [
+                  4096,
+                  16900
+                ],
+                "member": 1,
+                "ordinal": 24,
+                "sequence": 26,
+                "status": "refuted"
+              },
+              {
+                "actual": 5,
+                "before": "e-8984fb83deec2548-c000000035",
+                "command": [
+                  2,
+                  -1,
+                  -1
+                ],
+                "direct": "same",
+                "event": "e-8984fb83deec2548-c000000036",
+                "expected": 9,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000036",
+                "id": "revision-reader/f4e822c765b8b1b245b9a08509c4e890b48613b0882b6da89055041fe16a202b",
+                "inputs": [
+                  5,
+                  8450
+                ],
+                "member": 911,
+                "ordinal": 34,
+                "sequence": 36,
+                "status": "refuted"
+              }
+            ],
+            "definition": "7b557bdac1a83ddc632387f0634fbb61419b842a203f928bd9a34687a36fc7a1",
+            "demonstrations": [
+              "7fa07d5a74450243dda833148831aea783b19f6bf215d9602cff80ee111df761",
+              "0ffa2db751db3d092b928adcc156bf7c14da869813819c9ba09bf83ee1da979c"
+            ],
+            "generation": 2,
+            "id": "knowledge-source/993e8770fe8a22a15eda11c92dd8dde0d07ede0c23db0e8c7d0a6377770df815",
+            "ordinal": 39,
+            "parent": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+            "sequence": 41,
+            "status": "published",
+            "support": [
+              "e-8984fb83deec2548-c000000022",
+              "e-8984fb83deec2548-c000000023",
+              "e-8984fb83deec2548-c000000024",
+              "e-8984fb83deec2548-c000000025",
+              "e-8984fb83deec2548-c000000026",
+              "e-8984fb83deec2548-c000000027",
+              "e-8984fb83deec2548-c000000028",
+              "e-8984fb83deec2548-c000000029",
+              "e-8984fb83deec2548-c000000030",
+              "e-8984fb83deec2548-c000000031",
+              "e-8984fb83deec2548-c000000035",
+              "e-8984fb83deec2548-c000000036",
+              "e-8984fb83deec2548-c000000040",
+              "e-8984fb83deec2548-c000000041"
+            ],
+            "teachers": [
+              {
+                "actual": 0,
+                "before": "e-8984fb83deec2548-c000000027",
+                "command": [
+                  4,
+                  -1,
+                  -1
+                ],
+                "direct": "absent",
+                "event": "e-8984fb83deec2548-c000000028",
+                "expected": 0,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000028",
+                "id": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+                "inputs": [
+                  4096,
+                  16900,
+                  48
+                ],
+                "member": 1,
+                "ordinal": 26,
+                "sequence": 28,
+                "status": "supported"
+              },
+              {
+                "actual": 5,
+                "before": "e-8984fb83deec2548-c000000040",
+                "command": [
+                  5,
+                  -1,
+                  -1
+                ],
+                "direct": "absent",
+                "event": "e-8984fb83deec2548-c000000041",
+                "expected": 5,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000041",
+                "id": "revision-reader/052c83869c94a32fd95d2713f21312535c68e41b949e1e99268614668404d3e3",
+                "inputs": [
+                  5,
+                  21125,
+                  4225
+                ],
+                "member": 911,
+                "ordinal": 39,
+                "sequence": 41,
+                "status": "supported"
+              }
+            ]
+          }
+        },
+        "corrections": [
+          {
+            "claimed_by": [
+              "533d34ec1cf9a875c97d8681f45b7c728e2ad984c8b0c39c453bacfc6ca93a79"
+            ],
+            "corrected": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+            "evidence": [
+              "e-8984fb83deec2548-c000000023",
+              "e-8984fb83deec2548-c000000024",
+              "e-8984fb83deec2548-c000000026"
+            ],
+            "member": 1,
+            "ordinal": 24,
+            "outcome": {
+              "actual": 0,
+              "before": "e-8984fb83deec2548-c000000027",
+              "command": [
+                4,
+                -1,
+                -1
+              ],
+              "direct": "absent",
+              "event": "e-8984fb83deec2548-c000000028",
+              "expected": 0,
+              "first_member": false,
+              "group": "e-8984fb83deec2548-c000000028",
+              "id": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+              "inputs": [
+                4096,
+                16900,
+                48
+              ],
+              "member": 1,
+              "ordinal": 26,
+              "sequence": 28,
+              "status": "supported"
+            },
+            "ports": [
+              1,
+              3
+            ],
+            "program": [
+              "call",
+              "join",
+              [
+                [
+                  "call",
+                  "join",
+                  [
+                    [
+                      "slot",
+                      0
+                    ],
+                    [
+                      "call",
+                      "read",
+                      [
+                        [
+                          "slot",
+                          1
+                        ]
+                      ]
+                    ]
+                  ]
+                ],
+                [
+                  "call",
+                  "read",
+                  [
+                    [
+                      "slot",
+                      3
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "sequence": 26
+          }
+        ],
+        "descendants": [
+          {
+            "claim": "533d34ec1cf9a875c97d8681f45b7c728e2ad984c8b0c39c453bacfc6ca93a79",
+            "first_support": null,
+            "first_unknown": {
+              "actual": null,
+              "event": "e-8984fb83deec2548-c000000052",
+              "expected": 48,
+              "group": "e-8984fb83deec2548-c000000051",
+              "groups": [
+                "e-8984fb83deec2548-c000000049",
+                "e-8984fb83deec2548-c000000050",
+                "e-8984fb83deec2548-c000000051"
+              ],
+              "member": 1,
+              "ordinal": 50,
+              "same_group": true,
+              "sequence": 52
+            },
+            "id": "revision-reader/1f9d88942a40f63cbe28cc639bc46c2f5749bb668c0159a91001988aaf2adeaf",
+            "method": "knowledge-source/993e8770fe8a22a15eda11c92dd8dde0d07ede0c23db0e8c7d0a6377770df815",
+            "ordinal": 49,
+            "outcomes": {
+              "unknown": 1
+            },
+            "ports": [
+              1,
+              3
+            ],
+            "purpose": "aggregate",
+            "sequence": 51,
+            "used_challenged_proof": true
+          }
+        ],
+        "failures": [
+          {
+            "actual": 0,
+            "before": "e-8984fb83deec2548-c000000025",
+            "command": [
+              4,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "e-8984fb83deec2548-c000000026",
+            "expected": 48,
+            "first_member": false,
+            "group": "e-8984fb83deec2548-c000000026",
+            "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+            "inputs": [
+              4096,
+              16900
+            ],
+            "member": 1,
+            "ordinal": 24,
+            "sequence": 26,
+            "status": "refuted"
+          }
+        ],
+        "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+        "origin": {
+          "claims": {
+            "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d": {
+              "arity": 1,
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "demonstrations": [
+                "1b854171b576635d3575e5df50829df1f86c91bf9a79b4f4c0083f92db23bd43",
+                "3edadf4099901d20739038a52c69acda3975134cb013e6c61958fc066a3c32b1"
+              ],
+              "generation": 1,
+              "id": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "ordinal": 18,
+              "parent": null,
+              "sequence": 20,
+              "status": "published",
+              "support": [
+                "e-8984fb83deec2548-c000000008",
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010",
+                "e-8984fb83deec2548-c000000015",
+                "e-8984fb83deec2548-c000000016",
+                "e-8984fb83deec2548-c000000017",
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019",
+                "e-8984fb83deec2548-c000000020"
+              ],
+              "teachers": [
+                {
+                  "actual": 5,
+                  "before": "e-8984fb83deec2548-c000000015",
+                  "command": [
+                    3,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000016",
+                  "expected": 5,
+                  "first_member": true,
+                  "group": "e-8984fb83deec2548-c000000016",
+                  "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+                  "inputs": [
+                    5,
+                    12675
+                  ],
+                  "member": 911,
+                  "ordinal": 14,
+                  "sequence": 16,
+                  "status": "supported"
+                },
+                {
+                  "actual": 1,
+                  "before": "e-8984fb83deec2548-c000000019",
+                  "command": [
+                    2,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000020",
+                  "expected": 1,
+                  "first_member": false,
+                  "group": "e-8984fb83deec2548-c000000020",
+                  "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+                  "inputs": [
+                    4096,
+                    8450
+                  ],
+                  "member": 3,
+                  "ordinal": 18,
+                  "sequence": 20,
+                  "status": "supported"
+                }
+              ]
+            }
+          },
+          "readers": {
+            "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8": {
+              "at": 49,
+              "binding": [
+                "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+                3,
+                4
+              ],
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "events": [
+                "e-8984fb83deec2548-c000000023",
+                "e-8984fb83deec2548-c000000024"
+              ],
+              "failure": null,
+              "first_role": false,
+              "first_syntax": false,
+              "generation": 1,
+              "groups": [
+                "e-8984fb83deec2548-c000000023",
+                "e-8984fb83deec2548-c000000024"
+              ],
+              "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+              "invocation": "knowledge-use/893ab60c87c56e6d2acb4cb72fa1252bcb4229b13edf9359cce06e95b22099cb",
+              "member_count": 1,
+              "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "new_role": false,
+              "ordinal": 22,
+              "origin": "generated",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "aggregate",
+              "rebound": false,
+              "rows": [
+                [
+                  4096,
+                  16900,
+                  48,
+                  0,
+                  48,
+                  4096,
+                  4225
+                ],
+                [
+                  4096,
+                  8450,
+                  0,
+                  24,
+                  24,
+                  4096,
+                  16900
+                ]
+              ],
+              "scope": "71abdb64e2a612eae1123dbfd80dd1323eb1ae176b54e03802876881f40900c2",
+              "sequence": 24,
+              "target": [
+                48,
+                24
+              ],
+              "third": false,
+              "unseen": false
+            },
+            "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012": {
+              "at": 39,
+              "binding": [
+                "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+                3,
+                4
+              ],
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "failure": null,
+              "first_syntax": false,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+              "invocation": null,
+              "member_count": 1,
+              "method": null,
+              "new_role": false,
+              "ordinal": 17,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "aggregate",
+              "rows": [
+                [
+                  4096,
+                  8450,
+                  0,
+                  0,
+                  0,
+                  4096,
+                  16900
+                ],
+                [
+                  4096,
+                  12675,
+                  48,
+                  48,
+                  0,
+                  4096,
+                  8450
+                ]
+              ],
+              "scope": "2dc78f0dfaa5a4cf101e7e3a09f95c0f1fbd4710678337033b2b30f7f88eaedc",
+              "sequence": 19,
+              "target": [
+                1,
+                0
+              ],
+              "unseen": false
+            },
+            "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f": {
+              "at": 21,
+              "binding": null,
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "failure": null,
+              "first_syntax": true,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+              "invocation": null,
+              "member_count": 24,
+              "method": null,
+              "new_role": false,
+              "ordinal": 8,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "terminal",
+              "rows": [
+                [
+                  5,
+                  12675,
+                  5,
+                  5,
+                  5,
+                  5,
+                  16900
+                ],
+                [
+                  5,
+                  8450,
+                  5,
+                  5,
+                  5,
+                  5,
+                  12675
+                ]
+              ],
+              "scope": "c74f8845f70dbcf6827c0d03ff27311000313bcbccc58b76051c71c3f8e29cb4",
+              "sequence": 10,
+              "target": [
+                5,
+                9
+              ],
+              "unseen": false
+            }
+          }
+        },
+        "other_proofs": {
+          "5818f57fb4640b4f730bbda9365354b4c03a3618c8932a556f6433e1adc25de0": {
+            "arity": 2,
+            "claim": "5818f57fb4640b4f730bbda9365354b4c03a3618c8932a556f6433e1adc25de0",
+            "counterexamples": [
+              {
+                "actual": 72,
+                "before": "e-8984fb83deec2548-c000000037",
+                "command": [
+                  4,
+                  -1,
+                  -1
+                ],
+                "direct": "same",
+                "event": "e-8984fb83deec2548-c000000038",
+                "expected": 0,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000038",
+                "id": "revision-reader/9600037ed446cc2aeffafbaf7e6423a15cda1b4669b179770571fc562acbb723",
+                "inputs": [
+                  4096,
+                  16900
+                ],
+                "member": 1,
+                "ordinal": 36,
+                "sequence": 38,
+                "status": "refuted"
+              },
+              {
+                "actual": 48,
+                "before": "e-8984fb83deec2548-c000000031",
+                "command": [
+                  5,
+                  -1,
+                  -1
+                ],
+                "direct": "same",
+                "event": "e-8984fb83deec2548-c000000032",
+                "expected": 72,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000032",
+                "id": "revision-reader/19bffc1aab6166fb82fda700a76aa7a538fe09301010da7a2cfb17b961693f68",
+                "inputs": [
+                  4096,
+                  21125
+                ],
+                "member": 3,
+                "ordinal": 30,
+                "sequence": 32,
+                "status": "refuted"
+              }
+            ],
+            "definition": "7b557bdac1a83ddc632387f0634fbb61419b842a203f928bd9a34687a36fc7a1",
+            "demonstrations": [
+              "1a52e4d3859e64c19ed09e36158685775daee0217e7456cb70662b316ecf97cd",
+              "e9a31a6f6a143ad980f27794e46d33d8ddb5eb0ce2d5f01711d6713329db2139"
+            ],
+            "generation": 2,
+            "id": "knowledge-source/993e8770fe8a22a15eda11c92dd8dde0d07ede0c23db0e8c7d0a6377770df815",
+            "ordinal": 47,
+            "parent": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+            "sequence": 49,
+            "status": "reproved",
+            "support": [
+              "e-8984fb83deec2548-c000000029",
+              "e-8984fb83deec2548-c000000030",
+              "e-8984fb83deec2548-c000000031",
+              "e-8984fb83deec2548-c000000032",
+              "e-8984fb83deec2548-c000000034",
+              "e-8984fb83deec2548-c000000035",
+              "e-8984fb83deec2548-c000000036",
+              "e-8984fb83deec2548-c000000037",
+              "e-8984fb83deec2548-c000000038",
+              "e-8984fb83deec2548-c000000042",
+              "e-8984fb83deec2548-c000000043",
+              "e-8984fb83deec2548-c000000048",
+              "e-8984fb83deec2548-c000000049"
+            ],
+            "teachers": [
+              {
+                "actual": 72,
+                "before": "e-8984fb83deec2548-c000000042",
+                "command": [
+                  4,
+                  -1,
+                  -1
+                ],
+                "direct": "absent",
+                "event": "e-8984fb83deec2548-c000000043",
+                "expected": 72,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000043",
+                "id": "revision-reader/7bcc3ba851d508124080e1b15e2b596e07bab8d8dbac003050f3fbc335ccdcd6",
+                "inputs": [
+                  4096,
+                  16900,
+                  48
+                ],
+                "member": 1,
+                "ordinal": 41,
+                "sequence": 43,
+                "status": "supported"
+              },
+              {
+                "actual": 0,
+                "before": "e-8984fb83deec2548-c000000048",
+                "command": [
+                  2,
+                  -1,
+                  -1
+                ],
+                "direct": "different",
+                "event": "e-8984fb83deec2548-c000000049",
+                "expected": 0,
+                "first_member": false,
+                "group": "e-8984fb83deec2548-c000000049",
+                "id": "revision-reader/d7cfb069df666037ada041b426edd9bfa0ae984d6ea2c9e35148610f4e0f499c",
+                "inputs": [
+                  4096,
+                  8450,
+                  48
+                ],
+                "member": 3,
+                "ordinal": 47,
+                "sequence": 49,
+                "status": "supported"
+              }
+            ]
+          }
+        },
+        "payments": {
+          "refuted": 1
+        },
+        "revised_method": true
+      },
+      "shapes": {
+        "7b557bdac1a83ddc632387f0634fbb61419b842a203f928bd9a34687a36fc7a1": 2,
+        "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555": 1
+      },
+      "witnesses": {
+        "counterexample": {
+          "claims": {
+            "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d": {
+              "arity": 1,
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "demonstrations": [
+                "1b854171b576635d3575e5df50829df1f86c91bf9a79b4f4c0083f92db23bd43",
+                "3edadf4099901d20739038a52c69acda3975134cb013e6c61958fc066a3c32b1"
+              ],
+              "generation": 1,
+              "id": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "ordinal": 18,
+              "parent": null,
+              "sequence": 20,
+              "status": "published",
+              "support": [
+                "e-8984fb83deec2548-c000000008",
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010",
+                "e-8984fb83deec2548-c000000015",
+                "e-8984fb83deec2548-c000000016",
+                "e-8984fb83deec2548-c000000017",
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019",
+                "e-8984fb83deec2548-c000000020"
+              ],
+              "teachers": [
+                {
+                  "actual": 5,
+                  "before": "e-8984fb83deec2548-c000000015",
+                  "command": [
+                    3,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000016",
+                  "expected": 5,
+                  "first_member": true,
+                  "group": "e-8984fb83deec2548-c000000016",
+                  "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+                  "inputs": [
+                    5,
+                    12675
+                  ],
+                  "member": 911,
+                  "ordinal": 14,
+                  "sequence": 16,
+                  "status": "supported"
+                },
+                {
+                  "actual": 1,
+                  "before": "e-8984fb83deec2548-c000000019",
+                  "command": [
+                    2,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000020",
+                  "expected": 1,
+                  "first_member": false,
+                  "group": "e-8984fb83deec2548-c000000020",
+                  "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+                  "inputs": [
+                    4096,
+                    8450
+                  ],
+                  "member": 3,
+                  "ordinal": 18,
+                  "sequence": 20,
+                  "status": "supported"
+                }
+              ]
+            }
+          },
+          "payment": {
+            "actual": 0,
+            "before": "e-8984fb83deec2548-c000000025",
+            "command": [
+              4,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "e-8984fb83deec2548-c000000026",
+            "expected": 48,
+            "first_member": false,
+            "group": "e-8984fb83deec2548-c000000026",
+            "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+            "inputs": [
+              4096,
+              16900
+            ],
+            "member": 1,
+            "ordinal": 24,
+            "sequence": 26,
+            "status": "refuted"
+          },
+          "readers": {
+            "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8": {
+              "at": 49,
+              "binding": [
+                "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+                3,
+                4
+              ],
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "events": [
+                "e-8984fb83deec2548-c000000023",
+                "e-8984fb83deec2548-c000000024"
+              ],
+              "failure": null,
+              "first_role": false,
+              "first_syntax": false,
+              "generation": 1,
+              "groups": [
+                "e-8984fb83deec2548-c000000023",
+                "e-8984fb83deec2548-c000000024"
+              ],
+              "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+              "invocation": "knowledge-use/893ab60c87c56e6d2acb4cb72fa1252bcb4229b13edf9359cce06e95b22099cb",
+              "member_count": 1,
+              "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "new_role": false,
+              "ordinal": 22,
+              "origin": "generated",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "aggregate",
+              "rebound": false,
+              "rows": [
+                [
+                  4096,
+                  16900,
+                  48,
+                  0,
+                  48,
+                  4096,
+                  4225
+                ],
+                [
+                  4096,
+                  8450,
+                  0,
+                  24,
+                  24,
+                  4096,
+                  16900
+                ]
+              ],
+              "scope": "71abdb64e2a612eae1123dbfd80dd1323eb1ae176b54e03802876881f40900c2",
+              "sequence": 24,
+              "target": [
+                48,
+                24
+              ],
+              "third": false,
+              "unseen": false
+            },
+            "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012": {
+              "at": 39,
+              "binding": [
+                "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+                3,
+                4
+              ],
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "failure": null,
+              "first_syntax": false,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+              "invocation": null,
+              "member_count": 1,
+              "method": null,
+              "new_role": false,
+              "ordinal": 17,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "aggregate",
+              "rows": [
+                [
+                  4096,
+                  8450,
+                  0,
+                  0,
+                  0,
+                  4096,
+                  16900
+                ],
+                [
+                  4096,
+                  12675,
+                  48,
+                  48,
+                  0,
+                  4096,
+                  8450
+                ]
+              ],
+              "scope": "2dc78f0dfaa5a4cf101e7e3a09f95c0f1fbd4710678337033b2b30f7f88eaedc",
+              "sequence": 19,
+              "target": [
+                1,
+                0
+              ],
+              "unseen": false
+            },
+            "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f": {
+              "at": 21,
+              "binding": null,
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "failure": null,
+              "first_syntax": true,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+              "invocation": null,
+              "member_count": 24,
+              "method": null,
+              "new_role": false,
+              "ordinal": 8,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "terminal",
+              "rows": [
+                [
+                  5,
+                  12675,
+                  5,
+                  5,
+                  5,
+                  5,
+                  16900
+                ],
+                [
+                  5,
+                  8450,
+                  5,
+                  5,
+                  5,
+                  5,
+                  12675
+                ]
+              ],
+              "scope": "c74f8845f70dbcf6827c0d03ff27311000313bcbccc58b76051c71c3f8e29cb4",
+              "sequence": 10,
+              "target": [
+                5,
+                9
+              ],
+              "unseen": false
+            }
+          }
+        },
+        "third": {
+          "claims": {
+            "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d": {
+              "arity": 1,
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "demonstrations": [
+                "1b854171b576635d3575e5df50829df1f86c91bf9a79b4f4c0083f92db23bd43",
+                "3edadf4099901d20739038a52c69acda3975134cb013e6c61958fc066a3c32b1"
+              ],
+              "generation": 1,
+              "id": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "ordinal": 18,
+              "parent": null,
+              "sequence": 20,
+              "status": "published",
+              "support": [
+                "e-8984fb83deec2548-c000000008",
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010",
+                "e-8984fb83deec2548-c000000015",
+                "e-8984fb83deec2548-c000000016",
+                "e-8984fb83deec2548-c000000017",
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019",
+                "e-8984fb83deec2548-c000000020"
+              ],
+              "teachers": [
+                {
+                  "actual": 5,
+                  "before": "e-8984fb83deec2548-c000000015",
+                  "command": [
+                    3,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000016",
+                  "expected": 5,
+                  "first_member": true,
+                  "group": "e-8984fb83deec2548-c000000016",
+                  "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+                  "inputs": [
+                    5,
+                    12675
+                  ],
+                  "member": 911,
+                  "ordinal": 14,
+                  "sequence": 16,
+                  "status": "supported"
+                },
+                {
+                  "actual": 1,
+                  "before": "e-8984fb83deec2548-c000000019",
+                  "command": [
+                    2,
+                    -1,
+                    -1
+                  ],
+                  "direct": "same",
+                  "event": "e-8984fb83deec2548-c000000020",
+                  "expected": 1,
+                  "first_member": false,
+                  "group": "e-8984fb83deec2548-c000000020",
+                  "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+                  "inputs": [
+                    4096,
+                    8450
+                  ],
+                  "member": 3,
+                  "ordinal": 18,
+                  "sequence": 20,
+                  "status": "supported"
+                }
+              ]
+            }
+          },
+          "payment": {
+            "actual": 1,
+            "before": "e-8984fb83deec2548-c000000048",
+            "command": [
+              2,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "e-8984fb83deec2548-c000000049",
+            "expected": 1,
+            "first_member": true,
+            "group": "e-8984fb83deec2548-c000000049",
+            "id": "revision-reader/dc8187e540566f824ff826ad5f05b12ac9e5da429f47fbfcf8ffba176da89345",
+            "inputs": [
+              9,
+              8450
+            ],
+            "member": 911,
+            "ordinal": 47,
+            "sequence": 49,
+            "status": "supported"
+          },
+          "readers": {
+            "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012": {
+              "at": 39,
+              "binding": [
+                "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+                3,
+                4
+              ],
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "failure": null,
+              "first_syntax": false,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000018",
+                "e-8984fb83deec2548-c000000019"
+              ],
+              "id": "revision-reader/a7170fd07f69d1929797f84bfe4374c3eb3c5249e7a8dbc9c3e0d946b8cf6012",
+              "invocation": null,
+              "member_count": 1,
+              "method": null,
+              "new_role": false,
+              "ordinal": 17,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "aggregate",
+              "rows": [
+                [
+                  4096,
+                  8450,
+                  0,
+                  0,
+                  0,
+                  4096,
+                  16900
+                ],
+                [
+                  4096,
+                  12675,
+                  48,
+                  48,
+                  0,
+                  4096,
+                  8450
+                ]
+              ],
+              "scope": "2dc78f0dfaa5a4cf101e7e3a09f95c0f1fbd4710678337033b2b30f7f88eaedc",
+              "sequence": 19,
+              "target": [
+                1,
+                0
+              ],
+              "unseen": false
+            },
+            "revision-reader/dc8187e540566f824ff826ad5f05b12ac9e5da429f47fbfcf8ffba176da89345": {
+              "at": 65,
+              "binding": null,
+              "claim": "d42ddb4319c7fca48b99e909ae3568012f206a58e431680d7ed52a669e57364d",
+              "definition": "df372a4a188ea3f7a57aca3d896a3286df0283e3c7044a41d40da1e72045d555",
+              "events": [
+                "e-8984fb83deec2548-c000000031",
+                "e-8984fb83deec2548-c000000032"
+              ],
+              "failure": null,
+              "first_role": false,
+              "first_syntax": false,
+              "generation": 1,
+              "groups": [
+                "e-8984fb83deec2548-c000000031",
+                "e-8984fb83deec2548-c000000032"
+              ],
+              "id": "revision-reader/dc8187e540566f824ff826ad5f05b12ac9e5da429f47fbfcf8ffba176da89345",
+              "invocation": "knowledge-use/03f96c952252200cf1764c3ecdbe3653e27ca444f5ebd7610de49e3d3c0f70b4",
+              "member_count": 1,
+              "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "new_role": true,
+              "ordinal": 30,
+              "origin": "generated",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "reuse",
+              "rebound": false,
+              "rows": [
+                [
+                  9,
+                  8450,
+                  5,
+                  5,
+                  5,
+                  5,
+                  21125,
+                  5
+                ],
+                [
+                  9,
+                  21125,
+                  5,
+                  5,
+                  9,
+                  9,
+                  8450,
+                  9
+                ]
+              ],
+              "scope": "5f134e50e81951c120bc52c87ab28519d90004c89ee0671baaa4d6d8ce7367bd",
+              "sequence": 32,
+              "target": [
+                1,
+                0
+              ],
+              "third": true,
+              "unseen": false
+            },
+            "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f": {
+              "at": 21,
+              "binding": null,
+              "definition": null,
+              "events": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "failure": null,
+              "first_syntax": true,
+              "generation": 0,
+              "groups": [
+                "e-8984fb83deec2548-c000000009",
+                "e-8984fb83deec2548-c000000010"
+              ],
+              "id": "revision-reader/fe0c08197296c90074acf313f42aade3271fcd23722ddc899f2c0d89d99d699f",
+              "invocation": null,
+              "member_count": 24,
+              "method": null,
+              "new_role": false,
+              "ordinal": 8,
+              "origin": "literal",
+              "parent": null,
+              "ports": [
+                1
+              ],
+              "program": [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "purpose": "terminal",
+              "rows": [
+                [
+                  5,
+                  12675,
+                  5,
+                  5,
+                  5,
+                  5,
+                  16900
+                ],
+                [
+                  5,
+                  8450,
+                  5,
+                  5,
+                  5,
+                  5,
+                  12675
+                ]
+              ],
+              "scope": "c74f8845f70dbcf6827c0d03ff27311000313bcbccc58b76051c71c3f8e29cb4",
+              "sequence": 10,
+              "target": [
+                5,
+                9
+              ],
+              "unseen": false
+            }
+          }
+        }
+      }
+    },
+    "scope": "paid_public_prefix",
+    "sources": "8f065edbefacbc393d054f342e7e730f797c4ff0a8e1208106ca1f610c1571fb"
+  },
+  "runtime_sources": {
+    "check-chain-pilot03-50d.json": "48161c268b274d676b5cc81ce15a01364ed9768015316993eab7ff140b6749af",
+    "check-chain-r03b.json": "a26c0dfbb3072b22c072bd4224cbe6b4670ab2c676adafe48643f554048d0280",
+    "check-chain-stage10b.json": "d3b9810e4c1aa91d100b5d32a34eeaece373e339a872fe9d359330459ac35cc4",
+    "check-chain-stage11c.json": "f4f65821d5995d49a206e4bb39268f10801efb21ad8e45f04b9ce580141e73e3",
+    "check-chain-stage12.json": "f7b7817d9c2cd92acf03d7dabb3c30020c34fe61a943f17abed9ba2800048c15",
+    "pilot03-50-decl.sha256": "464b8bd9ff121bb9bdb176dff222092295e7f0b12096fa9ab948c74c956cbd71",
+    "pilot03-50.sha256": "34b84fe4dc34587083143987ad8881ff25acc6516246a948d066b9a926498e02",
+    "port-compare.log": "445b22204ac189a837712aec674ca1c5db9ae704f5fb8552d1179ae94d6440dd"
+  },
+  "scope": "frozen_commands",
+  "stage10": {
+    "cost": {
+      "ablations": 5,
+      "after_cross_purpose": 69,
+      "after_rebuild": 5496,
+      "ana_bytes": 182018696,
+      "ana_ns": 2455640724,
+      "ana_visits": 493,
+      "apo_bytes": 2214864,
+      "apo_hits": 109,
+      "apo_ns": 12909367,
+      "apo_visits": 493,
+      "bridge_ns": 7621136231,
+      "cata_bytes": 19296120,
+      "cata_ns": 192207511,
+      "cata_visits": 493,
+      "chrono_bytes": 2123136,
+      "chrono_ns": 12524844,
+      "chrono_visits": 493,
+      "client_payment_bytes": 4600831784,
+      "client_payment_ns": 32200159636,
+      "clients_bytes": 8042684216,
+      "clients_ns": 39944741708,
+      "freeze_bytes": 813540152,
+      "freeze_ns": 6602703033,
+      "futu_bytes": 2083024,
+      "futu_ns": 13803443,
+      "futu_visits": 493,
+      "histo_bytes": 13254200,
+      "histo_ns": 64887613,
+      "histo_visits": 493,
+      "hylo_bytes": 2456992,
+      "hylo_ns": 25903336,
+      "hylo_visits": 493,
+      "independent_settlement_ns": 70386561231,
+      "initial_ablations": 16,
+      "para_bytes": 53686128,
+      "para_ns": 393239122,
+      "para_visits": 493,
+      "rebuilt": 16,
+      "rebuilt_refuted": 1392,
+      "rebuilt_supported": 4104,
+      "received": 135629095,
+      "recovery_bytes": 1094671320,
+      "recovery_ns": 6806472745,
+      "renamed_checks": 1250,
+      "requests": 8458,
+      "restore_ns": 3915455042,
+      "schedule_bytes": 1222422696,
+      "schedule_ns": 9529209802,
+      "schedule_programs": 109,
+      "schedules": 981,
+      "sent": 41561163,
+      "settle_bytes": 3456374304,
+      "settle_ns": 24890775004,
+      "windows": 4612,
+      "withdrawal_ns": 3200467288,
+      "zygo_bytes": 52081560,
+      "zygo_ns": 452077082,
+      "zygo_visits": 493
+    },
+    "peak": {
+      "pending": 17,
+      "pixels": 155648,
+      "snapshots": 38
+    },
+    "source": "98b71c69bed0f4040b946400f2cc96ee97c68bc62504db0778d4bb4a6476d0ef"
+  },
+  "stage11": {
+    "cost": {
+      "ablations": 5,
+      "after_cross_purpose": 69,
+      "after_rebuild": 785,
+      "ana_bytes": 182092632,
+      "ana_ns": 2811031992,
+      "ana_visits": 514,
+      "apo_bytes": 2322368,
+      "apo_hits": 112,
+      "apo_ns": 13452091,
+      "apo_visits": 514,
+      "bridge_ns": 7703433680,
+      "cata_bytes": 19506336,
+      "cata_ns": 198244512,
+      "cata_visits": 514,
+      "chrono_bytes": 2225792,
+      "chrono_ns": 13375627,
+      "chrono_visits": 514,
+      "client_payment_bytes": 4601205424,
+      "client_payment_ns": 33999550721,
+      "clients_bytes": 8040531344,
+      "clients_ns": 43304348735,
+      "freeze_bytes": 808669048,
+      "freeze_ns": 6907699998,
+      "futu_bytes": 2184576,
+      "futu_ns": 14715509,
+      "futu_visits": 514,
+      "histo_bytes": 13357056,
+      "histo_ns": 79583061,
+      "histo_visits": 514,
+      "hylo_bytes": 2554336,
+      "hylo_ns": 28469216,
+      "hylo_visits": 514,
+      "independent_settlement_ns": 72184267038,
+      "initial_ablations": 16,
+      "para_bytes": 53795696,
+      "para_ns": 517226525,
+      "para_visits": 514,
+      "rebuilt": 6,
+      "rebuilt_refuted": 209,
+      "rebuilt_supported": 576,
+      "received": 136319079,
+      "recovery_bytes": 1208197056,
+      "recovery_ns": 6769748133,
+      "renamed_checks": 1250,
+      "requests": 8431,
+      "restore_ns": 4686611179,
+      "schedule_bytes": 1226374480,
+      "schedule_ns": 11425107788,
+      "schedule_programs": 112,
+      "schedules": 1008,
+      "sent": 41561163,
+      "settle_bytes": 3783746904,
+      "settle_ns": 30515076679,
+      "windows": 4612,
+      "withdrawal_ns": 3771765018,
+      "zygo_bytes": 52217552,
+      "zygo_ns": 612715571,
+      "zygo_visits": 514
+    },
+    "peak": {
+      "pending": 17,
+      "pixels": 155648,
+      "snapshots": 38
+    },
+    "source": "41fe08d53be177e269a5845c78e38c768a6b8b20ef228526bbea1c24510bcc89"
+  },
+  "stage12": {
+    "cost": {
+      "ablations": 5,
+      "after_cross_purpose": 69,
+      "after_rebuild": 785,
+      "ana_bytes": 182030752,
+      "ana_ns": 4531575353,
+      "ana_visits": 514,
+      "apo_bytes": 2322368,
+      "apo_hits": 112,
+      "apo_ns": 18697003,
+      "apo_visits": 514,
+      "bridge_ns": 9384511818,
+      "cata_bytes": 19395608,
+      "cata_ns": 376740530,
+      "cata_visits": 514,
+      "chrono_bytes": 2225792,
+      "chrono_ns": 19419703,
+      "chrono_visits": 514,
+      "client_payment_bytes": 4602322896,
+      "client_payment_ns": 47744244448,
+      "clients_bytes": 8040572552,
+      "clients_ns": 61347928396,
+      "freeze_bytes": 808753760,
+      "freeze_ns": 10178029088,
+      "futu_bytes": 2184576,
+      "futu_ns": 20611478,
+      "futu_visits": 514,
+      "histo_bytes": 13352752,
+      "histo_ns": 143319355,
+      "histo_visits": 514,
+      "hylo_bytes": 2554720,
+      "hylo_ns": 39561418,
+      "hylo_visits": 514,
+      "independent_settlement_ns": 103165857019,
+      "initial_ablations": 16,
+      "para_bytes": 53829624,
+      "para_ns": 913294045,
+      "para_visits": 514,
+      "rebuilt": 6,
+      "rebuilt_refuted": 209,
+      "rebuilt_supported": 576,
+      "received": 136320149,
+      "recovery_bytes": 1228405224,
+      "recovery_ns": 12446183378,
+      "renamed_checks": 1250,
+      "requests": 8431,
+      "restore_ns": 7804068873,
+      "schedule_bytes": 1226276304,
+      "schedule_ns": 18920138815,
+      "schedule_programs": 112,
+      "schedules": 1008,
+      "sent": 41561163,
+      "settle_bytes": 3791979944,
+      "settle_ns": 50393437714,
+      "windows": 4612,
+      "withdrawal_ns": 5766670091,
+      "zygo_bytes": 52198432,
+      "zygo_ns": 855874913,
+      "zygo_visits": 514
+    },
+    "peak": {
+      "pending": 17,
+      "pixels": 155648,
+      "snapshots": 38
+    },
+    "source": "9d358e065797a0d05bbeca20104ba6276ccc779076e55a21dfefc6285c32e2fd"
+  },
+  "witnesses": {
+    "after_third": {
+      "claims": {
+        "5d755e717a918e8b2e262d7f28d7839761cb6f0408f5fa2429053e872999f465": {
+          "arity": 1,
+          "claim": "5d755e717a918e8b2e262d7f28d7839761cb6f0408f5fa2429053e872999f465",
+          "definition": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+          "demonstrations": [
+            "74a97bfd513218bcfc5b3d161546aa83e010339049f709b5c8776978e7abaa9f",
+            "2afbc4b0ed834fec0e63aa3fbf91a8201783c06ed5e86ea162dd888db4fee748"
+          ],
+          "discovery": {
+            "keep": 0,
+            "steps": [
+              {
+                "anchor": 1,
+                "postpone": [],
+                "prefer": [],
+                "tests": []
+              }
+            ]
+          },
+          "generation": 1,
+          "id": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "ordinal": 12,
+          "parent": null,
+          "sequence": 12,
+          "status": "published",
+          "support": [
+            "19703dddf86d8a65cd32a6477b6572f8f06b755204507d7d6d7a5ddade945ad4",
+            "2d822b6688d82afdd3ad1ecea06663b7a388746ebc2678376aef133ab4519b3a",
+            "34ffe992c267f48f8f61aeef342b6a42cdc30f45e78ee772fb5d3d5ce92a72ad",
+            "4daaaac24405aeb6e40931faddd04bc75cf9422d088640e5e3bb45d977d8f575",
+            "67d14ac78b6be98e7f96eb8af5738e3d90b889eb43e1fed4168672f9048dfbed",
+            "82d62ee7a25b2f3dae9a8c2d6ae3375c0cb0e9d17892914dc423c982a8a029a4",
+            "846445460a1909421068c6750fc150ed38e4aea1736e9370198bac693a96d58a",
+            "93affa3fad29475154d8bdad75f400171f99454364d2a653f79eb122038b9d95",
+            "93d6d97a1aef4250c77f5863d4bacb121a59096ae8b58fc0dcf28e3ca04439b2",
+            "da289b06a32481b8982d0b7f678b4a25c4e0ae607af63b876875db32a9d0cd3c"
+          ],
+          "teachers": [
+            {
+              "actual": 5,
+              "before": "846445460a1909421068c6750fc150ed38e4aea1736e9370198bac693a96d58a",
+              "command": [
+                1,
+                -1,
+                -1
+              ],
+              "direct": "same",
+              "event": "2d822b6688d82afdd3ad1ecea06663b7a388746ebc2678376aef133ab4519b3a",
+              "expected": 5,
+              "first_member": true,
+              "group": "2d822b6688d82afdd3ad1ecea06663b7a388746ebc2678376aef133ab4519b3a",
+              "id": "revision-reader/1864881c9f31a9f222f257611e0088b0c0a52fe82d7328851d73010b0ed9adef",
+              "inputs": [
+                5,
+                4225
+              ],
+              "member": 911,
+              "ordinal": 6,
+              "sequence": 6,
+              "status": "supported"
+            },
+            {
+              "actual": 1,
+              "before": "da289b06a32481b8982d0b7f678b4a25c4e0ae607af63b876875db32a9d0cd3c",
+              "command": [
+                2,
+                -1,
+                -1
+              ],
+              "direct": "same",
+              "event": "93affa3fad29475154d8bdad75f400171f99454364d2a653f79eb122038b9d95",
+              "expected": 1,
+              "first_member": false,
+              "group": "93affa3fad29475154d8bdad75f400171f99454364d2a653f79eb122038b9d95",
+              "id": "revision-reader/171e0ed0007a61a11ff1fd11cab1e0436be6e613005ec44a5506be29d83f405f",
+              "inputs": [
+                4096,
+                8450
+              ],
+              "member": 3,
+              "ordinal": 12,
+              "sequence": 12,
+              "status": "supported"
+            }
+          ]
+        },
+        "d047a00dca7c70e0207d69590a1158a26ae2509c2732196a69381442624c7367": {
+          "arity": 2,
+          "claim": "d047a00dca7c70e0207d69590a1158a26ae2509c2732196a69381442624c7367",
+          "counterexamples": [
+            {
+              "actual": 0,
+              "alternative": "same",
+              "before": "e5b4a8c841cf481a3078cb067d4ec90bd9bda69dd51465d498024c7b64d6f6a2",
+              "command": [
+                4,
+                -1,
+                -1
+              ],
+              "direct": "same",
+              "event": "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+              "expected": 48,
+              "first_member": true,
+              "group": "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+              "id": "revision-reader/aab68207c78daefdc0d71f7f86860eeb2fa31dc6e56609c07474a96a679d2d3e",
+              "inputs": [
+                4096,
+                16900
+              ],
+              "member": 2,
+              "ordinal": 27,
+              "sequence": 27,
+              "status": "refuted"
+            },
+            {
+              "actual": 0,
+              "alternative": "absent",
+              "before": "5a84a3181474bf0019e5ac861799082d2d4e3f6487d6a46c3c5c12834375fe42",
+              "command": [
+                1,
+                -1,
+                -1
+              ],
+              "direct": "same",
+              "event": "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+              "expected": 1,
+              "first_member": false,
+              "group": "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+              "id": "revision-reader/910a6796f2101e8699c58a7feccf9751615506aa022f4b5f49052e8f6a7ab651",
+              "inputs": [
+                9,
+                4225
+              ],
+              "member": 527,
+              "ordinal": 18,
+              "sequence": 18,
+              "status": "refuted"
+            }
+          ],
+          "definition": "1c601b54a630aef9f20334d380505c1b3ae403df036210b3bed1cd53e92e8952",
+          "demonstrations": [
+            "bdebb4f711a529891603311a39a6cd1564cd1a69d0593be1d6bc05c303ed6681",
+            "b2ff0d68f0e9197fc8e0b929cea78a99d3f42bf0fb7a58460cf29bc5b2151623"
+          ],
+          "discovery": {
+            "keep": 1,
+            "steps": [
+              {
+                "anchor": 0,
+                "postpone": [
+                  6
+                ],
+                "prefer": [],
+                "tests": []
+              }
+            ]
+          },
+          "generation": 2,
+          "id": "knowledge-source/1f5c8fc172013baa71cbadf71464645fe1c4270c69e6ec17d38d6d5101437b16",
+          "ordinal": 31,
+          "parent": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "sequence": 31,
+          "status": "published",
+          "support": [
+            "19f0736dd9a273d896ea1a67d6c7754d23fe16c8cb282fe1903888952f7b8264",
+            "1f96f95b82a052aba1dfccad55775b1e991199981d0c000b7bd956aebec0c32d",
+            "26e92bd037ce2c96ca3f7c3f00b62a70e39bc998e583b22e517eb930003980dc",
+            "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+            "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+            "3800427de5015c503d76e6bc1097228b534c807a856f17b6f2c3a8e660dcb3fd",
+            "3b890bc1bfd026589a4236434ef6c8eef85451160bee8aad5d60fb72cb87dd9a",
+            "5a84a3181474bf0019e5ac861799082d2d4e3f6487d6a46c3c5c12834375fe42",
+            "667da20dfdfcbb56821b774293e4786fdc6214e099adf2d7588ca6f03113e056",
+            "70a7003b59f0e7e40d1bdca0c26d3a142dd47ed308425ad3853d3ad1c0306040",
+            "8f47a0b9e8c77b6ef47729b7bbb676f57b4bcffb949fe06e735cfd8ca22d0f6a",
+            "ae7a39ecf458f36000564f601a2564974b06e15dcd177092351c91ac5a75fbcd",
+            "e5b4a8c841cf481a3078cb067d4ec90bd9bda69dd51465d498024c7b64d6f6a2",
+            "f747f41018293407d7b12eacfd20200feb9e2d7fc32cfb97a929f7d6e02ee8ca"
+          ],
+          "teachers": [
+            {
+              "actual": 0,
+              "before": "ae7a39ecf458f36000564f601a2564974b06e15dcd177092351c91ac5a75fbcd",
+              "command": [
+                5,
+                -1,
+                -1
+              ],
+              "direct": "absent",
+              "event": "1f96f95b82a052aba1dfccad55775b1e991199981d0c000b7bd956aebec0c32d",
+              "expected": 0,
+              "first_member": true,
+              "group": "1f96f95b82a052aba1dfccad55775b1e991199981d0c000b7bd956aebec0c32d",
+              "id": "revision-reader/6848a8974897a217caac62309ca414c53884879c21b90391e168dde90f87cbb0",
+              "inputs": [
+                4096,
+                21125,
+                0
+              ],
+              "member": 2,
+              "ordinal": 29,
+              "sequence": 29,
+              "status": "supported"
+            },
+            {
+              "actual": 1,
+              "before": "19f0736dd9a273d896ea1a67d6c7754d23fe16c8cb282fe1903888952f7b8264",
+              "command": [
+                1,
+                -1,
+                -1
+              ],
+              "direct": "absent",
+              "event": "3b890bc1bfd026589a4236434ef6c8eef85451160bee8aad5d60fb72cb87dd9a",
+              "expected": 1,
+              "first_member": false,
+              "group": "3b890bc1bfd026589a4236434ef6c8eef85451160bee8aad5d60fb72cb87dd9a",
+              "id": "revision-reader/a32da0c803ae670e999c366552728c68cb8bcf66ae43e7436397e366a493902a",
+              "inputs": [
+                9,
+                4225,
+                9
+              ],
+              "member": 527,
+              "ordinal": 31,
+              "sequence": 31,
+              "status": "supported"
+            }
+          ]
+        }
+      },
+      "payment": {
+        "actual": 1,
+        "alternative": "same",
+        "before": "237a5b51f386e8e31c76cbcdec4a20e866b1b5e6dc64cf0c5ced5619bfd7bef9",
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "direct": "absent",
+        "event": "f0b143f88c985bdfd625d8bf6bd25fdcc699e899ac9d1b429c4b6a39a2d03c02",
+        "expected": 1,
+        "first_member": true,
+        "group": "f0b143f88c985bdfd625d8bf6bd25fdcc699e899ac9d1b429c4b6a39a2d03c02",
+        "id": "revision-reader/05654028f3d21609b139e841137015d31f34c6251f27972ed52da7d2ab4c28a4",
+        "inputs": [
+          0,
+          4225,
+          0
+        ],
+        "member": 322,
+        "ordinal": 40,
+        "sequence": 40,
+        "status": "supported"
+      },
+      "readers": {
+        "revision-reader/05654028f3d21609b139e841137015d31f34c6251f27972ed52da7d2ab4c28a4": {
+          "at": 77,
+          "binding": null,
+          "changed": false,
+          "claim": "d047a00dca7c70e0207d69590a1158a26ae2509c2732196a69381442624c7367",
+          "definition": "1c601b54a630aef9f20334d380505c1b3ae403df036210b3bed1cd53e92e8952",
+          "events": [
+            "c19238dfac7adbd7dbe4408d8743d9b93a4f590cba052f5f1cb45ed3f9d85d6b",
+            "ba02392412660e4f8288d3d52ced8b46bbd24cdf97abff8181ea4a311225e2dd",
+            "c107e20fb197d296c628a94074bfdef7f70380a8c74bc471375607158643f8a4"
+          ],
+          "failure": {
+            "event": "c107e20fb197d296c628a94074bfdef7f70380a8c74bc471375607158643f8a4",
+            "expected": 0,
+            "issued": 76,
+            "parent": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+            "ports": [
+              1
+            ],
+            "program": [
+              "call",
+              "join",
+              [
+                [
+                  "slot",
+                  0
+                ],
+                [
+                  "call",
+                  "read",
+                  [
+                    [
+                      "slot",
+                      1
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "row": 3,
+            "settled": 77
+          },
+          "first_role": false,
+          "first_syntax": true,
+          "from_payment": {
+            "actual": 1,
+            "alternative": "same",
+            "before": "9bf899192a383c96726f47d54ae4ae39d24fd56b9afdcb954dc14b4b6a98ac53",
+            "command": [
+              5,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "c107e20fb197d296c628a94074bfdef7f70380a8c74bc471375607158643f8a4",
+            "expected": 0,
+            "first_member": true,
+            "group": "c107e20fb197d296c628a94074bfdef7f70380a8c74bc471375607158643f8a4",
+            "id": "revision-reader/2efae400c81840c3ac5fff1d320a3391bdc14a54d8ed8bed127eeced58d73e0e",
+            "inputs": [
+              0,
+              21125
+            ],
+            "member": 322,
+            "ordinal": 38,
+            "sequence": 38,
+            "status": "refuted"
+          },
+          "generation": 2,
+          "groups": [
+            "c19238dfac7adbd7dbe4408d8743d9b93a4f590cba052f5f1cb45ed3f9d85d6b",
+            "ba02392412660e4f8288d3d52ced8b46bbd24cdf97abff8181ea4a311225e2dd",
+            "c107e20fb197d296c628a94074bfdef7f70380a8c74bc471375607158643f8a4"
+          ],
+          "id": "revision-reader/05654028f3d21609b139e841137015d31f34c6251f27972ed52da7d2ab4c28a4",
+          "invocation": "knowledge-use/321c97c245dccd8b5979a212cd99ca452cbccd1538144fb0b54dff70869acccb",
+          "member_count": 1,
+          "method": "knowledge-source/1f5c8fc172013baa71cbadf71464645fe1c4270c69e6ec17d38d6d5101437b16",
+          "new_role": false,
+          "ordinal": 38,
+          "origin": "generated",
+          "parent": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "ports": [
+            1,
+            5
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    5
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "reuse",
+          "rebound": true,
+          "rows": [
+            [
+              0,
+              4225,
+              0,
+              0,
+              0,
+              0,
+              16900,
+              0
+            ],
+            [
+              0,
+              21125,
+              0,
+              0,
+              0,
+              0,
+              4225,
+              0
+            ],
+            [
+              0,
+              21125,
+              0,
+              0,
+              0,
+              9,
+              8450,
+              9
+            ]
+          ],
+          "scope": "0af73e6639e1916d891015d1384167dd534fd6b7f8ce3bbbccd243b445d9d151",
+          "search": {
+            "comparisons": 4,
+            "ports": [
+              1,
+              5
+            ],
+            "predicates": 0,
+            "probes": 4,
+            "question": "4c205ad147b37e0db5721ec88296b5d71db3b92af8747030176f27d1f195401b",
+            "site": 0
+          },
+          "sequence": 38,
+          "target": [
+            1,
+            0,
+            1
+          ],
+          "third": false,
+          "unseen": true
+        },
+        "revision-reader/171e0ed0007a61a11ff1fd11cab1e0436be6e613005ec44a5506be29d83f405f": {
+          "at": 19,
+          "binding": [
+            "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+            3,
+            4
+          ],
+          "definition": null,
+          "events": [
+            "67d14ac78b6be98e7f96eb8af5738e3d90b889eb43e1fed4168672f9048dfbed",
+            "34ffe992c267f48f8f61aeef342b6a42cdc30f45e78ee772fb5d3d5ce92a72ad"
+          ],
+          "failure": null,
+          "first_syntax": false,
+          "generation": 0,
+          "groups": [
+            "67d14ac78b6be98e7f96eb8af5738e3d90b889eb43e1fed4168672f9048dfbed",
+            "34ffe992c267f48f8f61aeef342b6a42cdc30f45e78ee772fb5d3d5ce92a72ad"
+          ],
+          "id": "revision-reader/171e0ed0007a61a11ff1fd11cab1e0436be6e613005ec44a5506be29d83f405f",
+          "invocation": null,
+          "member_count": 1,
+          "method": null,
+          "new_role": false,
+          "ordinal": 9,
+          "origin": "literal",
+          "parent": null,
+          "ports": [
+            1
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "slot",
+                0
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "aggregate",
+          "rows": [
+            [
+              4096,
+              8450,
+              48,
+              48,
+              0,
+              4096,
+              12675
+            ],
+            [
+              4096,
+              16900,
+              0,
+              0,
+              0,
+              4096,
+              8450
+            ]
+          ],
+          "scope": "f676f0fd61430f5e39c44a42e47cb5e37a6c6f6dd0adfb8fb76e9215953f704c",
+          "sequence": 9,
+          "target": [
+            1,
+            0
+          ],
+          "unseen": false
+        },
+        "revision-reader/1864881c9f31a9f222f257611e0088b0c0a52fe82d7328851d73010b0ed9adef": {
+          "at": 5,
+          "binding": null,
+          "definition": null,
+          "events": [
+            "93d6d97a1aef4250c77f5863d4bacb121a59096ae8b58fc0dcf28e3ca04439b2",
+            "4daaaac24405aeb6e40931faddd04bc75cf9422d088640e5e3bb45d977d8f575"
+          ],
+          "failure": null,
+          "first_syntax": true,
+          "generation": 0,
+          "groups": [
+            "93d6d97a1aef4250c77f5863d4bacb121a59096ae8b58fc0dcf28e3ca04439b2",
+            "4daaaac24405aeb6e40931faddd04bc75cf9422d088640e5e3bb45d977d8f575"
+          ],
+          "id": "revision-reader/1864881c9f31a9f222f257611e0088b0c0a52fe82d7328851d73010b0ed9adef",
+          "invocation": null,
+          "member_count": 24,
+          "method": null,
+          "new_role": false,
+          "ordinal": 2,
+          "origin": "literal",
+          "parent": null,
+          "ports": [
+            1
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "slot",
+                0
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "terminal",
+          "rows": [
+            [
+              5,
+              4225,
+              5,
+              5,
+              5,
+              5,
+              -1
+            ],
+            [
+              5,
+              8450,
+              5,
+              5,
+              5,
+              5,
+              4225
+            ]
+          ],
+          "scope": "a97f474a1c33657112ee173bc47e93150431cb3ccdeda5964e73f0669b0026e5",
+          "sequence": 2,
+          "target": [
+            5,
+            9
+          ],
+          "unseen": false
+        },
+        "revision-reader/2efae400c81840c3ac5fff1d320a3391bdc14a54d8ed8bed127eeced58d73e0e": {
+          "at": 73,
+          "binding": null,
+          "changed": false,
+          "claim": "5d755e717a918e8b2e262d7f28d7839761cb6f0408f5fa2429053e872999f465",
+          "definition": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+          "events": [
+            "c19238dfac7adbd7dbe4408d8743d9b93a4f590cba052f5f1cb45ed3f9d85d6b",
+            "ba02392412660e4f8288d3d52ced8b46bbd24cdf97abff8181ea4a311225e2dd"
+          ],
+          "failure": null,
+          "first_role": false,
+          "first_syntax": false,
+          "generation": 1,
+          "groups": [
+            "c19238dfac7adbd7dbe4408d8743d9b93a4f590cba052f5f1cb45ed3f9d85d6b",
+            "ba02392412660e4f8288d3d52ced8b46bbd24cdf97abff8181ea4a311225e2dd"
+          ],
+          "id": "revision-reader/2efae400c81840c3ac5fff1d320a3391bdc14a54d8ed8bed127eeced58d73e0e",
+          "invocation": "knowledge-use/f38a60629bc8a8fb26279ec120217411a2db01303d176250402df6234626e8ae",
+          "member_count": 3,
+          "method": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "new_role": true,
+          "ordinal": 36,
+          "origin": "generated",
+          "parent": null,
+          "ports": [
+            1
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "slot",
+                0
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "reuse",
+          "rebound": false,
+          "rows": [
+            [
+              0,
+              4225,
+              0,
+              0,
+              0,
+              0,
+              16900,
+              0
+            ],
+            [
+              0,
+              21125,
+              0,
+              0,
+              0,
+              0,
+              4225,
+              0
+            ]
+          ],
+          "scope": "2c452c849538ab94b31641107cd5000834df50bcbaaf969d245eea5df770880d",
+          "search": {
+            "comparisons": 1,
+            "ports": [
+              1
+            ],
+            "predicates": 0,
+            "probes": 1,
+            "question": "09c08c92f47a51992654a0366f8afdb8fdef55651d910a5bd50943ff2039f3cf",
+            "site": 0
+          },
+          "sequence": 36,
+          "target": [
+            1,
+            0
+          ],
+          "third": true,
+          "unseen": false
+        },
+        "revision-reader/6848a8974897a217caac62309ca414c53884879c21b90391e168dde90f87cbb0": {
+          "at": 55,
+          "binding": [
+            "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+            3,
+            4
+          ],
+          "definition": null,
+          "events": [
+            "8f47a0b9e8c77b6ef47729b7bbb676f57b4bcffb949fe06e735cfd8ca22d0f6a",
+            "f747f41018293407d7b12eacfd20200feb9e2d7fc32cfb97a929f7d6e02ee8ca",
+            "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae"
+          ],
+          "failure": {
+            "event": "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+            "expected": 48,
+            "issued": 54,
+            "parent": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+            "ports": [
+              1
+            ],
+            "program": [
+              "call",
+              "join",
+              [
+                [
+                  "slot",
+                  0
+                ],
+                [
+                  "call",
+                  "read",
+                  [
+                    [
+                      "slot",
+                      1
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "row": 3,
+            "settled": 55
+          },
+          "first_syntax": false,
+          "from_payment": {
+            "actual": 0,
+            "alternative": "same",
+            "before": "e5b4a8c841cf481a3078cb067d4ec90bd9bda69dd51465d498024c7b64d6f6a2",
+            "command": [
+              4,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+            "expected": 48,
+            "first_member": true,
+            "group": "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae",
+            "id": "revision-reader/aab68207c78daefdc0d71f7f86860eeb2fa31dc6e56609c07474a96a679d2d3e",
+            "inputs": [
+              4096,
+              16900
+            ],
+            "member": 2,
+            "ordinal": 27,
+            "sequence": 27,
+            "status": "refuted"
+          },
+          "generation": 0,
+          "groups": [
+            "8f47a0b9e8c77b6ef47729b7bbb676f57b4bcffb949fe06e735cfd8ca22d0f6a",
+            "f747f41018293407d7b12eacfd20200feb9e2d7fc32cfb97a929f7d6e02ee8ca",
+            "2e98154e28ad62950eb3fc613232604e58229eec34a98442f7ea8448f9b375ae"
+          ],
+          "id": "revision-reader/6848a8974897a217caac62309ca414c53884879c21b90391e168dde90f87cbb0",
+          "invocation": null,
+          "member_count": 1,
+          "method": null,
+          "new_role": false,
+          "ordinal": 27,
+          "origin": "correction",
+          "parent": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "ports": [
+            1,
+            3
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    3
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "aggregate",
+          "rows": [
+            [
+              4096,
+              21125,
+              47,
+              0,
+              47,
+              4096,
+              12675
+            ],
+            [
+              4096,
+              16900,
+              0,
+              72,
+              72,
+              4096,
+              21125
+            ],
+            [
+              4096,
+              16900,
+              0,
+              24,
+              24,
+              4096,
+              8450
+            ]
+          ],
+          "scope": "6ec0cf88f5707af64a2c5461156b8943ac3a4a8a9acfb50aeb10bbfc1188affe",
+          "sequence": 27,
+          "target": [
+            0,
+            48,
+            0
+          ],
+          "unseen": false
+        },
+        "revision-reader/910a6796f2101e8699c58a7feccf9751615506aa022f4b5f49052e8f6a7ab651": {
+          "at": 33,
+          "binding": null,
+          "changed": false,
+          "claim": "5d755e717a918e8b2e262d7f28d7839761cb6f0408f5fa2429053e872999f465",
+          "definition": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+          "events": [
+            "70a7003b59f0e7e40d1bdca0c26d3a142dd47ed308425ad3853d3ad1c0306040",
+            "26e92bd037ce2c96ca3f7c3f00b62a70e39bc998e583b22e517eb930003980dc"
+          ],
+          "failure": null,
+          "first_role": false,
+          "first_syntax": false,
+          "generation": 1,
+          "groups": [
+            "70a7003b59f0e7e40d1bdca0c26d3a142dd47ed308425ad3853d3ad1c0306040",
+            "26e92bd037ce2c96ca3f7c3f00b62a70e39bc998e583b22e517eb930003980dc"
+          ],
+          "id": "revision-reader/910a6796f2101e8699c58a7feccf9751615506aa022f4b5f49052e8f6a7ab651",
+          "invocation": "knowledge-use/1ea1aa75ad26a655031eab68b726d84328a907b74f38846e79ca062234994991",
+          "member_count": 1,
+          "method": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "new_role": true,
+          "ordinal": 16,
+          "origin": "generated",
+          "parent": null,
+          "ports": [
+            1
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "slot",
+                0
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "reuse",
+          "rebound": false,
+          "rows": [
+            [
+              9,
+              4225,
+              5,
+              5,
+              9,
+              9,
+              12675,
+              9
+            ],
+            [
+              9,
+              16900,
+              5,
+              5,
+              9,
+              9,
+              4225,
+              9
+            ]
+          ],
+          "scope": "7a625795b9de22ec9994c660c16f421bb4db5c8fb29bd2c85105facf330a5f6f",
+          "search": {
+            "comparisons": 1,
+            "ports": [
+              1
+            ],
+            "predicates": 0,
+            "probes": 1,
+            "question": "83b66f7e2c4ddeb0b9de52f2096d8381971edeff36dd5afd94c3d3f1107a632c",
+            "site": 0
+          },
+          "sequence": 16,
+          "target": [
+            1,
+            0
+          ],
+          "third": true,
+          "unseen": false
+        },
+        "revision-reader/a32da0c803ae670e999c366552728c68cb8bcf66ae43e7436397e366a493902a": {
+          "at": 37,
+          "binding": null,
+          "definition": null,
+          "events": [
+            "70a7003b59f0e7e40d1bdca0c26d3a142dd47ed308425ad3853d3ad1c0306040",
+            "26e92bd037ce2c96ca3f7c3f00b62a70e39bc998e583b22e517eb930003980dc",
+            "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce"
+          ],
+          "failure": {
+            "event": "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+            "expected": 1,
+            "issued": 36,
+            "parent": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+            "ports": [
+              1
+            ],
+            "program": [
+              "call",
+              "join",
+              [
+                [
+                  "slot",
+                  0
+                ],
+                [
+                  "call",
+                  "read",
+                  [
+                    [
+                      "slot",
+                      1
+                    ]
+                  ]
+                ]
+              ]
+            ],
+            "row": 3,
+            "settled": 37
+          },
+          "first_syntax": true,
+          "from_payment": {
+            "actual": 0,
+            "alternative": "absent",
+            "before": "5a84a3181474bf0019e5ac861799082d2d4e3f6487d6a46c3c5c12834375fe42",
+            "command": [
+              1,
+              -1,
+              -1
+            ],
+            "direct": "same",
+            "event": "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+            "expected": 1,
+            "first_member": false,
+            "group": "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce",
+            "id": "revision-reader/910a6796f2101e8699c58a7feccf9751615506aa022f4b5f49052e8f6a7ab651",
+            "inputs": [
+              9,
+              4225
+            ],
+            "member": 527,
+            "ordinal": 18,
+            "sequence": 18,
+            "status": "refuted"
+          },
+          "generation": 0,
+          "groups": [
+            "70a7003b59f0e7e40d1bdca0c26d3a142dd47ed308425ad3853d3ad1c0306040",
+            "26e92bd037ce2c96ca3f7c3f00b62a70e39bc998e583b22e517eb930003980dc",
+            "3065b2090c4a3fe9f8de045274fd50a2b5ae1a8e19a7ed264d087a6ba4c4ecce"
+          ],
+          "id": "revision-reader/a32da0c803ae670e999c366552728c68cb8bcf66ae43e7436397e366a493902a",
+          "invocation": null,
+          "member_count": 1,
+          "method": null,
+          "new_role": false,
+          "ordinal": 18,
+          "origin": "correction",
+          "parent": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "ports": [
+            1,
+            4
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "call",
+                "join",
+                [
+                  [
+                    "slot",
+                    0
+                  ],
+                  [
+                    "call",
+                    "read",
+                    [
+                      [
+                        "slot",
+                        1
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    4
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "reuse",
+          "rows": [
+            [
+              9,
+              4225,
+              5,
+              5,
+              9,
+              9,
+              12675,
+              9
+            ],
+            [
+              9,
+              16900,
+              5,
+              5,
+              9,
+              9,
+              4225,
+              9
+            ],
+            [
+              9,
+              4225,
+              5,
+              5,
+              5,
+              5,
+              8450,
+              5
+            ]
+          ],
+          "scope": "82f92eaf89715b05b545b153e45d32924e4655740c019bd57ba91a954b3a87c9",
+          "sequence": 18,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "unseen": false
+        },
+        "revision-reader/aab68207c78daefdc0d71f7f86860eeb2fa31dc6e56609c07474a96a679d2d3e": {
+          "at": 45,
+          "binding": [
+            "d802e579424dcbc667cb54475688deaf4bef94cd8fbbd2c7ac278c711697fe77",
+            3,
+            4
+          ],
+          "changed": false,
+          "claim": "5d755e717a918e8b2e262d7f28d7839761cb6f0408f5fa2429053e872999f465",
+          "definition": "98e53e456def7bd9befb79dfdb8ea136e2562cdfec2ecc0acb84862cad41b1cc",
+          "events": [
+            "8f47a0b9e8c77b6ef47729b7bbb676f57b4bcffb949fe06e735cfd8ca22d0f6a",
+            "f747f41018293407d7b12eacfd20200feb9e2d7fc32cfb97a929f7d6e02ee8ca"
+          ],
+          "failure": null,
+          "first_role": false,
+          "first_syntax": false,
+          "generation": 1,
+          "groups": [
+            "8f47a0b9e8c77b6ef47729b7bbb676f57b4bcffb949fe06e735cfd8ca22d0f6a",
+            "f747f41018293407d7b12eacfd20200feb9e2d7fc32cfb97a929f7d6e02ee8ca"
+          ],
+          "id": "revision-reader/aab68207c78daefdc0d71f7f86860eeb2fa31dc6e56609c07474a96a679d2d3e",
+          "invocation": "knowledge-use/ca35b4d7b8037dd04bc6224225a7e2a85cc29289732e51bea9fc9955a32cba85",
+          "member_count": 1,
+          "method": "knowledge-source/93e8d1e6ebbeed5485e1c2ae1fb11ed12a3d0c835214e9c312d3f7151e775e15",
+          "new_role": false,
+          "ordinal": 22,
+          "origin": "generated",
+          "parent": null,
+          "ports": [
+            1
+          ],
+          "program": [
+            "call",
+            "join",
+            [
+              [
+                "slot",
+                0
+              ],
+              [
+                "call",
+                "read",
+                [
+                  [
+                    "slot",
+                    1
+                  ]
+                ]
+              ]
+            ]
+          ],
+          "purpose": "aggregate",
+          "rebound": false,
+          "rows": [
+            [
+              4096,
+              21125,
+              47,
+              0,
+              47,
+              4096,
+              12675
+            ],
+            [
+              4096,
+              16900,
+              0,
+              72,
+              72,
+              4096,
+              21125
+            ]
+          ],
+          "scope": "53052baee9d295b7dae30b0992661dc06a3c66d9771fb8558a779ccc34a3fbbf",
+          "search": {
+            "comparisons": 1,
+            "ports": [
+              1
+            ],
+            "predicates": 0,
+            "probes": 1,
+            "question": "71d9fde6aaea06fefb9e13f2743aef067ae1bebe1674a4cf73a5e20c97be1e14",
+            "site": 0
+          },
+          "sequence": 22,
+          "target": [
+            0,
+            48
+          ],
+          "third": false,
+          "unseen": false
+        }
+      }
+    },
+    "widened": {
+      "actual": 1,
+      "event": "a2cdb232ff645a39b6554a39ff0b7afb0695e97650857b6316a0dba1f4b70488",
+      "events": [
+        "0c07aa3114721cc6f5f3c0fa6dc50d3c0e9558a9014615a82c57af1a47cb9a91",
+        "54dbea29c45521403f0b59d7de01731044abde5213f4b54ef1c306528cf19797"
+      ],
+      "expected": 1,
+      "id": "revision-reader/a482b6dfe644becc5db249bab569fcc9c822845a8b52bc2c07996e00d47ff4d9",
+      "member": 3095,
+      "ports": [
+        8
+      ],
+      "purpose": "reuse",
+      "scope": "37deafc821db5bc4d4b1ccfba4499d3e6bd1bb08503eb823a0143c905648907f",
+      "search": {
+        "comparisons": 3109,
+        "ports": [
+          8
+        ],
+        "predicates": 0,
+        "probes": 3109,
+        "question": "41d2f704b2f32c546790870818228123f3c7d86aa57c295b69286c265c585a7d",
+        "site": 3102
+      },
+      "sequence": 34
+    }
+  }
+}

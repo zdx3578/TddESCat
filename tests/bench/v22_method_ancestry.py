@@ -58,6 +58,7 @@ class Ancestry:
         self.claims = {}
         self.by_examples = {}
         self.first_payment = {}
+        self.first_unknown = {}
         self.failures = {}
         self.first_role = {}
         self.first_member = {}
@@ -304,6 +305,9 @@ class Ancestry:
                 self.uses[rid][use["status"]] += 1
                 if use["status"] == "unknown":
                     self.counts["unknown"] += int(bool(r["method"]))
+                    self.first_unknown.setdefault(rid, dict(sequence=seq, ordinal=self.counts["events"], event=event,
+                        group=paid["group"], expected=call["expected"], actual=use["actual"], member=site,
+                        same_group=paid["group"] in r["groups"], groups=r["groups"]))
                     continue
                 require(seq > r["sequence"] and event not in r["events"] and site in r["members"]
                         and call["expected"] == use["expected"] and paid["group"] not in r["groups"],

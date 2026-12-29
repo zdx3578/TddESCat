@@ -32,8 +32,21 @@ def focused(state, key):
                     corrections.append(dict(member=site, corrected=r["id"], ports=r["ports"],
                         sequence=r["sequence"], ordinal=r["ordinal"], program=r["program"], evidence=r["events"],
                         outcome=proof.first_payment.get(r["id"]), claimed_by=selected))
+    # A later proof can replace the original one. Separate a reached definition,
+    # an invocation using the challenged proof, and a paid downstream result.
+    claims = {c: proof.claims[c] for c in sorted(proof.challenged.get(key, set()))}
+    affected = {p["id"] for p in claims.values()}
+    supplements = {c: p for c, p in proof.claims.items() if p["id"] in affected and c not in claims}
+    downstream = []
+    for r in proof.readers.values():
+        if r["method"] in affected:
+            downstream.append(dict(id=r["id"], purpose=r["purpose"], ports=r["ports"], sequence=r["sequence"],
+                ordinal=r["ordinal"], method=r["method"], claim=r["claim"], used_challenged_proof=r["claim"] in claims,
+                outcomes=dict(proof.uses[r["id"]]), first_support=proof.first_payment.get(r["id"]),
+                first_unknown=proof.first_unknown.get(r["id"])))
     return dict(id=key, origin=proof.explain(key), payments=dict(proof.uses[key]), failures=failures,
-                corrections=corrections, revised_method=bool(proof.challenged.get(key)))
+                corrections=corrections, revised_method=bool(claims), claims=claims,
+                other_proofs=supplements, descendants=downstream)
 
 
 def review_public(public, receipts, manifest, history, focus=None):
