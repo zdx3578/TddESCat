@@ -1251,16 +1251,44 @@ function record_attempt!(groups,version,claims,retired,activation,start,attempte
     push!(groups,isnothing(demand) ? row : merge(row,(demand=demand[],)))
 end
 
+function record_disputed_claims!(domains,claims)
+    expanded=0
+    for q in claims
+        statements=get(domains,q.channel,nothing)
+        isnothing(statements) && continue
+        record_statement!(statements,q.definition,q)
+        expanded+=1
+    end
+    expanded
+end
+
+# Bind channels to bodies before inspecting positions. Keep the order and every
+# alias definition, including abstentions and contradictory definitions.
+function record_disputed_claims!(domains,c::ProjectedClaims)
+    any(q->haskey(domains,q.channel),c.bodies) || return 0
+    isnothing(c.pending) || restore_count_identities!(c)
+    by_body=map(q->get(domains,q.channel,nothing),c.bodies)
+    expanded=0
+    for i in eachindex(c.slots)
+        slot=c.slots[i]
+        statements=by_body[slot]
+        isnothing(statements) && continue
+        q=c.bodies[slot]
+        alias=c.aliases[i]
+        identity=isnothing(alias) ? q.definition : alias.definition
+        record_statement!(statements,identity,q)
+        expanded+=1
+    end
+    expanded
+end
+
 function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing,attempts=nothing)
     channels=disputed_ranking_channels(forecasts)
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
     expanded=0
     if !isempty(channels)
-        for group in forecasts, q in contested_claims(group.claims,channels)
-            statements=get(domains,q.channel,nothing)
-            isnothing(statements) && continue
-            record_statement!(statements,q.definition,q)
-            expanded+=1
+        for group in forecasts
+            expanded+=record_disputed_claims!(domains,group.claims)
         end
     end
     if !isnothing(work) && work.version==2
