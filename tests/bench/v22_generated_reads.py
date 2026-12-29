@@ -111,7 +111,8 @@ def replay(info, folder, out):
     rows, examples, sample_numbers = [], [], {}
     total, counts = Counter(), Counter()
     previous = prior = None
-    verifier = GeneratedReadAudit()
+    require(info.get("phase_version", 0) in (0, 1), "unknown ordered reading contract")
+    verifier = GeneratedReadAudit(strict_regions=bool(info.get("phase_version")))
     clock = perf_counter_ns()
     with gzip.open(source, "rb") as archive, gzip.open(trace, "rb") as tickets:
         for raw in archive:
