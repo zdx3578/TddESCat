@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from scripts.v22_effect_metrics import CONSTRUCT as TASK_RATES
+from scripts.v22_frame_sources import ResetFrames, check_binding
 
 from scripts.v22_health import History, identity, rate, require
 
@@ -35,7 +36,7 @@ def _tables(table):
                                            "domain_complete", "closed", "completion_ref", "witnesses_complete")})
 
 
-def _relations(public, positions, session, on_count=None):
+def _relations(public, positions, session, on_count=None, frames=None):
     from scripts.v14_public_prefix import open_public_file, read_public_file
     from scripts.v22_construct_replay import checked_join
     from tests.bench.v14_construction_process import checked_join_account
@@ -61,8 +62,12 @@ def _relations(public, positions, session, on_count=None):
         require(path.stem == sha256(raw).hexdigest(), "44 changed operation " + path.stem)
         body = rec["body"]
         try:
-            require(all(ref in positions and positions[ref] <= positions[cutoff] for ref in body["sources"]),
-                    "44 missing or future input source")
+            proof = frames.operand(body) if frames is not None else None
+            if proof:
+                check_binding(proof, body["sources"], positions[cutoff], frames.entries)
+            else:
+                require(all(ref in positions and positions[ref] <= positions[cutoff] for ref in body["sources"]),
+                        "44 missing or future input source")
             if op == "Join":
                 if "join" in body:
                     proof = checked_join(body)
@@ -184,6 +189,7 @@ class Effects:
         self.sources = None
         self.own_sources = False
         self.actual = {}
+        self.frames = ResetFrames(self.public)
         self.steps = []
         self.positions = {}
         self.search = ContactSearch(self.session)
@@ -312,6 +318,7 @@ class Effects:
         if self.own_sources:
             self.sources.check(event, decision, check)
         if not event["action"]["id"]:
+            self.frames.observe(event, len(self.steps))
             self.search.clear()
             self.resets += 1
             return
@@ -348,7 +355,8 @@ class Effects:
         if self.result is not None:
             require(self.result["last_prefix"] == summary["last_prefix"], "construct changed prefix")
             return self.result
-        samples, physical = _relations(self.public, self.positions, self.session, getattr(self, "on_count", None))
+        samples, physical = _relations(self.public, self.positions, self.session, getattr(self, "on_count", None),
+                                       self.frames)
         for sample in samples:
             self._add("44", sample["cutoff"], sample)
         guards, _ = _incidence(self.public, self.actual, self.positions)

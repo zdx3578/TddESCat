@@ -8,6 +8,7 @@ import re
 from tempfile import TemporaryDirectory
 
 from scripts.v14_public_prefix import open_public_file, read_public_file
+from scripts.v22_frame_sources import ResetFrames
 from scripts.v22_health import identity, require
 
 
@@ -67,6 +68,7 @@ class Counts:
     """Keep only immutable proof maps for this verification pass. Never retain entire decisions."""
     def __init__(self, public, dependency):
         self.public, self.dependency = Path(public), dependency
+        self.frames = ResetFrames(self.public)
         self.views = {}
         self.readers = defaultdict(list)
 
@@ -89,6 +91,7 @@ class Counts:
                 saved[name] = update[name]
         method = body.get("count_method", {}).get("program", {}).get("ref")
         self.views[address] = dict(snapshot=snapshot, sources=source_map(body), output=output, update=saved,
+                                   reset_frame=self.frames.operand(body),
                                    method=method, cutoff=rec["cutoff"], backend=body["backend"],
                                    input_sources=body["sources"], groups=len(body["inputs"][1]["rows"]),
                                    value=identity(sorted((r["values"] for r in body["output"]["rows"]), key=repr)))
@@ -131,6 +134,8 @@ class Counts:
                                             for k, r in snap["rows"].items()], key=repr)),
                    delivery=u.get("delivery"), change=u["change"], readers=self.readers.get(address, []),
                    cost=[], delta=None, witness=None)
+        if current["reset_frame"]:
+            row["reset_frame"] = current["reset_frame"]
         prior = self.views.get(parent)
         if u["change"] is not None and not prior:
             require(not u.get("count_dependency_version"), f"58 missing exact prior operation {parent}")
