@@ -178,7 +178,11 @@ def reader(source, r, stream, groups, together):
 
 
 def series(public, rows, stream):
-    lookup, original, candidate = openings(public, rows, stream)
+    return lineage(rows, stream, *openings(public, rows, stream))
+
+
+def lineage(rows, stream, lookup, original, candidate):
+    """Share one opening audit between the reader report and prospective comparisons."""
     groups = {name: r["group"] for name, r in lookup.items()}
     channels, cache = {}, {}
     for marker in VIEWS:
