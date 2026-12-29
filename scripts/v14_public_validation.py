@@ -15922,7 +15922,7 @@ def main():
         else:
             if args.seal_windows:
                 from scripts.v22_window_archive import archive_chunks, publish
-                publish(args.output, archive_chunks(output), publish_diagnostic)
+                publish(args.output, archive_chunks(output, pack=True), publish_diagnostic)
             else:
                 publish_diagnostic(args.output, diagnostic_chunks(output))
             print(public_window_summary(result))
