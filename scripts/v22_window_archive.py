@@ -61,10 +61,10 @@ class RevisionPage:
         self.public, self.command, self.event, self.digest = public, command, event, digest
 
     def chunks(self, depth):
-        from scripts.v14_public_prefix import read_public_file
+        from scripts.v14_public_prefix import read_public_file, restore_revision_columns
         raw = read_public_file(self.public, Path("checks")/(self.command+".json"))[0]
         require(sha256(raw).hexdigest() == self.digest, "revision check changed before export")
-        check = json.loads(raw)
+        check = restore_revision_columns(json.loads(raw))
         del raw
         require(check.get("event_ref") == self.event, "foreign revision event")
         # The audit checked every slot, ordinal and expanded semantic digest

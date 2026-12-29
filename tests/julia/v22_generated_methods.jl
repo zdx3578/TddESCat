@@ -124,4 +124,5 @@ end
 include("v22_revision_publication.jl")
 include("v22_revision_runtime.jl")
 include("v22_revision_clients.jl")
+include("v22_revision_counts.jl")
 end

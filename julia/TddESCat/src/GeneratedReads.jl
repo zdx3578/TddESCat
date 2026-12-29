@@ -53,9 +53,10 @@ mutable struct History
     columns::Dict{Port,Vector{Int}}
     pairs::Dict{Point,Vector{Port}}
     cuts::Dict{Vector{Vector{Int}},NamedTuple}
+    retired::Set{String}
 end
 History()=History("","",zeros(UInt8,0,0),Sample[],Fiber[],Fiber[],Word[],
-    Dict(),Dict(),Dict(),Dict())
+    Dict(),Dict(),Dict(),Dict(),Set())
 
 function begin!(d,anchor,frame)
     !isempty(anchor) && !isempty(frame) || error("Missing public predecessor")
@@ -64,7 +65,7 @@ function begin!(d,anchor,frame)
     initial=Fiber(collect(1:length(frame)),Int[])
     d.groups=[initial]
     d.paths=[initial]
-    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts)
+    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired)
         empty!(field)
     end
     d
@@ -298,7 +299,7 @@ end
 
 # Fixed order is an explicitly separate reconstruction control. It is never
 # used to decide that an input is inherently necessary.
-function query(d,c,answers;reference=false)
+function query(d,c,answers;reference=false,excluded=nothing)
     active=collect(eachindex(answers))
     path=Guard[]
     steps=NamedTuple[]
@@ -315,6 +316,14 @@ function query(d,c,answers;reference=false)
             push!(steps,(;i,j,port=nothing,total=disagreements(answers,active),removed=0,alternatives=Port[]))
             status="inseparable"
             break
+        end
+        if !isnothing(excluded)
+            ports=filter(p->(i,j,p) ∉ excluded,ports)
+            if isempty(ports)
+                push!(steps,(;i,j,port=nothing,total=disagreements(answers,active),removed=0,alternatives=Port[]))
+                status="withdrawn"
+                break
+            end
         end
         result=reference ? (;port=first(ports),total=0,removed=0,alternatives=Port[]) :
             choose_port(d,c,answers,active,ports)

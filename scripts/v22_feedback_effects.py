@@ -19,7 +19,7 @@ from scripts.v14_public_diagnosis_audit import (
 )
 from scripts.v14_public_prefix import (
     checked_payment_index, checked_payment_seal, confirmed_public_response, continuous_history, ordered_event_paths,
-    public_blob, read_public_file,
+    expand_effect_question_lists, public_blob, read_public_file,
 )
 from scripts.v14_public_windows import history_contract
 from scripts.v21_dispatch_contract import raw_measurement
@@ -136,6 +136,11 @@ class _Originals:
         record_confirmation_group(self.groups, e, decision, check, self.receipt)
         if self.session.get("dispatch_inventory_version") == 1:
             _dispatch_inventory(self.public, self.session, decision, e, prior)
+        # A large query vector is stored by digest in the signed decision but
+        # paid in order in the receipt. Expand only these vectors after verifying
+        # the original decision bytes, never the entire declaration portfolio.
+        if "effect_question_storage" in decision:
+            decision = expand_effect_question_lists(self.public, decision)
         return _stamp(r, step), e, prior, response, decision, check
 
 

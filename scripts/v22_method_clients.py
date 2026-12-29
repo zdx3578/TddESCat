@@ -7,7 +7,7 @@ from tests.bench.v14_computation_process import digest
 
 def clients(decision, before, command, frame):
     if not decision:
-        return {}
+        return {}, None
     requests = defaultdict(set)
     w = len(frame[0])
     cache = decision.get("generated_reads")
@@ -26,14 +26,26 @@ def clients(decision, before, command, frame):
             for x, y, value in route["offer"]["plan"]["holds"]:
                 require(0 <= x < w and 0 <= y < len(frame), "unbound held site")
                 requests["protection", value].add(y*w+x+1)
-    return dict(requests)
+    profile = None
+    issued = decision.get("capability")
+    if issued and issued["proof"]["definition"] is not None:
+        require(issued["before"] == before and issued["command"] == command, "unbound count request")
+        proof = issued["proof"]
+        count = len(proof["program"]["roots"])
+        shapes = [len(v) for v in issued["edits"]] + issued["plan"]["needed"]
+        binding = (proof["question"], count, len(shapes))
+        profile = dict(before=before, seal=issued["seal"], definition=proof["definition"], binding=binding,
+                       requested=shapes)
+        requests["aggregate", w*len(frame)].update(range(1, count+1))
+    return dict(requests), profile
 
 
-def client_seal(requests):
-    return digest([(purpose, v, sorted(n)) for (purpose, v), n in sorted(requests.items())])
+def client_seal(requests, profile):
+    body = [(purpose, v, sorted(n)) for (purpose, v), n in sorted(requests.items())]
+    return digest(body if profile is None else dict(body=body, profile=profile))
 
 
-def measured(requests, frames, event, cmd, check):
+def measured(requests, frames, event, cmd, check, profile):
     if not requests:
         return {}
     result = {}
@@ -41,6 +53,16 @@ def measured(requests, frames, event, cmd, check):
     cache, held = set(), set()
     damage = set()
     for (purpose, value), sites in requests.items():
+        if purpose == "aggregate":
+            paid = check.get("capability") or {}
+            require(paid.get("event") == event and all(paid[k] == profile[k] for k in ("seal", "before", "definition")),
+                    "foreign count settlement")
+            if paid["status"] == "settled":
+                amounts = paid["values"]["totals"]
+                require(len(amounts) == len(sites) and all(type(n) is int and 0 <= n <= value for n in amounts),
+                        "mismatched count outputs")
+                result.update({(purpose, value, n): amounts[n-1] for n in sites})
+            continue
         for n in sites:
             y, x = divmod(n-1, w)
             if purpose == "reuse":
@@ -70,29 +92,28 @@ def measured(requests, frames, event, cmd, check):
     return result
 
 
-def bindings(row, item):
-    if item["purpose"] == "terminal":
-        return row
-    return (item["rows"][0][0], *row[1:], row[0])
+def compatible(item, profile):
+    return item["purpose"] != "aggregate" or (profile is not None and profile["binding"] == item["binding"])
 
 
-def conflicts(library, active, old, measured, observe, before, event, group, settled, paid):
+def conflicts(library, active, old, measured, observe, profile, event, group, settled, paid):
     occupied = {(r["purpose"], r["rows"][0][0], n) for r in active.values()
-                if r["purpose"] != "terminal" for n in r["members"]}
+                if r["purpose"] != "terminal" and compatible(r, profile) for n in r["members"]}
     demands = defaultdict(list)
     for role, value in measured.items():
         if role in occupied or old["answers"].get(role, value) == value:
             continue
         purpose, claimed, n = role
-        a, b = observe(n)
-        u = (claimed, *a[1:], a[0])
-        v = (claimed, *b[1:], b[0])
+        if purpose == "aggregate" and (not old["profile"] or old["profile"]["binding"] != profile["binding"]):
+            continue
+        u, v = observe(n, purpose, claimed)
         demands[purpose, u, v, old["answers"][role], value].append(n)
     for (purpose, a, b, x, y), sites in sorted(demands.items()):
         events = [old["event"], event]
         sites.sort()
         paid["conflicts"].append(dict(members=sites, events=events, purpose=purpose))
         proposal = library.repair(active, settled, sites, events, [old["group"], group], [old["before"]],
-                                  [a, b], [x, y], purpose)
+                                  [a, b], [x, y], purpose,
+                                  binding=profile["binding"] if purpose == "aggregate" else None)
         if proposal:
             paid["repairs"].append(proposal)

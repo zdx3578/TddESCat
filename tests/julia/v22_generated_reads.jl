@@ -256,4 +256,38 @@ end
     end
 end
 
+@testset "单条生成读数被撤时收回该解释并重绑等价端口" begin
+    d=G.History()
+    G.begin!(d,"e0",UInt8[1 1])
+    x=T.DependencyIndex()
+    current=obs([UInt8[1 1]],0)
+    for (n,(cmd,v)) in enumerate([(1,2),(2,1),(1,2),(2,1)])
+        r=turn!(d,x,n,current,[UInt8[v v]],cmd)
+        current=r.after
+    end
+    action=Dict("id"=>1)
+    first=T.freeze_generated_reads(d,x,current,"e4",action)
+    initial=only(first.rows)
+    @test initial.status=="known" && initial.value==2
+    id=only(initial.causes)
+    @test haskey(x.owners,id)
+    T.invalidate_dependents!(x,[id])
+    @test_throws ErrorException G.permissions(x,current,"e4",action,first)
+    second=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test second.reads==first.reads && second.rows[1].value==initial.value
+    @test isdisjoint(second.rows[1].causes,x.invalid)
+    @test second.rows[1].path!=initial.path
+    clone=deepcopy(x)
+    confirmed=T.settle_generated_reads!(clone,current,obs([UInt8[2 2]],1),event(5,1),second)
+    @test_throws ErrorException T.freeze_generated_reads(d,clone,current,"e4",action)
+    @test all(u->u.id!=id,confirmed.uses)
+    @test any(u->u.status=="supported",confirmed.uses)
+    T.invalidate_dependents!(x,second.rows[1].causes)
+    third=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test third.rows[1].value==initial.value
+    T.invalidate_dependents!(x,third.rows[1].causes)
+    blocked=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test blocked.rows[1].status=="withdrawn"
+    @test isempty(blocked.rows[1].causes)
+end
 end

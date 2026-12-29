@@ -21,7 +21,9 @@ function runpairs(pairs_to_check,event_id)
     (;rows,syntax)
 end
 function identify(result)
-    check=T.pack_revision_terms(Dict{String,Any}("revisions"=>result.rows),result.syntax)
+    # Compare the same ordered slots on either side of the v2 wire change.
+    storage=isdefined(T,:revision_slot_table) ? T.revision_slot_table : T.pack_revision_terms
+    check=storage(Dict{String,Any}("revisions"=>result.rows),result.syntax)
     rows=check["revisions"]
     out=String[]
     for row in rows

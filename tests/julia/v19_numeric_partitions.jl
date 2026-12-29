@@ -813,3 +813,47 @@ end
         @test_throws ErrorException T.restore_private_answers(invalid,identity)
     end
 end
+
+@testset "独立历史只在事件、判决和字典布局逐项相同时共享下一步" begin
+    T=TddESCat
+    choices=[:positive,:outside,:unresolved,:counterexample]
+    seed=Dict{String,Symbol}()
+    for i in 1:20
+        seed["e$i"]=choices[mod1(i,4)]
+    end
+    batch=T.NumericExtensions("new")
+    peers=T.NumericHistory[]
+    for result in choices
+        a,b=(T.NumericHistory(copy(seed),true) for _ in 1:2)
+        T.record_numeric_verdict!(batch,a,"new",result)
+        T.record_numeric_verdict!(batch,b,"new",result)
+        @test a.entries===b.entries
+        @test all(old->old.entries!==a.entries,peers)
+        expected=copy(seed)
+        expected["new"]=result
+        @test collect(a)==collect(expected)
+        push!(peers,a)
+        b["new"]=:revised
+        @test a["new"]===result
+        @test !haskey(seed,"new")
+    end
+    @test length(batch.images)==1
+    enlarged=copy(seed)
+    sizehint!(enlarged,1000)
+    separate=T.NumericHistory(enlarged,true)
+    T.record_numeric_verdict!(batch,separate,"new",:positive)
+    @test length(batch.images)==2
+    @test separate.entries!==first(peers).entries
+    left=T.NumericHistory(Dict("a"=>:positive),true)
+    right=T.NumericHistory(Dict("b"=>:positive),true)
+    @test hash(T.NumericSourceImage(left.entries))==hash(T.NumericSourceImage(right.entries))
+    for h in (left,right)
+        T.record_numeric_verdict!(batch,h,"new",:outside)
+    end
+    @test !haskey(left,"b") && !haskey(right,"a") && left.entries!==right.entries
+    @test length(batch.images)==4
+    own=T.NumericHistory(copy(seed),false)
+    original=own.entries
+    T.record_numeric_verdict!(batch,own,"new",:positive)
+    @test own.entries===original && length(batch.images)==4
+end
