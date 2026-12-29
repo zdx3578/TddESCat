@@ -71,7 +71,7 @@ def identity(root, stage):
     return manifest, status["summary"]
 
 
-def inspect(root, game, prefix, target, schedule, confirmation, training, *, panel=None, derived=None):
+def inspect(root, game, prefix, target, schedule, confirmation, training, *, panel=None, derived=None, replies=None):
     commands = schedule["commands"]
     programs = branches.verified(root, prefix, commands, schedule["generated"], extra=panel)
     intervals, images = [], {}
@@ -110,12 +110,16 @@ def inspect(root, game, prefix, target, schedule, confirmation, training, *, pan
         else:
             case["actual"] = [reply[y][x] for x, y in case["members"]]
             case["settlement"] = "supported" if all(v == case["expected"] for v in case["actual"]) else "refuted"
-    return dict(timing=chronological(training, intervals), train=[len(p["arms"]) for p in samples],
+    timing = chronological(training, intervals)
+    if replies is not None:
+        require(not replies, "reused evaluation buffer")
+        replies.update(images)
+    return dict(timing=timing, train=[len(p["arms"]) for p in samples],
                 scheduled=len(commands), tested=len(images), counted=counts, removal=removed,
                 source=file_digest(root/"status.json"), program=schedule["generated"]), intervals
 
 
-def review(readers, derived, constructions, refine):
+def review(readers, derived, constructions, refine, *, replies=None):
     earliest, readers_report = identity(readers, "readers")
     teacher, derived_report = identity(derived, "derived")
     _, construction_report = identity(constructions, "constructions")
@@ -171,7 +175,7 @@ def review(readers, derived, constructions, refine):
         if label == "new":
             later = [*receipts["prefix"], dict(action=candidate["command"], response=result)]
     third, _ = inspect(refine, game, later, refined_report["plan"], request, refined_report,
-                       admissions, panel=receipts["interventions"])
+                       admissions, panel=receipts["interventions"], replies=replies)
     return dict(commit=teacher["verifier"]["commit"], derived_inputs=linked["artifacts"],
                 readers=original, derived=second, refine=third, admissions=chronological(previous, admissions),
                 construction_source=linked["closed"], authority=False, ordinary_credit=False)
