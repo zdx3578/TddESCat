@@ -117,6 +117,9 @@ class FirstObservationTests(unittest.TestCase):
         deliveries = []
         active, = self.audit.pending(self.prior, "e3", rebind=True, command={"id": 1}, deliveries=deliveries)
         self.assertEqual(len(deliveries), 3)
+        if self.case:
+            self.assertEqual(self.case["batch"], dict(missed=result["missed"], active=active,
+                                                     deliveries=deliveries))
         self.assertEqual([active], self.audit.pending(self.prior, "e3", rebind=True))
         other = []
         self.audit.pending(self.prior, "e3", rebind=True, command={"id": 2}, deliveries=other)

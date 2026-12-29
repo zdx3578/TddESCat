@@ -43,7 +43,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
           "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
-          "test_v22_special_effects.",
+          "test_v19_count_demand_audit.", "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
           "test_v22_generated_control.", "test_v22_generated_routes.",
@@ -86,6 +86,7 @@ class Checks:
             item["paired"] = {str(src.relative_to(self.root)): file_digest(src) for src in map(Path, command[-2:])}
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
+                                                "TDDE_OBSERVATION_CASE", "TDDE_TRANSLATED_ROLE",
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
@@ -127,6 +128,10 @@ class Checks:
         env = julia_environment(self.native)
         if name == "v21_process_conditions":
             env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
+        elif name == "v21_unclaimed":
+            env["TDDE_OBSERVATION_CASE"] = str(self.root/"observation-service.json")
+        elif name == "v21_role_rebinding":
+            env["TDDE_TRANSLATED_ROLE"] = str(self.root/"translated-role.json")
         elif name == "v21_repeated_coverage":
             env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
         elif name == "v21_order_context":
@@ -228,6 +233,7 @@ class Checks:
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_self_forecast", out/"self-forecast.json"),
+            ("v21_unclaimed",), ("v21_role_rebinding",),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims", out/"scoped_evidence.json"), ("v21_membership_learning",),
@@ -249,6 +255,14 @@ class Checks:
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
+        self.run("observation-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_unclaimed",
+                                          "tests.python.test_v21_role_rebinding"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.",
+                          TDDE_OBSERVATION_CASE=str(out/"observation-service.json"),
+                          TDDE_TRANSLATED_ROLE=str(out/"translated-role.json")))
+        observation = (out/"observation-receipts.log").read_text()
+        if "skipped" in observation or not observation.rstrip().endswith("OK"):
+            raise ValueError("Missing native observation or role receipts")
         self.run("process-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_process_audit",
                                       "tests.python.test_v21_repeated_coverage"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_PROCESS_CASE=str(out/"process.json"),

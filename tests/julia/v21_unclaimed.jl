@@ -180,7 +180,19 @@ using Test,TddESCat
     @test T.observation_reader(live,changed,"e7",item.action).answer==0
     @test T.observation_reader(live,left,"e7",item.action).answer==1
     @test isnothing(T.observation_reader([live[1],(;adverse...,readings=live[1].readings)],left,"e7",item.action))
+    # 一次签发同一命令时，逐项核对主动问题与不另占票的读者。
+    batch=let
+        missed=T.unclaimed_observations(before,after,event,pattern,(),[(1,0)],String[],op)
+        fresh=T.OnlineKnowledge()
+        T.publish_observations!(fresh,before,event,"g2",missed.rows,())
+        services=Dict{NTuple{3,Int},Vector{NamedTuple}}()
+        active=only(T.pending_observations(fresh.dependencies,before,"e3";services,rebind=true))
+        contracts=[(observation_probe=active,question="q")]
+        deliveries=T.served_observations(fresh.dependencies,before,item.action,"e3",contracts,services;rebind=true)
+        @test length(missed.rows)==4 && length(deliveries)==3
+        (;missed,active,deliveries)
+    end
     if haskey(ENV,"TDDE_OBSERVATION_CASE")
-        T.atomic_json(ENV["TDDE_OBSERVATION_CASE"],(;open,pending,probe,next,answers))
+        T.atomic_json(ENV["TDDE_OBSERVATION_CASE"],(;open,pending,probe,next,answers,batch))
     end
 end
