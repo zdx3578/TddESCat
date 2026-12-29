@@ -387,6 +387,22 @@ class GeneratedPairs(unittest.TestCase):
 
 
 class PrefixBasis(unittest.TestCase):
+    def test_partial_archive_checks_the_complete_opening_and_every_echo(self):
+        from tests.bench.v22_generated_partial import authenticate
+        game, start = "example", [0, -1, -1]
+        a = dict(event="first", step=0, prefix=digest([game]), action=start,
+                 command="c1", response=dict(action_input=dict(id=0, data={})))
+        b = dict(event="second", step=1, prefix=digest([a["prefix"], start, a["response"]]), action=ONE,
+                 command="c2", response=dict(action_input=dict(id=1, data={})))
+        row = dict(game=game, history=[a, b], prefix=digest([b["prefix"], ONE, b["response"]]),
+                   signed={"first": digest(a), "second": digest(b)}, plans=[], issued=[])
+        self.assertEqual(authenticate(deepcopy(row), 1)["game"], game)
+        for altered in [dict(row, signed={"first": "invalid", "second": "invalid"}),
+                        dict(row, history=[a, dict(b, event="first")]), dict(row, history=[a, dict(b, action=TWO)]),
+                        dict(row, prefix="different"), dict(row, issued=[dict(pair="missing")])]:
+            with self.assertRaises(ValueError):
+                authenticate(deepcopy(altered), 1)
+
     def test_reference_uses_only_available_complete_commands(self):
         from tests.bench.v22_generated_prefix import reference_command
         history = [dict(action=(0, -1, -1)), dict(action=(1, -1, -1)),
