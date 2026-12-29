@@ -53,4 +53,20 @@ end
         end
     end
 end
+
+@testset "撤证不自动扩大原用途，保留其他实测证明" begin
+    G=P.G
+    request=(;application="sample",command=(6,2,0),members=[(2,0),(3,0)])
+    previous=(;request...,sources=["1","2"])
+    survived=(;request...,sources=["1"],after=[4,4])
+    changed=(;request...,sources=["3"],after=[7,7])
+    @test G.rebind_transfer(previous,[survived],["2"])==(;status="accepted",covered=["1"],after=[4,4])
+    @test G.rebind_transfer(previous,[changed],["1","2"])==(;status="missing_support",covered=String[],after=nothing)
+    @test G.rebind_transfer(previous,[changed,survived],["2"]).status=="unresolved"
+    @test G.rebind_transfer(previous,[],["1","2"]).status=="lost"
+    @test_throws ErrorException G.rebind_transfer(previous,[survived],["1"])
+    @test_throws ErrorException G.rebind_transfer(previous,[merge(survived,(;after=[4]))],["2"])
+    @test_throws ErrorException G.rebind_transfer(previous,[merge(survived,(;members=reverse(survived.members)))],["2"])
+    @test_throws ErrorException G.rebind_transfer(previous,[merge(survived,(;application="stale"))],["2"])
+end
 end

@@ -29,3 +29,23 @@ class Study(TestCase):
                                 (p, dict(q, generated_probe=dict(fresh=False)))):
             with self.assertRaises(ValueError):
                 transplant(state, original, rival)
+
+    def test_same_command_question_collects_one_unissued_arm_and_the_actual_control(self):
+        from tests.bench.v22_generated_utility import tasks
+        original = [3, -1, -1]
+        proposal = dict(kind="experiment", command=[4, -1, -1], scope="q")
+        candidate = dict(changed=True, previous=proposal, revised=dict(proposal, scope="alt"), original=original,
+                         rested=[dict(scope="q", redirect="alt")], vote_changed=False,
+                         commands=dict(previous=original, revised=original))
+        changed = dict(candidate, vote_changed=True)
+        unchanged = dict(candidate, changed=False)
+        direct = dict(candidate, original=proposal["command"])
+        batch = dict(opportunities=[candidate, changed, unchanged, direct])
+        self.assertEqual(tasks(batch), [changed])
+        paired = dict(batch, probe_same_command=True)
+        comparison = dict(candidate, commands=dict(probe=proposal["command"], issued=original))
+        self.assertEqual(tasks(paired), [comparison])
+        self.assertEqual(candidate["commands"], {"previous": original, "revised": original})
+        for record in [[], [dict(scope="q", redirect="else")], [dict(scope="other", redirect="alt")]]:
+            with self.assertRaises(ValueError):
+                tasks(dict(paired, opportunities=[dict(candidate, rested=record)]))

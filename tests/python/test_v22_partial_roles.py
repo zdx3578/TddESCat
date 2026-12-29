@@ -1,8 +1,10 @@
 """Conditional common domains need real joint interventions at both ends."""
+from copy import deepcopy
 import unittest
 
-from scripts.v22_reader_branches import charts
-from scripts.v22_transfer_scope import predict
+from scripts.v22_reader_branches import charts, observed_roles
+from scripts.v22_role_removals import challenge, removed, qualify
+from scripts.v22_transfer_scope import digest, predict, learn
 from scripts.v22_partial_roles import compile_roles, sections, partitions
 
 
@@ -101,3 +103,58 @@ class PartialRole(unittest.TestCase):
         result = measure([claim], [claim], [claim], {(6, 2, 0): None})
         self.assertEqual((result["unknown"], result["refuted"], result["supported"]), (1, 0, 0))
         self.assertEqual((result["baseline_unknown"], result["baseline_refuted"]), (1, 0))
+
+
+def supplied():
+    p = panel([(0, 1), (0, 2), (1, 2)])
+    for f in [p["frame"]] + [a["frames"][-1] for a in p["arms"]]:
+        f[0][12] = 3
+    query = dict(frame=[[0, 3, 7, 7, 0]], commands=[[6, 3, 0]], menu=[6])
+
+    def plan(builder):
+        models, rules = builder([p])
+        return dict(training=digest([p]), sections=models[0].get("sections", []), rules=rules,
+                    commands=query["commands"], claims=predict(models, rules, query))
+
+    return [p], query, plan(compile_roles), plan(learn)
+
+
+class RoleRemovals(unittest.TestCase):
+    def test_only_actual_interventions_can_be_withdrawn(self):
+        panels, _, _, _ = supplied()
+        tables = [observed_roles(panels[0])]
+        self.assertRaisesRegex(ValueError, "unpaid", removed, panels, tables, {"forged"})
+        snapshot = deepcopy(panels)
+        self.assertEqual(removed(panels, tables, set(tables[0][1])), [])
+        self.assertEqual(snapshot, panels)
+
+    def test_deleting_support_rebuilds_the_application(self):
+        training, target, current, prior = supplied()
+        case = challenge(training, target, current, prior)
+        self.assertEqual(case["claim"]["after"], [4, 4])
+        self.assertEqual(case["trials"]["single"], case["trials"]["support"])
+        self.assertEqual(len(case["trials"]["condition"]["events"]), 2)
+        self.assertEqual(len(case["trials"]["activated"]["events"]), 3)
+        self.assertEqual(case["trials"]["condition"]["result"], "lost")
+        self.assertEqual(case["trials"]["activated"]["claims"], 0)
+        self.assertIsNone(challenge(training, target, current, current))
+
+    def test_mixed_folds_are_rejected(self):
+        training, target, current, prior = supplied()
+        self.assertRaisesRegex(ValueError, "sample", challenge, training, target, current, dict(prior, training="old"))
+        self.assertRaisesRegex(ValueError, "sample", challenge, training, dict(target, commands=[]), current, prior)
+
+    def test_relearning_a_constant_does_not_expand_an_existing_permission(self):
+        old = dict(command=[6, 2, 0], members=[[2, 0], [3, 0]])
+        claim = dict(old, rule="p", support=[1], after=[4, 4])
+        proof = {"p": {"events": ["same", "other"]}}
+        accepted = qualify(old, {"same"}, [(claim, proof)], {"revoked"})
+        self.assertEqual(accepted, dict(status="accepted", after=[4, 4], covered=["same"]))
+        replacement = dict(claim, support=[2], after=[7, 7])
+        self.assertEqual(qualify(old, {"same"}, [(replacement, proof)], {"same"}),
+                         dict(status="missing_support", after=None, covered=[]))
+        self.assertEqual(qualify(old, {"same"}, [(replacement, proof), (claim, proof)], set())["status"],
+                         "unresolved")
+        self.assertRaisesRegex(ValueError, "withdrawn", qualify, old, {"same"}, [(claim, proof)], {"same"})
+        self.assertRaisesRegex(ValueError, "request", qualify, old, {"same"},
+                               [(dict(claim, members=list(reversed(old["members"]))), proof)], set())

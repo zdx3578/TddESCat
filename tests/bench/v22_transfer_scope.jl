@@ -117,7 +117,7 @@ function apply(proof,frame,origin;exclude=Int[])
     (;after=length(values)==1 ? only(values) : nothing,status,used,support)
 end
 
-function learn(panels)
+function learn(panels;binding=nothing)
     !isempty(panels) && all(p->Set(keys(p))==Set(["frame","arms"]) &&
         all(a->Set(keys(a))==Set(["command","frames"]) && first(a["command"])==6,p["arms"]),panels) ||
         error("Unexpected training fields")
@@ -131,7 +131,7 @@ function learn(panels)
         allunique(commands) || error("Duplicate arm command")
         for m in models
             shapes=Dict(c.id=>c.shape for c in m.charts)
-            for (i,result) in pairs(G.transfer_apply(m,frames[j],commands))
+            for (i,result) in pairs(G.transfer_apply(m,frames[j],commands;binding))
                 event=models[j].events[i]
                 terminal=last(p["arms"][i]["frames"])
                 for c in result.claims
@@ -152,7 +152,7 @@ function learn(panels)
     models,rules
 end
 
-function predict(models,rules,request)
+function predict(models,rules,request;binding=nothing)
     Set(keys(request))==Set(["frame","commands","menu"]) || error("Unexpected application fields")
     frame=T.matrix_frame(request["frame"])
     commands=G.Command[Tuple(Int.(c)) for c in request["commands"]]
@@ -161,7 +161,7 @@ function predict(models,rules,request)
     claims=NamedTuple[]
     for (model,m) in pairs(models)
         shapes=Dict(c.id=>c.shape for c in m.charts)
-        for row in G.transfer_apply(m,frame,commands),c in row.claims
+        for row in G.transfer_apply(m,frame,commands;binding),c in row.claims
             r=index[(shapes[c.chart],c.key)]
             projected=apply(r.proof,frame,first(c.members))
             before=isnothing(c.value) ? nothing : fill(c.value,length(c.members))

@@ -502,6 +502,7 @@ PYTHON_PROBES = {
     "test_v22_review_consumers.": (75, 77),
     "test_v22_finite_capabilities.": (43, 76), "test_v22_paid_chain.": (63, 76),
     "test_v22_lifecycle.": (75, 76, 77), "test_v22_generated_routes.": (26, 29),
+    "test_v22_paid_revisions.": (73, 74, 76),
     "test_v22_guarded_preparations.": (28, 29), "test_v22_generated_successors.": (27, 29, 78),
     "test_v22_generated_delay.": (27, 78), "test_v22_method_chains.": (72, 73, 74),
     "test_v22_revision_binding.": (71, 72, 73),
