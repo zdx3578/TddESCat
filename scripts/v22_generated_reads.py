@@ -13,6 +13,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts.v22_operational import action, digest, legal, require
+from scripts.v22_phase_projection import audit_projection, settle_projection
 from scripts.v22_phase_regions import audit_region, settle_region
 
 
@@ -544,8 +545,10 @@ class Prefix:
                 for i in sites:
                     self.plain[i-1] = expected["projection"]["value"]
             counts[status] += 1
+        phases = list(self.phases())
         require(repairs == issue["repairs"] and self.current.size-touched == issue["untouched"] and
-                list(self.phases()) == issue["phases"], "wrong repair, member or phase")
+                phases == issue["phases"], "wrong repair, member or phase")
+        self.phase_obligations = (tuple(self.command), digest(phases))
         edges = []
         ports = sorted(ports)
         for i, p in enumerate(ports, 1):
@@ -680,7 +683,9 @@ def feedback_result(plan, pending, received, event, observed):
 
 
 class GeneratedReadAudit:
-    def __init__(self, *, strict_regions=True):
+    def __init__(self, *, strict_regions=True, strict_projection=True):
+        require(type(strict_projection) is bool, "invalid phase projection contract")
+        self.strict_projection = strict_projection
         require(type(strict_regions) is bool, "invalid ordered reading contract")
         self.strict_regions = strict_regions
         self.samples = []
@@ -752,7 +757,8 @@ class GeneratedReadAudit:
         excluded = not 1 <= command[0] <= 6 or "isolated_probe" in decision
         if excluded or issue is None:
             require(issue is None and result is None and "generated_read_version" not in decision and
-                    (excluded or (not self.strict_regions and version < 57)), "missing or prohibited generated read")
+                    (excluded or (not self.strict_regions and not self.strict_projection and version < 57)),
+                    "missing or prohibited generated read")
             # An isolated probe earns no use. Its actual, continuous public
             # action still belongs to the same trial archive.
             if boundary == "isolated_probe" and 1 <= command[0] <= 6:
@@ -795,6 +801,7 @@ class GeneratedReadAudit:
         announced = feedback_plan(prefix, self.feedback)
         require(announced == issue["feedback"], "changed correction or suppressed notice")
         region = audit_region(prefix, issue, retired, strict=self.strict_regions)
+        read = audit_projection(prefix, issue, retired, strict=self.strict_projection)
         # The current response is not used before all predictions are reconstructed.
         active = boundary == "continuous"
         expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
@@ -829,10 +836,18 @@ class GeneratedReadAudit:
                 option, = region["options"]
                 counts["region_" + option["kind"]] += 1
                 counts["region_new_edits"] += option["added"]
+        if read is not None:
+            credit = settle_projection(read, sample if active else None)
+            expected["phase_projection"] = credit
+            counts.update({"phase_projection_"+k: v for k, v in credit["counts"].items()})
+            candidate = credit["cells"]["candidate"]
+            counts["phase_projection_fixed"] += candidate["wrong_right"]
+            counts["phase_projection_added"] += candidate["right_wrong"]
         self.predictions = predictions
         require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
         for field, expected_value in expected.items():
-            same = digest(result[field]) == digest(expected_value) if field == "region" else result[field] == expected_value
+            same = (digest(result[field]) == digest(expected_value)
+                    if field in ("region", "phase_projection") else result[field] == expected_value)
             require(same, "incorrect discovery " + field)
         counts.update(checked=1, settled=int(active), boundary=int(not active), waiting=result["waiting"])
         counts.update({k: len(result[k]) for k in ("uses", "failures", "repairs", "omissions", "candidates")})
@@ -864,4 +879,6 @@ class GeneratedReadAudit:
                       registered=len(self.registered), examples=self.examples(prefix, issue, result), orders=orders)
         if region is not None:
             report["region"] = dict(issue=region, settlement=outcome)
+        if read is not None:
+            report["phase_projection"] = credit
         return report

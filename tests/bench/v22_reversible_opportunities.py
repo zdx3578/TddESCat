@@ -133,7 +133,13 @@ def choose(issue, decision, history, ledger, totals):
     return proof
 
 
-def audit(path):
+def audit(path, *, producer=None):
+    # The original compact diagnostic streams carried no build attestation.
+    # They remain confined to their pre-projection scope. They cannot credit
+    # newer clients. Current evidence needs an independently pinned build.
+    from scripts.v22_phase_contract import contract_at, projection_at
+    regions = True if producer is None else contract_at(producer)
+    projected = False if producer is None else projection_at(producer)
     records, totals, cases, proposals = {}, {}, [], []
     previous = prior = current = None
     with gzip.open(path) as stream:
@@ -146,7 +152,8 @@ def audit(path):
                 history, ledger, counts = [], {}, Counter()
                 records[game], totals[game], current = history, counts, game
                 prefix = digest([game])
-                m2, m3 = GeneratedReadAudit(), RouteReview()
+                m2 = GeneratedReadAudit(strict_regions=regions, strict_projection=projected)
+                m3 = RouteReview()
             else:
                 require(current == game and len(history) == step and data["guid"] == prior["guid"],
                         "crossed or missing step")
@@ -196,8 +203,9 @@ if __name__ == "__main__":
     sub.add_argument("steps", type=int)
     sub = commands.add_parser("audit")
     sub.add_argument("archive", type=Path)
+    sub.add_argument("--producer", help="原始构建的完整提交，省略时仅按原诊断口径核验")
     args = parser.parse_args()
     if args.operation == "audit":
-        print(json.dumps(audit(args.archive)[0], sort_keys=True))
+        print(json.dumps(audit(args.archive, producer=args.producer)[0], sort_keys=True))
     else:
         export(args.public, args.steps, sys.stdout.buffer)
