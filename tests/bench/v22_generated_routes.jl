@@ -27,7 +27,7 @@ function walkthrough(disruption;protected=false)
         commands=k<3 ? [k==1 ? one : two] : menu
         predicted=T.discovery_forecasts(d,now,before,commands)
         requirements=T.discovery_requirements(d,now,before)
-        route=G.prepare(book,now,before,commands,predicted,requirements,3;observations=d.samples)
+        route=G.prepare(book,now,before,commands,predicted,requirements,3;observations=d.samples,assess_returns=true)
         # A fixed reference cannot choose an artificial opposite after seeing
         # the offer. Step four returns both the successful and disrupted worlds
         # to the same visible input and leaves any hidden difference unresolved.

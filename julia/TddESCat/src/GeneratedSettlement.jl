@@ -20,7 +20,7 @@ end
 function revision(knowledge,entry,record;include_valid=false)
     p=get(record,"generated_route",nothing)
     isnothing(p) && return nothing
-    p.version in (2,3) && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
+    p.version in (2,3,4) && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
         p.scope==semantic_hash(p.reads) && issorted(p.reads) && allunique(p.reads) ||
         error("Mismatched source scope on generated route")
     isempty(p.reads) && return nothing
@@ -120,6 +120,8 @@ function settle!(book,order,before,resulting)
     outside=error_count=nothing
     target=Set{Point}()
     status=nothing
+    outcome=nothing
+    measure=get(order,:version,2)>=4
     if !boundary
         predicted=copy(source)
         for r in order.predictions
@@ -165,19 +167,30 @@ function settle!(book,order,before,resulting)
             if status=="ready"
                 leg=Dict(e.members=>(;e.id,e.prior,e.value) for e in matched(order,checks))
                 book.live=(;event,p.command,p.effect,p.plan,leg,sources=sort!(unique([event;p.plan.sources])))
+                if measure
+                    hits(frame)=count(q->at(frame,q...)==p.effect.value,p.effect.members)
+                    baseline=(;order.before,prior=hits(source),ready=hits(last_frame))
+                    book.live=merge(book.live,(;measure=baseline))
+                end
             end
         elseif p.kind=="continue"
             opened==p.opened==order.before || error("Continuation outlived its antecedent")
             status=boundary ? "boundary" : any(c->c.id==p.effect.id && c.matched===true,checks) ?
                 "executed" : "refuted"
-            status=="executed" && finish!(book,live,order,checks,event)
+            if status=="executed"
+                finish!(book,live,order,checks,event)
+                if measure
+                    outcome=assess_handoff!(book,live,p,event,last_frame,
+                        actual.levels_completed-prev.levels_completed)
+                end
+            end
         end
     end
     withdrawn=!isnothing(p) && status in ("violated","refuted") ? p.proof : nothing
     isnothing(withdrawn) || (book.failed[withdrawn]=event)
     boundary || get(order,:version,2)<3 || account!(book,order,checks,event)
     uses=feedback(book,order,checks,event,boundary,actual.available_actions)
-    handoff=(;status,opened)
+    handoff=measure ? (;status,opened,outcome) : (;status,opened)
     book.last=event
     boundary && clear!(book)
     (;event,order.before,order.selected,order.served,order.question,checks,handoff,

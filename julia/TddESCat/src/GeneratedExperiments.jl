@@ -150,7 +150,8 @@ function priority(book,p)
 
 end
 
-function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),observations=())
+function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),
+        observations=(),assess_returns=false)
     menu=unique(Command[c for c in commands if admissible(c,obs)])
     allowed=Set(menu)
     frame=last(obs.frames)
@@ -188,7 +189,8 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
         isempty(intersect(p.trial.events,invalid))),offered)
     answered=resolved!(book,offered,predictions,domain)
     rested=observed_uses(book,offered,domain,observations)
-    winner=choose(book,offered,rested)
+    ordinary=choose(book,offered,rested)
+    winner,reconsidered=assess_returns ? reconsider(book,ordinary,offered,frame,domain) : (ordinary,nothing)
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))
     offers=isnothing(offer) ? () : (offer_for(before,offer),)
@@ -196,7 +198,9 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
         isnothing(offer.trial) || union!(domain,offer.trial.events)
         isnothing(offer.opened) || union!(domain,book.live.sources)
     end
-    (;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,rested,reads=sort!(collect(domain)))
+    route=(;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,rested,
+        reads=sort!(collect(domain)))
+    assess_returns ? merge(route,(;reconsidered)) : route
 end
 
 function freeze(route,ar;lookup=nothing)
@@ -233,7 +237,8 @@ function freeze(route,ar;lookup=nothing)
             end
         end
     end
-    (;version=3,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
+    issue=(;version=3,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
         route.joins,route.answered,route.rested,experiments=length(route.experiments),plans=length(route.plans),
         predictions,route.reads,scope=semantic_hash(route.reads))
+    hasproperty(route,:reconsidered) ? merge(issue,(;version=4,route.reconsidered)) : issue
 end
