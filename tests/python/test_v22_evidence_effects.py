@@ -474,6 +474,19 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             self.assertEqual(result["rates"]["reread_equal"]["hits"], 25)
             self.assertEqual(result, verify_collection(self.public, rows, launch=seal))
+            # Repeat the same checks against the four byte-exact documents
+            # produced by the native public collector.
+            from scripts.v22_collection_io import save_large
+            seal.update(scope="bounded_diagnostics", step_health_version=1, window_storage="json-gzip-v2")
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                save_large(self.public/f"checks/{row['game']}/status.json", row)
+            save_large(self.public/"checks/collection.json", rows)
+            save_large(self.public/"captures/collection-end.json", dict(ending=seal, rows=rows))
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
             self.assertEqual(rows[0]["health"]["evidence"]["tasks"]["75"]["state"], "awaiting_batch")
             # A discarded RESET is never a second completed attempt. Its missing
             # receipt must still invalidate the entire batch, even with no action charge.

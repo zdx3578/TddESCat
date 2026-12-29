@@ -220,6 +220,8 @@ def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
 
 
 def run_game(work):
+    from scripts.v22_collection_io import save_large
+
     game, directory, report, bundle, seal, protocol = work
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
     if row.get("public"):
@@ -236,7 +238,7 @@ def run_game(work):
                         "Category progress did not cover this attempt")
             row["receipts"] = detail
             row["health"] = health.finish(detail)
-            save(report/game/"health.json", row["health"])
+            save_large(report/game/"health.json", row["health"])
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)
@@ -252,7 +254,7 @@ def run_game(work):
         except Exception:
             row["reflection_error"] = traceback.format_exc()
             print(game, "reflection_error", row["reflection_error"], flush=True)
-    save(report/game/"status.json", row)
+    save_large(report/game/"status.json", row)
     return row
 
 
@@ -290,6 +292,8 @@ def collection_order(games, responses):
 
 
 def public(context, seal, dispatch_history=None):
+    from scripts.v22_collection_io import CollectionPublication, publish_rows
+
     directory = context.output/"captures"
     report = context.output/"checks"
     directory.mkdir()
@@ -305,13 +309,14 @@ def public(context, seal, dispatch_history=None):
     with collectors(context.jobs) as pool:
         completed = dispatch_public(pool, ordered, context.jobs, context.config["resources"], report/"dispatch.json")
     rows = collection_order(context.games, completed)
-    save(report/"collection.json", rows)
+    publish_rows(context.output, rows)
     closing = context.identity()["launch"]
-    save(directory/"collection-end.json", dict(ending=closing, rows=rows))
+    publish_rows(context.output, rows, ending=closing)
     require(seal == closing, "Production build changed during collection")
-    passed = batch(directory, report/"batch", jobs=context.jobs)
+    publication = CollectionPublication(context.output, seal, rows)
+    passed = batch(directory, report/"batch", jobs=context.jobs, publication=publication)
     planned = len(rows)*seal["budget"]
-    original = json.loads((report/"batch/summary.json").read_bytes())
+    original = publication.read_batch()
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
     if totals is not None:

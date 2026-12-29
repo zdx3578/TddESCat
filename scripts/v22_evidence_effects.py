@@ -996,6 +996,8 @@ def _review_attempt(work):
 
 def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     """Final independent closure, outside the immutable in-game health snapshot."""
+    from scripts.v22_collection_io import CollectionPublication, streamed
+
     root = Path(root).resolve(strict=True)
     manifest = read(root, "manifest.json")
     seal = manifest["launch"]
@@ -1007,22 +1009,32 @@ def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     start = read(root, "checks/manifest.json")
     workers = start.pop("workers")
     require(type(workers) is int and workers > 0 and start == seal, "75 different verification configuration")
-    # Normalize in-memory Counters and integer map keys exactly as persisted by the collector.
-    persisted = json.loads(json.dumps(rows, allow_nan=False))
-    require([row["game"] for row in persisted] == seal["games"]
-            and read(root, "checks/collection.json") == persisted
-            and read(root, "captures/collection-end.json") == dict(ending=seal, rows=persisted),
-            "75 open batch or changed closing seal")
+    if streamed(seal):
+        # Independently re-encode every original status. The caller's
+        # earlier publication cannot confer verification credit here.
+        publication = CollectionPublication(root, seal, rows)
+        publication.closing(root/"captures", seal)
+        persisted = rows
+        batch = publication.read_batch()
+        work = [(game, root, seal, digest) for game, digest in publication.statuses.items()]
+    else:
+        # Historic unformatted records can only be compared as normalized JSON.
+        persisted = json.loads(json.dumps(rows, allow_nan=False))
+        require([row["game"] for row in persisted] == seal["games"]
+                and read(root, "checks/collection.json") == persisted
+                and read(root, "captures/collection-end.json") == dict(ending=seal, rows=persisted),
+                "75 open batch or changed closing seal")
+        batch = read(root, "checks/batch/summary.json")
+        work = []
+        for row in persisted:
+            game = row["game"]
+            raw = read_public_file(root, f"checks/{game}/status.json")[0]
+            require(json.loads(raw) == row, "75 replaced game report "+game)
+            work.append((game, root, seal, sha256(raw).hexdigest()))
+            del raw
     require(evidence_batch(persisted), "75 missing independent game readings")
-    verify_batch_charges(read(root, "checks/batch/summary.json"), seal, persisted)
-    work = []
-    for row in persisted:
-        game = row["game"]
-        raw = read_public_file(root, f"checks/{game}/status.json")[0]
-        require(json.loads(raw) == row, "75 replaced game report "+game)
-        work.append((game, root, seal, sha256(raw).hexdigest()))
-        del raw
-    del persisted
+    verify_batch_charges(batch, seal, persisted)
+    del persisted, batch
     completed_reviews = review_cases(root/"captures", work, _review_attempt, jobs, journal)
     attempts = [a for result in completed_reviews for a in result["attempts"]]
     require(len({tuple(a["service"]) for a in attempts}) == len(attempts), "75 reused native process")
