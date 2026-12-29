@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "registered": "2026-12-30T07:42:42+08:00",
+  "parent_build": "dedf85c4ae53b80475d1b4fb1290bbe374d41a76",
+  "source": "29-object-study.json",
+  "source_sha256": "5a820b71d5aef2af6ba361ca06be01888b293294f7c10843210abdfd1ff221bf",
+  "cohort": "legacy",
+  "raw_schedule": "29-phase-holdout-intent.json",
+  "raw_sha256": "5fa317bcac1f7bca27037ac494571179e6837ae425d843e267a43d0e79e13a9e",
+  "disclosure": "All original actions, phase requests and aggregate future measurements have already been observed. Historical comparison only. No reading or charging R11/R12 or any fresh runs.",
+  "known": {"actions": 7500, "unobserved_groups": 2759, "unobserved_slots": 38922, "first_return": 903, "old_reader_return": 145, "no_reader_return": 758, "same_reader_unknown": 29, "no_reader_unknown": 470},
+  "trigger": "An original, authorized phase use had no frame on the corresponding confirmed response. Preserve the entire issued group, request, pre-colour, phase, origin and exact command. Boundaries, interrupted histories and revoked inputs cannot supply a trigger.",
+  "opportunity": "The first later original issue of the same full command with all original members at their pre-colour. Do not create an extra colour call where a current original role already covers that slot. No future observations or labels in the issuer.",
+  "task": "Compile the historical predicate that the paid upper bound covers the requested observation time, using the current typed conflict solver. A positive comparison authorizes trying the public read, a negative comparison defers, uncertainty stays distinct. The original endpoint, phase, projection and command have priority and keep their full outcomes.",
+  "arms": ["latest same complete command", "always attempt the outstanding read", "current complete-member projection including its no_frame status", "learned availability", "withhold only the earlier unknown-use notice"],
+  "measures": [
+    "count all triggers, absences, partial overlap, available frames, missing frames, boundaries, unanswered programs and retirements",
+    "price unnecessary attempts, missed observable slots and actual extra colour reads separately",
+    "report issued values agreeing and disagreeing with original request without counting later answers as corrections of the original missing result",
+    "failure, notice, generated condition, disposition, measured effect, individual withdrawals and later regeneration in chronological order",
+    "report first returns separately from newly generated follow-up and revision trials"
+  ],
+  "authority": "separate public observation use only, no command, no override, no future label, no credit for previously measured positions"
+}
