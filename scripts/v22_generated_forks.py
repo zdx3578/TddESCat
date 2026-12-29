@@ -223,7 +223,8 @@ def _metrics(samples):
                     counts[role+"_conflict"] += int(bool(entry["conflict"]))
         for field in ("comparable", "joint", "separates", "reversed"):
             counts[field] += int(row[field])
-        counts.update(directional=int(row["separates"] and row["joint"]),
+        counts.update(paid_change=int(row["mode"] == "changed" and row["served"] and row["reproduced"] is True),
+                      directional=int(row["separates"] and row["joint"]),
                       replicated=int(row["replicated"] is True),
                       selected_only=int(row["own_goal"] == [True, False]),
                       alternative_only=int(row["own_goal"] == [False, True]),
@@ -270,11 +271,18 @@ def statistics(reports, options):
             sample = rng.choices(clusters, k=len(clusters))
             intervals.append(sum(r["directional"]-r["reversed"] for r in sample)/sum(r["separates"] for r in sample))
         intervals.sort()
-    return dict(counts=_metrics(cases), reuse=sum(r["reuse"] is not None for r in receipts),
+    modes = ("changed", "retained", "replicated", "indirect")
+    kinds = ("experiment", "prepare", "continue")
+    require(all(c["kind"] in kinds and c["mode"] in modes for c in cases), "unattributed intervention")
+    counted = _metrics(cases)
+    return dict(counts=counted, reuse=sum(r["reuse"] is not None for r in receipts),
+                exercised=any(c["comparable"] and c["mode"] != "replicated" for c in cases),
                 extra_arms=2*sum(r["reuse"] is None for r in receipts), by_game=game_scores,
                 by_action={i: _metrics([x for x in cases if x["selected"][0] == i]) for i in range(1, 8)},
-                by_mode={k: _metrics([x for x in cases if x["mode"] == k])
-                         for k in ("changed", "retained", "replicated", "indirect")},
+                by_mode={k: _metrics([x for x in cases if x["mode"] == k]) for k in modes},
+                by_kind={k: _metrics([x for x in cases if x["kind"] == k]) for k in kinds},
+                by_kind_mode={k: {m: _metrics([x for x in cases if x["kind"] == k and x["mode"] == m])
+                                   for m in modes} for k in kinds},
                 coordinates=[dict(command=list(c), counts=_metrics(group)) for c, group in sorted(coordinates.items())],
                 control=control(cases, options),
                 repeated_scopes=len(repeats), stable_scopes=sum(all(x["joint"] for x in r) for r in repeats),

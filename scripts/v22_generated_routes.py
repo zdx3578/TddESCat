@@ -28,7 +28,7 @@ def probe_for(before, offer):
 def verify_service(decision, contract, event, check):
     issue, paid = decision["generated_route"], check["generated_route"]
     probe = probe_for(issue["before"], issue["offer"])
-    require(issue["version"] == 1 and issue["served"] is True and paid["served"] is True
+    require(issue["version"] in (1, 2) and issue["served"] is True and paid["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_generated_route"
             and contract["subject"] == [probe["scope"]] and contract["queries"] == []
             and contract["before_ref"] == issue["before"] == paid["before"] == event["before_ref"]
@@ -283,6 +283,7 @@ class RouteReview:
     """An independent state machine. Only verified, issued events enter its history."""
 
     def __init__(self):
+        self.version = None
         self.scheduled = []
         self.issued = []
         self.reset()
@@ -291,6 +292,8 @@ class RouteReview:
         self.anchor = None
         self.live = None
         self.failed = set()
+        self.retired = {}
+        self.returned = {}
         self.paid = set()
         self.pending = {}
         self.stats = defaultdict(lambda: dict(closed=0, used=0, avoided=0, events=[]))
@@ -332,7 +335,11 @@ class RouteReview:
         issue = decision["generated_route"]
         arb = decision["task_arbitration"]
         before, selected = event["before_ref"], list(action(event["action"]))
-        require(issue["version"] == 1 and issue["before"] == before and issue["selected"] == selected
+        if self.version is None:
+            self.version = issue["version"]
+        require(issue["version"] == self.version and self.version in (1, 2)
+                and ("answered" in issue) == (self.version == 2), "changed generated route journal")
+        require(issue["before"] == before and issue["selected"] == selected
                 and selected[0] in range(1, 7) and legal(selected, frame, menu)
                 and list(action(arb["choice"]["action"])) == selected, "wrong route prefix or command")
         replay = [x for x in (arb.get("source_replay") or {}).get("contrasts", ()) if x["source"] == "generated_route"]
@@ -360,6 +367,8 @@ class RouteReview:
             require(actual == expected and len(actual) == len(row["effects"]), "changed member prediction or evidence")
             projections[tuple(c)] = expected
         reads = set(decision["generated_reads"]["reads"])
+        if self.version == 2:
+            self.resolutions(issue, decision, frame, samples, projections, prefix, reads)
         if offer:
             p, = candidates
             probe = probe_for(before, offer)
@@ -402,6 +411,54 @@ class RouteReview:
                 and reads <= set(check["read_events"]), "late read or changed scope")
         return projections
 
+    @staticmethod
+    def confirmed(issue, checks):
+        paid = {r["id"] for r in checks if r["matched"] is True}
+        return {tuple(map(tuple, e["members"])): e for row in issue["predictions"]
+                if row["command"] == issue["selected"] for e in row["effects"]
+                if e["id"] in paid and e["phase"] == 0 and e["prior"] != e["value"]
+                and not e["guards"] and not e["rivals"]}
+
+    def finish(self, live, issue, checks, event):
+        for members, second in self.confirmed(issue, checks).items():
+            first = live["leg"].get(members)
+            if not first or (first["value"], first["prior"]) != (second["prior"], second["value"]):
+                continue
+            key = (tuple(live["command"]), tuple(issue["selected"]), second["id"])
+            self.returned[key] = dict(opened=live["event"], event=event, predecessor=first["id"])
+
+    def resolutions(self, issue, decision, frame, samples, projections, prefix, reads):
+        """Rebuild all already-answered inverse pairs from their separate raw receipts."""
+        expected = {}
+        if issue["plans"] and self.returned:
+            admitted = {action(r["action"]) for r in decision["candidates"]}
+            tables = projections.copy()
+            for (command, caller, program), old in self.returned.items():
+                if command not in admitted or caller not in admitted or not {old["event"], old["opened"]} <= reads:
+                    continue
+                if command not in tables:
+                    tables[command] = frozen_effects(samples, frame, list(command), prefix=prefix)
+                first = tables[command].get(old["predecessor"])
+                if not first or first["guards"] or first["rivals"] or old["opened"] not in first["sources"]:
+                    continue
+                sites = [x+1 + y*frame.shape[1] for x, y in first["members"]]
+                prior, value = first["value"], first["prior"]
+                require(digest([sites, 0, prior, value]) == program, "incorrect inverse program")
+                # Any other answer at the same member input needs an external
+                # guard or an unresolved reading. Either opens a new question.
+                rows = [r for r in samples if tuple(r.command) == caller
+                        and all(r.prior[k-1] == prior for k in sites)]
+                if not any(r.event == old["event"] for r in rows) or any(
+                        r.edits.get(k) != 256*prior+value for r in rows for k in sites):
+                    continue
+                guards = [[x, y, prior] for x, y in first["members"]]
+                scope = digest(["prepare", list(command), first["members"], guards, 0, prior, value, list(caller)])
+                expected[scope] = dict(old, scope=scope, program=program, command=list(command), caller=list(caller))
+        reported = {r["scope"]: r for r in issue["answered"]}
+        require(expected == reported and len(reported) == len(issue["answered"])
+                and (issue["offer"] or {}).get("scope") not in expected,
+                "reused a settled inverse or suppressed a new question")
+
     def close(self, issue, event_id, readings, boundary, menu):
         closed, reused = [], []
         current = {e["key"]: e for e in readings}
@@ -426,8 +483,38 @@ class RouteReview:
             key = issue["offer"]["trial"]["key"]
             new = current[key]
             if new["matched"] is not None:
-                self.pending[key] = dict(event=event_id, command=issue["selected"], value=new["value"])
+                self.pending[key] = dict(event=event_id, command=issue["selected"], value=new["value"],
+                                         program=new["id"])
         return closed, reused
+
+    def evidence(self, offer, previous, event, readings, closed, reused):
+        """Keep one attributed use per receipt. Missing uses earn no credit."""
+        proposal = None
+        if offer:
+            old = self.retired.get(offer["scope"])
+            revisions = [old["event"]] if old and old["proof"] != offer["proof"] else []
+            sources = set(offer["effect"]["sources"])
+            if offer["plan"]:
+                sources.update(offer["plan"]["sources"])
+            if offer["opened"]:
+                sources.add(offer["opened"])
+            if offer.get("trial"):
+                sources.update(offer["trial"]["events"])
+            proposal = dict(program=offer["effect"]["id"], proof=offer["proof"], sources=sorted(sources),
+                            opened=offer["opened"], revisions=revisions)
+        end = used = None
+        if closed:
+            k = closed[0]
+            end = dict(key=k, opened=previous[k]["event"], event=event, program=previous[k]["program"],
+                       current_program=None, old=None, current=None, prior=None, actual=None, avoided=None)
+            if reused:
+                first = reused[0]
+                k = first["key"]
+                current = next(r for r in readings if r["key"] == k)
+                used = dict(first, program=previous[k]["program"], current_program=current["id"])
+                if k == end["key"]:
+                    end = used
+        return dict(proposal=proposal, closed=end, reused=used)
 
     def verify(self, event, decision, check, prior, data, boundary, samples, step, prefix):
         issue = decision.get("generated_route")
@@ -448,7 +535,8 @@ class RouteReview:
         event_id = event["event_id"]
         paid = issue["offer"] if issue["served"] else None
         cut = boundary != "continuous"
-        opened = self.live and self.live["event"]
+        live = self.live
+        opened = live and live["event"]
         status = ("boundary" if cut else "expired") if opened else None
         self.live = None
         frames = [np.asarray(f, dtype=np.uint8) for f in data["frame"]]
@@ -472,10 +560,13 @@ class RouteReview:
                     status = "violated" if damage else "ready" if met else "refuted"
                     if status == "ready":
                         self.live = dict(event=event_id, sources=sorted({event_id, *p["sources"]}),
-                                         plan=p, target=paid["effect"]["id"])
+                                         plan=p, target=paid["effect"]["id"], command=selected,
+                                         leg=self.confirmed(issue, checks))
             if paid["kind"] == "continue":
                 met = any(r["id"] == paid["effect"]["id"] and r["matched"] is True for r in checks)
                 status = "boundary" if cut else "executed" if met else "refuted"
+                if status == "executed":
+                    self.finish(live, issue, checks, event_id)
             if not cut:
                 changes = frames[-1] != frame
                 for x, y in target:
@@ -484,7 +575,14 @@ class RouteReview:
         withdrawn = paid["proof"] if paid and status in ("violated", "refuted") else None
         if withdrawn:
             self.failed.add(withdrawn)
+        previous = self.pending.copy()
         closed, reused = self.close(issue, event_id, checks, cut, data["available_actions"])
+        evidence = self.evidence(issue["offer"], previous, event_id, checks, closed, reused)
+        evidence["answered"] = next(iter(issue.get("answered", ())), None)
+        if withdrawn:
+            self.retired[paid["scope"]] = dict(event=event_id, proof=withdrawn)
+        elif paid and not cut:
+            self.retired.pop(paid["scope"], None)
         if cut:
             self.reset()
         progress = data["levels_completed"]-prior["levels_completed"]
@@ -503,7 +601,10 @@ class RouteReview:
                    pair=plan and plan["id"], mode=plan and plan["mode"],
                    offered=issue["offer"] and issue["offer"]["command"], boundary=boundary,
                    pending_by_action=Counter(r["command"][0] for r in self.pending.values()),
-                   withdrawn=withdrawn, menu=prior["available_actions"])
+                   closed_by_action=Counter(previous[k]["command"][0] for k in closed),
+                   answered_by_action=Counter(r["command"][0] for r in issue.get("answered", ())),
+                   withdrawn=withdrawn, menu=prior["available_actions"], evidence=evidence,
+                   answered=len(issue.get("answered", ())), version=issue["version"])
         self.issued.append(row)
         return row
 
@@ -562,10 +663,12 @@ def paired_request(event, issue, frame, projections, step, prefix):
 
 
 def summary(rows):
+    rows = list(rows)
     observations = [r["generated_route"] for r in rows if r.get("generated_route")]
     counts = Counter(reviewed=len(observations))
     for r in observations:
         counts.update(issued=int(r["served"]), changed=int(r["changed"]), paired=int(bool(r["pair"])),
+                      answered=r.get("answered", 0),
                       checks=r["checks"], matched=r["matched"], unread=r["unread"], damage=r["damage"],
                       closed=r["closed"], reused=r["reused"], avoided=r["avoided"], progress=r["progress"],
                       withdrawn=int(bool(r["withdrawn"])), exact=int(r["error"] == 0),
@@ -578,7 +681,7 @@ def summary(rows):
         if r["handoff"]:
             counts["handoff_"+r["handoff"]] += 1
     if observations:
-        counts["pending_at_end"] = observations[-1]["pending"]
+        counts["pending_at_end"] = (rows[-1].get("generated_route") or {}).get("pending", 0)
     return counts
 
 
@@ -590,7 +693,7 @@ def by_action(rows):
                     and row["generated_route"]["selected"][0] == code]
         scores = summary(selected)
         for key in list(scores):
-            if key.startswith("offered_"):
+            if key.startswith("offered_") or key in ("closed", "answered"):
                 del scores[key]
         scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
                       no_answer=0, incomparable=0, declined=0, excluded=0)
@@ -601,6 +704,14 @@ def by_action(rows):
             continue
         for code in audit["menu"]:
             results[code].update(menus=1, excluded=int(code == 7))
+        # A missing command can close a previous experiment. A confirmed
+        # inverse can release an unrelated command. Attribute both to the
+        # original question even if a different command won this round.
+        for key in ("answered", "closed"):
+            owners = audit.get(key+"_by_action", {audit["selected"][0]: audit.get(key, 0)})
+            require(sum(owners.values()) == audit.get(key, 0), "lost source of a closed question")
+            for code, n in owners.items():
+                results[int(code)][key] += n
         if audit["offered"]:
             results[audit["offered"][0]].update(offers=1, declined=int(not audit["served"]),
                                                 **{"offered_"+audit["kind"]: 1})
@@ -609,7 +720,8 @@ def by_action(rows):
             no_answer=int(not boundary and audit["checks"] == audit["unread"]))
     last = (rows[-1].get("generated_route") or {}) if rows else {}
     for code, counts in results.items():
-        counts["pending_at_end"] = last.get("pending_by_action", {}).get(code, 0)
+        waiting = last.get("pending_by_action", {})
+        counts["pending_at_end"] = waiting.get(code, waiting.get(str(code), 0))
     return results
 
 

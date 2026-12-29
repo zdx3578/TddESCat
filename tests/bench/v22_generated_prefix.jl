@@ -52,6 +52,7 @@ function replay(request)
     D.begin!(d,"e0",last(current.frames))
     results=NamedTuple[]
     pending=nothing
+    ablation=nothing
     function advance!(next)
         event="e$(length(d.samples)+1)"
         diff=A.action_frame_diff(event,d.before,T.action_key(next.action),last(current.frames),next.frames)
@@ -67,6 +68,11 @@ function replay(request)
         if !haskey(stage,"issued")
             stage===last(request["branch"]) || error("An unissued stage has no successor")
             pending=decision
+            if get(stage,"ablate_returns",false)
+                without=deepcopy(book)
+                empty!(without.returned)
+                ablation=offer(d,without,prefix,current,Tuple(Int.(stage["reference"])))
+            end
             break
         end
         next=observation(stage["issued"])
@@ -78,7 +84,7 @@ function replay(request)
         push!(results,(;decision,check))
         advance!(next)
     end
-    (;results,pending)
+    (;results,pending,ablation)
 end
 
 N.with_backend(N.contract()) do

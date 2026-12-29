@@ -7,6 +7,7 @@ Base.@kwdef mutable struct GeneratedRouteJournal
     pending::Dict{String,NamedTuple}=Dict()
     stats::Dict{String,NamedTuple}=Dict()
     failed::Dict{String,String}=Dict()
+    returned::Dict{Tuple{Command,Command,String},NamedTuple}=Dict()
     attempted::Dict{String,Int}=Dict()
     paid::Dict{String,Int}=Dict()
 end
@@ -184,6 +185,7 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     end
     filter!(p->!haskey(book.failed,p.proof) && (isnothing(p.trial) ||
         isempty(intersect(p.trial.events,invalid))),offered)
+    answered=resolved!(book,offered,predictions,domain)
     winner=isempty(offered) ? nothing : argmax(p->priority(book,p),offered)
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))
@@ -192,7 +194,7 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
         isnothing(offer.trial) || union!(domain,offer.trial.events)
         isnothing(offer.opened) || union!(domain,book.live.sources)
     end
-    (;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,reads=sort!(collect(domain)))
+    (;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,reads=sort!(collect(domain)))
 end
 
 function freeze(route,ar;lookup=nothing)
@@ -226,7 +228,7 @@ function freeze(route,ar;lookup=nothing)
             end
         end
     end
-    (;version=1,route.before,selected,without,changed,served,question,route.offer,route.rebind,
-        route.joins,experiments=length(route.experiments),plans=length(route.plans),
+    (;version=2,route.before,selected,without,changed,served,question,route.offer,route.rebind,
+        route.joins,route.answered,experiments=length(route.experiments),plans=length(route.plans),
         predictions,route.reads,scope=semantic_hash(route.reads))
 end

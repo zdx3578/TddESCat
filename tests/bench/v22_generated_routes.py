@@ -49,6 +49,11 @@ def verify(sequence):
 
     for i, r in enumerate(sequence):
         issue = r["decision"]["generated_route"]
+        if issue.get("answered"):
+            reject(i, lambda t: t["decision"]["generated_route"]["answered"].clear())
+            reject(i, lambda t: t["decision"]["generated_route"]["answered"][0].update(event="future"))
+            reject(i, lambda t: t["decision"]["generated_route"]["answered"][0].update(predecessor="other"))
+            reject(i, lambda t: t["decision"]["generated_route"].pop("answered"))
         if not issue["served"]:
             continue
         reject(i, lambda t: t["decision"]["generated_route"].update(changed=not issue["changed"]))

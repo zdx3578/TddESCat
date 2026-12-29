@@ -90,7 +90,77 @@ function test_routes()
             renewed=freeze(request;base=arm)
             paid=G.settle!(journal,renewed,arrived,next(now,"e4";before="e3"))
             @test paid.handoff.status=="executed" && only(paid.checks).matched
+            learn!(4,role,changed,initial)
+            after=T.discovery_forecasts(d,now,"e4",[arm,role])
+            nextneeds=T.discovery_requirements(d,now,"e4")
+            repeat=prepare(journal,after,nextneeds;before="e4",o=now,commands=[arm,role])
+            @test !isempty(repeat.plans) && isempty(repeat.offers)
+            @test only(repeat.answered).opened=="e3" && only(repeat.answered).event=="e4"
+            @test only(repeat.answered).program==renewed.offer.effect.id
+            @test only(repeat.answered).scope==locked.offer.scope
+            @test length(journal.paid)==2 && journal.paid["prepare"]==journal.paid["continue"]==1
+            abstain=freeze(repeat)
+            @test !abstain.served && abstain.selected==role && abstain.answered==repeat.answered
+            fresh=prepare(G.Memory(),after,nextneeds;before="e4",o=now,commands=[arm,role])
+            @test fresh.offer.kind=="prepare" && freeze(fresh).selected==arm
+            G.align!(journal,"e0")
+            G.align!(journal,"e1")
+            @test !isempty(prepare(journal,after,nextneeds;before="e4",o=now,commands=[arm,role]).offers)
         end
+    end
+    @testset "同一次已收正反作用同时核销多项问题，部分命中、新证据及保护域不可代用" begin
+        second=[(0,1),(1,1)]
+        b=effect("b",4,7,"u";members=second)
+        u=effect("first",2,1,"v";guards=[(x,y,2) for (x,y) in pair])
+        v=effect("second",7,4,"v";members=second,guards=[(x,y,7) for (x,y) in second])
+        undo(e)=merge(e,(;guards=NTuple{3,Int}[]))
+        book=G.Memory()
+        plan=prepare(book,[row(arm,a,b)],[row(role,u,v)])
+        locked=freeze(plan)
+        middle=next(obs(UInt8[2 2 3;7 7 5];command=arm))
+        G.settle!(book,locked,entry(obs(),"before"),middle)
+        saved=T.parse_json(T.JSON.json(T.pack_cognition(book)))
+        restored=T.unpack_cognition(saved)
+        @test restored.live==book.live
+        fields=saved["nodes"][saved["root"][2]][3]
+        deleteat!(fields,findfirst(==(:returned),fieldnames(G.Memory)))
+        @test_throws "Cognitive field schema changed" T.unpack_cognition(saved)
+        call=prepare(book,[row(role,undo(u),undo(v);before="after",history=[reads;"after"])];
+            o=middle.observation,before="after",remaining=1)
+        paid=freeze(call;base=arm)
+        missing=deepcopy(book)
+        torn=copy(front)
+        torn[2,1]=8
+        G.settle!(missing,paid,middle,next(obs(torn),"return";before="after"))
+        G.settle!(book,paid,middle,next(obs(),"return";before="after"))
+        G.settle!(restored,paid,middle,next(obs(),"return";before="after"))
+        @test length(book.returned)==2 && length(missing.returned)==1
+        @test restored.returned==book.returned
+        together(e,id)=merge(e,(;sources=[only(e.sources),id],evidence=[(;value=e.value,sources=[only(e.sources),id])]))
+        one=map(e->together(e,"after"),[a,b])
+        two=[together(u,"return"),together(v,"return")]
+        here(c,es)=row(c,es...;before="return",history=[reads;"after";"return"])
+        propose(state=book;first=one,last=two,c=arm)=
+            prepare(state,[here(c,first)],[here(role,last)];before="return")
+        covered=propose()
+        complete=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(book))))
+        @test propose(complete).answered==covered.answered
+        @test length(covered.answered)==length(covered.plans)==2 && isempty(covered.offers)
+        @test Set(p.program for p in covered.answered)==Set(["first","second"])
+        @test length(book.attempted)==2 && book.paid["prepare"]==book.paid["continue"]==1
+        @test propose(missing).offer.effect.id=="second"
+        @test isempty(propose(;first=[a,b]).answered)
+        @test isempty(propose(;last=[u,v]).answered)
+        @test isempty(propose(;c=click).answered)
+        other=merge(two[2],(;guards=[v.guards;(2,0,3)]))
+        @test propose(;last=[two[1],other]).offer.effect.id=="second"
+        rival=effect("b",4,7,"after";members=second,other=8)
+        @test length(propose(;first=[one[1],rival]).answered)==1
+        @test propose(;first=[one[1],rival]).offer.kind=="experiment"
+        without=deepcopy(book)
+        empty!(without.returned)
+        @test freeze(propose(without)).selected==arm
+        @test freeze(covered).selected==role
     end
     @testset "问题来自真实分歧，固定前缀去掉新供方，按首次实收再用核用途" begin
         book=G.Memory()

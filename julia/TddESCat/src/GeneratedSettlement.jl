@@ -20,7 +20,7 @@ end
 function revision(knowledge,entry,record;include_valid=false)
     p=get(record,"generated_route",nothing)
     isnothing(p) && return nothing
-    p.version==1 && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
+    p.version==2 && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
         p.scope==semantic_hash(p.reads) && issorted(p.reads) && allunique(p.reads) ||
         error("Mismatched source scope on generated route")
     isempty(p.reads) && return nothing
@@ -83,7 +83,7 @@ end
 function clear!(book)
     book.anchor=""
     book.live=nothing
-    for table in (book.pending,book.stats,book.failed,book.attempted,book.paid)
+    for table in (book.pending,book.stats,book.failed,book.returned,book.attempted,book.paid)
         empty!(table)
     end
 end
@@ -150,7 +150,8 @@ function settle!(book,order,before,resulting)
             outside=count(edit->edit[1:2] ∉ target,A.edits(source,last_frame))
         end
     end
-    opened=isnothing(book.live) ? nothing : book.live.event
+    live=book.live
+    opened=isnothing(live) ? nothing : live.event
     book.live=nothing
     if !isnothing(opened)
         status=boundary ? "boundary" : "expired"
@@ -162,12 +163,14 @@ function settle!(book,order,before,resulting)
             status=boundary ? "boundary" : !isempty(damage) ? "violated" :
                 all(c->visible(last_frame,c),p.plan.wanted) ? "ready" : "refuted"
             if status=="ready"
-                book.live=(;event,p.effect,p.plan,sources=sort!(unique([event;p.plan.sources])))
+                leg=Dict(e.members=>(;e.id,e.prior,e.value) for e in matched(order,checks))
+                book.live=(;event,p.command,p.effect,p.plan,leg,sources=sort!(unique([event;p.plan.sources])))
             end
         elseif p.kind=="continue"
             opened==p.opened==order.before || error("Continuation outlived its antecedent")
             status=boundary ? "boundary" : any(c->c.id==p.effect.id && c.matched===true,checks) ?
                 "executed" : "refuted"
+            status=="executed" && finish!(book,live,order,checks,event)
         end
     end
     withdrawn=!isnothing(p) && status in ("violated","refuted") ? p.proof : nothing
