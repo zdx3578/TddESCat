@@ -121,6 +121,10 @@ def forecast(samples, before, command):
 def study(source, decisions, target, folder, collect):
     seed, archive = inputs(source, decisions)
     schedule = declarations(seed, archive, target, (source, decisions, target))
+    return collect_cases(seed, schedule, folder, collect)
+
+
+def collect_cases(seed, schedule, folder, collect):
     game, history = seed["game"], seed["history"]
     require(schedule["cases"], "no comparable candidate")
     if collect:
