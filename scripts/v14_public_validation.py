@@ -15142,9 +15142,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 if category_only:
                     ranked = window_rows[ref]["arbitration"]
                     ranked["candidates"] = category_offers(ranked["candidates"])
-                if archive_windows and revision_source is not None:
-                    from scripts.v22_window_archive import RevisionPage
-                    window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
+                if archive_windows:
+                    from scripts.v22_window_archive import RevisionPage, candidate_page
+                    ranked = window_rows[ref]["arbitration"]
+                    ranked["candidates"] = candidate_page(ranked["candidates"], source=(public, command, decision_digest))
+                    if revision_source is not None:
+                        window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
                 if closure_session.get("self_diagnosis_version") == 3:
                     window_rows[ref]["role_withdrawals"] = role_control_withdrawals
                     window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
