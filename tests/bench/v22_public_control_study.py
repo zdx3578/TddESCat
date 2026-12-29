@@ -78,7 +78,7 @@ def package(root, report, name):
     return data
 
 
-def study(args):
+def study(args, *, inspector=Forks):
     report = attest(args.shipment, args.summary)
     population(report, args.build, args.preview)
     source = report["source"]
@@ -101,7 +101,7 @@ def study(args):
     service = official(bundle, target) if use_sdk else nullcontext(True if args.adopt else None)
     results = {}
     with service as base:
-        probes = Forks(target, seal, wires, base, adopt=args.adopt)
+        probes = inspector(target, seal, wires, base, adopt=args.adopt)
         for name in members:
             packet = package(args.shipment, report, name)
             entries = []
