@@ -1,0 +1,1455 @@
+{
+  "control": false,
+  "enrollment": "6d36a103381c97de50d1a2ef16827d54dce247a84a15b9537463e17653a0ffa0",
+  "games": {
+    "ar25": {
+      "answers": "3666378872c5f663146010009f77fad38a46a360e3beaffb838f840f8026dcc3",
+      "counts": {
+        "command_tests": 756,
+        "inapplicable.no_command": 212,
+        "inapplicable.no_prior": 265,
+        "inapplicable.singleton": 3,
+        "prior_tests": 285,
+        "unseen.no_command": 1954,
+        "unseen.no_prior": 5,
+        "unseen.singleton": 12
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 17480,
+        "continuous": 254,
+        "excluded": 43,
+        "hold": 17971,
+        "latest": 17480,
+        "plain": 17480,
+        "positions": 1040384,
+        "strict": 17480,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "bp35": {
+      "answers": "78cc1b35da0505ddb74eeb74db04095964619fb5053ec76c0d019491280ea9d9",
+      "counts": {
+        "command_tests": 281,
+        "inapplicable.no_command": 378,
+        "inapplicable.no_prior": 241,
+        "inapplicable.projected": 6,
+        "prior_tests": 241,
+        "unseen.no_command": 424
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 4,
+        "combined": 19279,
+        "continuous": 221,
+        "excluded": 75,
+        "hold": 19735,
+        "latest": 19256,
+        "plain": 19279,
+        "positions": 905216,
+        "strict": 19279,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "cd82": {
+      "answers": "ab77c6f8ccd590724a39b3cd79446210dfd5b2fd87e27ed46f1ea61e2b58855e",
+      "counts": {
+        "command_tests": 14371,
+        "guard_tests": 232,
+        "inapplicable.conflict": 5,
+        "inapplicable.insufficient": 4,
+        "inapplicable.no_command": 22,
+        "inapplicable.no_prior": 333,
+        "inapplicable.projected": 1,
+        "inapplicable.singleton": 30,
+        "inapplicable.strict": 8,
+        "inapplicable.unchanged": 77,
+        "outcomes": 22850,
+        "prior_tests": 7801,
+        "unseen.conflict": 2,
+        "unseen.no_command": 773,
+        "unseen.no_prior": 481,
+        "unseen.singleton": 25,
+        "unseen.strict": 6,
+        "unseen.unchanged": 64
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 7386,
+        "continuous": 297,
+        "hold": 22054,
+        "latest": 15994,
+        "plain": 7214,
+        "positions": 1216512,
+        "strict": 7386,
+        "substitutions": 172
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 172,
+          "inapplicable": 8,
+          "issued": 14,
+          "last_right_wrong": 101,
+          "last_wrong_wrong": 71,
+          "net": -172,
+          "programs": 14,
+          "refuted": 14,
+          "right_wrong": 172,
+          "sites": 114,
+          "unseen": 6
+        }
+      },
+      "screening": {
+        "positions": 172,
+        "proposed": 14
+      }
+    },
+    "cn04": {
+      "answers": "8b2e5f324d9aeff9c6e97e14abf4754cddb7233df1bea2977006fe4b43f98536",
+      "counts": {
+        "command_tests": 19985,
+        "guard_tests": 11584,
+        "inapplicable.conflict": 272,
+        "inapplicable.diagnostic": 12,
+        "inapplicable.insufficient": 34,
+        "inapplicable.no_command": 22,
+        "inapplicable.no_prior": 657,
+        "inapplicable.projected": 82,
+        "inapplicable.singleton": 172,
+        "inapplicable.strict": 29,
+        "inapplicable.unchanged": 443,
+        "outcomes": 103140,
+        "prior_tests": 27960,
+        "unseen.conflict": 109,
+        "unseen.insufficient": 7,
+        "unseen.no_command": 736,
+        "unseen.no_prior": 399,
+        "unseen.projected": 62,
+        "unseen.singleton": 139,
+        "unseen.strict": 9,
+        "unseen.unchanged": 407
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 2,
+        "combined": 41212,
+        "continuous": 298,
+        "hold": 41221,
+        "latest": 41527,
+        "plain": 41212,
+        "positions": 1220608,
+        "strict": 41203,
+        "substitutions": 441
+      },
+      "roles": {
+        "diagnostic": {
+          "cells": 99,
+          "inapplicable": 11,
+          "issued": 12,
+          "last_right_wrong": 45,
+          "last_wrong_right": 45,
+          "last_wrong_wrong": 9,
+          "net": -9,
+          "programs": 11,
+          "refuted": 6,
+          "right_wrong": 54,
+          "sites": 81,
+          "supported": 5,
+          "unknown": 1,
+          "wrong_right": 45
+        },
+        "strict": {
+          "cells": 342,
+          "inapplicable": 29,
+          "issued": 38,
+          "last_right_wrong": 144,
+          "last_wrong_right": 171,
+          "last_wrong_wrong": 27,
+          "net": 9,
+          "programs": 34,
+          "refuted": 19,
+          "right_wrong": 162,
+          "sites": 288,
+          "supported": 19,
+          "unseen": 9,
+          "wrong_right": 171,
+          "wrong_wrong": 9
+        }
+      },
+      "screening": {
+        "extra": 10,
+        "extra_positions": 90,
+        "gained": 36,
+        "lost": 54,
+        "positions": 450,
+        "proposed": 50
+      }
+    },
+    "dc22": {
+      "answers": "ccd29ff7d593692fbba3005d93b8bcb41926017d28f669ddd90281282f380632",
+      "counts": {
+        "command_tests": 16151,
+        "guard_tests": 166,
+        "inapplicable.conflict": 8,
+        "inapplicable.no_command": 12,
+        "inapplicable.no_prior": 141,
+        "inapplicable.singleton": 57,
+        "inapplicable.unchanged": 65,
+        "outcomes": 1061,
+        "prior_tests": 5240,
+        "unseen.no_command": 287,
+        "unseen.no_prior": 222,
+        "unseen.singleton": 23,
+        "unseen.unchanged": 38
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 2,
+        "combined": 762,
+        "continuous": 298,
+        "hold": 2046,
+        "latest": 2242,
+        "plain": 762,
+        "positions": 1220608,
+        "strict": 762,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "ft09": {
+      "answers": "8c31794d92822318254cba4bd92c12bbab47b817bd2e581da67d7459c4d04ebc",
+      "counts": {},
+      "frames": {
+        "attempted": 300,
+        "combined": 0,
+        "continuous": 300,
+        "hold": 0,
+        "latest": 0,
+        "plain": 0,
+        "positions": 1228800,
+        "strict": 0,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "g50t": {
+      "answers": "e7c9b946c831c1bd61ff721e8c3ab30800fc0943cc269148da0e6f9d64b2cbbb",
+      "counts": {
+        "command_tests": 16423,
+        "guard_tests": 182,
+        "inapplicable.conflict": 2,
+        "inapplicable.no_command": 3,
+        "inapplicable.no_prior": 173,
+        "inapplicable.projected": 5,
+        "inapplicable.singleton": 57,
+        "inapplicable.unchanged": 81,
+        "outcomes": 5013,
+        "prior_tests": 8599,
+        "unseen.conflict": 8,
+        "unseen.no_command": 28,
+        "unseen.no_prior": 288,
+        "unseen.singleton": 24,
+        "unseen.unchanged": 42
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 2,
+        "combined": 4017,
+        "continuous": 298,
+        "hold": 10542,
+        "latest": 8574,
+        "plain": 4017,
+        "positions": 1220608,
+        "strict": 4017,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "ka59": {
+      "answers": "24404addabea4a78174a51f2ef03b452c2471a71bc128a6d96df78da696c5769",
+      "counts": {
+        "command_tests": 13913,
+        "guard_tests": 430,
+        "inapplicable.conflict": 7,
+        "inapplicable.no_command": 16,
+        "inapplicable.no_prior": 293,
+        "inapplicable.projected": 3,
+        "inapplicable.singleton": 23,
+        "inapplicable.unchanged": 74,
+        "outcomes": 4309,
+        "prior_tests": 6798,
+        "unseen.conflict": 10,
+        "unseen.no_command": 541,
+        "unseen.no_prior": 287,
+        "unseen.projected": 4,
+        "unseen.singleton": 41,
+        "unseen.unchanged": 113
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 1770,
+        "continuous": 297,
+        "hold": 3702,
+        "latest": 2825,
+        "plain": 1770,
+        "positions": 1216512,
+        "strict": 1770,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "lf52": {
+      "answers": "23e779bdd89ecf125c452dbd78fd7a214c1df18af4778aaefaf561433e143e05",
+      "counts": {
+        "command_tests": 607,
+        "inapplicable.no_command": 74,
+        "inapplicable.no_prior": 50,
+        "prior_tests": 55,
+        "unseen.no_command": 377,
+        "unseen.no_prior": 5
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 667,
+        "continuous": 247,
+        "excluded": 50,
+        "hold": 667,
+        "latest": 667,
+        "plain": 667,
+        "positions": 1011712,
+        "strict": 667,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "lp85": {
+      "answers": "0451c2e9b648dde46beadbe5c62498e49e386586417b327470e9ad462975f38d",
+      "counts": {
+        "command_tests": 12354,
+        "guard_tests": 85,
+        "inapplicable.conflict": 10,
+        "inapplicable.insufficient": 1,
+        "inapplicable.no_prior": 67,
+        "inapplicable.singleton": 18,
+        "inapplicable.unchanged": 6,
+        "outcomes": 482,
+        "prior_tests": 1814,
+        "unseen.conflict": 2,
+        "unseen.no_command": 120,
+        "unseen.no_prior": 92,
+        "unseen.singleton": 30,
+        "unseen.unchanged": 28
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 1,
+        "combined": 1734,
+        "continuous": 299,
+        "hold": 1734,
+        "latest": 1734,
+        "plain": 1734,
+        "positions": 1224704,
+        "strict": 1734,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "ls20": {
+      "answers": "960791b661ef1b8600d809479127c121ea885d90bce990b9cca4a8461bb7618a",
+      "counts": {
+        "command_tests": 11111,
+        "guard_tests": 1482,
+        "inapplicable.conflict": 25,
+        "inapplicable.no_command": 14,
+        "inapplicable.no_prior": 219,
+        "inapplicable.projected": 1,
+        "inapplicable.singleton": 32,
+        "inapplicable.strict": 2,
+        "inapplicable.unchanged": 128,
+        "outcomes": 12618,
+        "prior_tests": 5486,
+        "unseen.no_command": 43,
+        "unseen.no_prior": 111,
+        "unseen.projected": 6,
+        "unseen.singleton": 6,
+        "unseen.unchanged": 90
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 2,
+        "combined": 7098,
+        "continuous": 298,
+        "hold": 15190,
+        "latest": 9792,
+        "plain": 7073,
+        "positions": 1220608,
+        "strict": 7098,
+        "substitutions": 25
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 25,
+          "inapplicable": 2,
+          "issued": 2,
+          "last_right_wrong": 25,
+          "net": -25,
+          "programs": 2,
+          "refuted": 2,
+          "right_wrong": 25,
+          "sites": 25
+        }
+      },
+      "screening": {
+        "positions": 25,
+        "proposed": 2
+      }
+    },
+    "m0r0": {
+      "answers": "6258d32fd0dad9a653db573c61346e17a321fd6a605f432596213be45e90c064",
+      "counts": {
+        "command_tests": 21282,
+        "guard_tests": 759,
+        "inapplicable.conflict": 7,
+        "inapplicable.insufficient": 5,
+        "inapplicable.no_command": 4,
+        "inapplicable.no_prior": 124,
+        "inapplicable.projected": 3,
+        "inapplicable.singleton": 28,
+        "inapplicable.strict": 5,
+        "inapplicable.unchanged": 98,
+        "outcomes": 27463,
+        "prior_tests": 7605,
+        "unseen.no_command": 333,
+        "unseen.no_prior": 342,
+        "unseen.singleton": 23,
+        "unseen.unchanged": 90
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 1,
+        "combined": 19281,
+        "continuous": 299,
+        "hold": 19556,
+        "latest": 19531,
+        "plain": 19381,
+        "positions": 1224704,
+        "strict": 19281,
+        "substitutions": 150
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 150,
+          "inapplicable": 5,
+          "issued": 5,
+          "last_right_wrong": 25,
+          "last_wrong_right": 125,
+          "net": 100,
+          "programs": 5,
+          "refuted": 1,
+          "right_wrong": 25,
+          "sites": 100,
+          "supported": 4,
+          "wrong_right": 125
+        }
+      },
+      "screening": {
+        "positions": 150,
+        "proposed": 5
+      }
+    },
+    "r11l": {
+      "answers": "eff14aaf5d996d0cc33618c64f0d04cc000f5f6cd56dd1f08af55e55324bbf3a",
+      "counts": {
+        "command_tests": 8850,
+        "guard_tests": 162,
+        "inapplicable.conflict": 1,
+        "inapplicable.no_command": 99,
+        "inapplicable.no_prior": 1724,
+        "inapplicable.projected": 17,
+        "inapplicable.singleton": 182,
+        "inapplicable.strict": 23,
+        "inapplicable.unchanged": 507,
+        "outcomes": 8002,
+        "prior_tests": 12133,
+        "unseen.conflict": 13,
+        "unseen.no_command": 3134,
+        "unseen.no_prior": 344,
+        "unseen.projected": 25,
+        "unseen.singleton": 80,
+        "unseen.strict": 1,
+        "unseen.unchanged": 245
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 5,
+        "combined": 7334,
+        "continuous": 295,
+        "hold": 9052,
+        "latest": 7621,
+        "plain": 7360,
+        "positions": 1208320,
+        "strict": 7334,
+        "substitutions": 30
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 30,
+          "inapplicable": 23,
+          "issued": 24,
+          "last_right_wrong": 2,
+          "last_wrong_right": 28,
+          "net": 26,
+          "programs": 23,
+          "refuted": 2,
+          "right_wrong": 2,
+          "sites": 23,
+          "supported": 22,
+          "unseen": 1,
+          "wrong_right": 28
+        }
+      },
+      "screening": {
+        "positions": 30,
+        "proposed": 24
+      }
+    },
+    "re86": {
+      "answers": "55e2b2944546f70fcf2fd78e52c3f9174db7aad44a6ae55bb4947ac80bec9db2",
+      "counts": {
+        "command_tests": 14535,
+        "guard_tests": 5022,
+        "inapplicable.conflict": 146,
+        "inapplicable.diagnostic": 8,
+        "inapplicable.insufficient": 28,
+        "inapplicable.no_command": 15,
+        "inapplicable.no_prior": 466,
+        "inapplicable.projected": 26,
+        "inapplicable.singleton": 140,
+        "inapplicable.strict": 10,
+        "inapplicable.unchanged": 223,
+        "outcomes": 16545,
+        "prior_tests": 14127,
+        "unseen.conflict": 46,
+        "unseen.insufficient": 6,
+        "unseen.no_command": 82,
+        "unseen.no_prior": 296,
+        "unseen.projected": 4,
+        "unseen.singleton": 42,
+        "unseen.strict": 1,
+        "unseen.unchanged": 194
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 9226,
+        "continuous": 297,
+        "hold": 13708,
+        "latest": 12737,
+        "plain": 9176,
+        "positions": 1216512,
+        "strict": 9200,
+        "substitutions": 59
+      },
+      "roles": {
+        "diagnostic": {
+          "cells": 28,
+          "inapplicable": 8,
+          "issued": 8,
+          "last_right_wrong": 27,
+          "last_wrong_right": 1,
+          "net": -26,
+          "programs": 8,
+          "refuted": 7,
+          "right_wrong": 27,
+          "sites": 28,
+          "supported": 1,
+          "wrong_right": 1
+        },
+        "strict": {
+          "cells": 31,
+          "inapplicable": 10,
+          "issued": 11,
+          "last_right_wrong": 27,
+          "last_wrong_right": 3,
+          "last_wrong_wrong": 1,
+          "net": -24,
+          "programs": 11,
+          "refuted": 8,
+          "right_wrong": 27,
+          "sites": 30,
+          "supported": 3,
+          "unseen": 1,
+          "wrong_right": 3,
+          "wrong_wrong": 1
+        }
+      },
+      "screening": {
+        "extra": 2,
+        "extra_positions": 4,
+        "gained": 1,
+        "lost": 3,
+        "positions": 59,
+        "proposed": 19
+      }
+    },
+    "s5i5": {
+      "answers": "47c703080b73cfab21761870f50eefaa008613f00182d070715fcf66a09dfff7",
+      "counts": {
+        "command_tests": 7350,
+        "inapplicable.no_command": 74,
+        "inapplicable.no_prior": 379,
+        "prior_tests": 1885,
+        "unseen.no_command": 731,
+        "unseen.no_prior": 117
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 6,
+        "combined": 486,
+        "continuous": 294,
+        "hold": 486,
+        "latest": 486,
+        "plain": 486,
+        "positions": 1204224,
+        "strict": 486,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "sb26": {
+      "answers": "a9f83907d0f5acae853b0750fb3cfb5cc3c30e1ccc5c6aa89ebb9bd747e35c2e",
+      "counts": {
+        "command_tests": 112,
+        "inapplicable.no_command": 61,
+        "inapplicable.no_prior": 24,
+        "prior_tests": 24,
+        "unseen.no_command": 6
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 1,
+        "combined": 859,
+        "continuous": 199,
+        "excluded": 100,
+        "hold": 899,
+        "latest": 859,
+        "plain": 859,
+        "positions": 815104,
+        "strict": 859,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "sc25": {
+      "answers": "82565ce82f1346bb3c7ade5989f55be34a450da9e393154ffb2db44901350605",
+      "counts": {
+        "command_tests": 8553,
+        "guard_tests": 164,
+        "inapplicable.no_command": 14,
+        "inapplicable.no_prior": 282,
+        "inapplicable.projected": 2,
+        "inapplicable.singleton": 89,
+        "inapplicable.strict": 14,
+        "inapplicable.unchanged": 68,
+        "outcomes": 2296,
+        "prior_tests": 4301,
+        "unseen.conflict": 10,
+        "unseen.no_command": 514,
+        "unseen.no_prior": 260,
+        "unseen.projected": 2,
+        "unseen.singleton": 23,
+        "unseen.strict": 4,
+        "unseen.unchanged": 57
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 4,
+        "combined": 2901,
+        "continuous": 296,
+        "hold": 5413,
+        "latest": 3621,
+        "plain": 2933,
+        "positions": 1212416,
+        "strict": 2901,
+        "substitutions": 64
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 64,
+          "inapplicable": 14,
+          "issued": 18,
+          "last_right_right": 8,
+          "last_right_wrong": 16,
+          "last_wrong_right": 40,
+          "net": 32,
+          "programs": 14,
+          "refuted": 4,
+          "right_wrong": 16,
+          "sites": 32,
+          "supported": 12,
+          "unknown": 2,
+          "unseen": 2,
+          "wrong_right": 48
+        }
+      },
+      "screening": {
+        "positions": 72,
+        "proposed": 18
+      }
+    },
+    "sk48": {
+      "answers": "fcc5ca4c2561df63c4c73e52f394f1494e2f7fc81858f083e31f09f4d4cffef9",
+      "counts": {
+        "command_tests": 520,
+        "inapplicable.no_command": 270,
+        "inapplicable.no_prior": 216,
+        "prior_tests": 219,
+        "unseen.no_command": 1880,
+        "unseen.no_prior": 3,
+        "unseen.projected": 14
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 1,
+        "combined": 10756,
+        "continuous": 249,
+        "excluded": 50,
+        "hold": 11476,
+        "latest": 10696,
+        "plain": 10756,
+        "positions": 1019904,
+        "strict": 10756,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "sp80": {
+      "answers": "64eaaa2ff568c47cfc9d7e0054671cb8700aa241f14cce106d2f7290da6f9760",
+      "counts": {
+        "command_tests": 4039,
+        "guard_tests": 96,
+        "inapplicable.conflict": 2,
+        "inapplicable.insufficient": 3,
+        "inapplicable.no_command": 66,
+        "inapplicable.no_prior": 471,
+        "inapplicable.projected": 3,
+        "inapplicable.singleton": 57,
+        "inapplicable.strict": 15,
+        "inapplicable.unchanged": 58,
+        "outcomes": 7472,
+        "prior_tests": 2087,
+        "unseen.no_command": 709,
+        "unseen.no_prior": 163,
+        "unseen.singleton": 19,
+        "unseen.unchanged": 51
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 10,
+        "combined": 15995,
+        "continuous": 290,
+        "hold": 19147,
+        "latest": 16347,
+        "plain": 16347,
+        "positions": 1187840,
+        "strict": 15995,
+        "substitutions": 544
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 544,
+          "inapplicable": 15,
+          "issued": 15,
+          "last_right_wrong": 96,
+          "last_wrong_right": 448,
+          "net": 352,
+          "programs": 13,
+          "refuted": 4,
+          "right_wrong": 96,
+          "sites": 144,
+          "supported": 11,
+          "wrong_right": 448
+        }
+      },
+      "screening": {
+        "positions": 544,
+        "proposed": 15
+      }
+    },
+    "su15": {
+      "answers": "c5ee58cf8a1166c04d372ff9b4ac9a4f870dca105e44213402b49f998f3e4d7b",
+      "counts": {
+        "command_tests": 7,
+        "inapplicable.no_command": 21
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 3,
+        "combined": 981,
+        "continuous": 147,
+        "excluded": 150,
+        "hold": 981,
+        "latest": 981,
+        "plain": 981,
+        "positions": 602112,
+        "strict": 981,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "tn36": {
+      "answers": "e9642220d274af746d56f121958611b1b533cdff60ee2136b0d0a22ee7d717a9",
+      "counts": {
+        "command_tests": 8860,
+        "inapplicable.no_command": 66,
+        "inapplicable.no_prior": 409,
+        "inapplicable.singleton": 13,
+        "inapplicable.unchanged": 3,
+        "outcomes": 91,
+        "prior_tests": 2392,
+        "unseen.no_command": 767,
+        "unseen.no_prior": 151,
+        "unseen.singleton": 18,
+        "unseen.unchanged": 11
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 4,
+        "combined": 467,
+        "continuous": 296,
+        "hold": 497,
+        "latest": 467,
+        "plain": 467,
+        "positions": 1212416,
+        "strict": 467,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "tr87": {
+      "answers": "83caa411d4d8fa3bf2a15282e885ea38b0aef9557fbe32534a3ddccec8edf9fd",
+      "counts": {
+        "command_tests": 15419,
+        "guard_tests": 688,
+        "inapplicable.conflict": 35,
+        "inapplicable.diagnostic": 5,
+        "inapplicable.insufficient": 2,
+        "inapplicable.no_command": 12,
+        "inapplicable.no_prior": 214,
+        "inapplicable.projected": 9,
+        "inapplicable.singleton": 94,
+        "inapplicable.strict": 7,
+        "inapplicable.unchanged": 133,
+        "outcomes": 2961,
+        "prior_tests": 9742,
+        "unseen.no_command": 30,
+        "unseen.no_prior": 176,
+        "unseen.singleton": 7,
+        "unseen.unchanged": 83
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 2,
+        "combined": 1375,
+        "continuous": 298,
+        "hold": 6212,
+        "latest": 5741,
+        "plain": 1368,
+        "positions": 1220608,
+        "strict": 1371,
+        "substitutions": 21
+      },
+      "roles": {
+        "diagnostic": {
+          "cells": 8,
+          "inapplicable": 5,
+          "issued": 5,
+          "last_right_wrong": 6,
+          "last_wrong_right": 2,
+          "net": -4,
+          "programs": 5,
+          "refuted": 4,
+          "right_wrong": 6,
+          "sites": 8,
+          "supported": 1,
+          "wrong_right": 2
+        },
+        "strict": {
+          "cells": 13,
+          "inapplicable": 7,
+          "issued": 7,
+          "last_right_wrong": 8,
+          "last_wrong_right": 5,
+          "net": -3,
+          "programs": 7,
+          "refuted": 4,
+          "right_wrong": 8,
+          "sites": 12,
+          "supported": 3,
+          "wrong_right": 5
+        }
+      },
+      "screening": {
+        "extra": 1,
+        "extra_positions": 1,
+        "gained": 1,
+        "positions": 21,
+        "proposed": 12
+      }
+    },
+    "tu93": {
+      "answers": "cf872d4ea6d92d1e156c521021c1b102b9a68fb25df578c5ba2da6d8baf65b62",
+      "counts": {
+        "command_tests": 7350,
+        "guard_tests": 519,
+        "inapplicable.conflict": 16,
+        "inapplicable.no_command": 17,
+        "inapplicable.no_prior": 511,
+        "inapplicable.singleton": 49,
+        "inapplicable.strict": 4,
+        "inapplicable.unchanged": 109,
+        "outcomes": 3133,
+        "prior_tests": 6436,
+        "unseen.conflict": 3,
+        "unseen.no_command": 69,
+        "unseen.no_prior": 196,
+        "unseen.singleton": 23,
+        "unseen.unchanged": 93
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 6,
+        "combined": 1656,
+        "continuous": 294,
+        "hold": 3024,
+        "latest": 2677,
+        "plain": 1640,
+        "positions": 1204224,
+        "strict": 1656,
+        "substitutions": 16
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 16,
+          "inapplicable": 4,
+          "issued": 4,
+          "last_right_wrong": 7,
+          "last_wrong_wrong": 9,
+          "net": -16,
+          "programs": 3,
+          "refuted": 4,
+          "right_wrong": 16,
+          "sites": 9
+        }
+      },
+      "screening": {
+        "positions": 16,
+        "proposed": 4
+      }
+    },
+    "vc33": {
+      "answers": "682b8de3a7c272fcde72e8c59e995aecd254140f7c229c58c959ab7f4b41c0c4",
+      "counts": {
+        "command_tests": 7347,
+        "inapplicable.no_command": 84,
+        "inapplicable.no_prior": 456,
+        "prior_tests": 2158,
+        "unseen.no_command": 1035,
+        "unseen.no_prior": 121
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 6,
+        "combined": 4786,
+        "continuous": 294,
+        "hold": 4786,
+        "latest": 4786,
+        "plain": 4786,
+        "positions": 1204224,
+        "strict": 4786,
+        "substitutions": 0
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        }
+      },
+      "screening": {}
+    },
+    "wa30": {
+      "answers": "8c422937d753ba7ff8be78891924ce7dfb7e3764e24167ee1e1975ffb2d6eca9",
+      "counts": {
+        "command_tests": 17864,
+        "guard_tests": 962,
+        "inapplicable.conflict": 21,
+        "inapplicable.no_command": 8,
+        "inapplicable.no_prior": 145,
+        "inapplicable.singleton": 60,
+        "inapplicable.strict": 15,
+        "inapplicable.unchanged": 49,
+        "outcomes": 3797,
+        "prior_tests": 7202,
+        "unseen.conflict": 49,
+        "unseen.insufficient": 9,
+        "unseen.no_command": 52,
+        "unseen.no_prior": 125,
+        "unseen.projected": 2,
+        "unseen.singleton": 24,
+        "unseen.strict": 10,
+        "unseen.unchanged": 59
+      },
+      "frames": {
+        "attempted": 300,
+        "boundary": 1,
+        "combined": 2326,
+        "continuous": 299,
+        "hold": 7800,
+        "latest": 7178,
+        "plain": 2354,
+        "positions": 1224704,
+        "strict": 2326,
+        "substitutions": 60
+      },
+      "roles": {
+        "diagnostic": {
+          "issued": 0,
+          "net": 0,
+          "programs": 0,
+          "sites": 0
+        },
+        "strict": {
+          "cells": 60,
+          "inapplicable": 15,
+          "issued": 25,
+          "last_right_right": 4,
+          "last_right_wrong": 16,
+          "last_wrong_right": 40,
+          "net": 28,
+          "programs": 25,
+          "refuted": 9,
+          "right_wrong": 16,
+          "sites": 38,
+          "supported": 16,
+          "unseen": 10,
+          "wrong_right": 44
+        }
+      },
+      "screening": {
+        "positions": 60,
+        "proposed": 25
+      }
+    }
+  },
+  "new_sdk": false,
+  "ordinary_credit": false,
+  "original": "3f6221063ef1d96aba1b7b0c59cac107e9b522cf2f58f445427b92ca4474c679",
+  "rejected": {
+    "membership": 188,
+    "source": 188,
+    "support": 188,
+    "value": 188
+  },
+  "screening": {
+    "extra": 13,
+    "extra_positions": 95,
+    "gained": 38,
+    "lost": 57,
+    "positions": 1599,
+    "proposed": 188
+  },
+  "summary": {
+    "costs": {
+      "claim_bytes": 2870407,
+      "issue_bytes": 309699040,
+      "issue_calls": 842,
+      "issue_ns": 4786535208,
+      "probe_bytes": 72439728,
+      "probe_calls": 0,
+      "probe_ns": 438853269,
+      "result_bytes": 1032036,
+      "revoked": 734,
+      "settle_bytes": 136758376,
+      "settle_calls": 96,
+      "settle_ns": 1965840534,
+      "source_bytes": 23737450
+    },
+    "decisions": {
+      "command_tests": 228040,
+      "guard_tests": 22533,
+      "inapplicable.conflict": 557,
+      "inapplicable.diagnostic": 25,
+      "inapplicable.insufficient": 77,
+      "inapplicable.no_command": 1564,
+      "inapplicable.no_prior": 7860,
+      "inapplicable.projected": 158,
+      "inapplicable.singleton": 1104,
+      "inapplicable.strict": 132,
+      "inapplicable.unchanged": 2122,
+      "outcomes": 221233,
+      "prior_tests": 134590,
+      "unseen.conflict": 252,
+      "unseen.insufficient": 22,
+      "unseen.no_command": 14625,
+      "unseen.no_prior": 4184,
+      "unseen.projected": 119,
+      "unseen.singleton": 559,
+      "unseen.strict": 31,
+      "unseen.unchanged": 1665
+    },
+    "frames": {
+      "attempted": 7500,
+      "boundary": 78,
+      "combined": 179834,
+      "continuous": 6954,
+      "excluded": 468,
+      "hold": 237899,
+      "latest": 213819,
+      "plain": 180102,
+      "positions": 28483584,
+      "strict": 179795,
+      "substitutions": 1582
+    },
+    "games": "3da3b47a6013c5372d0d1436c8107649997ab0fc7b78fad0c805481f42c303c7",
+    "impact": {
+      "combined": {
+        "best": "sp80",
+        "by_game": {
+          "ar25": 0,
+          "bp35": 0,
+          "cd82": -172,
+          "cn04": 0,
+          "dc22": 0,
+          "ft09": 0,
+          "g50t": 0,
+          "ka59": 0,
+          "lf52": 0,
+          "lp85": 0,
+          "ls20": -25,
+          "m0r0": 100,
+          "r11l": 26,
+          "re86": -50,
+          "s5i5": 0,
+          "sb26": 0,
+          "sc25": 32,
+          "sk48": 0,
+          "sp80": 352,
+          "su15": 0,
+          "tn36": 0,
+          "tr87": -7,
+          "tu93": -16,
+          "vc33": 0,
+          "wa30": 28
+        },
+        "net": 268,
+        "without_best": -84
+      },
+      "strict": {
+        "best": "sp80",
+        "by_game": {
+          "ar25": 0,
+          "bp35": 0,
+          "cd82": -172,
+          "cn04": 9,
+          "dc22": 0,
+          "ft09": 0,
+          "g50t": 0,
+          "ka59": 0,
+          "lf52": 0,
+          "lp85": 0,
+          "ls20": -25,
+          "m0r0": 100,
+          "r11l": 26,
+          "re86": -24,
+          "s5i5": 0,
+          "sb26": 0,
+          "sc25": 32,
+          "sk48": 0,
+          "sp80": 352,
+          "su15": 0,
+          "tn36": 0,
+          "tr87": -3,
+          "tu93": -16,
+          "vc33": 0,
+          "wa30": 28
+        },
+        "net": 307,
+        "without_best": -45
+      }
+    },
+    "intent": "b0e41027af78ca47ee817354b570dba0729c1c2ab5236576852e346da344a089",
+    "producer": "29944d4b19f6c867b611de543cd75a4089da6ba6",
+    "roles": {
+      "diagnostic": {
+        "cells": 135,
+        "inapplicable": 24,
+        "last_right_wrong": 78,
+        "last_wrong_right": 48,
+        "last_wrong_wrong": 9,
+        "programs": 24,
+        "refuted": 17,
+        "right_wrong": 87,
+        "sites": 117,
+        "supported": 7,
+        "unknown": 1,
+        "wrong_right": 48
+      },
+      "strict": {
+        "cells": 1447,
+        "inapplicable": 132,
+        "last_right_right": 12,
+        "last_right_wrong": 467,
+        "last_wrong_right": 860,
+        "last_wrong_wrong": 108,
+        "programs": 151,
+        "refuted": 71,
+        "right_wrong": 565,
+        "sites": 815,
+        "supported": 90,
+        "unknown": 2,
+        "unseen": 29,
+        "wrong_right": 872,
+        "wrong_wrong": 10
+      }
+    },
+    "trace": "5db08d35e3393b2092c35c3120a8c5d744f5d28409e6ed3de0325009e4cfaa44"
+  }
+}

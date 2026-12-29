@@ -19,39 +19,14 @@ function notifications(proof,r)
 end
 
 function consume!(k,r,p)
-    # Collapse to visible pairs before planning. Third coordinates become
-    # available only after the scope has been decided.
-    visible=Dict{Tuple{Int,Int},Int}()
-    for ((a,b,_),n) in r.counts
-        visible[a,b]=get(visible,(a,b),0)+n
-    end
-    weights=Dict{Tuple{Int,Int},Int}()
-    program=p.program
-    for (ab,n) in visible
-        prefix=Tuple(T.finite_pattern(program.language,program.sig.inputs[1:2],ab))
-        weights[prefix]=get(weights,prefix,0)+n
-    end
-    groups=NamedTuple[]
-    needed=zeros(Int,length(T.PORTFOLIO_CALLERS))
-    for key in sort!(collect(keys(weights)))
-        plans=[T.finite_read_plan(program,collect(key),collect(ports)) for (_,ports) in T.PORTFOLIO_CALLERS]
-        for (i,plan) in pairs(plans)
-            isempty(plan.needed) || (needed[i]+=weights[key])
-        end
-        push!(groups,(;key,weights=weights[key],plans))
-    end
-    scores=T.portfolio_values(program,groups,r.counts)
-    input=T.program_digest(sort!([[key...,n] for (key,n) in r.counts]))
-    closed=Bool[]
-    for (i,(reader,ports)) in pairs(T.PORTFOLIO_CALLERS)
-        args=(;r.decision,positions=needed[i],input)
-        use=T.call_finite!(k,p.definition,F.scope,reader,r.at,r.before,r.command,args,collect(ports);reads=[r.event]) do query
-            (;counts=scores.totals[query.selected],missing=scores.open[i])
-        end
-        use.status==:read && haskey(k.constructions.capability_uses,use.receipt.id) || error("missing reader")
-        push!(closed,iszero(use.value.missing))
-    end
-    (;p.definition,p.sources,needed,scores.open,scores.totals,closed)
+    requests=[(;reader,selected=collect(ports),arguments=(;r.decision))
+        for (reader,ports) in T.PORTFOLIO_CALLERS]
+    batch=T.apply_finite_counts!(k,p.definition,F.scope,r.at,r.before,r.command,requests,r.counts;reads=[r.event])
+    batch.status==:read && all(u->haskey(k.constructions.capability_uses,u.receipt.id),batch.uses) ||
+        error("missing reader")
+    totals=T.portfolio_totals(p.program,[u.value.counts for u in batch.uses])
+    open=[u.value.missing for u in batch.uses]
+    (;p.definition,p.sources,batch.needed,open,totals,closed=iszero.(open))
 end
 
 function withhold(k,proof,row,id)

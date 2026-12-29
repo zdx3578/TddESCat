@@ -283,6 +283,13 @@ function execute_finite(program,arguments)
     finite_expression(sig,program.code,arguments)[program.roots]
 end
 
+function finite_ports(program,ports)
+    ports isa Union{Tuple,AbstractVector} && !isempty(ports) && allunique(ports) &&
+        all(i->i isa Int && i in eachindex(program.roots),ports) ||
+        throw(ArgumentError("Unbound output request"))
+    collect(Int,ports)
+end
+
 # Compare only completions consistent with the prefix. For a missing fibre
 # retain the read and an explicit open result, never the first fitting answer.
 function finite_read_plan(program,known,selected)
@@ -290,8 +297,7 @@ function finite_read_plan(program,known,selected)
     visible=findall(==(0),sig.available)
     late=findall(==(1),sig.available)
     finite_arguments(sig,known,sig.inputs[visible])
-    !isempty(selected) && allunique(selected) && all(k->k isa Int && k in eachindex(sig.outputs),selected) ||
-        throw(ArgumentError("Unbound output request"))
+    selected=finite_ports(program,selected)
     pattern=finite_pattern(program.language,sig.inputs[visible],known)
     rows=Int[]
     answers=Vector{Int}[]
@@ -494,36 +500,4 @@ function live_finite(k,definition,scope,at)
     cap.article.body.definition==response_digest(cap.program) &&
         program_digest((cap.question,cap.program))==definition || error("Changed finite definition")
     :live
-end
-
-function call_finite!(apply,k,definition,scope,reader,at,before,command,arguments,selected;reads=String[])
-    status=live_finite(k,definition,scope,at)
-    status==:live || return (;status,value=nothing,receipt=nothing)
-    bank=k.constructions
-    cap=bank.capabilities[definition]
-    !isempty(before) && command isa NTuple{3,Int} && !isempty(selected) && allunique(selected) &&
-        all(i->i in eachindex(cap.program.roots),selected) || throw(ArgumentError("Unbound capability call"))
-    query=(;scope,before,command,arguments,selected)
-    book=KnowledgeAdmissions(k.dependencies)
-    book.latest[(:program,cap.support)]=cap.article
-    result=read_knowledge!(apply,book,cap.article,cap.program,query;purpose=:computation,reader,at,
-        inputs=(:finite_arguments,),output=:finite_results,reads=unique([before;cap.support;reads]),
-        verify=q->(;binding=q.scope==scope && q.before==before,evidence=cap.support ∉ k.dependencies.invalid))
-    if result.status==:read
-        receipt=result.receipt
-        row=(;definition,cap.question,receipt)
-        get!(bank.capability_uses,receipt.id,row)==row || error("Repeated capability payment changed")
-    end
-    result
-end
-
-function apply_finite!(k,definition,scope,reader,at,before,command,arguments,selected)
-    status=live_finite(k,definition,scope,at)
-    status==:live || return (;status,value=nothing,receipt=nothing)
-    program=k.constructions.capabilities[definition].program
-    output=execute_finite(program,arguments)
-    isnothing(output) && return (;status=:uncovered,value=nothing,receipt=nothing)
-    call_finite!(k,definition,scope,reader,at,before,command,arguments,selected) do query
-        output[query.selected]
-    end
 end
