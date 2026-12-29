@@ -493,6 +493,7 @@ PYTHON_PROBES = {
     "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
     "test_v22_case_review.": (75,),
+    "test_v22_review_consumers.": (75, 77),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),

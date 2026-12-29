@@ -1,6 +1,7 @@
 """Rebuild diagnostic consumption from the worker protocol and its actual readers."""
 
 from collections import Counter, defaultdict, deque
+import json
 from math import isfinite
 
 
@@ -9,9 +10,14 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def audit_delivery(rows, enabled, *, outcomes=False):
+def audit_delivery(rows, enabled, *, outcomes=False, followups=False, public=None):
     """The caller separately checks paid inputs, worker output and routing arithmetic."""
     head = rows[0]
+    require((type(head.get("review_followups_version")) is int and head["review_followups_version"] == 1
+             and enabled and public is not None) if followups else "review_followups_version" not in head,
+            "Changed follow-up reader protocol")
+    consumers = {"reset_boundary", "owner_followup"}
+    require(followups or not any(row["kind"] in consumers for row in rows), "Unversioned follow-up read")
     require((type(head.get("review_outcomes_version")) is int and head["review_outcomes_version"] == 1 and enabled)
             if outcomes else "review_outcomes_version" not in head, "Changed window outcome protocol")
     tags = {"review_request", "review_rotation", "review_admission", "review_read"}
@@ -24,6 +30,7 @@ def audit_delivery(rows, enabled, *, outcomes=False):
     tasks, pending, active, checked, window = {}, {}, {}, {}, {}
     generation, counts, cost, readers = Counter(), Counter(), Counter(), Counter()
     used, routed = set(), set()
+    physical, followed = [], set()
     queue, tickets = deque(), defaultdict(deque)
     attempts, timeline, promoted, advanced = {}, {}, {}, {}
     triggered, rotations, wall = [], 0, Counter()
@@ -124,6 +131,28 @@ def audit_delivery(rows, enabled, *, outcomes=False):
             name = "settlement/"+row["event"]
             require(name in active, "Route before settlement")
             next_read = (kind, [active[name]])
+        elif kind in consumers:
+            from tddesc_tools.review_consumers import owner_followup, reset_boundary
+            detail = row["evidence"]
+            if kind == "owner_followup":
+                name = "owners/"+detail["event"]
+                require(name in active and type(tasks[name].get("followups")) is int
+                        and tasks[name]["followups"] == 1, "Inactive owner diagnosis")
+                ids = [active[name]]
+                verified = owner_followup(public, tasks[name], checked[ids[0]])
+            else:
+                a, b = detail["reset"], detail["successor"]
+                keys = ("dispatch/"+a, "dispatch/"+b)
+                require(all(k in active for k in keys) and tasks[keys[1]]["previous"] == a,
+                        "Displaced reset consumer")
+                ids = [active[k] for k in keys]
+                verified = reset_boundary(public, a, checked[ids[0]], b, checked[ids[1]])
+            signature = (kind, *ids)
+            require(json.dumps(verified, sort_keys=True) == json.dumps(detail, sort_keys=True)
+                    and signature not in followed, "Repeated or altered physical follow-up")
+            followed.add(signature)
+            physical.append(dict(reader=kind, inputs=ids, evidence=verified, elapsed_seconds=now))
+            next_read = kind, sorted(ids)
         elif kind in ("window", "computation_window"):
             if kind == "window":
                 name = f"window/{row['start']}/{row['end']}"
@@ -178,6 +207,20 @@ def audit_delivery(rows, enabled, *, outcomes=False):
     first = sorted(item["first_read"] for item in timeline.values() if "first_read" in item)
     intervals = [b-a for a,b in zip([0., *first], [*first, last])]
     extra = {}
+    if followups:
+        eligible = set()
+        for name, number in active.items():
+            result, task = checked[number], tasks[name]
+            if result["status"] != "verified":
+                continue
+            if task["kind"] == "owners":
+                eligible.add(("owner_followup", number))
+            elif task["kind"] == "dispatch" and task.get("previous") and result["action"]["id"]:
+                prior = active.get("dispatch/"+task["previous"])
+                if prior is not None and checked[prior].get("action") == {"id": 0} and checked[prior]["status"] == "verified":
+                    eligible.add(("reset_boundary", prior, number))
+        require(eligible <= followed, "Missing eligible physical follow-up")
+        extra["consumer_reads"] = physical
     if outcomes:
         require(routed == outcomes_by_window.keys(), "Unaccounted computation recommendation")
         for manifest, choice in outcomes_by_window.items():
