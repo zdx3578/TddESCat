@@ -184,7 +184,9 @@ function verify_revision_history(k,history)
         program=term_shape(t.new)
         expected="revision-reader/"*response_digest((;scope,t.method,t.events,t.invocation,program))
         entry=get(index.owners,id,nothing)
-        !isnothing(entry) && id==expected==t.id && !isempty(t.members) &&
+        roots=sort!(unique(String[t.events;t.groups;t.dependencies]))
+        sources=isnothing(t.invocation) ? roots : sort!(unique([roots;t.invocation]))
+        !isnothing(entry) && entry.reads==sources && id==expected==t.id && !isempty(t.members) &&
             issorted(t.members) && allunique(t.members) && issubset(t.members,t.initial) &&
             all(i->1<=i<=(t.purpose===:aggregate ? t.binding[2] : prod(h.size)),t.initial) && t.scope==scope &&
             entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
@@ -193,16 +195,27 @@ function verify_revision_history(k,history)
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)
             call=get(index.owners,t.invocation,nothing)
+            query=(;old=term_shape(t.old),t.ports,width=length(first(t.rows)))
             !isnothing(method) && !isnothing(call) && method.definition==t.definition &&
+                method.article.body.version==t.generation==call.origin.body.version &&
                 method.parent==t.parent && call.origin.kind===:knowledge_use &&
+                call.origin.body.argument==response_digest(query) && call.origin.body.purpose===:computation &&
+                call.origin.body.reads==call.reads==sort!(unique([roots;t.method])) &&
                 call.origin.body.source==t.method && call.origin.body.reader==scope &&
                 call.origin.body.at==t.at && call.origin.body.answer==response_digest(program) &&
                 "knowledge-use/"*response_digest(call.origin.body)==t.invocation ||
                 error("Lost method invocation")
+            proof=historical_revision_proof(k.constructions.method_tasks,method,t.teaching,t.at)
+            !isnothing(proof) && isdisjoint(roots,t.teaching) || error("Lost revision support")
+            examples=(proof.a,proof.b)
+            t.unseen==all(x->x.ports!=t.ports,examples) &&
+                t.new_role==all(x->get(x,:purpose,nothing)!=t.purpose,examples) &&
+                t.cross_purpose==(t.new_role && get(proof.a,:purpose,nothing)!=get(proof.b,:purpose,nothing)) ||
+                error("Altered method transfer")
         else
             isnothing(t.method) && isnothing(t.invocation) && isnothing(t.definition) &&
                 t.origin===(isnothing(t.parent) ? :literal : :correction) && t.generation==0 &&
-                program==term_shape(revision_term(t.old,t.ports)) || error("Unattributed emission")
+                isempty(t.teaching) && !t.unseen && !t.new_role && !t.cross_purpose && program==term_shape(revision_term(t.old,t.ports)) || error("Unattributed emission")
         end
     end
     for pending in values(history.waiting),r in pending

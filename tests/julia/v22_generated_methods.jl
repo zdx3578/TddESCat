@@ -77,6 +77,8 @@ function exercise()
         @test v.value==((2,4),4)
         @test v.sources==["old","fresh"]
         @test v.effects==0
+        @test T.revision_value(joint,[2,nothing],scheme;cache).status===:unknown
+        @test T.revision_value(joint,[2,-1],scheme;cache).status===:unknown
         @test T.revision_value(joint,[2,4],scheme;sources=["old","fresh"],withdrawn=["old"],generation=1,cache).status==:withdrawn
         @test T.revision_value(joint,[2,5],scheme;sources=["old","fresh"],generation=2,cache).value==((2,5),5)
     end
@@ -125,4 +127,5 @@ include("v22_revision_publication.jl")
 include("v22_revision_runtime.jl")
 include("v22_revision_clients.jl")
 include("v22_revision_counts.jl")
+include("v22_revision_ancestry.jl")
 end
