@@ -180,3 +180,70 @@ class DifferentClients(unittest.TestCase):
                      lambda r: r["values"]["totals"].append(0), lambda r: r["values"]["totals"].__setitem__(3, 2)):
             with self.assertRaises(ValueError):
                 list(stream(edit))
+
+class RevisionChallengeTests(unittest.TestCase):
+    def test_archive_channels_are_bound_to_the_actual_public_response(self):
+        from scripts.v22_revision_study import public_fields
+        raw = dict(game_id="x", guid="y", frame=[[[0]], [[1]]], state="NOT_FINISHED", levels_completed=0,
+                   win_levels=2, action_input={"id": 1}, available_actions=[1], full_reset=False, answer=[1])
+        filtered = public_fields(raw)
+        self.assertFalse(any(k in filtered for k in ("game_id", "guid", "answer")))
+        self.assertEqual(filtered["frame"], raw["frame"])
+        self.assertNotIn("full_reset", public_fields({k:v for k,v in raw.items() if k != "full_reset"}))
+
+    def test_generation_withdrawal_requires_retained_disjoint_readers_and_fresh_output(self):
+        from scripts.v22_revision_study import withdrawn_copy
+        ledger = MethodReview()
+        ledger.library.methods = {
+            "a": dict(parent=None, definition="definition"),
+            "b": dict(parent="a", definition="joint"),
+            "c": dict(parent="b", definition="higher"),
+            "d": dict(parent=None, definition="definition"),
+            "other": dict(parent=None, definition="unrelated")}
+        ledger.active = {str(i): dict(method=m) for i,m in enumerate(["a", "b", "c", "d", "other", None])}
+        removed, proof = withdrawn_copy(ledger, "c")
+        self.assertEqual(list(removed.library.methods), ["other"])
+        self.assertEqual(set(removed.active), {"4", "5"})
+        self.assertEqual(proof, ["a", "d"])
+        self.assertEqual(len(ledger.active), 6)
+        self.assertEqual(len(ledger.library.methods), 5)
+        with self.assertRaises(ValueError):
+            withdrawn_copy(ledger, "missing")
+
+    def test_all_recursion_modes_keep_sources_refusals_and_resumed_application(self):
+        from scripts.v22_revision_schedules import SCHEMES, review_schedules
+        ledger = MethodReview()
+        ledger.active["p"] = dict(definition="q", rows=[[1, 2, 3, -1]], ports=[2, 1])
+        call = dict(method="m", id="p", inputs=[1, 3, 2])
+        plan = dict(calls=[call, call])
+        records = [dict(scheme=s, status="evaluated", value=[[1, 3], 2], resumed=[[1, 3], 2], effects=0,
+                        sources=["p/0", "p/1", "p/2"], visits=6, reused=0, unbound="unknown", revoked="withdrawn",
+                        ns=1, bytes=1, hits=1 if s == "apo" else 0) for s in SCHEMES]
+        row = dict(id="p", method="m", width=4, ports=[2, 1], schedules=records)
+        seen = set()
+        self.assertEqual(review_schedules(seen, ledger, plan, [row])["schedules"], 9)
+        self.assertEqual(review_schedules(seen, ledger, plan, [])["schedule_programs"], 0)
+        for changed in ([], [row, row], [dict(row, schedules=records[:-1])], [dict(row, ports=[1, 2])]):
+            with self.assertRaises(ValueError):
+                review_schedules(set(), ledger, plan, changed)
+        for key, value in (("sources", ["p/0"]), ("effects", 1), ("value", [[1, 2], 3]),
+                           ("resumed", [1, [3, 2]]), ("unbound", "evaluated"), ("revoked", "unknown")):
+            fake = deepcopy(row)
+            fake["schedules"][4][key] = value
+            with self.assertRaises(ValueError):
+                review_schedules(set(), ledger, plan, [fake])
+
+    def test_teacher_scope_requires_a_prior_independent_result(self):
+        from scripts.v22_revision_links import RevisionLinks
+        ledger = MethodReview()
+        plan = dict(sequence=20, calls=[])
+        paid = dict(event="test", uses=[], repairs=[],
+                    publications=[dict(demonstrations=["pretend", "other"])])
+        with self.assertRaises(ValueError):
+            RevisionLinks().note(ledger, plan, paid)
+        links = RevisionLinks()
+        links.readers["p"] = dict(sequence=20, events=["earlier"])
+        plan["calls"] = [dict(id="p", members=[1], inputs=[1], expected=1)]
+        paid["uses"] = [dict(id="p", status="supported", expected=1, members=[1])]
+        with self.assertRaises(ValueError):
+            links.note(ledger, plan, paid)
