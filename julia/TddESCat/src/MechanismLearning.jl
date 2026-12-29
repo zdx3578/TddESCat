@@ -50,10 +50,13 @@ mutable struct TrialFrameReader
     requests::Int
     clicks::IdDict{MotionShape,Dict{Pixel,String}}
     click_requests::Int
+    supports::IdDict{MotionShape,NamedTuple}
+    support_requests::Int
+    support_builds::Int
 end
 
 function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
-    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0)
+    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0,IdDict(),0,0)
     if !isnothing(seed_regions)
         reader.parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
     end
@@ -67,6 +70,30 @@ function trial_click_profile(reader::TrialFrameReader,support,point)
     reader.click_requests+=1
     profiles=get!(Dict{Pixel,String},reader.clicks,support)
     return get!(() -> click_profile(support,point),profiles,point)
+end
+
+# A training rule and an observed trial can each be tested against many
+# other partners. Only the occupied cells and colours determine this grid.
+# Rebind the actual point on every use and never retain a match or verdict.
+function trial_click_binding(reader::TrialFrameReader,support,point)
+    reader.support_requests+=1
+    previous=get(reader.supports,support,nothing)
+    if isnothing(previous) || previous.cells!=support
+        previous=(;cells=copy(support),signature=click_support_signature(support))
+        reader.supports[support]=previous
+        reader.support_builds+=1
+    end
+    click_role_signature(previous.signature,point)
+end
+
+function trial_click_inputs(reader,rule,groups,action)
+    reader isa TrialFrameReader && rule.action_id==6 && !isnothing(rule.click) &&
+        any(e->e.family!=:selection,rule.effects) || return nothing,nothing
+    point=(action["x"],action["y"])
+    support=point_component(groups,point)
+    isnothing(support) && return (;support=nothing),nothing
+    return trial_click_binding(reader,support,point),
+           trial_click_binding(reader,rule.click.support,rule.click.point)
 end
 
 function trial_click_matches(reader,scope,trial,groups=nothing)
@@ -100,6 +127,10 @@ function report_trial_work!(reader)
         computed=sum(length,values(reader.clicks);init=0)
         count_work!("historical_click_profiles",computed)
         count_work!("historical_click_profiles_skipped",reader.click_requests-computed)
+    end
+    if reader.support_requests>0
+        count_work!("historical_click_support_builds",reader.support_builds)
+        count_work!("historical_click_support_reuses",reader.support_requests-reader.support_builds)
     end
     count_work!("guard_key_serializations",length(reader.keys.encoded))
     count_work!("guard_key_serializations_skipped",reader.keys.requests-length(reader.keys.encoded))
@@ -242,8 +273,9 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         # An assessment retains the verdict and bound roles. Ordinary
         # forecasts separately materialize the explanatory alternatives.
+        observed_click,trained_click=trial_click_inputs(frame_components,rule,groups,trial.action)
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
-            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
+            meters,observed_click,trained_click,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
             before_ref=row.before_id,trial_consensus_only=true,numeric_cache,joint_compiler)
         if evaluation.reason in ("competing_measurement_successors","entry_colors_out_of_scope") &&
                 any(m->m.family==:measurement,rule.effects)

@@ -162,3 +162,42 @@ end
     @test TC.trial_click_matches(reader,scope,trial(frame,(7,2)))
     @test isempty(TC.trial_component_reader().clicks)
 end
+
+@testset "历史点击仅复用物理格点，逐次重绑实际点和角色" begin
+    frame=zeros(UInt8,10,14)
+    frame[2:5,2:5].=3
+    frame[2:5,8:11].=3
+    groups=TC.public_components(frame)
+    trained=copy(TC.point_component(groups,(1,1)))
+    scope=TC.ClickBinding(trained,(1,1),false)
+    rule=(;click=scope,action_id=6,effects=[(;family=:count)])
+    reader=TC.trial_component_reader()
+    function verify(point)
+        action=Dict("id"=>6,"x"=>point[1],"y"=>point[2])
+        actual,expected=TC.trial_click_inputs(reader,rule,groups,action)
+        @test actual==TC.role_at_click(groups,point)
+        if isnothing(actual.support)
+            @test isnothing(expected)
+        else
+            @test expected==TC.click_role_signature(TC.click_support_signature(trained),scope.point)
+            @test actual.support===TC.point_component(groups,point)
+            @test expected.support===trained
+        end
+        @test TC.trial_click_inputs(nothing,rule,groups,action)==(nothing,nothing)
+    end
+    for point in ((1,1),(2,1),(7,1),(8,2),(0,0),(-1,1),(14,1))
+        verify(point)
+    end
+    @test (reader.support_requests,reader.support_builds)==(10,4)
+    trained[1]=(1,1,UInt8(6))
+    verify((1,1))
+    @test reader.support_builds==5
+    actual=TC.point_component(groups,(1,1))
+    actual[end]=(4,4,UInt8(9))
+    verify((1,1))
+    @test reader.support_builds==6
+    for fields in ((;action_id=2),(;click=nothing),(;effects=[(;family=:selection)]))
+        @test TC.trial_click_inputs(reader,merge(rule,fields),groups,Dict("id"=>6))==(nothing,nothing)
+    end
+    @test isempty(TC.trial_component_reader().supports)
+end
