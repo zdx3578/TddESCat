@@ -14,7 +14,8 @@ if __name__ == "__main__":
 from scripts.v14_public_prefix import checked_payment_seal, ordered_event_paths, public_blob, read_public_file
 from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, family, require, verify_frozen
-from tests.bench.v22_transfer_evidence import collection, load, recorded_case, recorded_root, terminal
+from tests.bench.v22_transfer_evidence import (collection, load, recorded_case, recorded_root, terminal,
+                                               verify_receipt_files)
 from tests.bench.v22_transfer_receipts import audit_target, command_of, dispatch
 
 
@@ -225,6 +226,7 @@ def check(root, source=None):
         checks = Path("checks")/game
         windows.verify(source/checks, upstream_pin["launch"], capture)
         receipts = load(source, checks/"receipts/summary.json")
+        verify_receipt_files(source/checks, upstream_pin["launch"], receipts)
         require(load(source, checks/"status.json") == capture and receipts == capture["receipts"]
                 and receipts["protocol"] == pin["config"]["solver_protocol"] and receipts["partial"] is False
                 and row["public"] == str(original_source/path.relative_to(source)) and path == recorded
@@ -286,6 +288,7 @@ def check(root, source=None):
             audit = audit_target(public, game, root/packet, checksum, recorded_packet=target_root/packet)
             check_game_usage(audit, load(root, packet, checksum))
             receipts = load(checks, "receipts/summary.json")
+            verify_receipt_files(checks, seal, receipts)
             target = pair["targets"][arm]
             accounting = dict(charged_actions=paid, earlier_actions=paid-case["actions"], resets=charges["resets"],
                               attempts=len(status["original"]["attempts"]))
