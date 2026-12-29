@@ -201,3 +201,49 @@ end
     end
     @test isempty(TC.trial_component_reader().supports)
 end
+
+@testset "历史点击先检查实际所属位置，显式干预仍优先" begin
+    T=TddESCat
+    frame=zeros(UInt8,12,14)
+    frame[2:4,2:4].=0x03
+    frame[2:4,8:10].=0x03
+    frame[8:9,8:11].=0x05
+    groups=T.public_components(frame)
+    support=copy(T.point_component(groups,(1,1)))
+    scope=T.ClickBinding(support,(1,1),false)
+    readings=[(before=2,after=2,event=e) for e in ("original","seen")]
+    effect=T.EffectModel(:count,T.shape_template(support),nothing,[2,2],T.ColorCell[],false,
+        nothing,T.CountDomain(),readings)
+    rule=T.JointMechanism("count",6,[effect],String[],"original",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing,scope)
+    reader=T.trial_component_reader()
+    for x in -1:size(frame,2), y in -1:size(frame,1)
+        action=Dict("id"=>6,"x"=>x,"y"=>y)
+        direct=T.trial_click_inputs(reader,rule,nothing,action;frame)
+        @test direct==T.trial_click_inputs(reader,rule,groups,action)
+    end
+    function observation(id,x,y)
+        row=T.MotionExample(id,"before-"*id,6,frame,copy(frame),Int[])
+        T.PublicTrial(row,Dict("id"=>6,"x"=>x,"y"=>y))
+    end
+    rows=[observation("original",1,1),observation("seen",7,1)]
+    trace=T.ExecutionTrace("","test",ReentrantLock(),"","",0,0,Dict(),Dict())
+    Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace,T.NUMERIC_GUARD_COVER=>false) do
+        @test T.refine_measurement_scope(rule,rows;frame_components=reader)===rule
+        @test reader.click_requests==0
+        @test trace.counters["trial_scope_unchanged"]==2
+        pending=observation("outside",7,7)
+        @test T.refine_measurement_scope(rule,[rows;pending];frame_components=reader)===rule
+        @test reader.click_requests==2
+        for (x,y) in ((7,7),(-1,1),(14,2),(1,12),(0,0))
+            trial=observation("different",x,y)
+            @test isnothing(T.evaluate_joint_trial(rule,trial;frame_components=reader))
+            @test isnothing(T.evaluate_joint_trial(rule,observation("different",x,y)))
+        end
+        @test trace.counters["trial_click_outside"]==5
+        @test isempty(reader.measured) && isempty(reader.scenes)
+        label=T.JointTrialAssessment(T.disproven,NamedTuple[],nothing)
+        T.record_trial_assessment!(pending,rule,label)
+        @test T.evaluate_joint_trial(rule,pending;frame_components=reader)===label
+        @test trace.counters["trial_click_outside"]==5
+    end
+end

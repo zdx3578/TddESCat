@@ -504,22 +504,25 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
         backfill=Set{String}()
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
+            event=trial.sample.event_id
+            prior=get(model.numeric.rows,event,nothing)
+            # A settled row needs neither a fresh click comparison nor a
+            # training read unless its language, history or guard may grow.
+            revisit=expanded || isnothing(prior) || event==rule.training_event &&
+                !haskey(prior.state.features,"previous-public-action") &&
+                !isnothing(numeric_previous_action(trial.action["id"],trial.sample.previous_actions))
+            if !revisit && !(NUMERIC_GUARD_COVER[] && isnothing(get(prior,:guard_input,nothing)) &&
+                    prior.phase==:final && !isnothing(prior.before) && !isnothing(prior.after))
+                count_work!("trial_scope_unchanged")
+                return false
+            end
             if rule.action_id==6 && trial.action!=action
                 trial_click_matches(frame_components,rule.click,trial) || return false
             end
-            event=trial.sample.event_id
-            prior=get(model.numeric.rows,event,nothing)
-            if expanded || isnothing(prior) || event==rule.training_event &&
-                    !haskey(prior.state.features,"previous-public-action") &&
-                    !isnothing(numeric_previous_action(trial.action["id"],trial.sample.previous_actions))
-                return true
-            end
-            # An initial observed or competing-domain model can predate the
-            # first scope fit. A RESET with no history never triggers the
-            # history-enrichment path above. Replay that row from its source.
-            NUMERIC_GUARD_COVER[] && isnothing(get(prior,:guard_input,nothing)) &&
-                prior.phase==:final && !isnothing(prior.before) && !isnothing(prior.after) &&
-                numeric_guard_trial(trial) || return false
+            revisit && return true
+            # Initial observations without action history still require a
+            # replay of their aligned original row to establish guard input.
+            numeric_guard_trial(trial) || return false
             push!(backfill,event)
             return true
         end
@@ -774,6 +777,13 @@ function bound_quantity_fragment(model,operand,meters)
     return merge(fragment,(;operand.binding))
 end
 
+# Only a frame's measured pixels and memberships are shared between trials.
+# The index of qualified programs still belongs to the current rule fit.
+struct TrialNumericInputs
+    programs::TrialProgramCache
+    frame::RelationNumericInputs
+end
+
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
                       position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing,
                       defer=false,trial_consensus_only=false)
@@ -788,9 +798,11 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         projection=if NUMERIC_ROLE_DEMAND[] && !isnothing(work) && work.version==2
             get(work.projections,(before,groups,meters),nothing)
         end
-        scene=if numeric_cache isa RelationNumericInputs && isnothing(model.output_relation) &&
+        trial=numeric_cache isa TrialNumericInputs
+        reader=trial ? numeric_cache.frame : numeric_cache
+        scene=if reader isa RelationNumericInputs && isnothing(model.output_relation) &&
                 model.family==:count && visible_support(before,visibility)
-            relation_numeric_scene!(numeric_cache,before,groups,meters)
+            relation_numeric_scene!(reader,before,groups,meters;trial)
         end
         observed=isnothing(scene) ? nothing : scene.observed
         operand = numeric_operand(model,before,groups,meters;visibility,projection,observed)
@@ -806,14 +818,15 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         end
         n = operand.value
         guard_instance=visibility==model.visibility ? operand.instance : nothing
-        if numeric_cache isa RelationNumericInputs && isnothing(scene)
-            scene=relation_numeric_scene!(numeric_cache,before,groups,meters)
+        if reader isa RelationNumericInputs && isnothing(scene)
+            scene=relation_numeric_scene!(reader,before,groups,meters;trial)
         end
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,
             language=model.numeric.role_language,work,relation_scene=scene)
         if trial_consensus_only
-            expected=numeric_cache isa TrialProgramCache ?
-                trial_consensus!(numeric_cache,model.numeric,state,n,operand.capacity,guard_instance) :
+            programs=trial ? numeric_cache.programs : numeric_cache
+            expected=programs isa TrialProgramCache ?
+                trial_consensus!(programs,model.numeric,state,n,operand.capacity,guard_instance) :
                 numeric_consensus(numeric_successors(model.numeric,state,n;upper=operand.capacity,instance=guard_instance))
             return merge(bound_quantity_fragment(model,operand,meters),(;expected))
         end
@@ -892,6 +905,8 @@ end
 
 click_role_signature(binding,point) = merge(binding,(;click=relative_click(point,binding.origin,binding.unit)))
 
+same_click_geometry(actual,expected)=actual.geometry==expected.geometry && actual.click==expected.click
+
 function same_calibrated_measurements(rule,meters)
     return !isempty(rule.effects) && all(rule.effects) do effect
         effect.family==:measurement && !isnothing(effect.measurement) || return false
@@ -920,7 +935,7 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
                     click_role_signature(click_support_signature(scope.support),scope.point) : trained_click
                 relative = relative_effect_roles(scope)
                 same_template=actual.template==expected.template
-                if actual.geometry==expected.geometry && actual.click==expected.click
+                if same_click_geometry(actual,expected)
                     same_measurement=measurement_transfer && !relative && same_template &&
                         actual.origin!=expected.origin && same_calibrated_measurements(rule,meters)
                     matches=(scope.local_pigment || actual.origin==expected.origin || relative && relative_transfer || same_measurement) &&
