@@ -58,13 +58,33 @@ function probe(k,deltas,obs,ticket,receipt,event)
     (;id=r.id,owner.origin.qualified,changes)
 end
 
+function accept_offer(pending,c,before,adaptive,waiting,paid)
+    c in paid && return false
+    isnothing(pending) && return adaptive && waiting
+    pending.command==c && pending.before==before
+end
+
+function paid_loss(k,ticket,receipt,event)
+    hasproperty(receipt,:region) && receipt.region.status=="refuted" || return nothing
+    plan=ticket["generated_reads"]
+    r=receipt.region
+    miss=only(r.outcomes)
+    owner=k.dependencies.owners[r.id].origin
+    receipt.status=="settled" && plan.region.status=="issued" && !miss.complete &&
+        !isnothing(miss.mismatch) && owner.source==receipt.event==event && !owner.qualified &&
+        owner.status=="refuted" && owner.seal==receipt.source==plan.seal && r.id==plan.region.id ||
+        error("Missing paid, refuted issue")
+    (;r.id,event,plan.before,plan.command,miss.mismatch)
+end
+
 function serve(native)
     knowledge=history=obs=ticket=nothing
     deltas=A.ActionFrameDiff[]
     sequence=0
     paid=Set{G.Command}()
-    seeds=pending=removed=nothing
-    exhausted=false
+    seeds=pending=removed=loss=nothing
+    exhausted=adaptive=waiting=false
+    budget=0
     for raw in eachline(stdin)
         q=T.parse_json(raw)
         if q["op"]=="open"
@@ -74,25 +94,49 @@ function serve(native)
             obs,_=response(q["visible"],Dict("id"=>0))
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
-        elseif q["op"]=="discover"
+        elseif q["op"]=="recover"
+            budget=get(q,"supplement",0)
+            matching(q,budget>0 ? ("op","step","supplement") : ("op","step"))
+            isnothing(ticket) && isnothing(seeds) && !isnothing(loss) &&
+                q["step"]==sequence+1 && loss.event==history.before ||
+                error("Recovery requires the immediately preceding refutation")
+            adaptive=true
+            seeds=Set{String}(s.event for s in history.samples)
+            emit((;cause=loss))
+        elseif q["op"] in ("discover","consider")
             matching(q,("op","step"))
             isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
-                isnothing(pending) && !exhausted || error("Unpaid or repeated proposal")
-            isnothing(seeds) && (seeds=Set(s.event for s in history.samples))
-            if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
-                pending=discover(history,paid,seeds)
+                isnothing(pending) && !exhausted && !waiting || error("Unpaid or repeated proposal")
+            if isnothing(seeds)
+                adaptive=q["op"]=="consider"
+                !adaptive || sequence==0 || error("Only a fresh reset can enter active sampling")
+                seeds=Set{String}(s.event for s in history.samples)
             end
-            exhausted=isnothing(pending)
-            emit((;proposal=pending))
+            adaptive==(q["op"]=="consider") || error("Changed sampling contract")
+            extra=(;)
+            if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
+                pending=discover(history,paid,seeds;balanced=budget>0)
+                if budget>length(seeds) && !isnothing(pending)
+                    lacking=unpaired(history)
+                    if !isnothing(lacking)
+                        extra=(;deferred=pending,lacking)
+                        pending=nothing
+                    end
+                end
+            end
+            exhausted=isnothing(pending) && !adaptive
+            waiting=isnothing(pending) && adaptive
+            emit((;proposal=pending,extra...))
         elseif q["op"]=="ask"
             matching(q,("op","step","command"))
             c=Tuple(Int.(q["command"]))
             isnothing(ticket) && !isnothing(history) && G.legal(c) && q["step"]==sequence+1 ||
                 error("Unordered or unbound command")
             if !isnothing(seeds)
-                !isnothing(pending) && pending.command==c && pending.before==history.before ||
+                accept_offer(pending,c,history.before,adaptive,waiting,paid) ||
                     error("Fixed or altered command after autonomous issue")
             end
+            waiting=false
             sequence+=1
             N.begin_dispatch!()
             ticket=obligations(knowledge,history,obs,c,sequence)
@@ -110,8 +154,11 @@ function serve(native)
             entry=Dict{String,Any}("event_id"=>event,"before_ref"=>prior,"sequence"=>sequence,
                 "action"=>cmd,"response_blob"=>blob,"completion"=>"confirmed")
             result=payment!(knowledge,history,obs,after,entry,ticket)
-            withdrawal=probe(knowledge,deltas,obs,ticket,result.check["generated_reads"],event)
+            receipt=result.check["generated_reads"]
+            withdrawal=probe(knowledge,deltas,obs,ticket,receipt,event)
+            loss=paid_loss(knowledge,ticket,receipt,event)
             extra=if isnothing(pending)
+                adaptive && push!(seeds,event)
                 (;)
             else
                 group=challenge_group(knowledge,deltas,obs,ticket,result.check["generated_reads"],removed)

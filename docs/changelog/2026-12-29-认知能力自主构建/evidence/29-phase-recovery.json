@@ -1,0 +1,1921 @@
+{
+  "game": "sc25-f9b21a2f",
+  "authority": false,
+  "ordinary_credit": false,
+  "paired": "a4912a942a5f209279b0b0fa8f64173c65e4ec1f766937ca3b7b4fccf20c1c2a",
+  "matching": {
+    "trigger": 7,
+    "matched": 7,
+    "first_changed": 8,
+    "earlier": [
+      6,
+      12,
+      17
+    ],
+    "later": [
+      6,
+      11,
+      50
+    ]
+  },
+  "second_match": {
+    "trigger": 7,
+    "matched": 10,
+    "first_changed": 11,
+    "earlier": [
+      6,
+      41,
+      63
+    ],
+    "later": [
+      6,
+      12,
+      51
+    ]
+  },
+  "audit": {
+    "seconds": 5.98,
+    "maximum_resident_kib": 142540
+  },
+  "arm": {
+    "pilot": {
+      "location": "phase-transfer-r01/live01",
+      "producer": "e932c458849364f59e77939ffea6a7cebb42a3c2",
+      "sdk": {
+        "arc-agi": "0.9.10",
+        "arcengine": "0.9.3"
+      },
+      "versions": [
+        "4.16.1",
+        "2026.12-24",
+        "2026.12-05"
+      ],
+      "budget": 8,
+      "maximum_questions": 16,
+      "opening_version": 1,
+      "proposal_version": 1,
+      "intent": "071952d2fdd67f3ba0e73e13dec29c286f7a8c3a202e8318097bc4b8c5694006",
+      "trace": "3722a8953d8017fef496ae991fec0f6a87f4314e21aa5a413813d7d4af8505b1",
+      "bytes": 42290,
+      "summary": "67f41a80f02a317d8be5f18608bc85b739912a6129739257dbe5c83558fb28e7",
+      "run": {
+        "seconds": 42.04,
+        "maximum_resident_kib": 1538352
+      },
+      "inspect": {
+        "seconds": 2.61,
+        "maximum_resident_kib": 145924
+      },
+      "totals": {
+        "attempted": 8,
+        "chosen": 8,
+        "closed": 5,
+        "components": 23,
+        "continuous": 8,
+        "exhausted": 1,
+        "finite_uses": 14,
+        "legacy_uses": 36,
+        "ports": 65,
+        "region_checked": 2,
+        "region_interval": 2,
+        "region_new_edits": 648,
+        "region_refuted": 1,
+        "region_supported": 1,
+        "withdrawals": 5
+      }
+    },
+    "immediate": {
+      "location": "phase-transfer-r01/live02",
+      "producer": "13756ff1838190300cd08606ceb9a616f210c256",
+      "sdk": {
+        "arc-agi": "0.9.10",
+        "arcengine": "0.9.3"
+      },
+      "versions": [
+        "4.16.1",
+        "2026.12-24",
+        "2026.12-05"
+      ],
+      "budget": 8,
+      "maximum_questions": 16,
+      "opening_version": 2,
+      "proposal_version": 1,
+      "intent": "a55065ba037af0e7a499a6aee770e54abacf07e40a204e01c6caaf2263ec1981",
+      "trace": "d8cdf92baefa2727296d661c42b433c1f2dc5fdc7d78ccb91680bb6053b74019",
+      "bytes": 138214,
+      "summary": "cd10d7ea52e011dbb50711a51bbad6b215a16655b62de6647961a18be0fd8ce9",
+      "run": {
+        "seconds": 51.96,
+        "maximum_resident_kib": 1586076
+      },
+      "inspect": {
+        "seconds": 3.68,
+        "maximum_resident_kib": 145964
+      },
+      "totals": {
+        "all_closed": 16,
+        "all_withdrawn": 152,
+        "attempted": 19,
+        "autonomous": 16,
+        "autonomous_extra": 5184,
+        "autonomous_interval": 15,
+        "autonomous_product": 1,
+        "autonomous_supported": 16,
+        "closed": 5,
+        "continuous": 19,
+        "finite_uses": 36,
+        "initial": 3,
+        "initial_closed": 3,
+        "initial_rebound": 13,
+        "initial_withdrawn": 32,
+        "legacy_uses": 36,
+        "masked_closed": 16,
+        "new_parents": 29,
+        "rebound": 27,
+        "region_checked": 16,
+        "region_interval": 15,
+        "region_new_edits": 5184,
+        "region_product": 1,
+        "region_supported": 16,
+        "withdrawals": 32
+      }
+    },
+    "recovery": {
+      "location": "phase-transfer-r01/live03",
+      "producer": "9442cf7551df123447c14e6d89e8e37406af6a43",
+      "sdk": {
+        "arc-agi": "0.9.10",
+        "arcengine": "0.9.3"
+      },
+      "versions": [
+        "4.16.1",
+        "2026.12-24",
+        "2026.12-05"
+      ],
+      "budget": 16,
+      "maximum_questions": 16,
+      "opening_version": 3,
+      "proposal_version": 1,
+      "intent": "2fdd924a76a09138ceb91348388b4c6ed09b418c02dfe1e7a20cc7f64fcc01f7",
+      "trace": "8566d1fe2535d20814b397dda21d17786adcaa29b5173c10b633fa22fca016e6",
+      "bytes": 192863,
+      "summary": "3e297c794d207e894ccb1a47ec383b8ee81f35d50ededff59850bf4c326caf2d",
+      "run": {
+        "seconds": 52.56,
+        "maximum_resident_kib": 1575968
+      },
+      "inspect": {
+        "seconds": 3.68,
+        "maximum_resident_kib": 145904
+      },
+      "totals": {
+        "all_closed": 16,
+        "all_withdrawn": 152,
+        "attempted": 26,
+        "autonomous": 16,
+        "autonomous_extra": 5184,
+        "autonomous_interval": 15,
+        "autonomous_product": 1,
+        "autonomous_supported": 16,
+        "cancelled": 9,
+        "chosen": 16,
+        "closed": 14,
+        "components": 23,
+        "continuous": 26,
+        "finite_uses": 50,
+        "initial": 3,
+        "initial_closed": 6,
+        "initial_rebound": 10,
+        "initial_withdrawn": 32,
+        "legacy_uses": 36,
+        "masked_closed": 16,
+        "new_parents": 28,
+        "ports": 65,
+        "rebound": 23,
+        "recovered_after_step": 7,
+        "region_checked": 18,
+        "region_interval": 17,
+        "region_new_edits": 5832,
+        "region_product": 1,
+        "region_refuted": 1,
+        "region_supported": 17,
+        "withdrawals": 37
+      },
+      "observed": {
+        "steps": 26,
+        "questions": 16,
+        "refuted": 1,
+        "verified_additions": 5508,
+        "question_additions": 5184,
+        "statuses": {
+          "supported": 16
+        },
+        "lengths": {
+          "13": 16
+        },
+        "horizontal": 16,
+        "vertical": 1
+      },
+      "endpoints": [
+        {
+          "before": "e7ead1bc9909f80b8fcc8f60e0120ac631d5666e67d823df9ee2912fd493d61c",
+          "endpoint": "e7ead1bc9909f80b8fcc8f60e0120ac631d5666e67d823df9ee2912fd493d61c",
+          "paths": [
+            "d2399789504f6c92dd7715b26a85b7e834c202c6a7978de143a41057cf6e6606"
+          ],
+          "visits": 16
+        }
+      ],
+      "trigger": {
+        "cause": {
+          "id": "generated-read/phase/fd966933971b3cb25ef2fb7d288e01c86666ec30fdd630126e55c655a0b99d82",
+          "event": "fad1cabb1088d0aa84ae8e0014f9e653253a57352d37da6498b01acba2cf8ada",
+          "before": "5b12d0c5bd2d06a8a280d654f6092e928f574990f66491699483971f73031f80",
+          "command": [
+            6,
+            36,
+            61
+          ],
+          "mismatch": {
+            "actual": 14,
+            "expected": 2,
+            "phase": 1,
+            "site": 3811
+          }
+        },
+        "next_fixed": [
+          6,
+          12,
+          17
+        ]
+      },
+      "overlap_with_earlier_archive": [],
+      "active_sources": 15,
+      "actual_prediction_sources": 0,
+      "steps": [
+        {
+          "step": 1,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 2,
+          "command": [
+            6,
+            63,
+            63
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 3,
+          "command": [
+            6,
+            62,
+            0
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 4,
+          "command": [
+            6,
+            11,
+            54
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 5,
+          "command": [
+            6,
+            29,
+            20
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 6,
+          "command": [
+            6,
+            62,
+            31
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 7,
+          "command": [
+            6,
+            36,
+            61
+          ],
+          "actual": 1,
+          "status": "refuted",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3,
+              5
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 8,
+          "command": [
+            6,
+            11,
+            50
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 9,
+          "command": [
+            6,
+            61,
+            63
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 10,
+          "command": [
+            6,
+            41,
+            19
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 11,
+          "command": [
+            6,
+            41,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            10
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 12,
+          "command": [
+            6,
+            51,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            11
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 13,
+          "command": [
+            6,
+            46,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            11,
+            12
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 14,
+          "command": [
+            6,
+            43,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            11,
+            13
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 15,
+          "command": [
+            6,
+            42,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            11,
+            14
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 16,
+          "command": [
+            6,
+            44,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            13,
+            14
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 17,
+          "command": [
+            6,
+            45,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            13,
+            16
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 18,
+          "command": [
+            6,
+            48,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            13
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 19,
+          "command": [
+            6,
+            47,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            13,
+            18
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 20,
+          "command": [
+            6,
+            49,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            18
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 21,
+          "command": [
+            6,
+            50,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            20
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 22,
+          "command": [
+            6,
+            56,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            12
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 23,
+          "command": [
+            6,
+            53,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            22
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 24,
+          "command": [
+            6,
+            52,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            23
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 25,
+          "command": [
+            6,
+            54,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            22,
+            23
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 26,
+          "command": [
+            6,
+            55,
+            63
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            22,
+            25
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        }
+      ]
+    },
+    "fixed": {
+      "location": "phase-transfer-r01/live04",
+      "producer": "9442cf7551df123447c14e6d89e8e37406af6a43",
+      "sdk": {
+        "arc-agi": "0.9.10",
+        "arcengine": "0.9.3"
+      },
+      "versions": [
+        "4.16.1",
+        "2026.12-24",
+        "2026.12-05"
+      ],
+      "budget": 16,
+      "maximum_questions": 16,
+      "opening_version": 1,
+      "proposal_version": 1,
+      "intent": "a86f974088bfb207348618b8e650e9bd7303b75a6325d86d3c054a48c3519800",
+      "trace": "80461a5883bfa8a0f8452ade51a9c1d84d6975efae5698712ef4ecf1e71ce70d",
+      "bytes": 79037,
+      "summary": "95fb422c567f4927cd34bd4888ff5e83671457197005a69fbd0cba8df56ab01c",
+      "run": {
+        "seconds": 44.07,
+        "maximum_resident_kib": 1549868
+      },
+      "inspect": {
+        "seconds": 2.56,
+        "maximum_resident_kib": 145732
+      },
+      "totals": {
+        "attempted": 16,
+        "chosen": 16,
+        "closed": 5,
+        "components": 23,
+        "continuous": 16,
+        "exhausted": 1,
+        "finite_uses": 30,
+        "legacy_uses": 36,
+        "ports": 65,
+        "region_checked": 2,
+        "region_interval": 2,
+        "region_new_edits": 648,
+        "region_refuted": 1,
+        "region_supported": 1,
+        "withdrawals": 5
+      },
+      "observed": {
+        "steps": 16,
+        "questions": 0,
+        "refuted": 1,
+        "verified_additions": 324,
+        "question_additions": 0,
+        "statuses": {},
+        "lengths": {},
+        "horizontal": 0,
+        "vertical": 0
+      },
+      "endpoints": [],
+      "trigger": null,
+      "overlap_with_earlier_archive": [],
+      "active_sources": 0,
+      "actual_prediction_sources": 0,
+      "steps": [
+        {
+          "step": 1,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 2,
+          "command": [
+            6,
+            63,
+            63
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 3,
+          "command": [
+            6,
+            62,
+            0
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 4,
+          "command": [
+            6,
+            11,
+            54
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 5,
+          "command": [
+            6,
+            29,
+            20
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 6,
+          "command": [
+            6,
+            62,
+            31
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 7,
+          "command": [
+            6,
+            36,
+            61
+          ],
+          "actual": 1,
+          "status": "refuted",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3,
+              5
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 8,
+          "command": [
+            6,
+            12,
+            17
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 9,
+          "command": [
+            6,
+            25,
+            50
+          ],
+          "actual": 1,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 10,
+          "command": [
+            6,
+            42,
+            22
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 11,
+          "command": [
+            6,
+            20,
+            59
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 12,
+          "command": [
+            6,
+            35,
+            50
+          ],
+          "actual": 1,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 13,
+          "command": [
+            6,
+            31,
+            29
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 14,
+          "command": [
+            6,
+            29,
+            59
+          ],
+          "actual": 1,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 15,
+          "command": [
+            6,
+            16,
+            22
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 16,
+          "command": [
+            6,
+            16,
+            52
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        }
+      ]
+    },
+    "balanced": {
+      "location": "phase-transfer-r01/live05",
+      "producer": "1e0acf1759563457eec97b47bccd888583d61b3e",
+      "sdk": {
+        "arc-agi": "0.9.10",
+        "arcengine": "0.9.3"
+      },
+      "versions": [
+        "4.16.1",
+        "2026.12-24",
+        "2026.12-05"
+      ],
+      "budget": 16,
+      "maximum_questions": 16,
+      "opening_version": 3,
+      "proposal_version": 2,
+      "intent": "291a9c7f139b6263adf07f543a05cfd42f9d867428f94c018438c513b4c031f3",
+      "trace": "d0da5239cf89bbbeb88aa6ff1e2a661219181c745db0c1ced80bce53a36f38cd",
+      "bytes": 185189,
+      "summary": "f2fbfca4b7ad8ff24ead0a2c1feb1e527ee973faf8606083e85d5fa1ee77009f",
+      "run": {
+        "seconds": 51.03,
+        "maximum_resident_kib": 1567676
+      },
+      "inspect": {
+        "seconds": 3.49,
+        "maximum_resident_kib": 145912
+      },
+      "totals": {
+        "all_closed": 16,
+        "all_withdrawn": 137,
+        "attempted": 27,
+        "autonomous": 16,
+        "autonomous_extra": 4932,
+        "autonomous_interval": 15,
+        "autonomous_product": 1,
+        "autonomous_supported": 16,
+        "cancelled": 9,
+        "chosen": 16,
+        "closed": 19,
+        "components": 23,
+        "continuous": 27,
+        "deferred": 1,
+        "finite_uses": 52,
+        "initial": 4,
+        "initial_closed": 7,
+        "initial_rebound": 9,
+        "initial_withdrawn": 32,
+        "legacy_uses": 36,
+        "masked_closed": 16,
+        "new_parents": 23,
+        "ports": 65,
+        "rebound": 18,
+        "recovered_after_step": 7,
+        "region_checked": 18,
+        "region_interval": 17,
+        "region_new_edits": 5580,
+        "region_product": 1,
+        "region_refuted": 1,
+        "region_supported": 17,
+        "withdrawals": 37
+      },
+      "observed": {
+        "steps": 27,
+        "questions": 16,
+        "refuted": 1,
+        "verified_additions": 5256,
+        "question_additions": 4932,
+        "statuses": {
+          "supported": 16
+        },
+        "lengths": {
+          "13": 15,
+          "22": 1
+        },
+        "horizontal": 16,
+        "vertical": 16
+      },
+      "endpoints": [
+        {
+          "before": "e7ead1bc9909f80b8fcc8f60e0120ac631d5666e67d823df9ee2912fd493d61c",
+          "endpoint": "e7ead1bc9909f80b8fcc8f60e0120ac631d5666e67d823df9ee2912fd493d61c",
+          "paths": [
+            "d2399789504f6c92dd7715b26a85b7e834c202c6a7978de143a41057cf6e6606",
+            "fd2b2fc321883e81ee8777fc330891b935d9ef98496ace1d3f5d979d3857aeed"
+          ],
+          "visits": 16
+        }
+      ],
+      "trigger": {
+        "cause": {
+          "id": "generated-read/phase/c12c0af95087385f9877f3e497b69b1ff314f27c92eaf2c8e1a39f1591738c0b",
+          "event": "ea96a2494bbdc0d5561c836edd14878fea89f9a09469ca8c4acadc3342607d5e",
+          "before": "4cc2d314e596f0ee8507efbbd2317756677fbf1c197b84fb170be410d0f9b136",
+          "command": [
+            6,
+            36,
+            61
+          ],
+          "mismatch": {
+            "actual": 14,
+            "expected": 2,
+            "phase": 1,
+            "site": 3811
+          }
+        },
+        "next_fixed": [
+          6,
+          12,
+          17
+        ]
+      },
+      "overlap_with_earlier_archive": [],
+      "active_sources": 14,
+      "actual_prediction_sources": 0,
+      "steps": [
+        {
+          "step": 1,
+          "command": [
+            6,
+            0,
+            0
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 2,
+          "command": [
+            6,
+            63,
+            63
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 3,
+          "command": [
+            6,
+            62,
+            0
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 4,
+          "command": [
+            6,
+            11,
+            54
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 5,
+          "command": [
+            6,
+            29,
+            20
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 6,
+          "command": [
+            6,
+            62,
+            31
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 7,
+          "command": [
+            6,
+            36,
+            61
+          ],
+          "actual": 1,
+          "status": "refuted",
+          "added": 324,
+          "parents": [],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              2,
+              3,
+              5
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 8,
+          "command": [
+            6,
+            11,
+            50
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 9,
+          "command": [
+            6,
+            61,
+            63
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 10,
+          "command": [
+            6,
+            41,
+            19
+          ],
+          "actual": 13,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 11,
+          "command": [
+            6,
+            12,
+            51
+          ],
+          "actual": 22,
+          "status": null,
+          "added": 0,
+          "parents": [],
+          "predicted": [],
+          "sources": [],
+          "deferred": [
+            6,
+            51,
+            41
+          ],
+          "waiting": 8
+        },
+        {
+          "step": 12,
+          "command": [
+            6,
+            51,
+            41
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            10
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 13,
+          "command": [
+            6,
+            11,
+            51
+          ],
+          "actual": 22,
+          "status": "supported",
+          "added": 72,
+          "parents": [
+            8,
+            11
+          ],
+          "predicted": [
+            22
+          ],
+          "sources": [
+            [
+              8,
+              11
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 14,
+          "command": [
+            6,
+            46,
+            30
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            10,
+            12
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 15,
+          "command": [
+            6,
+            48,
+            35
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            14
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 16,
+          "command": [
+            6,
+            47,
+            32
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            14,
+            15
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 17,
+          "command": [
+            6,
+            49,
+            38
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            15
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 18,
+          "command": [
+            6,
+            50,
+            39
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            17
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 19,
+          "command": [
+            6,
+            43,
+            24
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            10,
+            14
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 20,
+          "command": [
+            6,
+            44,
+            27
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            14,
+            19
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 21,
+          "command": [
+            6,
+            45,
+            28
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            14,
+            20
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 22,
+          "command": [
+            6,
+            42,
+            21
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            10,
+            19
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 23,
+          "command": [
+            6,
+            56,
+            52
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            12
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 24,
+          "command": [
+            6,
+            53,
+            46
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            23
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 25,
+          "command": [
+            6,
+            52,
+            43
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            12,
+            24
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 26,
+          "command": [
+            6,
+            54,
+            49
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            23,
+            24
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        },
+        {
+          "step": 27,
+          "command": [
+            6,
+            58,
+            57
+          ],
+          "actual": 13,
+          "status": "supported",
+          "added": 324,
+          "parents": [
+            9,
+            23
+          ],
+          "predicted": [
+            13
+          ],
+          "sources": [
+            [
+              9,
+              10
+            ]
+          ],
+          "deferred": null,
+          "waiting": null
+        }
+      ]
+    }
+  },
+  "posthoc": {
+    "file": "sc25-f9b21a2f.jsonl.gz",
+    "digest": "1523a82029a0daae63929360dc4519817b0d61bd6acf3d9e989b3c10c589580d",
+    "historical": 300,
+    "clicks": 8,
+    "same_questions": []
+  }
+}
