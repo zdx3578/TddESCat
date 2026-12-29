@@ -1112,11 +1112,11 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         refutation=control_refutation(control_index,scoped)
         bound_item=linked ? (;g.item.action,chosen=get(g.item,:chosen,nothing)) : g.item
         probing=haskey(g.note,"policy_conflict_probe")
-        lifting=haskey(g.note,"Parent.lift_probe")
+        lifting=haskey(g.note,"lift_probe")
         if lifting
             isnothing(scoped) && isnothing(scope) && !linked && !probing && !isnothing(distinction) &&
                 g.note["operation"]=="test_control_abstraction" && g.note["status"]=="experimental" &&
-                Tuple(g.note["Parent.lift_probe"]["action"])==Tuple(g.note["command"]) ||
+                Tuple(g.note["lift_probe"]["action"])==Tuple(g.note["command"])==Parent.action_key(g.item.action) ||
                 error("A joint distinction cannot grant control")
         end
         # An experimental contrast compares frozen public replies.
@@ -1150,7 +1150,7 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         hasproperty(g,:family_task) && (proposals[end]=merge(last(proposals),(;g.family_task,)))
         hasproperty(g,:capability) && (proposals[end]=merge(last(proposals),(;g.capability)))
         probing && (proposals[end]=merge(last(proposals),(policy_conflict_probe=g.note["policy_conflict_probe"],)))
-        lifting && (proposals[end]=merge(last(proposals),(lift_probe=g.note["Parent.lift_probe"],)))
+        lifting && (proposals[end]=merge(last(proposals),(lift_probe=g.note["lift_probe"],)))
         if !isnothing(root)
             proposals[end]=merge(last(proposals),(;root_consequence=root))
             planning_proofs[root.domain.projection]=g.root_proof

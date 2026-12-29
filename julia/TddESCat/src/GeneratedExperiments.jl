@@ -6,6 +6,7 @@ Base.@kwdef mutable struct GeneratedRouteJournal
     live::Union{Nothing,NamedTuple}=nothing
     pending::Dict{String,NamedTuple}=Dict()
     stats::Dict{String,NamedTuple}=Dict()
+    opportunities::Dict{String,NamedTuple}=Dict()
     failed::Dict{String,String}=Dict()
     returned::Dict{Tuple{Command,Command,String},NamedTuple}=Dict()
     attempted::Dict{String,Int}=Dict()
@@ -149,7 +150,8 @@ function priority(book,p)
 
 end
 
-function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}())
+function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),
+        observations=(),assess_returns=false)
     menu=unique(Command[c for c in commands if admissible(c,obs)])
     allowed=Set(menu)
     frame=last(obs.frames)
@@ -186,7 +188,9 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     filter!(p->!haskey(book.failed,p.proof) && (isnothing(p.trial) ||
         isempty(intersect(p.trial.events,invalid))),offered)
     answered=resolved!(book,offered,predictions,domain)
-    winner=isempty(offered) ? nothing : argmax(p->priority(book,p),offered)
+    rested=observed_uses(book,offered,domain,observations)
+    ordinary=choose(book,offered,rested)
+    winner,reconsidered=assess_returns ? reconsider(book,ordinary,offered,frame,domain) : (ordinary,nothing)
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))
     offers=isnothing(offer) ? () : (offer_for(before,offer),)
@@ -194,7 +198,9 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
         isnothing(offer.trial) || union!(domain,offer.trial.events)
         isnothing(offer.opened) || union!(domain,book.live.sources)
     end
-    (;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,reads=sort!(collect(domain)))
+    route=(;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,rested,
+        reads=sort!(collect(domain)))
+    assess_returns ? merge(route,(;reconsidered)) : route
 end
 
 function freeze(route,ar;lookup=nothing)
@@ -231,7 +237,8 @@ function freeze(route,ar;lookup=nothing)
             end
         end
     end
-    (;version=2,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
-        route.joins,route.answered,experiments=length(route.experiments),plans=length(route.plans),
+    issue=(;version=3,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
+        route.joins,route.answered,route.rested,experiments=length(route.experiments),plans=length(route.plans),
         predictions,route.reads,scope=semantic_hash(route.reads))
+    hasproperty(route,:reconsidered) ? merge(issue,(;version=4,route.reconsidered)) : issue
 end

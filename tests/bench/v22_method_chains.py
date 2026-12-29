@@ -172,10 +172,19 @@ class History:
 
 def aggregate(rows, omit=None):
     def summarize(selected):
-        control = Counter()
+        control, notices = Counter(), Counter()
         for k in selected:
+            notices.update(rows[k].get("notifications", {}).get("counts", {}))
             control.update(rows[k].get("binding_controls", {}).get("counts", {}))
-        return dict(games=len(selected), binding_controls=dict(control), shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
+        orders = {}
+        if any("order_revisions" in item for item in rows.values()):
+            require(all("order_revisions" in rows[k] for k in selected), "mixed order receipt versions")
+            orders["order_revisions"] = dict(sum((Counter(rows[k]["order_revisions"]["counts"])
+                                                  for k in selected), Counter()))
+        return dict(games=len(selected), binding_controls=dict(control), **orders,
+                    notifications=dict(notices),
+                    repayments=dict(sum((Counter(rows[k].get("repayments", {})) for k in selected), Counter())),
+                    shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
                     **{name: dict(sum((Counter(rows[k][name]) for k in selected), Counter()))
                        for name in ("counts", "comparisons")})
     require(omit is None or omit in rows, "unknown omitted game")
@@ -184,8 +193,10 @@ def aggregate(rows, omit=None):
 
 
 def recover_history(game, source, stream, version):
-    state = History(version)
+    from scripts.v22_paid_revisions import Revisions
+    state = Revisions(game, version)
     prior = before = None
+    step = 0
     for seq, item in enumerate(archive(game, source)):
         event = digest([source, seq])
         command, data = item["action"], item["response"]
@@ -196,7 +207,8 @@ def recover_history(game, source, stream, version):
             require(trial["event"] == event, "out of order or different payment")
             continuous = trial["closed"]["boundary"] == "continuous"
             args = (seq, before, event, event, command, prior["frame"][-1], data["frame"], continuous, decision, check)
-            state.observe(args, plan, paid, entry=trial)
+            step += 1
+            state.observe(step, args, plan, paid, entry=trial)
         prior, before = data, event
     return state.report()
 

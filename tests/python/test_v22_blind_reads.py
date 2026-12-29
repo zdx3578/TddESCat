@@ -15,6 +15,7 @@ class BlindExperiments(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         for path in list((root/"julia/TddESCat/src").glob("Generated*.jl")) + [
             root/"scripts/v22_generated_reads.py", root/"scripts/v22_reader_branches.py",
+            root/"scripts/v22_partial_roles.py", root/"tests/bench/v22_partial_roles.jl",
             root/"scripts/v22_transfer_scope.py", root/"scripts/v22_transfer_plan.py",
             *list((root/"tests/bench").glob("v22_transfer_*.jl"))
         ]:

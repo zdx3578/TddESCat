@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from statistics import median
 from threading import Event, Lock, Thread
@@ -76,8 +76,15 @@ def review_targets(changes):
     return sorted(targets)
 
 
+def _read_proc(path):
+    # Short-lived procfs files report a nominal size of zero. Read to EOF,
+    # including long children lists, without a per-open text wrapper.
+    with open(path, "rb", buffering=0) as stream:
+        return stream.read().decode()
+
+
 def io_bytes(base):
-    io = dict(line.split(": ") for line in (base/"io").read_text().splitlines())
+    io = dict(line.split(": ") for line in _read_proc(f"{base}/io").splitlines())
     return dict(read=int(io["read_bytes"]), write=int(io["write_bytes"]))
 
 
@@ -90,18 +97,23 @@ def process_tree(root):
         if pid in visited:
             continue
         visited.add(pid)
-        base = Path("/proc") / str(pid)
+        base = f"/proc/{pid}"
         try:
-            fields = (base/"stat").read_text().rsplit(")", 1)[1].split()
+            fields = _read_proc(f"{base}/stat").rsplit(")", 1)[1].split()
             record = dict(ticks=int(fields[11])+int(fields[12]), threads=int(fields[17]), tasks={},
                           rss=int(fields[21])*os.sysconf("SC_PAGE_SIZE"))
             processes[pid, int(fields[19])] = record
-            for children in (base/"task").glob("*/children"):
+            try:
+                names = os.listdir(f"{base}/task")
+            except OSError:
+                names = ()
+                missing.add("task_io_partial")
+            for name in names:
+                task = f"{base}/task/{name}"
                 try:
-                    pending.extend(map(int, children.read_text().split()))
-                    task = children.parent
-                    started = int((task/"stat").read_text().rsplit(")", 1)[1].split()[19])
-                    record["tasks"][int(task.name), started] = io_bytes(task)
+                    pending.extend(map(int, _read_proc(f"{task}/children").split()))
+                    started = int(_read_proc(f"{task}/stat").rsplit(")", 1)[1].split()[19])
+                    record["tasks"][int(name), started] = io_bytes(task)
                 except (OSError, IndexError, ValueError, KeyError):
                     missing.add("task_io_partial")
             if len(record["tasks"]) != record["threads"]:
@@ -457,8 +469,9 @@ def terminal_timing(public, head):
 
 
 class ResourceWatch:
-    def __init__(self, pid, stream, *, interval, public, max_gap=None):
+    def __init__(self, pid, stream, *, interval, public, max_gap=None, tree_gate=None):
         self.pid, self.stream, self.interval, self.public = pid, stream, interval, public
+        self.tree_gate = tree_gate
         self.start = self.last = self.progress = monotonic()
         self.previous, self.network = {}, None
         self.stamp = None
@@ -506,11 +519,18 @@ class ResourceWatch:
             print("RESOURCE_ALERT", json.dumps(row, separators=(",", ":")), file=sys.stderr, flush=True)
 
     def sample(self):
-        now = monotonic()
-        gap = now - self.last
-        self.last = now
-        current, missing = process_tree(self.pid)
         io_detail = {}
+        # The regression runner can start many large process trees together.
+        # Serialize only their procfs walks. Queue time remains part of the
+        # wall cost and the original completion-gap check stays in force.
+        queued = monotonic_ns()
+        with self.tree_gate if self.tree_gate is not None else nullcontext():
+            if self.tree_gate is not None:
+                io_detail["tree_wait_ns"] = monotonic_ns() - queued
+            now = monotonic()
+            gap = now - self.last
+            self.last = now
+            current, missing = process_tree(self.pid)
         values = process_metrics(current, self.previous, gap, io_detail=io_detail)
         self.previous = current
         ambiguous = io_scope_changes(io_detail, gap)
@@ -614,7 +634,7 @@ class ResourceWatch:
 
 
 @contextmanager
-def watch_resources(directory, pid, role, *, public=None, interval=2.0, max_gap=None):
+def watch_resources(directory, pid, role, *, public=None, interval=2.0, max_gap=None, tree_gate=None):
     """Keep telemetry out of solver inputs. A missing sensor must not stop the child."""
     path = Path(directory) / f"resources-{role}-{uuid4().hex}.jsonl"
     try:
@@ -625,7 +645,7 @@ def watch_resources(directory, pid, role, *, public=None, interval=2.0, max_gap=
         yield None
         return
     with stream:
-        watch = ResourceWatch(pid, stream, interval=interval, public=public, max_gap=max_gap)
+        watch = ResourceWatch(pid, stream, interval=interval, public=public, max_gap=max_gap, tree_gate=tree_gate)
         watch.write("start", version=3, root=pid, role=role, interval=interval, platform=sys.platform,
                     max_gap_seconds=watch.max_gap,
                     tree_io_scope="common task IDs and start ticks only, excluding inherited child I/O",

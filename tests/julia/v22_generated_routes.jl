@@ -37,10 +37,12 @@ function freeze(route;base=role)
     order
 end
 prepare(book,rows,requires=();o=obs(),before="before",commands=menu,remaining=8,kw...)=
-    G.prepare(book,o,before,commands,rows,requires,remaining;kw...)
+    G.prepare(book,o,before,commands,rows,requires,remaining;assess_returns=true,kw...)
 
+include("v22_generated_outcome.jl")
 function test_routes()
     N.begin_dispatch!()
+    test_handoff_outcome()
     a=effect("a",1,2,"u")
     r=effect("r",2,1,"v";guards=[(0,0,2),(1,0,2),(2,0,3)])
     clash=effect("rival",1,2,"u";other=7)
@@ -57,6 +59,82 @@ function test_routes()
             (;effects=());ordinal=1,adaptive=true)
         @test result.schedule.outcome==:unchanged && result.schedule.eligible_at==1
         @test first(choice(1)).action==action(arm)
+    end
+
+    @testset "实收以后相同用途第一次再用，消去不能改变判断的重复实验" begin
+        # Three direct supports and one rival whose original context differs.
+        function predicted(id="p"; p=[(0,0),(1,0)],guards=[(2,0,3)], rival=7,
+                yes=["u","first","second"],no=["w"],value=2)
+            (;id,members=p,prior=1,value,guards,phase=0,
+              sources=sort!([yes;no]),rivals=[rival],
+              evidence=[(;value,sources=yes),(;value=rival,sources=no)])
+        end
+        old=predicted()
+        alt=merge(effect("other",4,8,"v";members=[(0,1),(1,1)],other=2),
+            (;evidence=[(;value=8,sources=["u","v","start"]),(;value=2,sources=["w"])],
+              sources=["u","v","start","w"]))
+        hidden=copy(front)
+        hidden[1,3]=4
+        rival=(;command=arm,event="w",frame=hidden)
+        proof=[(;command=arm,event=e,frame=front,writes=Dict(1=>258,2=>258)) for e in ["first","second"]]
+        function choose(b;first=old,other=alt,prior=rival,extra=true,can=true,history=[reads;"first";"second"])
+            rows=[row(arm,first;history)]
+            extra && push!(rows,row(role,other;history))
+            prepare(b,rows;observations=can ? [proof;prior] : ())
+        end
+        book=G.Memory()
+        function pay(b,tag;seen=2,command=arm,e=old)
+            c=(;key=G.decision(command,e),e.id,observed=[seen,seen],matched=e.value==seen,value=e.value)
+            order=(;selected=command,predictions=[(;command,effects=[e])])
+            G.account!(b,order,[c],tag)
+        end
+        @test all(t->t.risk.gain==0.5,choose(book).experiments)
+        @test choose(book).offer.command==arm
+        separate=G.Memory()
+        pay(separate,"first";command=click)
+        pay(separate,"second")
+        @test isempty(choose(separate).rested)
+        pay(book,"first")
+        @test choose(book).offer.command==arm
+        one=deepcopy(book)
+        pay(book,"second")
+        after=choose(book)
+        @test after.offer.command==role && only(after.rested).opened=="first"
+        @test only(after.rested).event=="second" && only(after.rested).avoided==0
+        @test only(after.rested).post==[2,2] && only(after.rested).misses==[("w",2,0,3,4)]
+        @test freeze(after;base=arm).selected==role
+        @test freeze(choose(one);base=arm).selected==arm
+        @test only(after.rested).redirect==after.offer.scope && only(after.rested).attempts==0
+        @test choose(book;extra=false).offer.command==arm
+        singleton=effect("singleton",4,8,"v";members=[(0,1)],other=2)
+        @test choose(book;other=singleton).offer.command==arm
+        uneven=deepcopy(book)
+        uneven.attempted[after.offer.scope]=1
+        @test choose(uneven).offer.command==arm
+        prep=prepare(book,[row(arm,old;history=[reads;"first";"second"])],
+            [row(role,r;history=[reads;"first";"second"])];observations=[proof;rival])
+        @test !isempty(prep.plans) && prep.offer.kind=="experiment"
+        @test isempty(choose(book;prior=merge(rival,(;frame=front))).rested)
+        @test isempty(choose(book;can=false).rested)
+        other=(;command=arm,event="v",frame=front,writes=Dict(1=>258,2=>263))
+        @test isempty(prepare(book,[row(arm,old;history=[reads;"first";"second"])];
+            observations=[proof;rival;other]).rested)
+        @test isempty(choose(book;first=predicted(;rival=8)).rested)
+        @test isempty(choose(book;first=predicted(;guards=[])).rested)
+        @test isempty(choose(book;first=predicted(;p=[(0,0)])).rested)
+        @test isempty(choose(book;first=predicted(;yes=["first","second"])).rested)
+        @test isempty(choose(book;first=predicted(;yes=["u","v","second"])).rested)
+        wrong=deepcopy(one)
+        pay(wrong,"bad";seen=7)
+        @test isempty(choose(wrong).rested)
+        pay(wrong,"second")
+        @test isempty(choose(wrong).rested)
+        # A failed prediction or changed programme prevents reuse of the
+        # earlier success, even if the new forecast has just recovered.
+        G.align!(book,"opening")
+        G.align!(book,"new")
+        @test isempty(choose(book).rested)
+        @test isempty(book.opportunities)
     end
     if isdefined(T,:GeneratedReads)
         @testset "从学习到的后继定义域发现下一项真实调用，不传判断列" begin

@@ -498,6 +498,16 @@ PYTHON_PROBES = {
     "test_v22_case_review.": (75,),
     "test_v22_transfer_scope.": (9, 12, 17, 19, 20, 27, 35),
     "test_v22_transfer_plan.": (9, 12, 17, 19, 20, 27, 35),
+    "test_v22_partial_roles.": (9, 12, 17, 19, 20, 27, 35),
+    "test_v22_review_consumers.": (75, 77),
+    "test_v22_finite_capabilities.": (43, 76), "test_v22_paid_chain.": (63, 76),
+    "test_v22_lifecycle.": (75, 76, 77), "test_v22_generated_routes.": (26, 29),
+    "test_v22_paid_revisions.": (73, 74, 76),
+    "test_v22_guarded_preparations.": (28, 29), "test_v22_generated_successors.": (27, 29, 78),
+    "test_v22_generated_delay.": (27, 78), "test_v22_method_chains.": (72, 73, 74),
+    "test_v22_revision_binding.": (71, 72, 73),
+    "test_v22_generated_utility.": (26, 29, 78),
+    "test_v22_collection_io.": (75,),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),
@@ -512,6 +522,50 @@ PYTHON_PROBES = {
     "test_v22_origin_routes.": (60, 63), "test_v22_fibre_synthesis.": (71, 72),
     "test_v22_process_health.": (27, 55), "test_v22_phase_consumption.": (23, 76),
 }
+
+
+def python_successes(stream, commit, names):
+    """Match unittest's two verbose layouts against the pinned test methods."""
+    successes = Counter()
+    current = description = None
+    documentation = {}
+    for line in stream.decode().splitlines():
+        match = re.fullmatch(r"(test_\w+) \(([\w.]+)\)(?: \.\.\. (.*))?", line)
+        if match:
+            label, name, line = match.groups()
+            current = name if name in names and name.endswith("."+label) else None
+            description = None
+            if line is None and current:
+                module, cls, method = current.rsplit(".", 2)
+                if module not in documentation:
+                    path = "tests/python/"+module.replace(".", "/")+".py"
+                    source = snapshot(commit, [path]).get(path)
+                    require(source, "Missing source for verbose test description")
+                    documentation[module] = {
+                        (c.name, f.name): doc.splitlines()[0].strip()
+                        for c in ast.parse(source).body if isinstance(c, ast.ClassDef)
+                        for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        if (doc := ast.get_docstring(f, clean=False)) and doc.strip()}
+                description = documentation[module].get((cls, method))
+                if not description:
+                    current = None
+                continue
+            if current is None:
+                continue
+        elif description is not None:
+            prefix = description+" ... "
+            description = None
+            if not line.startswith(prefix):
+                current = None
+                continue
+            line = line[len(prefix):]
+        # A notebook case may print progress before its final standalone ok.
+        if current and line == "ok":
+            successes[current] += 1
+            current = None
+        elif line.startswith(("skipped ", "ERROR", "FAIL")):
+            current = None
+    return successes
 
 
 def python_probes(root, status, record):
@@ -545,20 +599,7 @@ def python_probes(root, status, record):
             and re.search(rb"^Ran "+str(len(names)).encode()+rb" tests in [0-9.]+s$", stream, re.M)
             and stream.rstrip().splitlines()[-1] ==
             (f"OK (skipped={len(skipped)})" if skipped else "OK").encode(), "Changed Python test inventory")
-    successes = Counter()
-    current = None
-    for line in stream.decode().splitlines():
-        match = re.match(r"^(test_\w+) \(([\w.]+)\) \.\.\. (.*)$", line)
-        if match:
-            label, name, line = match.groups()
-            current = name if name.endswith("."+label) else None
-        # Some notebook checks print their own multi-line progress between
-        # the runner's case label and the final status.
-        if current and line == "ok":
-            successes[current] += 1
-            current = None
-        elif line.startswith(("skipped ", "ERROR", "FAIL")):
-            current = None
+    successes = python_successes(stream, commit, set(names))
     for group, tasks in PYTHON_PROBES.items():
         if group not in totals["required"]:
             continue
@@ -569,6 +610,9 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "lift-receipts": (("test_v21_lift_conflicts",), {"joint-lift.json"},
+                      {"test_v21_lift_conflicts.JointLiftTests.test_all_pairs_overlap_but_the_full_group_is_distinguished",
+                       "test_v21_lift_conflicts.JointLiftTests.test_live_julia_handoff"}),
     "forecast-receipts": (("test_v22_native_effects.ForecastReceipts",),
                           {"self-forecast.json"},
                           {"test_v22_native_effects.ForecastReceipts.test_held_out_parent_errors"}),
@@ -913,6 +957,7 @@ def fork_batch(root, status, record, destination):
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from tests.bench.v22_fork_review import review
     from tests.bench.v22_object_closure import close_game, coverage, verified_handoffs
+    from scripts.v22_collection_io import check_reference_contract, verify_health_references
 
     def verified(directory, name):
         return json.loads(evidence_file(directory, name)[1])
@@ -931,6 +976,8 @@ def fork_batch(root, status, record, destination):
             and batch["complete"] is True and batch["launch_identity"] == launch == final["ending"] ==
             verified(source, "captures/collection-start.json") and rows == verified(source, "checks/collection.json")
             and short["ended_ns"] < status["started_ns"], "unbound intervention source")
+    check_reference_contract(launch)
+    verify_health_references(source, rows, launch)
     server = {"config": "config/bench_server.toml", "code": "python/src/tddesc_env/serve.py"}
     code = snapshot(manifest["verifier"]["commit"], server.values())
     expected = {key: sha256(code[path]).hexdigest() for key, path in server.items()}
@@ -1293,8 +1340,15 @@ def public_batch(root, kind, status, record, destination):
             summary["planned_actions"] == 25*budget, "incorrect public coverage")
     require(json.loads(evidence_file(root, "captures/collection-start.json")[1]) == launch,
             "missing launch identity")
-    end = json.loads(evidence_file(root, "captures/collection-end.json")[1])
-    checks = json.loads(evidence_file(root, "checks/collection.json")[1])
+    from scripts.v22_collection_io import CollectionPublication, check_reference_contract, read_health, streamed
+    publication = None
+    if streamed(launch):
+        checks = [json.loads(evidence_file(root, f"checks/{game}/status.json")[1]) for game in games]
+        publication = CollectionPublication(root, launch, checks)
+        end = publication.closing(root/"captures", launch)
+    else:
+        end = json.loads(evidence_file(root, "captures/collection-end.json")[1])
+        checks = json.loads(evidence_file(root, "checks/collection.json")[1])
     require(end["ending"] == launch and checks == end["rows"] and [r["game"] for r in checks] == games,
             "different public collection")
     total = 0
@@ -1303,8 +1357,9 @@ def public_batch(root, kind, status, record, destination):
     version = launch.get("review_verification")
     sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
-    observed = version is not None and b'launch["step_health_version"]' in git(
-        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    collector = git("show", launch["commit"]+":scripts/v22_acceptance.py") if version is not None else b""
+    observed = b'launch["step_health_version"]' in collector
+    check_reference_contract(launch, collector)
     phase_observed = observed and b"class PhaseReview:" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
     relation_observed = observed and b"self.relations = RelationReview(" in git(
@@ -1350,10 +1405,12 @@ def public_batch(root, kind, status, record, destination):
                 "missing or different evidence collection")
         record((75,), ["independent"], seal=summary["collection_evidence"], readings=expected["rates"])
     if version is not None:
-        batch = json.loads(evidence_file(root, "checks/batch/summary.json")[1])
+        batch = (publication.read_batch() if publication is not None
+                 else json.loads(evidence_file(root, "checks/batch/summary.json")[1]))
         require(batch["complete"] is True and batch["launch_identity"] == launch and
                 batch["commit"] == launch["commit"] and batch["budget"] == budget
                 and set(batch["games"]) == set(games), "unbound public batch")
+    readings = []
     for row in checks:
         game = row["game"]
         if version is not None:
@@ -1377,8 +1434,10 @@ def public_batch(root, kind, status, record, destination):
                 verified.pop("phase_consumption", None)
             else:
                 require("phase_consumption" in verified, "Missing phase review")
-            require(verified == row["health"] ==
-                    json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
+            stored = read_health(root, row, launch)
+            require(verified == stored, "changed game health")
+            row = dict(row, health=stored)
+            readings.append(row)
         saved = json.loads((out/"summary.json").read_bytes())
         if sealed_readers:
             original = root/"checks"/game/"receipts"
@@ -1468,7 +1527,7 @@ def public_batch(root, kind, status, record, destination):
     require(total == summary["selected"], "inconsistent aggregate public actions")
     if observed:
         captured = json.loads(evidence_file(root, "checks/health.json", summary["step_health"])[1])
-        require(captured == v22_health_review.batch_health(checks, formal=effect_review) and
+        require(captured == v22_health_review.batch_health(readings, formal=effect_review) and
                 captured["capabilities"]["contract"] == launch["step_health_contract"], "changed step health batch")
     if version is not None:
         report = json.loads(evidence_file(root, "checks/reflection.json")[1])

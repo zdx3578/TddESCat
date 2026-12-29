@@ -286,6 +286,7 @@ def read(path):
 
 
 def original(context, requested):
+    from scripts.v22_collection_io import check_reference_contract, verify_health_references
     from tests.bench.check_public25 import source_manifest
     if requested is None:
         root = context.settings.parent/"v22"
@@ -309,6 +310,8 @@ def original(context, requested):
     pins = source_manifest(context.bundle/"offline_public_games_manifest.json", context.bundle/"environment_files",
                            context.games)
     require(pins == seal["official"], "external game build changed")
+    check_reference_contract(seal)
+    verify_health_references(folder, final["rows"], seal)
     return folder, seal, final["rows"]
 
 
@@ -334,7 +337,7 @@ def select(folder, seal, row):
     if ledger.route_review.issued:
         require(ledger.route_review.scheduled == read(previous/"generated-plans.json"),
                 "changed generated comparison or missing pre-action contrast")
-        if ledger.route_review.version == 2:
+        if ledger.route_review.version in (2, 3, 4):
             from scripts.v22_generated_routes import summary
             counts = summary(ledger.rows)
             require(counts == row["receipts"]["generated_route"]

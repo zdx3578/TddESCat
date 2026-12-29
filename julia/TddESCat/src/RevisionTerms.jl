@@ -31,6 +31,15 @@ function canonical_write(io,column::RevisionColumn)
     print(io,']')
 end
 
+# An owned copy of the actual predicate vector, never a decision or proof.
+# The version uses predicate_records, while semantic evidence has different
+# lowering rules. Keep both byte sequences separate and local to one receipt.
+mutable struct RevisionGuardText
+    atoms::Vector{MotionPredicate}
+    version::JSON.JSONText
+    meaning::Union{Nothing,String}
+end
+
 # Local to one call of mechanism_revisions!. Compare the complete set of
 # qualified (program, guard) pairs *after* checking every frontier separately.
 # Numbering for this grouping is private. Public slots still follow the first
@@ -55,8 +64,14 @@ mutable struct RevisionReadings
     separate_rows::Int
     columns::Int
     claims::Int
+    guards::Dict{Int,RevisionGuardText}
+    publication::Union{Nothing,RevisionSyntax}
+    public_ids::Vector{Int}
+    guard_reuses::Int
+    slot_reuses::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),
+    IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0,Dict(),nothing,Int[],0,0)
 
 # A single private workspace for the two encodings. Every preimage is
 # written from offset zero. Only the digest escapes, never a slice of the
@@ -165,6 +180,98 @@ function revision_row!(work,row)
     work.rows[frozen]=numeric_row_version(row)
 end
 
+# Decide version equality before allocating sorted syntax. This proof is
+# local to the two read-only owners being compared. A different key order
+# merely falls back to full construction. No verdict, source or permission
+# is ever transferred between owners.
+function same_revision_claim(a,b,k,x,h,y,images)
+    k isa ScalarClaimKey && h isa ScalarClaimKey && k==h || return false
+    x===y || valid_numeric_claim(a,x,images)==valid_numeric_claim(b,y,images)
+end
+
+# A grammar step can enqueue new programs without establishing them. Prove
+# that the smaller table is a subset and *each* additional claim is still
+# unqualified. The larger table can be either owner, including withdrawal.
+function revision_extension(a,b,k,x,images)
+    k isa ScalarClaimKey || return -1
+    h=getkey(b.claims,k,nothing)
+    if isnothing(h)
+        return valid_numeric_claim(a,x,images) ? -1 : 0
+    end
+    same_revision_claim(a,b,k,x,h,b.claims[h],images) ? 1 : -1
+end
+
+function same_revision_frontier!(work,a,b)
+    a===b && return true
+    a.order==b.order || return false
+    for event in a.order
+        x,y=a.rows[event],b.rows[event]
+        x===y || revision_row!(work,x)==revision_row!(work,y) || return false
+    end
+    a.claims===b.claims && return true
+    if length(a.claims)!=length(b.claims)
+        large,small=length(a.claims)>length(b.claims) ? (a,b) : (b,a)
+        matches=0
+        for (k,x) in large.claims
+            found=revision_extension(large,small,k,x,work.histories)::Int
+            found<0 && return false
+            matches+=found
+        end
+        return matches==length(small.claims)
+    end
+    for ((k,x),(h,y)) in zip(a.claims,b.claims)
+        same_revision_claim(a,b,k,x,h,y,work.histories) || return false
+    end
+    true
+end
+
+# An unchanged colour guard can have thousands of offsets. Compare these
+# concrete ordered fields before building records. Unsupported or different
+# forms go through the complete version computation. No numerical coercion
+# is possible in the typed Pixel and Int vectors below.
+same_revision_atom(x,y)=x===y
+same_revision_atom(x::ComponentColor,y::ComponentColor)=
+    x.at==y.at && x.pigment==y.pigment && x.offsets==y.offsets
+same_revision_atom(x::HistorySuffix,y::HistorySuffix)=x.actions==y.actions
+function same_revision_atom(x::CompetingGuards,y::CompetingGuards)
+    a,b=x.alternatives,y.alternatives
+    length(a)==length(b) && all(same_revision_atoms(u,v) for (u,v) in zip(a,b))
+end
+function same_revision_atoms(a,b)
+    a===b || length(a)==length(b) && all(same_revision_atom(x,y) for (x,y) in zip(a,b))
+end
+
+# Only model-local observations outside the version (e.g. another unknown
+# trial) may differ. Shared frontiers need no visits to the grammar. For
+# separately restored tables, check every key and its qualification first.
+function unchanged_revision_inputs!(work,prior,model)
+    left,right=prior.rule.effects,model.rule.effects
+    length(left)==length(right) && prior.rule.id==model.rule.id || return nothing
+    total=shared=0
+    for (x,y) in zip(left,right)
+        a,b=x.numeric,y.numeric
+        if isnothing(a) || isnothing(b)
+            a===b || return nothing
+            continue
+        end
+        a===b || a.order==b.order || return nothing
+        n=length(a.claims)+length(b.claims)
+        total+=n
+        a===b && (shared+=n)
+    end
+    total>0 || return nothing
+    same_revision_atoms(prior.condition.atoms,model.condition.atoms) || return nothing
+    # Compare the rest of the same version prefix with a common placeholder
+    # for the atom lists whose identical records were just proved.
+    JSON.json(mechanism_version_prefix(prior,nothing))==
+        JSON.json(mechanism_version_prefix(model,nothing)) || return nothing
+    for (x,y) in zip(left,right)
+        isnothing(x.numeric) && continue
+        same_revision_frontier!(work,x.numeric,y.numeric) || return nothing
+    end
+    (;total,shared)
+end
+
 # Specialize on the concrete program, guard and claim layout at the
 # boundary of ScalarFrontier.claims, whose public table is heterogeneous.
 function revision_claim_slot!(work,frontier,key,claim)
@@ -207,21 +314,86 @@ end
 
 revision_readings!(work,model)=[revision_reading!(work,m.numeric) for m in model.rule.effects if !isnothing(m.numeric)]
 
+# Branch count only selects a candidate. Check every ordered predicate and
+# every offset against a private image. Unsupported predicates retain their
+# ordinary encoding, even if another reader uses a branch of the same size.
+function revision_guard_text!(work,atoms)
+    length(atoms)==1 && only(atoms) isa CompetingGuards || return nothing
+    branches=only(atoms).alternatives
+    width=length(branches)
+    previous=get(work.guards,width,nothing)
+    if !isnothing(previous) && same_revision_atoms(previous.atoms,atoms)
+        work.guard_reuses+=1
+        return previous
+    end
+    all(p isa Union{ComponentColor,HistorySuffix,DestinationColor,TransientColor,RecentAction}
+        for branch in branches for p in branch) || return nothing
+    version=JSON.JSONText(JSON.json(predicate_records(atoms)))
+    work.guards[width]=RevisionGuardText(deepcopy(atoms),version,nothing)
+end
+
+function revision_side!(work,model)
+    numeric=revision_readings!(work,model)
+    atoms=model.condition.atoms
+    guard=revision_guard_text!(work,atoms)
+    records=isnothing(guard) ? predicate_records(atoms) : guard.version
+    fields=mechanism_version_prefix(model,records)
+    version=finish_mechanism_version!(fields,model,numeric,work)
+    (;version,model,numeric,guard)
+end
+
+function revision_term_slot!(syntax,term)
+    get!(syntax.indices,term) do
+        push!(syntax.terms,term)
+        push!(syntax.canonical,canonical_bytes(term))
+        length(syntax.terms)
+    end
+end
+
+# Private expression numbers do not prescribe public order. Assign the
+# public number on first use by a published side, even if earlier unchanged
+# versions ranked the expression. Keep one independent vector per port.
+function publish_revision_slots!(syntax,work,ordered)
+    while length(work.public_ids)<length(work.expressions)
+        push!(work.public_ids,0)
+    end
+    slots=Vector{Int}(undef,length(ordered))
+    reused=0
+    for (i,id) in pairs(ordered)
+        slot=work.public_ids[id]
+        if iszero(slot)
+            slot=revision_term_slot!(syntax,work.expressions[id])
+            work.public_ids[id]=slot
+        else
+            reused+=1
+        end
+        slots[i]=slot
+    end
+    work.slot_reuses+=reused
+    slots
+end
+
 function revision_columns!(syntax,meaning,work=nothing)
     numeric=RevisionColumn[]
+    if !isnothing(work) && work.publication!==syntax
+        work.publication=syntax
+        empty!(work.projections)
+        empty!(work.public_ids)
+    end
     for group in meaning.numeric
         if !isnothing(work) && haskey(work.projections,group)
             push!(numeric,RevisionColumn(syntax,copy(work.projections[group])))
             continue
         end
-        slots=Vector{Int}(undef,length(group))
-        for (i,term) in enumerate(group)
-            term isa ScalarEffectExpression || return meaning
-            slots[i]=get!(syntax.indices,term) do
-                push!(syntax.terms,term)
-                push!(syntax.canonical,canonical_bytes(term))
-                length(syntax.terms)
+        ordered=isnothing(work) ? nothing : get(work.ordered_ids,group,nothing)
+        if isnothing(ordered)
+            slots=Vector{Int}(undef,length(group))
+            for (i,term) in enumerate(group)
+                term isa ScalarEffectExpression || return meaning
+                slots[i]=revision_term_slot!(syntax,term)
             end
+        else
+            slots=publish_revision_slots!(syntax,work,ordered)
         end
         isnothing(work) || (work.projections[group]=slots)
         push!(numeric,RevisionColumn(syntax,slots))
@@ -237,14 +409,28 @@ struct RevisionConditionBytes
 end
 canonical_write(io,conditions::RevisionConditionBytes)=write(io,conditions.canonical)
 
-function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
+revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)=
+    publish_revision_evidence!(syntax,meaning,conditions,work,nothing)
+
+function revision_side_evidence!(syntax,side,conditions,work)
+    meaning=mechanism_meaning(side.model,side.numeric)
+    publish_revision_evidence!(syntax,meaning,conditions,work,side.guard)
+end
+
+function publish_revision_evidence!(syntax,meaning,conditions,work,guard)
     projected=revision_columns!(syntax,meaning,work)
     # Keep the same JSON lowering as mechanism_digest, including symbols.
     if isnothing(conditions)
         normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))
     else
         normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,conditions=nothing))))
-        key=JSON.json(meaning.conditions)
+        key=if isnothing(guard)
+            JSON.json(meaning.conditions)
+        elseif isnothing(guard.meaning)
+            guard.meaning=JSON.json(meaning.conditions)
+        else
+            guard.meaning
+        end
         normalized["conditions"]=get!(conditions,key) do
             RevisionConditionBytes(canonical_bytes(JSON.parse(key)))
         end
@@ -263,6 +449,40 @@ function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
     end
     digest=isnothing(work) ? semantic_hash(normalized) : revision_digest!(canonical_write,work,normalized)
     return (;meaning=projected,digest)
+end
+
+# This scratch is local to the first ranking of a frozen candidate frame.
+# Each owner is still checked against its own history, qualifications and
+# ordered predicates. No slot, declaration or prediction escapes this pass.
+struct RankingNameInputs
+    work::RevisionReadings
+    syntax::RevisionSyntax
+    conditions::Dict{String,RevisionConditionBytes}
+end
+RankingNameInputs()=RankingNameInputs(RevisionReadings(),RevisionSyntax(),Dict())
+ranking_name_inputs()=Ref{Union{Nothing,RankingNameInputs}}(nothing)
+
+function ranking_names!(reader,model)
+    if isnothing(reader) || !any(e->!isnothing(e.numeric),model.rule.effects)
+        return (active_id(model),mechanism_digest(model))
+    end
+    inputs=reader[]
+    isnothing(inputs) && (inputs=reader[]=RankingNameInputs())
+    side=revision_side!(inputs.work,model)
+    evidence=revision_side_evidence!(inputs.syntax,side,inputs.conditions,inputs.work)
+    (side.version,evidence.digest)
+end
+
+function report_ranking_names!(reader)
+    inputs=reader[]
+    isnothing(inputs) && return
+    work=inputs.work
+    count_work!("ranking_numeric_columns",work.columns)
+    count_work!("ranking_numeric_groups",length(work.groups))
+    count_work!("ranking_numeric_claims",work.claims)
+    count_work!("ranking_numeric_terms",length(work.expressions))
+    count_work!("ranking_guard_record_reuses",work.guard_reuses)
+    count_work!("ranking_public_slot_reuses",work.slot_reuses)
 end
 
 function revision_slot_table(check,syntax=nothing)

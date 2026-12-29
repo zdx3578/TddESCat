@@ -175,6 +175,9 @@ def inspect_window(public, task):
                 pending_requests=len(body.get("pending_requests", ())))
 
 
+REVIEW_FOLLOWUPS_VERSION = 1
+
+
 def inspect_owners(public, task):
     """Visit a selected expensive source snapshot, never the whole history."""
     from scripts.v14_public_prefix import public_blob
@@ -183,7 +186,8 @@ def inspect_owners(public, task):
     manifest = json.loads(public_blob(public, task["manifest"]))
     if manifest["event"] != task["event"] or manifest["changes"]["phase"] != "source_semantics":
         raise ValueError("Checkpoint investigation changed its cause")
-    report = answer_pressure(manifest, lambda digest: public_blob(public, digest))
+    report = answer_pressure(manifest, lambda digest: public_blob(public, digest),
+                             followup=task.get("followups") == REVIEW_FOLLOWUPS_VERSION)
     return dict(report, next_review="factor_repeated_answers" if report["dominant_repeated_answers"]
                 else "trace_owners_of_dominant_node_type")
 

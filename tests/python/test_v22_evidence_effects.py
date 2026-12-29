@@ -340,6 +340,27 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed audit"):
             evidence_batch([original])
 
+    def test_combined_readings_keep_all_cross_game_issues_and_prefixes(self):
+        from scripts.v22_evidence_effects import _combine_evidence, _evidence_state
+        rows = []
+        for game, session in (("a", 1), ("b", 2)):
+            events = [dict(event="e0", command="c0", action=[0], before=None),
+                      dict(verified(1), session=session), dict(verified(2), session=session)]
+            receipts = dict(last_prefix=game, actions=2, resets=1)
+            report = dict(receipts, version=1, game=game, events=events, width=5, handoffs=[],
+                          attempt=dict(game=game), pending=[], duplicates=0, **summarize(events, [], 5, 0, []))
+            rows.append(dict(game=game, health=dict(evidence=report), receipts=receipts))
+        states = list(map(_evidence_state, rows))
+        self.assertEqual(_combine_evidence(rows, states), evidence_batch(rows))
+        self.assertEqual(evidence_batch(rows)["evidence"]["rates"]["issue_once"]["hits"], 4)
+        self.assertNotIn("events", states[0])
+        for wrong in (states[:-1], states[::-1], [*states, states[-1]], [states[0], states[0]]):
+            with self.assertRaises(ValueError):
+                _combine_evidence(rows, wrong)
+        for change in (dict(actions=3), dict(last_prefix="a"), dict(stamps=states[0]["stamps"]), dict(stamps=set())):
+            with self.assertRaises(ValueError):
+                _combine_evidence(rows, [states[0], dict(states[1], **change)])
+
     def test_replaced_same_name_file(self):
         s = dict(execution_mode="native_host", implementation_status="verified", implementation_commit="a"*40,
                  solver_source_sha256="s", policy_sha256="p", engine_identity=dict(binary_sha256="b"), binary_sha256="b",
@@ -448,14 +469,15 @@ class EvidenceTests(unittest.TestCase):
         rows, proofs, summaries = [], {}, {}
         for ordinal, game in enumerate(games, 1):
             events = [dict(event="e0", command="c0", action=[0], before=None), dict(verified(1), session=ordinal)]
+            prefix = sha256(game.encode()).hexdigest()
             report = dict(version=1, game=game, actions=1, resets=1, events=events, width=5, handoffs=[],
-                          attempt=dict(game=game), last_prefix=game, duplicates=0, pending=[],
+                          attempt=dict(game=game), last_prefix=prefix, duplicates=0, pending=[],
                           **summarize(events, [], 5, 0, []))
             original = dict(selected="initial", attempts=[dict(attempt="initial", charged_actions=1, resets=1)])
-            row = dict(game=game, health=dict(evidence=report), receipts=dict(last_prefix=game, actions=1, resets=1),
+            row = dict(game=game, health=dict(evidence=report), receipts=dict(last_prefix=prefix, actions=1, resets=1),
                        original=original, stages={})
             rows.append(row)
-            proofs[game] = [dict(service=[ordinal, 1], charged_actions=1, traced_actions=1, proof=game,
+            proofs[game] = [dict(service=[ordinal, 1], charged_actions=1, traced_actions=1, proof=identity(report),
                                  selected=True, unconfirmed=0, complete=True)]
             summaries[game] = dict(actions=1, resets=1, diagnostic=dict(attempt="initial", earlier_charges=0), win=True)
             write(self.public/f"checks/{game}/status.json", row)
@@ -474,7 +496,43 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             self.assertEqual(result["rates"]["reread_equal"]["hits"], 25)
             self.assertEqual(result, verify_collection(self.public, rows, launch=seal))
+            # Repeat the same checks against the four byte-exact documents
+            # produced by the native public collector.
+            from scripts.v22_collection_io import save_large
+            seal.update(scope="bounded_diagnostics", step_health_version=1, window_storage="json-gzip-v2")
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                save_large(self.public/f"checks/{row['game']}/status.json", row)
+            save_large(self.public/"checks/collection.json", rows)
+            save_large(self.public/"captures/collection-end.json", dict(ending=seal, rows=rows))
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
             self.assertEqual(rows[0]["health"]["evidence"]["tasks"]["75"]["state"], "awaiting_batch")
+            from scripts.v22_collection_io import publish_rows, save_health
+            seal.update(health_reference_version=1, effect_review_version=1)
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                game = row["game"]
+                row["receipts"].update(game=game)
+                row["health"].update(version=1, game=game, actions=1, chain=identity(row))
+                row["health_reference"] = save_health(self.public/f"checks/{game}/health.json", row, seal)
+                del row["health"]
+                save_large(self.public/f"checks/{game}/status.json", row)
+            publish_rows(self.public, rows)
+            publish_rows(self.public, rows, ending=seal)
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
+            self.assertFalse(any("health" in row for row in rows))
+            selected = proofs[games[0]][0]
+            saved_proof = selected["proof"]
+            selected["proof"] = proofs[games[-1]][0]["proof"]
+            with self.assertRaisesRegex(ValueError, "changed independent game proof"):
+                verify_collection(self.public, rows)
+            selected["proof"] = saved_proof
             # A discarded RESET is never a second completed attempt. Its missing
             # receipt must still invalidate the entire batch, even with no action charge.
             retry = dict(service=[26, 1], charged_actions=0, traced_actions=0, proof=None,

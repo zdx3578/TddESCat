@@ -62,6 +62,22 @@ def verify(sequence):
 
     for i, r in enumerate(sequence):
         issue = r["decision"]["generated_route"]
+        reject(i, lambda t: t["decision"]["generated_route"].pop("rebind"))
+        reject(i, lambda t: t["decision"]["generated_route"]["rebind"].update(event="future"))
+        reject(i, lambda t: t["decision"]["generated_route"]["rebind"].update(status="refused"))
+        if issue["rebind"]["status"] == "natural":
+            reject(i, lambda t: t["decision"]["generated_route"]["rebind"].update(failures=[[4, 1, 1, 2]]))
+        if "rested" in issue:
+            reject(i, lambda t: t["decision"]["generated_route"].pop("rested"))
+            reject(i, lambda t: t["decision"]["generated_route"]["rested"].append({"event": "future"}))
+        if "reconsidered" in issue:
+            reject(i, lambda t: t["decision"]["generated_route"].pop("reconsidered"))
+            reject(i, lambda t: t["decision"]["generated_route"].update(reconsidered={"redirect": "invented"}))
+            reject(i, lambda t: t["check"]["generated_route"]["handoff"].pop("outcome"))
+            reject(i, lambda t: t["check"]["generated_route"]["handoff"].update(outcome={"net": 99}))
+            if r["check"]["generated_route"]["handoff"]["outcome"]:
+                reject(i, lambda t: t["check"]["generated_route"]["handoff"]["outcome"].update(event="past"))
+                reject(i, lambda t: t["check"]["generated_route"]["handoff"]["outcome"].update(net=77))
         if issue.get("companion"):
             reject(i, lambda t: t["decision"]["generated_route"].update(companion=False))
             reject(i, lambda t: t["decision"]["generated_route"].pop("companion"))

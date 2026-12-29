@@ -1153,7 +1153,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
             needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()
             GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;
-                invalid=knowledge.dependencies.invalid)
+                invalid=knowledge.dependencies.invalid,observations=discovery.samples)
         end
         generated_offers=isnothing(generated) ? () : generated.offers
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?

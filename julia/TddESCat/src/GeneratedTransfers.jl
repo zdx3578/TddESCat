@@ -1,7 +1,7 @@
 # Independent interventions branch from a single confirmed predecessor.
 # Never append these siblings to a sequential history. Shared member sets
 # are inferred from every raw pixel, not a test harness's selected roots.
-function transfer_program(changes)
+function transfer_observations(changes;changed_only=false)
     isempty(changes) && error("Missing intervention panel")
     panel=first(changes)
     frame=panel.initial
@@ -29,6 +29,9 @@ function transfer_program(changes)
         all(t->t[3]==prior,shape) || error("Incorrect input fiber")
         answers=Dict{Command,Vector{Point}}()
         for (i,c) in pairs(commands)
+            # A connected-domain search starts only from changed members.
+            # Other observed addresses remain reconstructible from commands.
+            changed_only && iszero(block.answers[i]) && continue
             # A click is typed by the public point it binds. Translation
             # preserves that point relative to an entire observed member.
             key=first(c)==6 ? (6,c[2]-u,c[3]-v) : c
@@ -36,6 +39,11 @@ function transfer_program(changes)
         end
         push!(get!(Vector{NamedTuple},classes,shape),(;origin=(u,v),answers))
     end
+    (;before=panel.before,events,commands,classes)
+end
+
+function transfer_program(changes)
+    (;before,events,classes)=transfer_observations(changes)
     charts=NamedTuple[]
     for (shape,instances) in sort!(collect(classes);by=first)
         length(instances)>1 || continue
@@ -53,10 +61,10 @@ function transfer_program(changes)
         id=semantic_hash((shape,origins,readings,events))
         push!(charts,(;id,shape,origins,readings))
     end
-    (;before=panel.before,events,charts)
+    (;before,events,charts)
 end
 
-function transfer_apply(program,frame,commands)
+function transfer_apply(program,frame,commands;binding=nothing)
     height,width=size(frame)
     results=NamedTuple[]
     for c in commands
@@ -64,6 +72,9 @@ function transfer_apply(program,frame,commands)
         claims=NamedTuple[]
         for chart in program.charts, r in chart.readings
             first(c)==first(r.key) || continue
+            if !isnothing(binding)
+                r.key==binding.key && chart.shape==binding.shape || continue
+            end
             roots=first(c)==6 ? ((c[2]-r.key[2],c[3]-r.key[3]),) : chart.origins
             for (u,v) in roots
                 all(chart.shape) do (dx,dy,value)
@@ -86,4 +97,26 @@ function transfer_apply(program,frame,commands)
         push!(results,(;command=c,claims))
     end
     results
+end
+
+# A surviving witness must apply both before and after withdrawing paid
+# occurrences. A freshly learned constant cannot expand an old conditional
+# use automatically. Fresh claims have their own verification path.
+function rebind_transfer(previous, replacements, withdrawn)
+    !isempty(previous.application) && legal(previous.command) && !isempty(previous.members) &&
+        allunique(previous.members) || error("Missing application")
+    !isempty(previous.sources) && allunique(previous.sources) || error("Missing authorization")
+    key=(previous.application,previous.command,previous.members)
+    for p in replacements
+        (p.application,p.command,p.members)==key || error("Different role request")
+        isdisjoint(p.sources,withdrawn) || error("Retired transfer source")
+        allunique(p.sources) && (isnothing(p.after) || !isempty(p.sources) && length(p.after)==length(p.members)) ||
+            error("Unpaid replacement")
+    end
+    values=unique([p.after for p in replacements])
+    covered=sort!(unique(String[e for p in replacements for e in p.sources if e in previous.sources]))
+    status=isempty(values) ? "lost" :
+        length(values)>1 || isnothing(only(values)) ? "unresolved" :
+        isempty(covered) ? "missing_support" : "accepted"
+    (;status,covered,after=status=="accepted" ? only(values) : nothing)
 end

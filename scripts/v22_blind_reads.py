@@ -491,6 +491,7 @@ def report(ledger, reference, layers, modes):
                 unresolved=dict(meaning="暂不入四栏，缺少专项取证、无法归因或未形成可查闭环",
                                 counts={k: sum(v.values()) for k, v in unresolved.items()},
                                 reasons=unresolved, observations=ledger.evidence.unresolved),
+                outcome_history=ledger.evidence.outcome_history,
                 probes=dict(receipts=ledger.evidence.module_rows, checked=ledger.evidence.probes,
                             triggered=ledger.evidence.opportunities),
                 counts=dict(dimensions=grade_counts(dimensions), dependencies=grade_counts(dependencies),

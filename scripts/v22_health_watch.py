@@ -91,7 +91,12 @@ def reviewed_snapshot(file, report):
     status = file.with_name("status.json")
     if status.is_file():
         record = json.loads(status.read_bytes())
-        require_game = record["game"] == game and record["health"] == report
+        from scripts.v22_collection_io import read_health
+        from scripts.v14_public_prefix import read_public_file
+        root = file.parents[2]
+        start = "captures/collection-start.json"
+        seal = json.loads(read_public_file(root, start)[0]) if (root/start).is_file() else {}
+        require_game = record["game"] == game and read_health(root, record, seal) == report
         if not require_game:
             raise ValueError("反馈与实收分属不同尝试")
         if record.get("review_latency"):

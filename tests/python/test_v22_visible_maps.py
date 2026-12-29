@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from scripts.v22_visible_maps import VisibleMaps, independent_search
+from scripts.v22_visible_maps import VisibleMaps
 
 
 def tick(state, i, x, y, *, group=None, eligible=True, invalid=()):

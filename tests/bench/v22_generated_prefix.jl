@@ -30,7 +30,7 @@ function offer(d,book,before,obs,base)
     base in commands || error("Reference is outside the legal prefix")
     predictions=T.discovery_forecasts(d,obs,before,commands)
     needs=T.discovery_requirements(d,obs,before)
-    route=G.prepare(book,obs,before,commands,predictions,needs,3)
+    route=G.prepare(book,obs,before,commands,predictions,needs,3;observations=d.samples)
     baseline=(;action=G.action(base),reason="coverage")
     ar=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;program=false,
         conditional=false,continuing_contact=false,object_probes=false,

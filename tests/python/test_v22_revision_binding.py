@@ -5,8 +5,9 @@ from copy import deepcopy
 import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
+if __name__ == "__main__":
+    ROOT = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
 
 from scripts.v22_revision_binding import bind, learn, problem
 from scripts.v22_generated_methods import MethodReview

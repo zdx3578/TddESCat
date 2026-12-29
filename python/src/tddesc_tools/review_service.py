@@ -17,7 +17,8 @@ if __name__ == "__main__":
     repository = Path(__file__).resolve().parents[3]
     sys.path[:0] = [str(repository / "python/src"), str(repository)]
 
-from tddesc_tools.deep_review import coverage, inspect
+from tddesc_tools.deep_review import REVIEW_FOLLOWUPS_VERSION, coverage, inspect
+from tddesc_tools.review_consumers import owner_followup, reset_boundary
 from tddesc_tools.execution_pressure import (
     COMPRESSION_REVIEW_VERSION, DECISION_PRESSURE_VERSION, INVESTIGATIONS_VERSION, PROGRAM_SAMPLES_VERSION,
     REUSE_ANALYSIS_VERSION, REVIEW_CADENCE_VERSION, REVIEW_DELIVERY_VERSION, REVIEW_OUTCOMES_VERSION, PhaseReader,
@@ -136,6 +137,7 @@ class ReviewService:
         self.generation = Counter()
         self.effective = {}
         self.first_read = set()
+        self.successors, self.boundary_inputs = {}, set()
         self.deferred_windows = {}
         self.scheduled = set()
 
@@ -303,7 +305,35 @@ class ReviewService:
             self.consume("route", ["settlement/"+event])
             if investigate:
                 self.reviewed_owners.add(key)
-                self.submit("owners/"+event, dict(kind="owners", event=event, manifest=source["manifest"]))
+                self.submit("owners/"+event, dict(kind="owners", event=event, manifest=source["manifest"],
+                                                 followups=REVIEW_FOLLOWUPS_VERSION))
+
+    def followup(self, key, task, result):
+        if result["status"] != "verified":
+            return
+        if task["kind"] == "owners":
+            self.log("owner_followup", evidence=owner_followup(self.public, task, result))
+            self.consume("owner_followup", [key])
+        elif task["kind"] == "dispatch":
+            # Either worker can finish first. Only the immediate successor of
+            # an accepted RESET is eligible for a boundary check.
+            before, event = task.get("previous"), task["event"]
+            if before:
+                self.successors[before] = event
+            for reset, successor in ((before, event), (event, self.successors.get(event))):
+                if not reset or not successor:
+                    continue
+                keys = ("dispatch/"+reset, "dispatch/"+successor)
+                first, issued = (self.results.get(k, {}) for k in keys)
+                if (first.get("status") != "verified" or issued.get("status") != "verified"
+                        or first.get("action") != {"id": 0} or not issued["action"]["id"]):
+                    continue
+                pair = tuple(self.effective[k] for k in keys)
+                if pair not in self.boundary_inputs:
+                    proof = reset_boundary(self.public, reset, first, successor, issued)
+                    self.log("reset_boundary", evidence=proof)
+                    self.consume("reset_boundary", keys)
+                    self.boundary_inputs.add(pair)
 
     def consume(self, reader, keys):
         inputs = sorted(self.effective[k] for k in keys if k in self.effective)
@@ -361,6 +391,8 @@ class ReviewService:
                 if {original["status"], result["status"]} == {"verified", "violated"}:
                     self.failures.add(key)
             self.results[key] = result
+            if disposition == "effective":
+                self.followup(key, task, result)
             if not repeat and task["kind"] != "owners":
                 # Reorder only periodic checks. Never displace a first
                 # verification, close an open task or send a game command.
@@ -504,6 +536,7 @@ class ReviewService:
         windows = [self.window(start, min(start+WINDOW_SIZE-1, len(self.actions)))
                    for start in range(1, len(self.actions)+1, WINDOW_SIZE)]
         required += [f"window/{w['start']}/{w['end']}" for w in windows]
+        required += [key for key in self.tasks if key.startswith("owners/")]
         pending = [k for k in required if k not in self.results]
         missing = {key for key in required if key not in self.results}
         checks = coverage("violated" if key in self.failures else self.results.get(key, {}).get("status", "inconclusive")
@@ -594,6 +627,7 @@ def review_service(public, cfg, sampler, state):
     with path.open("x", encoding="utf-8", buffering=1) as stream:
         review = ReviewService(public, cfg, stream, sampler)
         review.log("start", version=1, investigation_version=INVESTIGATIONS_VERSION,
+                   review_followups_version=REVIEW_FOLLOWUPS_VERSION,
                    decision_pressure_version=DECISION_PRESSURE_VERSION, reuse_version=REUSE_ANALYSIS_VERSION,
                    program_samples_version=PROGRAM_SAMPLES_VERSION, compression_review_version=COMPRESSION_REVIEW_VERSION,
                    review_cadence_version=REVIEW_CADENCE_VERSION, review_delivery_version=REVIEW_DELIVERY_VERSION, review_outcomes_version=REVIEW_OUTCOMES_VERSION,

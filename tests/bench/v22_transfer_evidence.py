@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_file
+from scripts.v22_collection_io import check_reference_contract, read_health, referenced
 from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, require
 from tests.bench.v22_transfer_receipts import signed
@@ -45,6 +46,12 @@ def public_review_keys(config, stage, launch):
     required = dict(review_verification=v22_reflection.VERSION, step_health_version=v22_health_review.VERSION,
                     effect_review_version=1, category_progress_version=1, read_health_version=1,
                     step_health_contract=load_catalog()["digest"])
+    if stage == "public300":
+        check_reference_contract(launch)
+        if referenced(launch):
+            required["health_reference_version"] = 1
+    else:
+        require("health_reference_version" not in launch, "Target cannot claim public health checks")
     present = {k: launch[k] for k in required if k in launch}
     require(stage in ("public300", "transfer") and digest(present) == digest(required if stage == "public300" else {}),
             "missing, shifted or changed public review authority")
@@ -71,12 +78,23 @@ def public_reviews(folder, rows, report, batch, seal):
     overview = aggregate([r["reflection"] for r in rows])
     attempts = [(r, u) for r in rows for u in r["original"]["attempts"]]
     require(len(attempts) == len(audit["attempts"]), "lost transport attempt")
+    proofs = {}
+    for row in rows:
+        game = row["game"]
+        dossier = folder/"checks"/game
+        evidence = read_health(folder, row, seal)
+        require(evidence["game"] == game and evidence["version"] == health["version"]
+                and health["games"][game]["chain"] == evidence["chain"]
+                and health["games"][game]["steps"] == evidence["actions"] == row["receipts"]["actions"],
+                "changed step-health record")
+        checked(dossier/"review-latency.json", row["review_latency"], evidence)
+        proofs[game] = digest(evidence["evidence"])
     for item, (row, attempt) in zip(audit["attempts"], attempts, strict=True):
         selected = attempt["selected"]
         require(all(item[k] == v for k, v in attempt.items())
                 and item["traced_actions"] == attempt["charged_actions"] and not item["unconfirmed"]
                 and item["complete"] is selected and item["verifier"] == digest(seal["verifier"])
-                and item["proof"] == (digest(row["health"]["evidence"]) if selected else None),
+                and item["proof"] == (proofs[row["game"]] if selected else None),
                 "changed billed or independently reviewed attempt")
     require(audit["batch"] == digest(seal) and audit["status"] == "verified"
             and len([u for u in audit["attempts"] if u["complete"]]) == len(games)
@@ -88,16 +106,6 @@ def public_reviews(folder, rows, report, batch, seal):
             and overview["counts"]["actions"] == horizon["selected"]
             and load(folder, "checks/reflection.json") == dict(summary=overview, missing=[],
                  games={r["game"]: r["reflection"] for r in rows}), "changed public300 review")
-    for row in rows:
-        game = row["game"]
-        dossier = folder/"checks"/game
-        evidence = load(dossier, "health.json")
-        require(evidence == row["health"] and evidence["game"] == game
-                and evidence["version"] == health["version"]
-                and health["games"][game]["chain"] == evidence["chain"]
-                and health["games"][game]["steps"] == evidence["actions"] == row["receipts"]["actions"],
-                "changed step-health record")
-        checked(dossier/"review-latency.json", row["review_latency"], evidence)
 
 
 def build_identity(data, stage):

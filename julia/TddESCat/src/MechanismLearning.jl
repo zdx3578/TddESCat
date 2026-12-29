@@ -53,10 +53,11 @@ mutable struct TrialFrameReader
     supports::IdDict{MotionShape,NamedTuple}
     support_requests::Int
     support_builds::Int
+    scenes::IdDict{Matrix{UInt8},RelationNumericInputs}
 end
 
 function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
-    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0,IdDict(),0,0)
+    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0,IdDict(),0,0,IdDict())
     if !isnothing(seed_regions)
         reader.parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
     end
@@ -86,11 +87,20 @@ function trial_click_binding(reader::TrialFrameReader,support,point)
     click_role_signature(previous.signature,point)
 end
 
-function trial_click_inputs(reader,rule,groups,action)
+# The original owner matrix indexes the unsorted physical groups. The
+# later enclosure sort changes neither a component nor its membership.
+function trial_click_support(reader,frame,point)
+    regions=reader(frame)
+    x,y=point
+    checkbounds(Bool,regions.owner,y+1,x+1) || return nothing
+    regions.groups[regions.owner[y+1,x+1]]
+end
+
+function trial_click_inputs(reader,rule,groups,action;frame=nothing)
     reader isa TrialFrameReader && rule.action_id==6 && !isnothing(rule.click) &&
         any(e->e.family!=:selection,rule.effects) || return nothing,nothing
     point=(action["x"],action["y"])
-    support=point_component(groups,point)
+    support=isnothing(frame) ? point_component(groups,point) : trial_click_support(reader,frame,point)
     isnothing(support) && return (;support=nothing),nothing
     return trial_click_binding(reader,support,point),
            trial_click_binding(reader,rule.click.support,rule.click.point)
@@ -269,14 +279,27 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
     refresh_trial_inputs!(trial,rule,frame_components)
     return get!(trial.assessments,rule) do
         row = trial.sample
+        # An explicit joint label was already accepted by the memo path.
+        # A geometry or click mismatch always returns click_role_unproved,
+        # before any meter, relative transfer or effect binding can apply.
+        observed_click,trained_click=trial_click_inputs(frame_components,rule,nothing,trial.action;frame=row.before)
+        if !isnothing(observed_click) &&
+                (isnothing(observed_click.support) || !same_click_geometry(observed_click,trained_click))
+            count_work!("trial_click_outside")
+            return nothing
+        end
         (;groups,enclosure)=trial_measurements(row.before,frame_components)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         # An assessment retains the verdict and bound roles. Ordinary
         # forecasts separately materialize the explanatory alternatives.
-        observed_click,trained_click=trial_click_inputs(frame_components,rule,groups,trial.action)
+        inputs=if frame_components isa TrialFrameReader && numeric_cache isa TrialProgramCache
+            TrialNumericInputs(numeric_cache,get!(RelationNumericInputs,frame_components.scenes,row.before))
+        else
+            numeric_cache
+        end
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
             meters,observed_click,trained_click,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
-            before_ref=row.before_id,trial_consensus_only=true,numeric_cache,joint_compiler)
+            before_ref=row.before_id,trial_consensus_only=true,numeric_cache=inputs,joint_compiler)
         if evaluation.reason in ("competing_measurement_successors","entry_colors_out_of_scope") &&
                 any(m->m.family==:measurement,rule.effects)
             return measured_motion_ports(rule,trial,evaluation.fragments,groups,frame_components;
@@ -553,12 +576,23 @@ active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
 
 numeric_row_version(r)=semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads])
 
+# These fields are the entire non-numeric prefix of the version. The
+# receipt comparison and the final digest must use exactly the same data.
+function mechanism_version_prefix(model::ActiveMechanism,atoms)
+    fields = Any[model.rule.id,atoms,model.condition.feasible,model.condition.complete]
+    isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
+    isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    fields
+end
+
 # A revision needs the ordered numeric alternatives both for its identity and
 # for its semantic evidence. Ordinary version checks still stream one effect.
 function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
-    fields = Any[model.rule.id,predicate_records(model.condition.atoms),model.condition.feasible,model.condition.complete]
-    isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
-    isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    fields = mechanism_version_prefix(model,predicate_records(model.condition.atoms))
+    finish_mechanism_version!(fields,model,numeric,readings)
+end
+
+function finish_mechanism_version!(fields,model,numeric,readings)
     index=0
     for effect in model.rule.effects
         if !isnothing(effect.numeric)

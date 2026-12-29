@@ -313,6 +313,8 @@ function effect_definition_groups(memo::EffectDefinitionMemo,head,guard)
     return current,get(memo.previous.hashes,key,nothing)
 end
 
+include("DefinitionDigests.jl")
+
 function effect_definition_pair(prefix,encoded::Vector{UInt8})
     expression_prefix=copy(prefix)
     SHA.update!(expression_prefix,encoded)
@@ -613,8 +615,15 @@ end
 
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope,recipes=nothing)
+    emit(prefix)=emit_effect_port_queries!(prefix,queries,retired,feedback,p,reads,guard_bytes,
+        predicate,truth,relation_reads,scope,recipes)
+    length(p.alternatives)>1 && return with_definition_prefix(emit,p.definition_head,guard_bytes)
+    emit(query_hash_prefix(p.definition_head,guard_bytes,","))
+end
+
+function emit_effect_port_queries!(definition_prefix,queries,retired,feedback,p,reads,guard_bytes,
+                                   predicate,truth,relation_reads,scope,recipes)
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
-    definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     isnothing(scope.attempted) || (scope.attempted[]+=2length(p.alternatives))
     plan=port_projection(queries,p,truth,definition_memo)
@@ -1521,9 +1530,39 @@ function public_proof_demand(sources,licensed,id,composing,diagrams=nothing)
     public_demand_codes(rows,id,composing,diagrams)
 end
 
-# Marshal equality classes only inside the union of offered channels.
-# Preserve every offer and every forecast occurrence on this domain,
-# including known negatives and unresolved total observations.
+# Only the section code is read back from GAP. Within one forecast, an
+# identical allowed set repeated at another position has the same meet;
+# two identical missing positions still make one gap. Keep the source
+# ordinal, channel, value, polarity and missing-total flag in the key.
+# No identity, alias, evidence or occurrence in the forecast is changed.
+function public_support_relations(forecasts,channels,code)
+    rows=NTuple{5,Int}[]
+    seen=Set{NTuple{5,Int}}()
+    logical=bodies=admitted=0
+    for (i,group) in pairs(forecasts)
+        logical+=length(group.claims)
+        comparisons=comparison_bodies(group.claims)
+        bodies+=length(comparisons)
+        for claim in comparisons
+            j=get(channels,claim.channel,0)
+            iszero(j) && continue
+            admitted+=1
+            known=!isnothing(claim.holds)
+            value=known && !isnothing(claim.value) ? code(claim.value) : 0
+            row=(i,j,value,known ? Int(claim.holds) : -1,Int(!known && claim.semantics==:total))
+            in!(row,seen) || push!(rows,row)
+        end
+    end
+    if !isnothing(ACTIVE_EXECUTION[])
+        count_work!("public_support_declarations",logical)
+        count_work!("public_support_bodies",bodies)
+        count_work!("public_support_channel_rows",admitted)
+        count_work!("public_support_relations",length(rows))
+    end
+    rows
+end
+
+# Preserve every offer and every forecast occurrence on the offered domain.
 function public_support!(supports,forecasts,version,composing,id)
     isempty(supports) && return (;chosen=nothing,sections=Dict{String,Int}(),covers=false)
     worker=NativeActionCategory.CHANNEL[]
@@ -1544,14 +1583,7 @@ function public_support!(supports,forecasts,version,composing,id)
         j=get!(channels,channel,length(channels)+1)
         push!(positive,(i,j,code(value)))
     end
-    claims=NTuple{5,Int}[]
-    for (i,group) in pairs(forecasts), claim in comparison_bodies(group.claims)
-        j=get(channels,claim.channel,0)
-        iszero(j) && continue
-        known=!isnothing(claim.holds)
-        value=known && !isnothing(claim.value) ? code(claim.value) : 0
-        push!(claims,(i,j,value,known ? Int(claim.holds) : -1,Int(!known && claim.semantics==:total)))
-    end
+    claims=public_support_relations(forecasts,channels,code)
     request=IOBuffer()
     println(request,1)
     println(request,"-3 ",length(supports),' ',length(channels),' ',length(forecasts),' ',
@@ -1693,11 +1725,11 @@ end
 # because guards, calibration and the fitted numeric frontier can change.
 const MechanismIdentityTable=ScopedReuse{ActiveMechanism,Tuple{String,String}}
 
-function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:reuse)
+function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:reuse,reader=nothing)
     require_scope(table)
     table.work.requests==0 && (table.binding=knowledge)
     reuse_value!(table,model;binding=knowledge,mode) do
-        (active_id(model),mechanism_digest(model))
+        ranking_names!(mode===:reuse ? reader : nothing,model)
     end
 end
 
@@ -1845,8 +1877,15 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         pending_effect_choices(knowledge.dependencies,context) : nothing
     revision_inputs=isnothing(committed_effect_refits) ? nothing : (;knowledge.query_feedback,committed=committed_effect_refits)
     versions = Dict{String,String}()
-    version(model) = get!(() -> active_id(model),versions,model.rule.id)
     digests = Dict{String,String}()
+    function version(model,reader=nothing)
+        get!(versions,model.rule.id) do
+            isnothing(reader) && return active_id(model)
+            name,meaning=ranking_names!(reader,model)
+            digests[model.rule.id]=meaning
+            name
+        end
+    end
     digest(model) = get!(() -> mechanism_digest(model),digests,model.rule.id)
     click_roles = Dict{String,NamedTuple}()
     click_bindings = IdDict{Vector{ColorCell},NamedTuple}()
@@ -1875,7 +1914,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
                              guard_components=frame_regions,identity_table=nothing,diagrams=nothing,
-                             relation_leaves=relation_leaf_cache())
+                             relation_leaves=relation_leaf_cache(),name_reader=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1906,7 +1945,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         for model in models
             if !isnothing(identity_table) && !haskey(versions,model.rule.id)
                 versions[model.rule.id],digests[model.rule.id]=
-                    mechanism_names!(identity_table,knowledge,model;mode=identity_mode)
+                    mechanism_names!(identity_table,knowledge,model;mode=identity_mode,reader=name_reader)
             end
             scope = model.rule.click
             trained_click = isnothing(scope) ? nothing : get!(
@@ -1914,7 +1953,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             # Only the ordinary candidate uses this meter. Hypothetical and
             # deferred evaluations keep their separate original read paths.
             cache=isnothing(shared_work) ? numeric_cache :
-                (;profiles=numeric_cache,work=shared_work,version=version(model))
+                (;profiles=numeric_cache,work=shared_work,version=version(model,name_reader))
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source,components=guard_components,numeric_cache=cache,guard_leaves_cache=relation_leaves)
@@ -1944,7 +1983,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
-                version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
+                version=version(model,name_reader),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
                 project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work,required)
             isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
@@ -2110,7 +2149,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     judged = try
         diagrams=PublicSourceDiagram()
         leaves=relation_leaf_cache()
-        [project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves) for action in values.actions]
+        reader=ranking_name_inputs()
+        rows=[project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves,reader) for action in values.actions]
+        report_ranking_names!(reader)
+        rows
     finally
         partition isa GuardPartition && close(partition)
     end

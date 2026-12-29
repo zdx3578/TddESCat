@@ -4,11 +4,12 @@ from pathlib import Path
 import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
+if __name__ == "__main__":
+    ROOT = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
 
 from scripts.v22_generated_methods import syntax
-from tests.bench.v22_method_ancestry import Ancestry, shape
+from tests.bench.v22_method_ancestry import shape
 from tests.bench.v22_method_chains import History, aggregate
 from tests.bench.v22_method_public_chain import focused
 from tests.python.test_v22_generated_methods import episode

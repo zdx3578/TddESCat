@@ -157,6 +157,7 @@ class Context:
                 launch["effect_review_version"] = 1
                 launch["category_progress_version"] = 1
                 launch["read_health_version"] = 1
+                launch["health_reference_version"] = 1
                 launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
@@ -220,8 +221,11 @@ def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
 
 
 def run_game(work):
+    from scripts.v22_collection_io import referenced, save_health, save_large
+
     game, directory, report, bundle, seal, protocol = work
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
+    reference = None
     if row.get("public"):
         try:
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
@@ -236,7 +240,7 @@ def run_game(work):
                         "Category progress did not cover this attempt")
             row["receipts"] = detail
             row["health"] = health.finish(detail)
-            save(report/game/"health.json", row["health"])
+            reference = save_health(report/game/"health.json", row, seal)
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)
@@ -252,7 +256,11 @@ def run_game(work):
         except Exception:
             row["reflection_error"] = traceback.format_exc()
             print(game, "reflection_error", row["reflection_error"], flush=True)
-    save(report/game/"status.json", row)
+    if referenced(seal):
+        row.pop("health", None)
+        if reference is not None:
+            row["health_reference"] = reference
+    save_large(report/game/"status.json", row)
     return row
 
 
@@ -290,6 +298,8 @@ def collection_order(games, responses):
 
 
 def public(context, seal, dispatch_history=None):
+    from scripts.v22_collection_io import CollectionPublication, publish_rows, read_health, referenced
+
     directory = context.output/"captures"
     report = context.output/"checks"
     directory.mkdir()
@@ -305,13 +315,14 @@ def public(context, seal, dispatch_history=None):
     with collectors(context.jobs) as pool:
         completed = dispatch_public(pool, ordered, context.jobs, context.config["resources"], report/"dispatch.json")
     rows = collection_order(context.games, completed)
-    save(report/"collection.json", rows)
+    publish_rows(context.output, rows)
     closing = context.identity()["launch"]
-    save(directory/"collection-end.json", dict(ending=closing, rows=rows))
+    publish_rows(context.output, rows, ending=closing)
     require(seal == closing, "Production build changed during collection")
-    passed = batch(directory, report/"batch", jobs=context.jobs)
+    publication = CollectionPublication(context.output, seal, rows)
+    passed = batch(directory, report/"batch", jobs=context.jobs, publication=publication)
     planned = len(rows)*seal["budget"]
-    original = json.loads((report/"batch/summary.json").read_bytes())
+    original = publication.read_batch()
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
     if totals is not None:
@@ -324,14 +335,18 @@ def public(context, seal, dispatch_history=None):
                                         games={r["game"]: r["reflection"] for r in rows if "reflection" in r}))
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
-    require(all("health" in row and "review_latency" in row for row in rows), "Missing per-step health verification")
-    save(report/"review-latency.json", v22_review_timing.batch(report, rows))
+    field = "health_reference" if referenced(seal) else "health"
+    require(all(field in row and "review_latency" in row for row in rows), "Missing per-step health verification")
     from scripts.v22_evidence_effects import verify_collection
     closing_evidence = verify_collection(context.output, rows, launch=seal, jobs=context.jobs,
                                          journal=report/"attempt-review.json")
     save(report/"collection-evidence.json", closing_evidence)
     require(closing_evidence["status"] == "verified", "Missing or incomplete official attempts")
-    health = v22_health_review.batch_health(rows, formal=True)
+    readings = ([dict(r, health=read_health(context.output, r, seal)) for r in rows]
+                if referenced(seal) else rows)
+    save(report/"review-latency.json", v22_review_timing.batch(report, readings))
+    health = v22_health_review.batch_health(readings, formal=True)
+    del readings
     save(report/"health.json", health)
     require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
             and not overview["counts"]["terminal_pending"], "Unresolved review violations or missing checks")

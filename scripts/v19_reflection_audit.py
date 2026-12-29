@@ -240,7 +240,7 @@ def obligations(public, snapshot):
     return actions, tasks, sources, revisions
 
 
-def route_checks(actions, sources, results, tasks):
+def route_checks(actions, sources, results, tasks, *, followups=False):
     routes, investigated = [], set()
     for ref in actions:
         info = sources.get(ref)
@@ -256,6 +256,8 @@ def route_checks(actions, sources, results, tasks):
         if use:
             investigated.add(window)
             tasks["owners/"+ref] = dict(kind="owners",event=ref,manifest=info["manifest"])
+            if followups:
+                tasks["owners/"+ref]["followups"] = 1
         routes.append(dict(event=ref, targets=targets,inspect_owners=use,decision_seconds=seconds,**info))
     return routes
 
@@ -688,7 +690,9 @@ def reflection_report(public, terminal=None):
     actions,tasks,sources,revisions = obligations(public,snap)
     ordered = [r["obligation"].split("/",1)[1] for r in rows if r["kind"]=="checked" and
                not r["repeat"] and r["obligation"].startswith("settlement/")]
-    routes = route_checks(ordered,sources,{r["obligation"]:r["result"] for r in rows if r["kind"]=="checked"},tasks)
+    followups = b"REVIEW_FOLLOWUPS_VERSION = 1\n" in checker
+    routes = route_checks(ordered,sources,{r["obligation"]:r["result"] for r in rows if r["kind"]=="checked"},tasks,
+                          followups=followups)
     observed = [{k:v for k,v in r.items() if k not in ("kind","time_ns","elapsed_seconds")}
                 for r in rows if r["kind"]=="route"]
     require(all(ref in actions for ref in ordered) and observed==routes,
@@ -711,7 +715,8 @@ def reflection_report(public, terminal=None):
     computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
     delivery = audit_delivery(rows, reader and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure,
-                              outcomes=reader and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure)
+                              outcomes=reader and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure,
+                              followups=followups, public=public)
     if delivery is not None:
         by_window = {item["window"]: item for item in computational}
         for item in computational:

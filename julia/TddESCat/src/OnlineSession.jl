@@ -474,17 +474,24 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     readers=Dict{String,Vector{Vector{Any}}}()
     conditions=Dict{String,RevisionConditionBytes}()
     readings=RevisionReadings()
+    equal_pairs=shared_candidates=compared_candidates=0
     for (prior,model) in pairs_to_check
         (isnothing(prior) || prior===model) && continue
-        prior_numeric=revision_readings!(readings,prior)
-        next_numeric=revision_readings!(readings,model)
-        parent=mechanism_version(prior,prior_numeric,readings)
-        replacement=mechanism_version(model,next_numeric,readings)
+        same=unchanged_revision_inputs!(readings,prior,model)
+        if !isnothing(same)
+            equal_pairs+=1
+            shared_candidates+=same.shared
+            compared_candidates+=same.total-same.shared
+            continue
+        end
+        left=revision_side!(readings,prior)
+        right=revision_side!(readings,model)
+        parent,replacement=left.version,right.version
         parent==replacement && continue
         rejected=Any[]
         push!(get!(Vector{Vector{Any}},readers,parent),rejected)
-        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior,prior_numeric),conditions,readings)
-        next_evidence=revision_evidence!(syntax,mechanism_meaning(model,next_numeric),conditions,readings)
+        prior_evidence=revision_side_evidence!(syntax,left,conditions,readings)
+        next_evidence=revision_side_evidence!(syntax,right,conditions,readings)
         push!(revisions,Dict("withdrawn"=>parent,"replacement"=>replacement,
             "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
             "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
@@ -495,6 +502,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     end
     count_work!("revision_numeric_rows",readings.seen_rows)
     count_work!("revision_numeric_row_encodings",length(readings.rows)+readings.separate_rows)
+    count_work!("revision_public_slot_reuses",readings.slot_reuses)
+    count_work!("revision_guard_record_reuses",readings.guard_reuses)
     count_work!("revision_numeric_columns",readings.columns)
     count_work!("revision_numeric_sorts",length(readings.groups))
     count_work!("revision_numeric_history_images",length(readings.histories))
@@ -503,6 +512,11 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     count_work!("revision_semantic_columns",length(readings.semantic_text))
     count_work!("revision_numeric_claims",readings.claims)
     count_work!("revision_numeric_expressions",length(readings.expressions))
+    # These counts concern raw candidates in unchanged pairs. They include
+    # out-of-scope claims and cannot be added to the qualified term count.
+    count_work!("revision_unchanged_pairs",equal_pairs)
+    count_work!("revision_shared_candidates",shared_candidates)
+    count_work!("revision_equal_candidates",compared_candidates)
     isempty(readers) && return revisions
     count_work!("revision_condition_encodings",length(conditions))
     count_work!("revision_condition_reuses",2length(revisions)-length(conditions))

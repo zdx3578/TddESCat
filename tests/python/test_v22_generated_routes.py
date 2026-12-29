@@ -213,6 +213,14 @@ class GeneratedPairs(unittest.TestCase):
         self.assertEqual((by_owner[1]["answered"], by_owner[2]["answered"]), (0, 3))
         self.assertEqual((by_owner[1]["closed"], by_owner[2]["closed"]), (0, 2))
         self.assertEqual(summary([dict(generated_route=held)])["closed"], 2)
+        redirected = dict(active, reconsidered=1, transferred=1, handoff_net=None,
+                          reconsidered_by_action={5: 1}, transferred_by_action={2: 1},
+                          menu=[1, 2, 5, 7], kind="prepare")
+        tracked = by_action([dict(generated_route=redirected)])
+        self.assertEqual((tracked[5]["reconsidered"], tracked[2]["transferred"]), (1, 1))
+        self.assertEqual((tracked[1]["reconsidered"], tracked[1]["transferred"]), (0, 0))
+        with self.assertRaises(ValueError):
+            by_action([dict(generated_route=dict(redirected, transferred_by_action={}))])
         awaiting = dict(active, pending=2)
         self.assertEqual(summary([dict(generated_route=awaiting), dict(action=[7, -1, -1])])["pending_at_end"], 0)
 
@@ -441,3 +449,94 @@ class PrefixBasis(unittest.TestCase):
         self.assertNotIn("game_id", clicked["action_input"]["data"])
         with self.assertRaises(ValueError):
             bench.http_binding(restored, "g")
+
+
+class RebindingProof(unittest.TestCase):
+    def setUp(self):
+        self.effect = dict(id="a", prior=1, value=2, phase=0, members=[[0, 0], [1, 0]])
+        self.plan = dict(caller=ONE, wanted=[[0, 0, 1], [1, 0, 1]], holds=[[2, 0, 3]])
+        self.live = dict(event="before", sources=["first", "before"], plan=self.plan, effect=self.effect)
+
+    def test_recompute_the_whole_witness_even_when_the_caller_is_not_selected(self):
+        from scripts.v22_generated_routes import binding_proof
+        base = dict(before="before", live=self.live, frame=screen(1), caller_admitted=True,
+                    reads={"first", "before"})
+        status = binding_proof(**base, forecast=lambda: {"a": self.effect})
+        self.assertEqual(status, dict(status="natural", event="before", failures=[], missing=[]))
+        wrong = dict(self.effect, id="b", value=4)
+        status = binding_proof(**base, forecast=lambda: {"b": wrong})
+        self.assertEqual(status, dict(status="rejected", event="before", failures=[[4, 1, 1, 2], [4, 2, 1, 2]],
+                                      missing=[]))
+        self.assertEqual(binding_proof(**base, forecast=dict), dict(status="missing", event="before"))
+        for field, value, reason in (("before", "other", "expired"), ("reads", {"before"}, "withdrawn"),
+                                     ("caller_admitted", False, "unavailable"), ("frame", screen(2), "lost")):
+            with self.subTest(field=field):
+                result = binding_proof(**dict(base, **{field: value}),
+                                       forecast=lambda: self.fail("not entitled to request a forecast"))
+                self.assertEqual(result, dict(status=reason, event="before"))
+        self.assertEqual(binding_proof(**dict(base, live=None), forecast=dict), dict(status="absent"))
+
+
+class OpportunityStudy(unittest.TestCase):
+    def setUp(self):
+        self.samples = [change(i, ONE, screen(1, 7 if i == 2 else 3), screen(4 if i == 2 else 2)) for i in range(1, 5)]
+        self.history = {s.event: s for s in self.samples}
+        self.e = dict(id="test", phase=0, value=2, prior=1, guards=[[2, 0, 3]], members=[[0, 0], [1, 0]],
+                      evidence=[dict(value=2, sources=["e1", "e3", "e4"]), dict(value=4, sources=["e2"])],
+                      sources=["e1", "e2", "e3", "e4"], rivals=[4])
+        self.issue = dict(selected=ONE, predictions=[dict(command=ONE, effects=[self.e])], served=False)
+        self.book = RouteReview()
+
+    def test_exact_same_unpaid_observation_can_rotate_a_question_without_receiving_service(self):
+        from scripts.v22_generated_routes import opportunity, use_key
+        key = use_key(ONE, self.e)
+        paid = paid_readings(self.issue, [screen(2)])
+        self.book.account(self.issue, paid, "e3")
+        self.assertIsNone(opportunity(ONE, self.e, self.book.opportunities[key], self.history, 3))
+        self.book.account(self.issue, paid, "e4")
+        recorded = self.book.opportunities[key]
+        self.assertFalse(self.book.paid or self.book.stats or self.book.pending)
+        check = opportunity(ONE, self.e, recorded, self.history, 3)
+        self.assertEqual((check["opened"], check["event"], check["avoided"]), ("e3", "e4", 0))
+        self.assertEqual((check["post"], check["misses"]), ([2, 2], [["e2", 2, 0, 3, 7]]))
+        for samples in [dict(self.history, e2=change(2, ONE, screen(1), screen(4))),
+                        dict(self.history, e5=change(5, ONE, screen(1), screen(4))),
+                        {k: v for k, v in self.history.items() if k != "e3"}]:
+            self.assertIsNone(opportunity(ONE, self.e, recorded, samples, 3))
+        shorter = deepcopy(self.e)
+        shorter["sources"].remove("e1")
+        shorter["evidence"][0]["sources"].remove("e1")
+        self.assertIsNone(opportunity(ONE, shorter, recorded, self.history, 3))
+        changed = paid_readings(self.issue, [screen(4)])
+        self.book.account(self.issue, changed, "e5")
+        self.assertIsNone(opportunity(ONE, self.e, self.book.opportunities[key], self.history, 3))
+        self.book.reset()
+        self.assertFalse(self.book.opportunities)
+
+    def test_same_loss_and_service_domain_only(self):
+        from scripts.v22_generated_routes import opportunity, use_key
+        key = use_key(ONE, self.e)
+        for event in ("e3", "e4"):
+            self.book.account(self.issue, paid_readings(self.issue, [screen(2)]), event)
+        proof = opportunity(ONE, self.e, self.book.opportunities[key], self.history, 3)
+        offer = dict(kind="experiment", scope="new", effect=dict(self.e, id="new"), trial=dict(key="other"))
+        issue = dict(rested=[dict(proof, redirect="new", attempts=0)], offer=offer, experiments=2)
+        decision = dict(candidates=[dict(action=dict(id=1))], task_arbitration=dict(remaining_actions=5))
+
+        def verify(item):
+            self.book.rested(dict(decision, generated_route=item), screen(1),
+                             self.samples, {tuple(ONE): {"test": self.e}}, None, set(self.history))
+
+        verify(issue)
+        for change in (dict(kind="prepare"), dict(effect=dict(self.e, members=[[1, 0]])),
+                       dict(scope="other"), dict(effect=dict(self.e, phase=1))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(dict(issue, offer=dict(offer, **change)))
+        self.book.attempts["new"] = 1
+        with self.assertRaises(ValueError):
+            verify(issue)
+        self.book.attempts.clear()
+        self.book.stats["other"]["avoided"] = -1
+        with self.assertRaises(ValueError):
+            verify(issue)
+        verify(dict(offer=dict(offer, kind="prepare"), experiments=1, rested=[proof]))

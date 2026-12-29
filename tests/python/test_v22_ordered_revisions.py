@@ -6,6 +6,7 @@ import unittest
 
 from scripts.v22_generated_methods import method_definition
 from scripts.v22_ordered_revisions import OrderRevisions, apply_generator, constraints, derive, generator
+from scripts.v22_paid_orders import OrderPayments
 from scripts.v22_revision_binding import learn, problem
 from tests.bench.v22_ordered_effects import full_scan, independent_value
 from tests.bench.v22_ordered_retraction import branches, typed_digest
@@ -26,6 +27,57 @@ def material():
 
 
 class OrderedTests(unittest.TestCase):
+    def test_link_payment_requires_the_old_paid_correction_and_later_independent_grant(self):
+        a, b, d = material()
+        ledger = OrderRevisions()
+        ledger.requests["job"] = dict(d, reader="old", map="visible", old_expected=9,
+                                      confirmed=dict(at=9, event="before", group="earlier"))
+        ledger.witnesses = [dict(a, test="x"), dict(b, test="y")]
+        state = OrderPayments()
+
+        def pair(step, probes=(), choices=()):
+            event = "z" if step == 5 else f"event-{step}"
+            plan = dict(sequence=step, before=f"prior-{step}", ordered=dict(probes=probes, choices=choices))
+            paid = dict(event=event, group=f"group-{step}",
+                        ordered=dict(requests=[], derived=[], results=[], authorized=[], withdrawn=[]))
+            return plan, paid
+
+        first, failed = pair(5)
+        failed.update(challenges=[dict(id="old", new_role=True, members=[1], status="refuted", actual=0)],
+                      visible=dict(results=[dict(id="visible", member=1, status="refuted", actual=0)]))
+        failed["ordered"]["requests"].append(dict(id="job", reader="old", correction="fix", denied=True))
+        witness = dict(failure="z", original="old", method="prior", old_expected=9, answers=[9, 0],
+                       added=[2], ports=[1, 2])
+        with self.assertRaises(ValueError):
+            state.record(ledger, {}, first, failed)
+        state.record(ledger, {("fix", 1): witness}, first, failed)
+        later, created = pair(7)
+        created["ordered"]["derived"] = ledger.activate(15, set())
+        state.record(ledger, {}, later, created)
+        trial = ledger.active["job"]["id"]
+        call = dict(id=trial, request="job", member=1, expected=8)
+        issue, result = pair(9, [call])
+        result["ordered"]["results"] = [dict(call, expected=8, actual=8, status="supported", probe=True)]
+        with self.assertRaises(ValueError):
+            deepcopy(state).record(ledger, {}, issue, result)
+        proof = dict(trial=trial, event=result["event"], before=issue["before"], group=result["group"], at=19)
+        reader = "order-reader/"+typed_digest(proof)
+        result["ordered"]["authorized"] = [dict(proof, id=reader)]
+        state.record(ledger, {}, issue, result)
+        with self.assertRaises(ValueError):
+            deepcopy(state).record(ledger, {}, issue, result)
+        chosen = dict(call, id=reader)
+        issue, result = pair(10, choices=[chosen])
+        result["ordered"]["results"] = [dict(chosen, actual=1, status="refuted", probe=False)]
+        result["ordered"]["withdrawn"] = [reader]
+        with self.assertRaises(ValueError):
+            deepcopy(state).record(ledger, {}, issue, dict(result, group=proof["group"]))
+        state.record(ledger, {}, issue, result)
+        self.assertEqual(state.report()["counts"]["used_refuted"], 1)
+        self.assertEqual(state.report()["chains"][0]["retired"], 10)
+        with self.assertRaises(ValueError):
+            state.record(ledger, {}, issue, result)
+
     def test_intervention_is_bound_to_original_independent_sources(self):
         a, b, d = material()
         orders = OrderRevisions()
