@@ -24,6 +24,36 @@ using Test,TddESCat
         T.advance_numeric!(f,12)
         compare(f)
         snapshot=deepcopy(f)
+        @test any(c->!isnothing(get(c,:numeric_cover,nothing)),values(f.claims))
+        trial(id,output)=(;sample=(event_id=id,),effects=output)
+        backfill=Set(["align"])
+        for pending in (trial("missing",nothing),trial("p",()),trial("align",()))
+            withdraw=T.appending_numeric_row(f,pending,backfill)
+            @test !withdraw
+            @test T.refit_numeric_frontier(f;withdraw).claims==snapshot.claims
+        end
+        withdraw=T.appending_numeric_row(f,trial("extra",()),backfill)
+        @test withdraw
+        for y in (0,nothing), instance in ("g","other")
+            prior=T.refit_numeric_frontier(f)
+            early=T.refit_numeric_frontier(f;withdraw)
+            @test collect(keys(early.claims))==collect(keys(prior.claims))
+            for (k,c) in early.claims
+                @test c==T.withdraw_numeric_cover(prior.claims[k])
+                @test c.answers!==f.claims[k].answers
+            end
+            @test f.claims==snapshot.claims
+            observe(early,"extra",2,y,0,1;inst=instance)
+            observe(prior,"extra",2,y,0,1;inst=instance)
+            @test collect(early.claims)==collect(prior.claims)
+            @test early.work==prior.work && early.rows==prior.rows
+            @test f.claims==snapshot.claims && f.rows==snapshot.rows && f.work==snapshot.work
+        end
+        # An interrupted private fork has no authority to change the issuer.
+        failed=T.refit_numeric_frontier(f;withdraw)
+        first(values(failed.claims)).answers["p"]=:counterexample
+        @test_throws ArgumentError T.advance_numeric!(failed,-1)
+        @test f.claims==snapshot.claims && f.rows==snapshot.rows && f.work==snapshot.work
         fork=T.refit_numeric_frontier(f)
         @test fork.claims==f.claims
         @test all(q->fork.claims[q].answers!==f.claims[q].answers,keys(f.claims))
@@ -84,4 +114,41 @@ end
     peer["b"]=:counterexample
     @test isnothing(T.trial_consensus!(T.TrialProgramCache(),f,state,2,nothing,"p"))
     @test !T.valid_numeric_claim(f,f.claims[(three,(("y",2),))])
+end
+
+@testset "试验索引沿用首个有效程序次序，拒绝缺行、反证和已撤回的证明" begin
+    T=TddESCat
+    for backwards in (false,true), phase in (:active,:withdrawn,:missing,:counterexample)
+        f=T.ScalarFrontier()
+        f.order=["p","q"]
+        shared=T.NumericHistory(Dict("p"=>:positive,"q"=>:outside),false)
+        live=phase==:withdrawn ? nothing : (;receipt=["p"])
+        ids=backwards ? (19:-1:1) : (1:19)
+        for i in ids
+            term=T.ScalarProgram(big(2)^74+i,ntuple(string,mod(i,4)))
+            answers=copy(shared)
+            if isodd(i)
+                phase==:missing && delete!(answers,"q")
+                phase==:counterexample && (answers["q"]=:counterexample)
+            end
+            guard=(("a",mod(i,3)),)
+            f.claims[term,guard]=(;answers,cover_only=true,numeric_cover=live)
+            f.claims[term,()]=(;answers=Dict("p"=>:positive,"q"=>:unresolved),contrast_only=mod(i,5))
+            f.claims[term,(("b",0),("a",1))]=(;answers=copy(shared),custom="source")
+        end
+        expected=collect(T.numeric_claims(f))
+        terms=unique([key[1] for (key,_) in expected])
+        groups=Dict{Tuple{Tuple,Bool},BitSet}()
+        blocks=Dict{Int,BitSet}()
+        for ((term,guard),claim) in expected
+            id=findfirst(isequal(term),terms)
+            push!(get!(BitSet,groups,(guard,get(claim,:cover_only,false))),id)
+            isempty(guard) && push!(get!(BitSet,blocks,claim.contrast_only),id)
+        end
+        index=T.TrialProgramIndex(f)
+        @test index.programs==terms
+        @test index.guards==[(guard,restricted,group) for ((guard,restricted),group) in groups]
+        @test index.contrast==blocks
+        @test shared["q"]==:outside
+    end
 end

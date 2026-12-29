@@ -16,7 +16,7 @@ from scripts.v19_execution import bridge_times, read_execution
 from scripts.v22_timing import design_cost
 from scripts.v21_decision_pressure import audit_pressure
 from scripts.v21_reuse_analysis import audit_reuse
-from scripts.v21_review_delivery import audit_delivery
+from scripts.v21_review_delivery import audit_delivery, published_delivery
 from tddesc_tools import deep_review
 from tddesc_tools.deep_review import coverage, inspect
 from tddesc_tools.execution_pressure import PhaseReader, investigations, settlement_profile
@@ -650,6 +650,38 @@ def bind_terminal(terminal, report, windows, events, boundaries):
                 independent_checks=continuous_prefix(events,reviewed))
 
 
+def delivery_format(commit, computed):
+    """Never infer historical column availability from the submitted report."""
+    require(re.fullmatch("[0-9a-f]{40}", commit), "Missing delivery producer")
+    producer = subprocess.check_output(["git", "cat-file", "blob", commit+":scripts/v21_review_delivery.py"],
+                                       cwd=Path(__file__).resolve().parents[1])
+    return published_delivery(computed, producer)
+
+
+def reopen_consumers(public, report, events):
+    """Rebuild both physical consumers without altering a frozen producer's receipt."""
+    public = Path(public).resolve(strict=True)
+    state = original_run_status(public)
+    rows, seal = ledger(public, state["introspection_log"], "introspection", "elapsed_seconds")
+    head = rows[0]
+    require(seal == report["ledger_sha256"] and
+            head["implementation"] == state["implementation_commit"] == report["implementation"] and
+            head["build"] == state["solver_source_sha256"] == report["source_sha256"] and
+            head["config"] == state["config_sha256"] == report["config"] and
+            head["checker"] == report["checker"], "Different review ledger or consumer source")
+    actual = audit_delivery(rows, True, outcomes=True, followups=True, public=public)
+    expected = delivery_format(head["implementation"], actual)
+    resets = {"dispatch/"+r["event"] for r in events if not r["action"][0]}
+    require(len(resets) == report["resets"] and len(events) == report["ordinary"]+len(resets),
+            "Different diagnostic population")
+    expected["unread_reset_dispatches"] = [item["attempt"] for item in actual["timeline"]
+                                          if item["attempt"] in actual["unread"] and item["obligation"] in resets]
+    require(json.dumps(expected, sort_keys=True, allow_nan=False) ==
+            json.dumps(report["review_delivery"], sort_keys=True, allow_nan=False),
+            "Changed physical consumer, first use or delivery disposition")
+    return dict(ledger_sha256=seal, published="consumer_reads" in expected, reads=actual["consumer_reads"])
+
+
 def reflection_report(public, terminal=None):
     public = Path(public).resolve()
     state = original_run_status(public)
@@ -714,9 +746,11 @@ def reflection_report(public, terminal=None):
         bridge_version = bridge_contract(pressure)
     computational = computation_windows(public,rows,tasks,results,version,bridge_version,trace,
         settlement_version=1 if b"SETTLEMENT_PROFILE_VERSION = 1\n" in pressure else None) if reader else None
+    outcomes = reader and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure
     delivery = audit_delivery(rows, reader and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure,
-                              outcomes=reader and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure,
-                              followups=followups, public=public)
+                              outcomes=outcomes, followups=followups, public=public)
+    if followups and outcomes:
+        delivery = delivery_format(commit, delivery)
     if delivery is not None:
         by_window = {item["window"]: item for item in computational}
         for item in computational:

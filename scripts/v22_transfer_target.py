@@ -76,7 +76,7 @@ def run_target(job, bundle):
         public = check_case(job, status)
         audit = audit_target(public, game, job["packet"], job["checksum"])
         save(report/"transfer.json", audit)
-        standard = inspect(public, report/"receipts", require_projections=True, require_native=True, strict_regions=True)
+        standard = inspect(public, report/"receipts", require_projections=True, require_native=True, strict_regions=True, strict_projection=True)
         require(standard["game"] == game and standard["actions"] == audit["counts"]["actions"]
                 and standard["peak"] == audit["peak"], "inconsistent independent target audits")
         census = inspect_case(job["cases"]/game, game)

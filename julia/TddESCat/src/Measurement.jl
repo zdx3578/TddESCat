@@ -29,30 +29,37 @@ function scalar_children(payload)
     return diagonal-second,second
 end
 
-function scalar_value(program::ScalarProgram,x,slots=())
-    port = 0
-    function run(code)
-        if iszero(code)
-            port += 1
-            name = port <= length(program.ports) ? program.ports[port] : ""
-            value = isempty(name) ? x : slots===() ? nothing : get(slots,name,nothing)
-            return isnothing(value) ? nothing : big(value)
-        end
-        payload,tag = divrem(code-1,8)
-        tag == 0 && return iseven(payload) ? payload÷2 : -(payload÷2+1)
-        if tag <= 2
-            v = run(payload)
-            return isnothing(v) ? nothing : tag == 1 ? -v : abs(v)
-        end
-        left,right = scalar_children(payload)
-        a,b = run(left),run(right)
-        (isnothing(a) || isnothing(b)) && return nothing
-        tag == 3 && return a+b
-        tag == 4 && return a-b
-        tag == 5 && return a*b
-        return tag == 6 ? min(a,b) : max(a,b)
+# For a nonnegative code fitting Int, the largest decode payload is
+# (typemax(Int)-1)÷8. Both 8payload+1 and the triangle product in
+# scalar_children fit Int. This bound concerns only the node descriptors;
+# constants, inputs and all arithmetic results keep arbitrary precision.
+function scalar_node(program,x,slots,code,port)
+    if iszero(code)
+        port+=1
+        name=port<=length(program.ports) ? program.ports[port] : ""
+        value=isempty(name) ? x : slots===() ? nothing : get(slots,name,nothing)
+        return (isnothing(value) ? nothing : big(value),port)
     end
-    return run(program.code)
+    payload,tag=divrem(code-1,8)
+    tag==0 && return (big(iseven(payload) ? payload÷2 : -(payload÷2+1)),port)
+    if tag<=2
+        v,port=scalar_node(program,x,slots,payload,port)
+        return (isnothing(v) ? nothing : tag==1 ? -v : abs(v),port)
+    end
+    left,right=scalar_children(payload)
+    a,port=scalar_node(program,x,slots,left,port)
+    b,port=scalar_node(program,x,slots,right,port)
+    (isnothing(a) || isnothing(b)) && return (nothing,port)
+    value=tag==3 ? a+b : tag==4 ? a-b : tag==5 ? a*b : tag==6 ? min(a,b) : max(a,b)
+    return (value,port)
+end
+
+function scalar_value(program::ScalarProgram,x,slots=())
+    code=program.code
+    if 0<=code<=typemax(Int)
+        return first(scalar_node(program,x,slots,Int(code),0))
+    end
+    first(scalar_node(program,x,slots,code,0))
 end
 
 scalar_constant(n) = 1+8*(n >= 0 ? 2big(n) : -2big(n)-1)
@@ -557,7 +564,18 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     return nothing
 end
 
-function apply_numeric_plan!(f,term,plan,source,batch)
+# A completed refit commonly leaves many one-literal claims with the
+# same history layout. A plain or withdrawn claim has no cover to retire
+# and no deferred contrast to discharge. All other layouts still pass
+# through the original metadata checks, including legacy dictionaries.
+const SingleNumericKey=Tuple{ScalarProgram,Tuple{NumericAtom}}
+const SingleNumericAnswer=Union{@NamedTuple{answers::NumericHistory},
+                                @NamedTuple{answers::NumericHistory,numeric_cover::Nothing}}
+
+# Bind the concrete port tuple once per term. A complete plain history
+# still goes through the same anchor, conflict and proof checks as every
+# other claim. Do not re-read its abstract port layout for each guard.
+function apply_numeric_plan!(f,term,plan,source,batch,ports=term.ports)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
@@ -566,20 +584,24 @@ function apply_numeric_plan!(f,term,plan,source,batch)
         if partition isa FrozenGuardPartition
             alternative=partition.alternatives[j]
             if alternative isa FrozenSingleGuard
-                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code)
+                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code,ports)
                 continue
             end
         end
-        code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
+        code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code,ports)
     end
 end
 
 # Specialize on a single frozen alternative, retaining the selected
 # anchor, the ordered conflicts and the original proof columns.
-function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,code)
+function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,code,ports=term.ports)
     (;proof,guard,mask_order)=alternative
     key=(term,guard)
     claim=get(f.claims,key,nothing)
+    if claim isa SingleNumericAnswer && length(claim.answers)>=length(f.order)
+        retiring=batch isa NumericPartitionBatch && batch.retiring
+        return complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring)
+    end
     if isnothing(claim)
         length(guard)==1 && member_alias(f,only(guard)...,batch) && return code
         mask_order!=guard && haskey(f.claims,(term,mask_order)) && return code
@@ -591,7 +613,7 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         claim=f.claims[key]
     end
     retiring=batch isa NumericPartitionBatch && batch.retiring
-    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code,retiring)
+    return complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring)
 end
 
 # A claim can come from a legacy dictionary or a shared private history,
@@ -701,7 +723,10 @@ end
 function issued_singleton!(f,term,atom,source,seeds,initial=nothing)
     guard=(atom,)
     current=get(f.claims,(term,guard),nothing)
-    if isnothing(current)
+    if current isa SingleNumericAnswer && length(current.answers)>=length(f.order)
+        seeds.completed+=1
+        return current.answers
+    elseif isnothing(current)
         isnothing(initial) || (seeds.projected+=1)
     elseif !get(current,:cover_only,false) && length(current.answers)>=length(f.order)
         seeds.completed+=1
@@ -834,7 +859,7 @@ end
 function refit_plan(f,term,answers,batch)
     allowed=nothing
     for e in f.order
-        answers[e]==:counterexample || continue
+        get(answers,e,nothing)===:counterexample || continue
         other=refit_atom_row(f,e,batch).excludes
         allowed=isnothing(allowed) ? copy(other) : intersect!(allowed,other)
         isempty(allowed) && return RefitSeedPlan(term,Int[],BitSet())
@@ -842,7 +867,7 @@ function refit_plan(f,term,answers,batch)
     order=Int[]
     mask=BitSet()
     for e in f.order
-        answers[e]==:positive || continue
+        get(answers,e,nothing)===:positive || continue
         for i in refit_atom_row(f,e,batch).witnesses
             !isnothing(allowed) && i ∉ allowed && continue
             in!(i,mask) || push!(order,i)
@@ -852,15 +877,27 @@ function refit_plan(f,term,answers,batch)
     RefitSeedPlan(term,order,mask)
 end
 
+# A partial expression can share the fixed row projections, never
+# another term's answers. Only recorded positives and counterexamples
+# participate. Keep the original first-witness order and the ordinary
+# immediate evaluation of each guard, including any missing history.
+function seed_partial_refit!(f,term,answers,batch)
+    plan=refit_plan(f,term,answers,batch)
+    for i in plan.order
+        schedule_numeric!(f,term,(f.literals[i],);immediate=true)
+    end
+    nothing
+end
+
 function seed_singletons!(f,term,claim,source,batch::RefitSeedBatch)
     run=batch.run
     f===run.owner && isnothing(source) || error("Unowned numeric refit")
     answers=claim.answers
-    length(answers)==length(f.order) || return seed_singletons!(f,term,claim,source,nothing)
+    length(answers)==length(f.order) || return seed_partial_refit!(f,term,answers,batch)
     key=Vector{Symbol}(undef,length(f.order))
     for (i,e) in pairs(f.order)
         answer=get(answers,e,nothing)
-        isnothing(answer) && return seed_singletons!(f,term,claim,source,nothing)
+        isnothing(answer) && return seed_partial_refit!(f,term,answers,batch)
         key[i]=answer
     end
     plan=get!(() -> refit_plan(f,term,answers,batch),batch.plans,key)
@@ -902,6 +939,21 @@ function observe_numeric_claim!(key,claim,event,row,results,extensions)
     answer=g==disproven ? :outside : g==unknown_truth ? :unresolved :
         get!(() -> numeric_verdict(term,(),row),results,term)
     record_numeric_verdict!(extensions,claim.answers,event,answer)
+end
+
+function recheck_numeric_claims!(f,corrected,x,event,row)
+    results=Dict{ScalarProgram,Symbol}()
+    extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
+    for (key,claim) in f.claims
+        if key isa SingleNumericKey && claim isa SingleNumericAnswer
+            observe_numeric_claim!(key,claim,event,row,results,extensions)
+            continue
+        end
+        if hasproperty(claim,:contrast_only) && (corrected || (!isnothing(x) && x!=claim.contrast_only))
+            f.claims[key]=Base.structdiff(claim,(contrast_only=nothing,))
+        end
+        observe_numeric_claim!(key,claim,event,row,results,extensions)
+    end
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
@@ -947,16 +999,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     # Invalidate the old partitions before changing their answers. An
     # unreadable replacement cannot inherit a cover from the previous row.
     map!(withdraw_numeric_cover,values(f.claims))
-    # A row did not change between the guards of the same program.
-    # Keep a separate answer cell (including :outside) for each formula.
-    results=Dict{ScalarProgram,Symbol}()
-    extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
-    for (key,claim) in f.claims
-        if hasproperty(claim,:contrast_only) && (!isnothing(old) || (!isnothing(x) && x!=claim.contrast_only))
-            f.claims[key]=Base.structdiff(claim,(contrast_only=nothing,))
-        end
-        observe_numeric_claim!(key,claim,event,row,results,extensions)
-    end
+    recheck_numeric_claims!(f,!isnothing(old),x,event,row)
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
             normalized=count_program_code(f,term.code)
@@ -1151,13 +1194,17 @@ end
 # claims without hashing the large program/guard keys again for assignment.
 withdraw_numeric_cover(c)=isnothing(get(c,:numeric_cover,nothing)) ? c : merge(c,(;numeric_cover=nothing))
 detach_numeric_answers(c)=merge(c,(answers=copy(c.answers),))
+detach_withdrawn_answers(c)=detach_numeric_answers(withdraw_numeric_cover(c))
 
 # Continue on a new owner just like advanced_numeric_frontier. A refit
 # can write every old answer, so detach all answer maps up front. Old
 # observations, syntax and published proofs are only read or replaced.
-function refit_numeric_frontier(source)
+# A guaranteed first append invalidates every old partition on this
+# private fork. Avoid copying the proof just to replace it with nothing.
+# The observation still performs its own withdrawal before evaluation.
+function refit_numeric_frontier(source;withdraw=false)
     f=advanced_numeric_frontier(source,0)
-    map!(detach_numeric_answers,values(f.claims))
+    map!(withdraw ? detach_withdrawn_answers : detach_numeric_answers,values(f.claims))
     return f
 end
 
@@ -1200,18 +1247,27 @@ struct TrialProgramIndex
     contrast::Dict{Int,BitSet}
 end
 
+# Read a heterogeneous claim once at the dispatch boundary. Validate
+# each claim in its own frontier before grouping. Keep the first eligible
+# occurrence of every program and the original order within each group.
+function trial_program_claim!(groups,ids,programs,histories,f,key,claim)
+    valid_numeric_claim(f,claim,histories) || return nothing
+    term,guard=key
+    id=get!(ids,term) do
+        push!(programs,term)
+        length(programs)
+    end
+    push!(get!(BitSet,groups,(guard,get(claim,:cover_only,false))),id)
+    nothing
+end
+
 function TrialProgramIndex(f::ScalarFrontier)
     programs=ScalarProgram[]
     ids=Dict{ScalarProgram,Int}()
     groups=Dict{Tuple{Tuple,Bool},BitSet}()
     histories=IdDict{Dict{String,Symbol},Bool}()
-    for ((term,guard),claim) in numeric_claims(f,histories)
-        id=get!(ids,term) do
-            push!(programs,term)
-            length(programs)
-        end
-        key=(guard,get(claim,:cover_only,false))
-        push!(get!(BitSet,groups,key),id)
+    for (key,claim) in f.claims
+        trial_program_claim!(groups,ids,programs,histories,f,key,claim)
     end
     contrast=Dict{Int,BitSet}()
     for (id,term) in pairs(programs)

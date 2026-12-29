@@ -11,6 +11,15 @@ from scripts.v21_scoped_claims import receipt_root
 from scripts.v14_public_prefix import continuous_history
 
 
+def phase_protocol(session):
+    """Use the same version gate during observation and independent settlement."""
+    scoped = session.get("scoped_use_version", 0)
+    branches = session.get("phase_branch_version", 0)
+    require(type(scoped) is int and 0 <= scoped <= 6 and type(branches) is int and 0 <= branches <= 2,
+            "Unknown phase consumer protocol")
+    return scoped in (5, 6) and branches > 0 and not session["frozen"]
+
+
 def replay_uses(event, ticket, result):
     """Reconstruct a fixed-command audience when no new dispatch took place."""
     from scripts.v21_scoped_claims import final_programs

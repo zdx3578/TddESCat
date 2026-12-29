@@ -14,7 +14,7 @@ from scripts.v22_health import identity, require
 from scripts.v22_health_catalog import coverage
 from scripts.v22_health_review import Review
 from scripts.v22_live_health import root_for
-from scripts.v22_phase_contract import producer_contract, supervision
+from scripts.v22_phase_contract import producer_contract, producer_projection, supervision
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_receipts import Receipts
 from scripts.v22_settled_effects import checked_sections
@@ -51,7 +51,7 @@ def boundary(public, through):
     return None, dict(available=paid, event=None, missing=["receipt"])
 
 
-def review_prefix(public, through, *, strict_regions=None):
+def review_prefix(public, through, *, strict_regions=None, strict_projection=None):
     cut, waiting = boundary(public, through)
     report = dict(partial=True, formal=False, requested=through)
     if waiting:
@@ -59,10 +59,12 @@ def review_prefix(public, through, *, strict_regions=None):
     limit, last = cut
     producer = supervision(public)
     original = producer_contract(producer)
+    projected = producer_projection(producer)
+    require(strict_projection is None or strict_projection is projected, "prefix projection does not match the build")
     require(strict_regions is None or strict_regions is original, "prefix reader contract does not match the build")
     pinned = identity(producer["learning_build"])
     ledger = Receipts(ProjectionLedger(public, True), native=True, authority=AuthorityAudit(public),
-                      strict_regions=original)
+                      strict_regions=original, strict_projection=projected)
     review = Review(public, 5)
     require(review.evidence.enabled, "missing native evidence contract")
     alerts = []
@@ -87,7 +89,8 @@ def review_prefix(public, through, *, strict_regions=None):
     builds = {e["build"] for e in evidence.events}
     final = supervision(public)
     require(builds == {pinned} and pinned == identity(final["learning_build"]) and
-            producer_contract(final, producer["implementation_commit"]) is original, "different or multiple builds within prefix")
+            producer_contract(final, producer["implementation_commit"]) is original and
+            producer_projection(final, producer["implementation_commit"]) is projected, "different or multiple builds within prefix")
     pending = evidence.verify_payments()
     report.update(game=live["game"], actions=through, resets=len(ledger.reset), last_prefix=evidence.prefix,
                   commitments=result["commitment_sha256"], checkpoint=evidence.last_checkpoint, build=builds.pop(),

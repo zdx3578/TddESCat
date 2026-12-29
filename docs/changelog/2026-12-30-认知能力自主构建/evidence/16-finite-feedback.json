@@ -1,0 +1,456 @@
+{
+  "cohort": "af38f605126b6735c0e3a0859125beab048c2a8f5c5204d7a67196cc67fba244",
+  "raw": {
+    "trials": 13,
+    "calls": 292,
+    "first_open": 327,
+    "reappeared": 11,
+    "positions": 356,
+    "settled": 10,
+    "still_partial": 1,
+    "extra_relative": 16384,
+    "extra_joint": 0,
+    "no_reappearance": 2
+  },
+  "unique_streams": {
+    "trials": 9,
+    "calls": 243,
+    "first_open": 206,
+    "reappeared": 8,
+    "positions": 236,
+    "settled": 7,
+    "still_partial": 1,
+    "extra_relative": 8192,
+    "extra_joint": 0,
+    "no_reappearance": 1
+  },
+  "games": [
+    {
+      "game": "g50t-5849a774",
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "prefixes": "1dbc42d8c214fc0bc621bf07cf8514b632481ab52ebc0d3df6250999ca7a673a",
+      "inputs": "a2f2cfbf9263f7fe37fa3f8374dced797c06f2932644935240e0ab40c50639db",
+      "report": "937e0952601e9430e053d526620d1ffaa28ab2f94c35561253b1d103258e7494",
+      "counts": {
+        "trials": 4,
+        "calls": 49,
+        "first_open": 121,
+        "reappeared": 3,
+        "positions": 120,
+        "settled": 3,
+        "still_partial": 0,
+        "extra_relative": 8192,
+        "extra_joint": 0,
+        "no_reappearance": 1
+      },
+      "details": [
+        {
+          "at": 4,
+          "event": "e-8984fb83deec2548-c000000004",
+          "shape": [
+            0,
+            0,
+            1
+          ],
+          "failed": 49,
+          "previous": "ae9dc73909ac3eb43ddadbb69f516c8fc3469e50a26aab72e7a479e57858655c",
+          "changed": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "muted": "ae9dc73909ac3eb43ddadbb69f516c8fc3469e50a26aab72e7a479e57858655c",
+          "extra": [
+            8192,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-8984fb83deec2548-c000000006",
+            "at": 6,
+            "positions": 49,
+            "closed": true,
+            "after": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2"
+          }
+        },
+        {
+          "at": 12,
+          "event": "e-8984fb83deec2548-c000000012",
+          "shape": [
+            0,
+            1,
+            0
+          ],
+          "failed": 24,
+          "previous": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "changed": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "muted": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-8984fb83deec2548-c000000014",
+            "at": 14,
+            "positions": 48,
+            "closed": true,
+            "after": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8"
+          }
+        },
+        {
+          "at": 40,
+          "event": "e-8984fb83deec2548-c000000040",
+          "shape": [
+            0,
+            1,
+            1
+          ],
+          "failed": 24,
+          "previous": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "changed": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "muted": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-8984fb83deec2548-c000000042",
+            "at": 42,
+            "positions": 23,
+            "closed": true,
+            "after": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e"
+          }
+        },
+        {
+          "at": 48,
+          "event": "e-8984fb83deec2548-c000000048",
+          "shape": [
+            0,
+            1,
+            2
+          ],
+          "failed": 24,
+          "previous": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "changed": "ac39a30bd8b4da5d045139dcebf2077fba9ca8468c79c8e526f3c9d83ad8a9b0",
+          "muted": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 4,
+          "restored": null
+        }
+      ]
+    },
+    {
+      "game": "su15-4c352900",
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "prefixes": "767e77b0c9711391d1dd93984357713bb4701eae06fcadd567f148cee18deaeb",
+      "inputs": "e3f022f3d4fb68929cb01ef5ff1229135b63f5facbaec41fe6eaa2a7294c0f6c",
+      "report": "a567e3a9110e8843a849e4019dc444dd8f27a21f1205f791d480642f83c37e08",
+      "counts": {
+        "trials": 0,
+        "calls": 48
+      },
+      "details": []
+    },
+    {
+      "game": "wa30-ee6fef47",
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "prefixes": "abce1242d54eb0b85212c92f23c8d8593ba1ec65c7ac81ac2ebc3f66266f8518",
+      "inputs": "61f1c1eda33ff486f1612efb51d1305d4db2b8840d00db11a3caf3d132545033",
+      "report": "8608edab076e2cd8eb489f5f1a5ec85b06069ce71bacfbd790721cba400b76a6",
+      "counts": {
+        "trials": 2,
+        "calls": 49,
+        "first_open": 32,
+        "reappeared": 2,
+        "positions": 32,
+        "settled": 1,
+        "still_partial": 1,
+        "extra_relative": 0,
+        "extra_joint": 0
+      },
+      "details": [
+        {
+          "at": 19,
+          "event": "e-39fcb1735e546e32-c000000019",
+          "shape": [
+            0,
+            1,
+            0
+          ],
+          "failed": 16,
+          "previous": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "changed": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "muted": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-39fcb1735e546e32-c000000021",
+            "at": 21,
+            "positions": 16,
+            "closed": false,
+            "after": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e"
+          }
+        },
+        {
+          "at": 21,
+          "event": "e-39fcb1735e546e32-c000000021",
+          "shape": [
+            0,
+            1,
+            1
+          ],
+          "failed": 16,
+          "previous": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "changed": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "muted": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-39fcb1735e546e32-c000000023",
+            "at": 23,
+            "positions": 16,
+            "closed": true,
+            "after": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e"
+          }
+        }
+      ]
+    },
+    {
+      "game": "ar25-e3c63847",
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "prefixes": "07f986ba2df6f43e927c168939e6f84394dcacf4c5a9c1cff3da5b01b0b3cd87",
+      "inputs": "0f566a2e5a80501ea39a00e68fb2454c3dddf9076b3a9f180fa6617803abc80b",
+      "report": "e24dfedea19e36a191dea3e6c119220304d1fcf81134786abe49406f0454ff38",
+      "counts": {
+        "trials": 1,
+        "calls": 48,
+        "first_open": 36,
+        "reappeared": 1,
+        "positions": 36,
+        "settled": 1,
+        "still_partial": 0,
+        "extra_relative": 0,
+        "extra_joint": 0
+      },
+      "details": [
+        {
+          "at": 16,
+          "event": "e-cf8816a16950ac61-c000000016",
+          "shape": [
+            0,
+            1,
+            1
+          ],
+          "failed": 36,
+          "previous": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "changed": "0b46a87a2013cf4cb90c01d4c716c88092192e399e03ca480bf8f7e5ee3bf780",
+          "muted": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 1,
+          "restored": {
+            "event": "e-cf8816a16950ac61-c000000017",
+            "at": 17,
+            "positions": 36,
+            "closed": true,
+            "after": "0b46a87a2013cf4cb90c01d4c716c88092192e399e03ca480bf8f7e5ee3bf780"
+          }
+        }
+      ]
+    },
+    {
+      "game": "g50t-5849a774",
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "prefixes": "1dbc42d8c214fc0bc621bf07cf8514b632481ab52ebc0d3df6250999ca7a673a",
+      "inputs": "4939ce3b9e2b9987e1ae35037e4b799a4f969263ae1dbd42646f49a1db52ff43",
+      "report": "0cdcb3b2e1df641510b4045004aacadacc78bf40668938ecd551d709f99d0c94",
+      "counts": {
+        "trials": 4,
+        "calls": 49,
+        "first_open": 121,
+        "reappeared": 3,
+        "positions": 120,
+        "settled": 3,
+        "still_partial": 0,
+        "extra_relative": 8192,
+        "extra_joint": 0,
+        "no_reappearance": 1
+      },
+      "details": [
+        {
+          "at": 4,
+          "event": "e-c24955b1c984920d-c000000004",
+          "shape": [
+            0,
+            0,
+            1
+          ],
+          "failed": 49,
+          "previous": "ae9dc73909ac3eb43ddadbb69f516c8fc3469e50a26aab72e7a479e57858655c",
+          "changed": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "muted": "ae9dc73909ac3eb43ddadbb69f516c8fc3469e50a26aab72e7a479e57858655c",
+          "extra": [
+            8192,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-c24955b1c984920d-c000000006",
+            "at": 6,
+            "positions": 49,
+            "closed": true,
+            "after": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2"
+          }
+        },
+        {
+          "at": 12,
+          "event": "e-c24955b1c984920d-c000000012",
+          "shape": [
+            0,
+            1,
+            0
+          ],
+          "failed": 24,
+          "previous": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "changed": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "muted": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-c24955b1c984920d-c000000014",
+            "at": 14,
+            "positions": 48,
+            "closed": true,
+            "after": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8"
+          }
+        },
+        {
+          "at": 40,
+          "event": "e-c24955b1c984920d-c000000040",
+          "shape": [
+            0,
+            1,
+            1
+          ],
+          "failed": 24,
+          "previous": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "changed": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "muted": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-c24955b1c984920d-c000000042",
+            "at": 42,
+            "positions": 23,
+            "closed": true,
+            "after": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e"
+          }
+        },
+        {
+          "at": 48,
+          "event": "e-c24955b1c984920d-c000000048",
+          "shape": [
+            0,
+            1,
+            2
+          ],
+          "failed": 24,
+          "previous": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "changed": "ac39a30bd8b4da5d045139dcebf2077fba9ca8468c79c8e526f3c9d83ad8a9b0",
+          "muted": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 4,
+          "restored": null
+        }
+      ]
+    },
+    {
+      "game": "tr87-cd924810",
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "prefixes": "8263586e36f7f744f3567db6642dd7f53cba11c21cc6868ce9b142b0fe77c530",
+      "inputs": "b3ff19359a2f92f0b93078c5cc9c1b10c1c2e6a842e85672b226880717ada633",
+      "report": "9d81ae430df0f6a56ea492b28c364a2d96dcb7371ebe90d5d42b3d712ee50128",
+      "counts": {
+        "trials": 2,
+        "calls": 49,
+        "first_open": 17,
+        "reappeared": 2,
+        "positions": 48,
+        "settled": 2,
+        "still_partial": 0,
+        "extra_relative": 0,
+        "extra_joint": 0
+      },
+      "details": [
+        {
+          "at": 12,
+          "event": "e-168f9a805a79269a-c000000012",
+          "shape": [
+            0,
+            1,
+            0
+          ],
+          "failed": 11,
+          "previous": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "changed": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "muted": "6e6749e2e339aabb1e82dbf1dce98df5d71630116076c9ab20bd5bb0b76c0ff2",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 1,
+          "restored": {
+            "event": "e-168f9a805a79269a-c000000013",
+            "at": 13,
+            "positions": 42,
+            "closed": true,
+            "after": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8"
+          }
+        },
+        {
+          "at": 15,
+          "event": "e-168f9a805a79269a-c000000015",
+          "shape": [
+            0,
+            1,
+            1
+          ],
+          "failed": 6,
+          "previous": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "changed": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e",
+          "muted": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+          "extra": [
+            0,
+            0
+          ],
+          "later": 2,
+          "restored": {
+            "event": "e-168f9a805a79269a-c000000017",
+            "at": 17,
+            "positions": 6,
+            "closed": true,
+            "after": "bc24e3b183765f3c48b4cdbcdb8149599bbac3eb80a4c42bbe56279d0ad3f60e"
+          }
+        }
+      ]
+    }
+  ]
+}

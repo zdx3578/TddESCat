@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import v22_capacity as cap
+from scripts import v22_capacity_pressure as pressure
 
 
 def write(path, doc, when=None):
@@ -64,8 +65,8 @@ class Capacity(unittest.TestCase):
     def observe(self, n=20, ref=None):
         return cap.calibrate(self.root, n, 300, reference=ref)
 
-    def test_read_only_four_cuts_and_reset(self):
-        self.actions(50, (1, 10))
+    def test_read_only_ten_step_cuts_and_reset(self):
+        self.actions(300, (1, 10))
         before = state(self.root)
         for n in cap.CUTS:
             result = self.observe(n, self.costs)
@@ -87,6 +88,66 @@ class Capacity(unittest.TestCase):
                 self.assertEqual(summary["review_ideal_seconds"], 6*scale)
                 self.assertEqual(summary["claim_games"], 1)
         self.assertEqual(state(self.root), before)
+
+    def test_latest_prefix_excludes_trailing_reset_and_incomplete_receipt(self):
+        self.actions(63, (1, 64), pending=True)
+        before = state(self.root)
+        latest = self.observe("latest", self.costs)["games"][self.game]
+        self.assertEqual((latest["settled"], latest["resets"]), (62, 1))
+        self.assertEqual(latest["last"]["command"], "c000000063")
+        self.assertEqual(len(latest["series"]["numeric"]), 62)
+        self.assertEqual(self.observe(60)["games"][self.game]["settled"], 60)
+        self.assertEqual(self.observe(70)["games"][self.game]["status"], "waiting")
+        self.assertEqual(state(self.root), before)
+        shorter = dict(self.launch, budget=50)
+        write(self.root/"manifest.json", dict(stage="public50", launch=shorter))
+        write(self.root/"captures/collection-start.json", shorter)
+        self.assertEqual(self.observe("latest")["games"][self.game]["settled"], 50)
+        with self.assertRaises(ValueError):
+            self.observe(60)
+
+    def test_no_ready_game_or_unstable_scan_cannot_show_spare_capacity(self):
+        self.actions(19)
+        before = pressure.pressure(self.root)
+        self.assertTrue(all(v is None for v in before["scenarios"].values()))
+        self.assertEqual(before["unavailable"][self.game]["settled"], 19)
+        self.actions(22)
+        with patch.object(cap, "allocation", return_value=([1]*22, 1)):
+            unstable = pressure.pressure(self.root)
+        self.assertEqual(unstable["unavailable"][self.game], dict(status="unstable", disappeared=1))
+        self.assertFalse(unstable["observed_games"])
+        for invalid in (-1, 1.0, True):
+            with self.assertRaises(ValueError):
+                pressure.pressure(self.root, reserve_bytes=invalid)
+
+    def test_only_the_unpaid_tail_consumes_new_public_disk(self):
+        self.actions(65)
+        view = self.observe("latest", self.costs)
+        p = view["games"][self.game]
+        left = p["series"]["allocated"]
+        expected = round(cap.project(left, 123, "linear")) - sum(left)
+        extra = p["projected"]["linear"]["window_bytes"] + p["projected"]["linear"]["other_bytes"]
+        before = state(self.root)
+        with patch.object(cap.shutil, "disk_usage") as disk:
+            disk.return_value.free = expected + extra + 17
+            report = pressure.pressure(self.root, reference=self.costs, reserve_bytes=17)
+        self.assertEqual(state(self.root), before)
+        self.assertIs(report["formal_acceptance"], False)
+        self.assertEqual(report["observed_games"][self.game]["settled"], 65)
+        self.assertEqual(set(report["unavailable"]), {"waiting"})
+        item = report["scenarios"]["linear"]
+        self.assertEqual(item["first_excess_after_proxy"], 124)
+        self.assertEqual(item["public_margin_bytes"] - item["margin_after_proxy_bytes"], extra)
+        self.assertEqual(item["remaining_public_bytes"], p["projected"]["linear"]["public_bytes"] - sum(left))
+        self.assertEqual(item["games"][0]["nonpublic_proxy_bytes"], extra)
+        simple = pressure.pressure(self.root, at=60)["scenarios"]["linear"]
+        self.assertNotIn("first_excess_after_proxy", simple)
+        self.assertNotIn("margin_after_proxy_bytes", simple)
+
+    def test_crossing_respects_unequal_game_progress(self):
+        rows = [dict(series=dict(allocated=[1]*21)), dict(series=dict(allocated=[2]*45))]
+        for available, expected in [(-1, 0), (0, 22), (23, 45), (24, 46), (27, 47), (39, None)]:
+            self.assertEqual(pressure.first_excess(rows, "flat", 50, available), expected)
 
     def test_incomplete_last_event_is_not_a_step(self):
         self.actions(20, pending=True)

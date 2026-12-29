@@ -5062,8 +5062,8 @@ def revision_ledger(rows, source_hash, endpoints=()):
                                      check_sha256=source_hash))
 
 
-def materialized_revisions(public, event):
-    """Reopen exactly one receipt. Endpoint revisions remain inline and ordered."""
+def materialized_revisions(public, event, *, revision_headers=False):
+    """Reopen one receipt. Only lineage readers may omit unrefuted, verified meanings."""
     if "revision_source" not in event:
         return event["revisions"]
     source = event["revision_source"]
@@ -5078,7 +5078,7 @@ def materialized_revisions(public, event):
     key = hashlib.sha256(raw).hexdigest()
     if source.get("check_sha256") != key:
         raise ValueError("Revision source changed")
-    rows = read_public_check(public, name, raw=raw)["revisions"]
+    rows = read_public_check(public, name, raw=raw, revision_headers=revision_headers)["revisions"]
     inline = event["revisions"][source["count"]:]
     recovered = revision_ledger(rows, key, inline)
     if (any(r.get("event_ref") != event["event"] for r in rows)
@@ -5143,9 +5143,14 @@ def revision_witnesses(events, *, public=None):
             # every edge, but re-encode each *actual* pair of meanings once.
             if id(change) not in checked_meanings:
                 if meanings is None:
-                    full = materialized_revisions(public, event)
-                    meanings = {id(row): original for row, original in zip(event["revisions"], full, strict=True)}
-                    del full
+                    # Every edge in by_ref comes from a nonempty refutation.
+                    # Check all rows in their original order and authenticate
+                    # both meanings on both paths. Only the refuted rows
+                    # need detached mutable trees for the second comparison.
+                    reopened = materialized_revisions(public, event, revision_headers=True)
+                    meanings = {id(row): original for row, original in zip(event["revisions"], reopened, strict=True)
+                                if row.get("refuted_queries")}
+                    del reopened
                 if any(semantic_digest(meanings[id(change)][k+"_meaning"]) != change[k+"_semantics"]
                        for k in ("parent", "replacement")):
                     raise ValueError("Invalid definition revision lineage")
@@ -14097,7 +14102,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         event = json.loads(raw)
         response = public_response(public,event)
         ref = event["event_id"]
-        check_command_binding(public,event,game,previous=previous)
+        reopen_dispatch = check_command_binding(public,event,game,previous=previous,reopen=True)
         published = (public / "events" / (ref + ".json")).stat().st_mtime_ns
         published_interval = (published - prior_published) / 1e9 if prior_published is not None and published > prior_published else None
         prior_published = published
@@ -14181,10 +14186,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             binding_key = (context, action["id"], action.get("x"), action.get("y"))
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
-            decision_bytes = read_public_file(public, Path("decisions") / (command + ".json"))[0]
-            decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
-            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
-            del decision_bytes
+            decision, prediction, decision_digest = reopen_dispatch(public, event, prediction=True)
             if public_goal_plan_version:
                 next_no_policy = empty_policy_source(event, decision, decision_digest)
             from scripts.v21_dispatch_contract import raw_measurement

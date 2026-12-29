@@ -72,6 +72,7 @@ def branches(live, actions, replies, plan, paid):
 def run_case(directory, game, output):
     frozen = json.loads((directory/"frozen.json").read_bytes())
     verify_version(frozen, True)
+    verify_version(frozen, True, field="phase_projection_version")
     report = json.loads((directory/"report.json").read_bytes())
     pins = {p: file_digest(p) for p in (directory/"frozen.json", directory/"review.jsonl.gz",
                                        directory/"report.json", directory/"lineages.json")}
@@ -83,7 +84,7 @@ def run_case(directory, game, output):
     runtime = runtime_paths(ROOT)
     command = julia_command(ROOT, runtime, "-O0", str(Path(__file__).with_suffix(".jl")))
     ledger = MethodReview(7)
-    reads, finite = GeneratedReadAudit(strict_regions=True), FiniteAudit()
+    reads, finite = GeneratedReadAudit(strict_regions=True, strict_projection=True), FiniteAudit()
     observations = []
     intervention = None
     prior = previous = None

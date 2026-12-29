@@ -151,7 +151,7 @@ function priority(book,p)
 end
 
 function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),
-        observations=(),assess_returns=false)
+        observations=(),assess_returns=false,purpose=nothing)
     menu=unique(Command[c for c in commands if admissible(c,obs)])
     allowed=Set(menu)
     frame=last(obs.frames)
@@ -191,6 +191,11 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     rested=observed_uses(book,offered,domain,observations)
     ordinary=choose(book,offered,rested)
     winner,reconsidered=assess_returns ? reconsider(book,ordinary,offered,frame,domain) : (ordinary,nothing)
+    audit=nothing
+    if !isnothing(purpose)
+        assess_returns && error("Independent diagnostic selectors cannot share one vote")
+        winner,audit=repurpose(book,winner,offered,frame,domain,purpose,predictions,observations,rested)
+    end
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))
     offers=isnothing(offer) ? () : (offer_for(before,offer),)
@@ -200,10 +205,12 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     end
     route=(;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,rested,
         reads=sort!(collect(domain)))
+    isnothing(purpose) || return merge(route,(purpose=audit,))
     assess_returns ? merge(route,(;reconsidered)) : route
 end
 
 function freeze(route,ar;lookup=nothing)
+    hasproperty(route,:purpose) && error("A diagnostic comparison has no dispatch authority")
     replay=get(ar,:source_replay,nothing)
     contrast=isnothing(replay) ? nothing :
         findfirst(r->r.source===:generated_route,replay.contrasts)

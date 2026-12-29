@@ -13,7 +13,7 @@ from statistics import mean, median
 import time
 
 
-CUTS = (20, 30, 40, 50)
+CUTS = tuple(range(20, 301, 10))
 MODES = ("flat", "linear", "recent")
 COSTS = ("verify", "windows", "category", "receipts", "native", "attempt")
 PAYLOADS = ("decisions", "predictions", "checks")
@@ -162,7 +162,7 @@ def estimate(series, mode, target, reference):
     return result
 
 
-def one_game(root, game, at, target, reference):
+def one_game(root, game, at, target, reference, *, latest=False):
     case = root/"captures"/game/game
     retry = case/"transport-retry/public"
     public = retry if retry.is_dir() else case/"public"
@@ -170,6 +170,12 @@ def one_game(root, game, at, target, reference):
         return dict(status="not_started", settled=0)
     require(public.resolve() == public, "Unbound public directory")
     points, resets = settled(public, game, at)
+    if latest and CUTS[0] <= len(points) < at:
+        # Do not include trailing RESETs after the last paid action. A newer
+        # receipt can arrive while scanning but the chosen prefix is fixed.
+        at = len(points)
+        observed, resets = settled(public, game, at)
+        require(points == observed, "Prefix changed before calibration")
     data = dict(status="waiting", settled=len(points), resets=resets,
                 attempt="transport-retry" if public == retry else "initial")
     if len(points) < at:
@@ -223,7 +229,10 @@ def calibrate(root, at, target, selected=(), reference=None):
     root = root.resolve(strict=True)
     data, _, digest = document(root/"manifest.json")
     seal = data["launch"]
-    require(data["stage"] in HORIZONS and at in CUTS and at <= seal["budget"] == HORIZONS[data["stage"]] <= target
+    latest = at == "latest"
+    limit = seal["budget"] if latest else at
+    require(data["stage"] in HORIZONS and type(limit) is int and limit in CUTS and
+            limit <= seal["budget"] == HORIZONS[data["stage"]] <= target
             and re.fullmatch("[0-9a-f]{40}", seal["commit"]), "Unsupported public horizon")
     opening = root/"captures/collection-start.json"
     if opening.exists():
@@ -249,7 +258,7 @@ def calibrate(root, at, target, selected=(), reference=None):
     measurements = {}
     for game in games:
         try:
-            measurements[game] = one_game(root, game, at, target, baseline.get(game))
+            measurements[game] = one_game(root, game, limit, target, baseline.get(game), latest=latest)
         except (OSError, KeyError, TypeError, ValueError) as error:
             measurements[game] = dict(status="unknown", error=str(error))
     ready = [g for g, v in measurements.items() if v["status"] == "observed"]
@@ -263,7 +272,10 @@ def calibrate(root, at, target, selected=(), reference=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--at", type=int, choices=CUTS, required=True)
+    when = parser.add_mutually_exclusive_group(required=True)
+    when.add_argument("--at", type=int, choices=CUTS)
+    when.add_argument("--latest", action="store_const", dest="at", const="latest",
+                      help="Use each game's own last settled paid action after at least 20 steps")
     parser.add_argument("--target", type=int, default=300)
     parser.add_argument("--game", action="append", default=[])
     parser.add_argument("--reference", type=Path)

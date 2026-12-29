@@ -126,6 +126,79 @@ function finite_slice(nodes,roots)
     (;code,roots=[renumber[k] for k in roots])
 end
 
+# GAP owns at most one frontier in each of the slots of ACFiniteTerms.
+# A token names a consumable native object. It is never the durable identity
+# of a search. An exact prefix can be rebuilt after a fork, eviction or restart.
+const FINITE_HOT_SLOTS=16
+finite_slot(token)=mod1(token,FINITE_HOT_SLOTS)
+finite_counts(x)=(x.total,x.covered,x.examined,x.routes,x.visited,x.attempts)
+finite_stamp(c)=response_digest((c.session,c.key,c.token,finite_counts(c)))
+
+function finite_page!(worker,sig,rows,key,work,cursor)
+    function request(token,budget)
+        budget>0 || error("Invalid finite page budget")
+        message=IOBuffer()
+        println(message,length(rows))
+        println(message,join((length(sig.sizes),length(sig.inputs),length(sig.outputs),length(sig.operations),token,budget),' '))
+        for values in (sig.sizes,sig.inputs,sig.outputs)
+            println(message,join(values,' '))
+        end
+        for op in sig.operations
+            println(message,length(op))
+            println(message,join(op,' '))
+        end
+        for row in rows
+            println(message,join(row,' '))
+        end
+        raw=NativeActionCategory.exchange(worker,message,"finite_terms")
+        length(raw)>=8 && raw[1]==1 || error("Missing finite synthesis envelope")
+        # Issuing a new handle replaces a slot even if later checks reject
+        # this response. A sibling must not forward the evicted token.
+        raw[2]>0 && delete!(worker.finite_leases,finite_slot(raw[2]))
+        raw
+    end
+
+    lock(worker.kernel.guard) do
+        session=worker.kernel.session
+        leases=worker.finite_leases
+        token=prior=0
+        if !isnothing(cursor)
+            cursor.status==:pending && cursor.key==key && cursor.token isa Int && cursor.token>0 &&
+                hasproperty(cursor,:stamp) && all(n->n isa Int && n>=0,finite_counts(cursor)) &&
+                cursor.total>=max(1,cursor.covered) && cursor.examined>=cursor.visited &&
+                cursor.stamp==finite_stamp(cursor) ||
+                error("Changed finite frontier")
+            prior=Base.Checked.checked_add(cursor.total,cursor.visited)
+            slot=finite_slot(cursor.token)
+            if cursor.session==session && get(leases,slot,nothing)==cursor.stamp
+                token=cursor.token
+                delete!(leases,slot)
+            else
+                # A domain representative and an expanded node each cost one
+                # unit. Replaying them is a distinct, metered native exchange.
+                page=request(0,prior)
+                length(page)==8 && page[2]>0 && Tuple(page[3:8])==finite_counts(cursor) ||
+                    error("Could not reproduce the frozen finite frontier")
+                token=page[2]
+            end
+        end
+        raw=request(token,work)
+        _,token,total,covered,examined,routes,visited,attempts=raw
+        total>0 && 0<=covered<=total && 0<=visited<=examined && routes>=0 && attempts>=0 ||
+            error("Inconsistent finite counts")
+        if token>0
+            length(raw)==8 && (covered==0 || visited<examined) &&
+                Base.Checked.checked_add(total,visited)==Base.Checked.checked_add(prior,work) ||
+                error("Inconsistent finite progress")
+            c=(;status=:pending,token,session,key,total,covered,examined,routes,visited,attempts)
+            stamp=finite_stamp(c)
+            leases[finite_slot(token)]=stamp
+            return (;c...,stamp)
+        end
+        raw
+    end
+end
+
 function finite_synthesis(sig,rows;work=128,cursor=nothing)
     !isempty(rows) && work isa Int && work>0 || throw(ArgumentError("Missing finite examples or work"))
     sig==finite_signature(sig.sizes,sig.inputs,sig.outputs,sig.operations;sig.available,sig.phase) ||
@@ -134,35 +207,9 @@ function finite_synthesis(sig,rows;work=128,cursor=nothing)
     foreach(r->finite_arguments(sig,r,width),rows)
     worker=NativeActionCategory.CHANNEL[]
     isnothing(worker) && error("Finite synthesis requires the live CAP process")
-    session=worker.kernel.session
-    key=response_digest((sig,rows))
-    token=0
-    if !isnothing(cursor)
-        cursor.status==:pending && cursor.session==session && cursor.key==key || error("Changed finite frontier")
-        token=cursor.token
-    end
-    request=IOBuffer()
-    println(request,length(rows))
-    println(request,join((length(sig.sizes),length(sig.inputs),length(sig.outputs),length(sig.operations),token,work),' '))
-    for values in (sig.sizes,sig.inputs,sig.outputs)
-        println(request,join(values,' '))
-    end
-    for op in sig.operations
-        println(request,length(op))
-        println(request,join(op,' '))
-    end
-    for row in rows
-        println(request,join(row,' '))
-    end
-    raw=NativeActionCategory.exchange(worker,request,"finite_terms")
-    length(raw)>=8 && raw[1]==1 || error("Missing finite synthesis envelope")
+    raw=finite_page!(worker,sig,rows,response_digest((sig,rows)),work,cursor)
+    raw isa NamedTuple && return raw
     _,token,total,covered,examined,routes,visited,attempts=raw
-    total>0 && 0<=covered<=total && 0<=visited<=examined && routes>=0 && attempts>=0 ||
-        error("Inconsistent finite counts")
-    if token>0
-        length(raw)==8 && (covered==0 || visited<examined) || error("Incomplete program released early")
-        return (;status=:pending,token,session,key,total,covered,examined,visited,attempts)
-    end
     p=length(sig.inputs)
     token==0 && covered>0 && examined==visited &&
         length(raw)==8+length(rows)+total*p+4*(examined+routes+length(sig.outputs)) ||
@@ -236,6 +283,13 @@ function execute_finite(program,arguments)
     finite_expression(sig,program.code,arguments)[program.roots]
 end
 
+function finite_ports(program,ports)
+    ports isa Union{Tuple,AbstractVector} && !isempty(ports) && allunique(ports) &&
+        all(i->i isa Int && i in eachindex(program.roots),ports) ||
+        throw(ArgumentError("Unbound output request"))
+    collect(Int,ports)
+end
+
 # Compare only completions consistent with the prefix. For a missing fibre
 # retain the read and an explicit open result, never the first fitting answer.
 function finite_read_plan(program,known,selected)
@@ -243,8 +297,7 @@ function finite_read_plan(program,known,selected)
     visible=findall(==(0),sig.available)
     late=findall(==(1),sig.available)
     finite_arguments(sig,known,sig.inputs[visible])
-    !isempty(selected) && allunique(selected) && all(k->k isa Int && k in eachindex(sig.outputs),selected) ||
-        throw(ArgumentError("Unbound output request"))
+    selected=finite_ports(program,selected)
     pattern=finite_pattern(program.language,sig.inputs[visible],known)
     rows=Int[]
     answers=Vector{Int}[]
@@ -290,17 +343,22 @@ end
 
 function register_finite_requirement!(knowledge,sig,scope,sources)
     !isempty(sources) || throw(ArgumentError("No observed demand"))
-    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
     domain=[sig.inputs;sig.outputs]
+    batch=Dict{String,NamedTuple}()
     for source in sources
         (;at,before,event,rows)=source
         at isa Int && at>=0 && before isa String && event isa String && !isempty(before) && !isempty(event) &&
             before!=event && !isempty(rows) || throw(ArgumentError("Unbound finite evidence"))
         foreach(r->finite_arguments(sig,r,domain),rows)
         evidence=(;at,before,event,rows=sort!(unique([collect(Int,r) for r in rows])))
-        prior=get!(request.evidence,event,evidence)
-        evidence==prior || error("Rewritten finite receipt")
+        get!(batch,event,evidence)==evidence || error("Rewritten finite receipt")
     end
+    # Reject a rewritten receipt before changing any of the stored evidence.
+    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
+    for (event,evidence) in batch
+        get(request.evidence,event,evidence)==evidence || error("Rewritten finite receipt")
+    end
+    merge!(request.evidence,batch)
     request
 end
 
@@ -323,6 +381,7 @@ function finite_proofs!(knowledge,definition,program,witnesses)
 end
 
 function construct_finite!(knowledge,sig,scope,sources;work=128)
+    work isa Int && work>0 || throw(ArgumentError("Missing finite work"))
     request=register_finite_requirement!(knowledge,sig,scope,sources)
     index=knowledge.dependencies
     live=sort!([r for r in values(request.evidence) if r.before ∉ index.invalid && r.event ∉ index.invalid];
@@ -335,6 +394,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     keys=Dict{Vector{Int},Int}()
     rows=Vector{Int}[]
     references=String[]
+    disputed=BitSet()
     p=length(sig.inputs)
     # A source is unique by event. Bind it once per input fibre while
     # collecting representatives. Different names for the same atom can
@@ -347,12 +407,31 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
             paths=get!(Vector{Vector{String}},witnesses,shape)
             (isempty(paths) || last(paths)!==inputs) && push!(paths,inputs)
             k=get!(keys,shape,length(rows)+1)
-            if k<=length(rows) && @views(rows[k][p+1:end]==row[p+1:end])
-                continue
+            if k<=length(rows)
+                @views(rows[k][p+1:end]==row[p+1:end]) && continue
+                push!(disputed,k)
             end
             push!(rows,row)
             push!(references,source.event)
         end
+    end
+    # Two different paid answers on a single input fibre refute *every*
+    # deterministic release covering that fibre. A synthesis page can end
+    # before its first term. Revoke callers now, even if the new search is
+    # interrupted. An unanswered fibre never refutes a partial release.
+    invalidated=String[]
+    if !isempty(disputed)
+        affected=String[]
+        for id in request.definitions
+            old=get(bank.capabilities,id,nothing)
+            isnothing(old) && continue
+            old.support in index.invalid && continue
+            old.article.body.definition==response_digest(old.program) || error("Changed finite program during withdrawal")
+            if any(i->!isnothing(execute_finite(old.program,rows[i][1:p])),disputed)
+                push!(affected,old.support)
+            end
+        end
+        isempty(affected) || (invalidated=invalidate_dependents!(index,affected))
     end
     # Rebinding a new witness must not run the synthesizer a second time.
     for id in Iterators.reverse(request.definitions)
@@ -364,29 +443,20 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
         finite_proofs!(knowledge,id,prior.program,witnesses)
         return (;status=:reused,definition=id,question=request.question)
     end
-    session=NativeActionCategory.CHANNEL[]
+    # An older checkpoint with only a process-local token is restarted
+    # from its receipts. Never forward that token to a different CAP worker.
     prior=get(request,:pending,nothing)
-    cursor=!isnothing(prior) && !isnothing(session) && prior.session==session.kernel.session &&
+    cursor=!isnothing(prior) && hasproperty(prior,:stamp) &&
         prior.key==response_digest((sig,rows)) ? prior : nothing
     result=finite_synthesis(sig,rows;work,cursor)
     if result.status==:pending
         bank.demands[request.question]=merge(request,(;status=:pending,pending=result))
-        return result
+        return isempty(invalidated) ? result : (;result...,removed=invalidated)
     end
     if result.status in (:conflict,:unexpressed)
         witness=result.status==:conflict ? references[collect(result.witness)] : String[]
-        removed=String[]
-        for id in request.definitions
-            prior=get(bank.capabilities,id,nothing)
-            isnothing(prior) && continue
-            any(r->begin
-                value=execute_finite(prior.program,r[1:p])
-                !isnothing(value) && value!=r[p+1:end]
-            end,rows) || continue
-            append!(removed,invalidate_dependents!(index,[prior.support]))
-        end
         bank.demands[request.question]=merge(request,(;result.status,pending=nothing,witness))
-        return (;result...,sources=witness,removed)
+        return (;result...,sources=witness,removed=invalidated)
     end
     program=result.program
     definition=program_digest((request.question,program))
@@ -430,36 +500,4 @@ function live_finite(k,definition,scope,at)
     cap.article.body.definition==response_digest(cap.program) &&
         program_digest((cap.question,cap.program))==definition || error("Changed finite definition")
     :live
-end
-
-function call_finite!(apply,k,definition,scope,reader,at,before,command,arguments,selected;reads=String[])
-    status=live_finite(k,definition,scope,at)
-    status==:live || return (;status,value=nothing,receipt=nothing)
-    bank=k.constructions
-    cap=bank.capabilities[definition]
-    !isempty(before) && command isa NTuple{3,Int} && !isempty(selected) && allunique(selected) &&
-        all(i->i in eachindex(cap.program.roots),selected) || throw(ArgumentError("Unbound capability call"))
-    query=(;scope,before,command,arguments,selected)
-    book=KnowledgeAdmissions(k.dependencies)
-    book.latest[(:program,cap.support)]=cap.article
-    result=read_knowledge!(apply,book,cap.article,cap.program,query;purpose=:computation,reader,at,
-        inputs=(:finite_arguments,),output=:finite_results,reads=unique([before;cap.support;reads]),
-        verify=q->(;binding=q.scope==scope && q.before==before,evidence=cap.support ∉ k.dependencies.invalid))
-    if result.status==:read
-        receipt=result.receipt
-        row=(;definition,cap.question,receipt)
-        get!(bank.capability_uses,receipt.id,row)==row || error("Repeated capability payment changed")
-    end
-    result
-end
-
-function apply_finite!(k,definition,scope,reader,at,before,command,arguments,selected)
-    status=live_finite(k,definition,scope,at)
-    status==:live || return (;status,value=nothing,receipt=nothing)
-    program=k.constructions.capabilities[definition].program
-    output=execute_finite(program,arguments)
-    isnothing(output) && return (;status=:uncovered,value=nothing,receipt=nothing)
-    call_finite!(k,definition,scope,reader,at,before,command,arguments,selected) do query
-        output[query.selected]
-    end
 end

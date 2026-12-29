@@ -107,6 +107,22 @@ using TddESCat, Test
         @test T.disputed_control_channels([(;expected=Dict(channel=>0))],[trial])==Set([channel])
         @test T.ranking_disagreement([trial])==T.ranking_disagreement([full])
         @test isempty(collect(T.contested_claims(c,Set(["other"]))))
+        # Unrelated disputes must not request pending count identities. When
+        # the actual channel is contested, restore exactly before the first read.
+        record=mixed()
+        for (name,needed) in (("other",false),(channel,true),(channel,true))
+            domains=Dict(name=>Dict{String,Union{Nothing,Tuple{Any,Any}}}())
+            n=T.record_disputed_claims!(domains,record.claims)
+            expected=empty(domains[name])
+            for q in full.claims
+                q.channel==name && T.record_statement!(expected,q.definition,q)
+            end
+            @test isequal(domains[name],expected)
+            @test n==count(q->q.channel==name,full.claims)
+            @test T.has_pending_count(record.claims)==!needed
+            @test record.demand.partition["restored"]==(needed ? 64 : 0)
+        end
+        @test collect(record.claims)==collect(full.claims)
         ids=sort!(unique(String[q.definition for q in full.claims if !isnothing(q.holds)]))
         @test T.discrimination_definitions([trial])==ids
         @test T.discrimination_definitions([trial,trial])==ids

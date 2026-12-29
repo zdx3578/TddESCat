@@ -270,15 +270,25 @@ valid_scalar_suffix(v) = v isa NamedTuple &&
     (!haskey(v,:contrast_only) || v.contrast_only isa Int) &&
     get(v,:cover_only,false) isa Bool && get(v,:numeric_cover,nothing) isa Union{Nothing,NamedTuple}
 
+# Validate the original port tuple first. Its concrete type lets Julia
+# compare the entire expression without constructing a boxed replacement.
+function scalar_cover_suffix(proof,key,code)
+    !isempty(proof) && first(keys(proof))===:expression || return nothing
+    expr=proof.expression
+    expr isa NamedTuple{(:code,:ports,:guard)} && expr.ports===key[1].ports &&
+        expr===(;code,ports=expr.ports,guard=key[2]) || return nothing
+    return Base.tail(proof)
+end
+
 function derived_scalar_suffix(suffix,key,code)
     haskey(suffix,:contrast_only) && !isempty(key[2]) && return nothing
     proof=get(suffix,:numeric_cover,nothing)
     isnothing(proof) && return suffix
     # Verify the entire expression first. An unfamiliar proof keeps the old
     # representation, including any mismatched expression, for investigation.
-    !isempty(proof) && first(keys(proof))===:expression &&
-        proof.expression===(;code,ports=key[1].ports,guard=key[2]) || return nothing
-    return merge(suffix,(numeric_cover=Base.tail(proof),))
+    rest=scalar_cover_suffix(proof,key,code)
+    isnothing(rest) && return nothing
+    return merge(suffix,(numeric_cover=rest,))
 end
 
 function scalar_claim_suffix(claim,key,code)
@@ -293,7 +303,18 @@ end
 # comparing the remaining proof do not allocate a second boxed row.
 function same_scalar_claim(key::ScalarClaimKey,claim,slots,row,programs,guards,extras,codes)
     i,j,k=slots[row]
-    key[1]===programs[i] && key[2]===guards[j] && scalar_claim_suffix(claim,key,codes[i])===extras[k]
+    key[1]===programs[i] && key[2]===guards[j] || return false
+    if claim isa NamedTuple{(:answers,:numeric_cover)} && claim.numeric_cover isa NamedTuple
+        claim.answers isa ScalarAnswerMap || return false
+        # This layout has no other fields to project. Compare the full
+        # remaining proof, including field types and mutable identities.
+        rest=scalar_cover_suffix(claim.numeric_cover,key,codes[i])
+        isnothing(rest) && return false
+        expected=extras[k]
+        expected isa NamedTuple{(:numeric_cover,),Tuple{typeof(rest)}} && expected.numeric_cover===rest
+    else
+        scalar_claim_suffix(claim,key,codes[i])===extras[k]
+    end
 end
 same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes)=false
 
@@ -316,11 +337,20 @@ index_scalar_claim!(key,claim,programs,guards,extras,codes,indices)=false
 # The indices are immutable once published. They can outlive one particular
 # set of answer maps. Validate every row in the current dictionary order
 # before touching pack, so a mismatch can rebuild without extra edges.
-function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
+function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack,edges=nothing)
     !isnothing(old) && old[1]=="scalar_claims" || return nothing
     slots=old[5]
     slots isa Vector{NTuple{3,Int}} && length(slots)==length(table) || return nothing
-    palette(column)=Any[owners[ref[2]] for ref in column]
+    function member(ref)
+        ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" ||
+            error("Invalid scalar palette reference")
+        i=ref[2]
+        strict_integer(i) && 1<=i<=length(owners) || error("Invalid scalar palette index")
+        owner=owners[Int(i)]
+        isnothing(owner) && error("Missing scalar palette owner")
+        owner
+    end
+    palette(column)=Any[member(ref) for ref in column]
     programs,guards,extras=palette(old[2]),palette(old[3]),palette(old[4])
     codes=String[string(p.code) for p in programs]
     for (row,(key,claim)) in enumerate(table)
@@ -328,15 +358,26 @@ function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
     end
     # A proof can still contain a mutable witness. Traverse all palettes
     # normally and defer the answer column until external aliases are known.
-    visit(xs)=Any[pack(v) for v in xs]
-    return Any["scalar_claims",visit(programs),visit(guards),visit(extras),slots,Any[]]
+    function visit(xs,column)
+        isnothing(edges) && return Any[pack(v) for v in xs]
+        # All rows matched the live owners. A known slot bypasses the
+        # identity lookup and suppresses automatic parent edges in pack.
+        # Re-emit that edge once, then visit the value and mutable children.
+        for (value,ref) in zip(xs,column)
+            i=Int(ref[2])
+            push!(edges,i)
+            pack(value,i,true)
+        end
+        column
+    end
+    return Any["scalar_claims",visit(programs,old[2]),visit(guards,old[3]),visit(extras,old[4]),slots,Any[]]
 end
 
-function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
+function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk,edges=nothing)
     n=length(table)
     n>=32 || return nothing
     if !full_walk
-        prior=repeated_claim_columns(table,epoch.nodes[slot],epoch.by_slot,pack)
+        prior=repeated_claim_columns(table,epoch.nodes[slot],epoch.by_slot,pack,edges)
         isnothing(prior) || return prior
     end
     programs=IdDict{Any,Int}()
@@ -404,6 +445,20 @@ function restore_private_answers(snapshot,unpack)
     answers
 end
 
+# Assemble each proof in one call with concrete port, guard and suffix
+# types. Keep the wire field order and the original answer object.
+function restore_scalar_claim!(table,program,ports,guard,code,suffix,answers)
+    haskey(suffix,:contrast_only) && !isempty(guard) && error("Contrast belongs to an unguarded term")
+    proof=get(suffix,:numeric_cover,nothing)
+    if !isnothing(proof)
+        hasproperty(proof,:expression) && error("Duplicate scalar expression")
+        expression=(;code,ports,guard)
+        suffix=merge(suffix,(numeric_cover=merge((;expression),proof),))
+    end
+    table[(program,guard)]=merge((;answers),suffix)
+    nothing
+end
+
 function restore_scalar_claims(entry,unpack,retain=false)
     length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
@@ -413,8 +468,6 @@ function restore_scalar_claims(entry,unpack,retain=false)
         all(v->v isa Tuple{Vararg{NumericAtom}},columns[2]) &&
         all(valid_scalar_suffix,columns[3]) || error("Invalid scalar claim palette")
     codes=[string(v.code) for v in columns[1]]
-    used=zeros(Int,3)
-    table=ScalarClaimTable()
     private=Dict{String,Symbol}[]
     if length(entry)==7
         isempty(entry[7]) && error("Empty private answer palette")
@@ -422,42 +475,51 @@ function restore_scalar_claims(entry,unpack,retain=false)
             push!(private,restore_private_answers(snapshot,unpack))
         end
     end
-    last_private=0
     compact=retain && !(entry[5] isa Vector{NTuple{3,Int}})
     slots=compact ? NTuple{3,Int}[] : nothing
     compact && sizehint!(slots,n)
-    for (indices,ref) in zip(entry[5],entry[6])
+    table=restore_scalar_rows(entry[5],entry[6],columns,codes,private,slots,unpack)
+    compact && (entry[5]=slots)
+    return table
+end
+
+# Keep first-use validation in row order. Publish a compact slot vector
+# only after the entire table, including private answer usage, validates.
+function restore_scalar_rows(rows,refs,columns,codes,private,slots,unpack)
+    n=length(rows)
+    table=ScalarClaimTable()
+    used=zeros(Int,3)
+    last_private=0
+    for (indices,ref) in zip(rows,refs)
         length(indices)==3 || error("Invalid scalar claim row")
-        for j in 1:3
-            k=indices[j]
-            strict_integer(k) && 1<=k<=min(used[j]+1,length(columns[j])) || error("Invalid scalar claim slot")
-            used[j]=max(used[j],k)
-        end
-        compact && push!(slots,(indices[1],indices[2],indices[3]))
+        i=restore_scalar_slot(indices[1],used,1,length(columns[1]))
+        j=restore_scalar_slot(indices[2],used,2,length(columns[2]))
+        k=restore_scalar_slot(indices[3],used,3,length(columns[3]))
+        isnothing(slots) || push!(slots,(i,j,k))
         answers=if strict_integer(ref)
             1<=ref<=min(last_private+1,length(private)) || error("Invalid private answer index")
-            last_private=max(last_private,ref)
-            NumericHistory(private[ref],true)
+            last_private=max(last_private,Int(ref))
+            NumericHistory(private[Int(ref)],true)
         else
             ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" || error("Invalid answer reference")
             unpack(ref)
         end
         answers isa ScalarAnswerMap || error("Invalid scalar answers")
-        key=(columns[1][indices[1]],columns[2][indices[2]])
-        suffix=columns[3][indices[3]]
-        haskey(suffix,:contrast_only) && !isempty(key[2]) && error("Contrast belongs to an unguarded term")
-        proof=get(suffix,:numeric_cover,nothing)
-        if !isnothing(proof)
-            hasproperty(proof,:expression) && error("Duplicate scalar expression")
-            expression=(;code=codes[indices[1]],ports=key[1].ports,guard=key[2])
-            suffix=merge(suffix,(numeric_cover=merge((;expression),proof),))
-        end
-        table[key]=merge((;answers),suffix)
+        program=columns[1][i]::ScalarProgram
+        guard=columns[2][j]
+        suffix=columns[3][k]
+        restore_scalar_claim!(table,program,program.ports,guard,codes[i],suffix,answers)
     end
     length(table)==n && used==length.(columns) && last_private==length(private) ||
         error("Incomplete scalar claim table")
-    compact && (entry[5]=slots)
     return table
+end
+
+function restore_scalar_slot(value,used,j,limit)
+    strict_integer(value) && 1<=value<=min(used[j]+1,limit) || error("Invalid scalar claim slot")
+    slot=Int(value)
+    used[j]=max(used[j],slot)
+    slot
 end
 
 # Compare the complete ordered contents before reusing a palette slot.
@@ -1026,7 +1088,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # by their owning trial with references to the exact rules.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
                 digest_pair_columns(x,store,epoch,slot) : nothing
-            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack,epoch,slot,full_walk) : nothing
+            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack,epoch,slot,full_walk,epoch.edges[slot]) : nothing
             if !isnothing(claims)
                 push!(pending,(slot,x,claims))
                 claims
@@ -1139,13 +1201,29 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     return (;schema_version=1,types,nodes,root)
 end
 
+# Visit a heterogeneous row once, in wire order. A generator over these
+# values repeatedly widens its intermediate array and specializes on the
+# observed type sequence. Only the final tuple needs the concrete types.
+function restore_cognitive_tuple(unpack,fields)
+    fields isa AbstractVector || error("Invalid cognitive tuple fields")
+    # The native short-tuple path needs no scratch array.
+    length(fields)<=10 && firstindex(fields)==1 && return ntuple(i->unpack(fields[i]),length(fields))
+    values=Vector{Any}(undef,length(fields))
+    for (i,v) in enumerate(fields)
+        values[i]=unpack(v)
+    end
+    Tuple(values)
+end
+
 function unpack_cognition(wire;store=nothing,epoch=nothing)
     wire["schema_version"] == 1 || error("Unsupported cognitive checkpoint")
     types = restore_type.(wire["types"])
     nodes = wire["nodes"]
-    objects = Dict{Int,Any}()
+    # Row ids already address the node array. A slot is unassigned until
+    # its value is complete. Seen but unassigned means a back edge.
+    objects = Vector{Any}(undef,length(nodes))
     integer_images=IntegerImages()
-    visiting = BitSet()
+    seen = BitSet()
     edges = isnothing(epoch) ? nothing : [Int[] for _ in nodes]
     enclosing = Ref(0)
     function unpack(row)
@@ -1160,13 +1238,15 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         tag == "symbol" && return Symbol(row[2])
         tag == "enum" && return types[row[2]](row[3])
         tag == "number" && return parse(types[row[2]],row[3])
-        tag == "ref" || error("Invalid cognitive reference")
-        id = Int(row[2])
+        tag=="ref" && length(row)==2 || error("Invalid cognitive reference")
+        slot=row[2]
+        strict_integer(slot) && 1<=slot<=length(nodes) || error("Invalid cognitive reference")
+        id=Int(slot)::Int
         parent = enclosing[]
         isnothing(edges) || parent == 0 || push!(edges[parent],id)
-        haskey(objects,id) && return objects[id]
-        id in visiting && error("Cyclic cognitive data")
-        push!(visiting,id)
+        isassigned(objects,id) && return objects[id]
+        id in seen && error("Cyclic cognitive data")
+        push!(seen,id)
         enclosing[] = id
         entry = nodes[id]
         kind = entry[1]
@@ -1184,14 +1264,21 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             length(entry)==5 || error("Invalid cognitive dependency index")
             restore_dependency_index(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),entry[5])
         elseif kind == "named"
+            length(entry)==3 && entry[2] isa AbstractVector && entry[3] isa AbstractVector ||
+                error("Invalid cognitive record")
             labels=entry[2]
-            names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
-                unpack(labels) : Tuple(Symbol.(labels))
+            names = if length(labels)==2 && labels[1]=="ref" && strict_integer(labels[2])
+                unpack(labels)
+            else
+                all(v->v isa AbstractString,labels) || error("Invalid cognitive field label")
+                Tuple(Symbol.(labels))
+            end
             names isa Tuple{Vararg{Symbol}} && length(names)==length(entry[3]) ||
                 error("Invalid cognitive field names")
-            NamedTuple{names}(Tuple(unpack(v) for v in entry[3]))
+            NamedTuple{names}(restore_cognitive_tuple(unpack,entry[3]))
         elseif kind == "tuple"
-            Tuple(unpack(v) for v in entry[2])
+            length(entry)==2 || error("Invalid cognitive tuple")
+            restore_cognitive_tuple(unpack,entry[2])
         elseif kind == "proof_column"
             length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
                 error("Invalid immutable proof column")
@@ -1315,29 +1402,29 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             error("Unknown cognitive data tag")
         end
         objects[id] = result
-        delete!(visiting,id)
         enclosing[] = parent
         return result
     end
     root = unpack(wire["root"])
     if !isnothing(epoch)
-        identities = IdDict{Any,Int}(object=>id for (id,object) in objects)
+        identities = IdDict{Any,Int}(objects[id]=>id for id in seen)
         # Decoder interning can make equal immutable values share an identity.
         # In that case retain the decoded graph and start a fresh writer.
-        if length(identities)==length(objects)
+        if length(identities)==length(seen)
             epoch.objects = identities
             epoch.nodes = nodes
             epoch.edges = edges
             epoch.free = Int[]
-            epoch.live=BitSet(keys(objects))
-            epoch.by_slot=Any[get(objects,i,nothing) for i in eachindex(nodes)]
+            epoch.live=seen
+            epoch.by_slot=objects
             epoch.private_tables=BitSet(i for i in epoch.live if
                 nodes[i][1]=="scalar_claims" && length(nodes[i])==7)
             empty!(epoch.leaf_values)
             update_leaf_index!(epoch,((typeof(objects[i]),nodes[i][4],1)
                 for i in epoch.live if objects[i] isa CheckedLeafVector))
             for slot in eachindex(nodes)
-                haskey(objects,slot) && continue
+                isassigned(objects,slot) && continue
+                objects[slot]=nothing
                 # Shared pages can still carry older, unreachable rows.
                 nodes[slot] = nothing
                 push!(epoch.free,slot)

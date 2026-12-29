@@ -206,7 +206,7 @@ class ReceiptTests(unittest.TestCase):
         with patch("scripts.v22_receipts.make_pairs", return_value=[]), patch(
                 "scripts.v22_receipts.classify", return_value="terminal"), patch(
                 "scripts.v22_receipts.deletion_evidence", return_value=dict(witnesses=[])) as deletion:
-            ledger = Receipts(strict_regions=False)
+            ledger = Receipts(strict_regions=False, strict_projection=False)
             ledger(event, decision, check, data, data)
             self.assertEqual([u["primary"] for u in ledger.uses], [False, True])
             self.assertEqual(ledger.by_action[6]["object_primary"], 1)
@@ -214,7 +214,7 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(deletion.call_count, 1)
             proof["primary"] = 3
             with self.assertRaises(ValueError):
-                Receipts(strict_regions=False)(event, decision, check, data, data)
+                Receipts(strict_regions=False, strict_projection=False)(event, decision, check, data, data)
 
     def test_unknown_source_removal_credit(self):
         arb = dict(source_replay=dict(contrasts=[

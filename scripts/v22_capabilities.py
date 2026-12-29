@@ -771,6 +771,7 @@ def interventions(root, kind, summary, record):
     prefix = None
     verified = 0
     replies = {}
+    panel = None
     for arm, command in zip(arms, schedule["commands"], strict=True):
         path = arm["arm"]
         _, blob = evidence_file(root, path, arm["sha256"])
@@ -789,12 +790,16 @@ def interventions(root, kind, summary, record):
         if prefix is None:
             require(source and digest(source) == schedule["prefix"], "different frozen SDK prefix")
             prefix = events[:-1]
+            if kind == "derived":
+                panel = dict(frame=source[-1]["response"]["frame"][-1], arms=[])
         require(arm["status"] == "aligned" and events[:-1] == prefix
                 and events[-1][1:] == [command, arm["receipt"]]
                 and events[-1][0] == prefix[0][0], "different intervention prefix or outcome")
         verified += arm["verified"]
         if kind == "refine" and "scope" in schedule:
             replies[tuple(command)] = reply["reply"]["frame"][-1]
+        if panel is not None:
+            panel["arms"].append(dict(command=command, frames=reply["reply"]["frame"]))
     extra = {}
     if kind == "refine":
         from scripts.v22_transfer_plan import verify as verify_scope
@@ -807,6 +812,7 @@ def interventions(root, kind, summary, record):
              "refine": (9, 12, 17, 19, 20, 27, 35)}[kind]
     record(tasks, ["intervention"], schedule=summary[key], outcomes=seal, prefix=schedule["prefix"],
            confirmed=len(arms), prefix_receipts=verified, game=prefix[0][0], **extra)
+    return digest(panel) if panel is not None else None
 
 
 
@@ -1355,8 +1361,9 @@ def public_batch(root, kind, status, record, destination):
     reviewed, ledgers, usages, histories = [], [], [], []
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
-    from scripts.v22_phase_contract import contract_for_launch
+    from scripts.v22_phase_contract import contract_for_launch, projection_for_launch
     strict_regions = contract_for_launch(launch)
+    strict_projection = projection_for_launch(launch)
     sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     collector = git("show", launch["commit"]+":scripts/v22_acceptance.py") if version is not None else b""
@@ -1422,7 +1429,8 @@ def public_batch(root, kind, status, record, destination):
         out = destination/game
         health = v22_health_review.Review(public, manifest["config"]["stages"]["diagnosis"]) if observed else None
         actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes,
-                         strict_regions=strict_regions, **(dict(health_review=health) if observed else {}))
+                         strict_regions=strict_regions, strict_projection=strict_projection,
+                         **(dict(health_review=health) if observed else {}))
         if observed:
             verified = health.finish(actual)
             if not measured_reads:
@@ -1642,6 +1650,8 @@ FACETS = {"specialist": "专项", "independent": "独立复核", "replay": "历�
 
 
 def verify(build, roots, document, destination):
+    from scripts import v22_capability_sources as origins
+
     require(build == "HEAD" or re.fullmatch("[a-f0-9]{40}", build), "supply an immutable build or HEAD")
     commit = git("rev-parse", "--verify", build+"^{commit}").decode().strip()
     data = document.read_bytes() if document else git("show", PLAN+":"+INDEX)
@@ -1674,12 +1684,8 @@ def verify(build, roots, document, destination):
             arms = json.loads(evidence_file(root, "outcomes.json")[1])["trials"]
             evidence["derivation"] = dict(commit=evidence["build"], source=evidence["status"],
                                           seal=status["summary"]["schedule"], arms=digest(arms))
-        elif kind == "refine":
-            evidence["derivation"] = json.loads(evidence_file(root, "source.json")[1])
-            require(evidence["derivation"] == status["summary"]["source"], "changed refinement parent")
-        elif kind == "constructions":
-            evidence["derivation"] = json.loads(evidence_file(root, "maps.json")[1])["source"]
-            require(evidence["derivation"]["source"] == status["summary"]["source"], "changed CAP parent")
+        elif kind in origins.WRITERS:
+            evidence["issued_source"] = origins.issued(evidence, status["summary"])
 
         def record(tasks, facets, **details):
             add_evidence(report, index, tasks, facets, **details)
@@ -1687,7 +1693,9 @@ def verify(build, roots, document, destination):
         if kind == "regression":
             regression(root, status, record)
         elif kind in ("readers", "derived", "refine"):
-            interventions(root, kind, status["summary"], record)
+            panel = interventions(root, kind, status["summary"], record)
+            if kind == "derived":
+                evidence["interventions"] = panel
         elif kind == "transfer":
             evidence["parent"] = transfer_batch(root, status, record)
         elif kind == "intervention":
@@ -1707,6 +1715,7 @@ def verify(build, roots, document, destination):
             evidence.update(public_batch(root, kind, status, record, destination/f"public-{index}"))
         else:
             supplemental(root, kind, status["summary"], record)
+    origins.link(report["stages"])
     for row in items:
         row["unknown"] = [facet for facet, count in row["observed"].items() if not count]
         row["previous"] = [key for key in row["evidence"]

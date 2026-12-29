@@ -5,9 +5,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.v18_numeric_cover import (
-    checked_expressions, checked_numeric_covers, required_singletons, role_supported, source_evidence_reader, term_proofs,
+    _component_reader, checked_expressions, checked_numeric_covers, required_singletons, role_supported,
+    source_evidence_reader, term_proofs,
 )
-from tests.bench.v14_numeric_process import digest
+from tests.bench.v14_numeric_process import RoleTemplateDigests, components, digest, numeric_role_template
 
 
 def scalar_row(label, x, y, *, slots=None, **features):
@@ -19,6 +20,64 @@ def proofs(rows, code="0", *ports):
 
 
 class TestNumericCover(unittest.TestCase):
+    def test_role_reuse_preserves_exact_pixels_port_order_and_parent(self):
+        memo = RoleTemplateDigests()
+        points = [[0, 0, 1], [1, 0, 1]]
+        role = dict(parent="definition", port=1, template=points)
+        key = "definition-role/definition/" + digest([1, points])
+        with patch("tests.bench.v14_numeric_process.digest", wraps=digest) as signed:
+            expected = numeric_role_template(key, role, digests=memo)
+            self.assertEqual(numeric_role_template(key, deepcopy(role), digests=memo), expected)
+            self.assertEqual(signed.call_count, 1)
+            for changed in (dict(role, parent="another"), dict(role, port=True), dict(role, port=2),
+                            dict(role, template=points[::-1]), dict(role, members=[])):
+                with self.assertRaises(ValueError):
+                    numeric_role_template(key, changed, digests=memo)
+            for value in (True, 1.0, 2):
+                points[0][-1] = value
+                with self.assertRaises(ValueError):
+                    numeric_role_template(key, role, digests=memo)
+            points[0][-1] = 1
+            count = signed.call_count
+            self.assertEqual(numeric_role_template(key, role, digests=memo), expected)
+            self.assertEqual(signed.call_count, count)
+            self.assertEqual(numeric_role_template(key, role, digests=RoleTemplateDigests()), expected)
+            self.assertEqual(signed.call_count, count + 1)
+
+    def test_partition_reuse_preserves_receipt_reads_and_private_geometry(self):
+        touched = []
+        frames = {i: [[1, 1], [0, 1]] for i in range(20)}
+
+        def receipt(ref):
+            touched.append(ref)
+            return dict(event_id=ref), dict(frame=[frames[ref]])
+
+        groups = _component_reader(receipt)
+        with patch("scripts.v18_numeric_cover.components", wraps=components) as split:
+            first = groups(0)
+            self.assertIs(first, groups(0))
+            for i in range(1, 20):
+                self.assertEqual(list(groups(i)), components(frames[i]))
+            first.pending.clear()
+            self.assertTrue(groups(19).pending)
+            # The original table of the sixteen latest receipt reads has
+            # evicted this reference. Recheck it even if all pixels match.
+            self.assertEqual(list(groups(0)), components(frames[0]))
+            self.assertEqual(touched, [*range(20), 0])
+            self.assertEqual(split.call_count, 1)
+            frames[1][0][0] = 2
+            self.assertEqual(list(groups(1)), components(frames[1]))
+            frames[2] = [[True, 1], [0, 1]]
+            self.assertEqual(list(groups(2)), components(frames[2]))
+            frames[3] = [[1, 1, 0, 1]]
+            self.assertEqual(list(groups(3)), components(frames[3]))
+            self.assertEqual(split.call_count, 4)
+            self.assertEqual(list(_component_reader(receipt)(0)), components(frames[0]))
+            self.assertEqual(split.call_count, 5)
+            del frames[4]
+            with self.assertRaises(KeyError):
+                groups(4)
+
     def test_only_cited_evidence_is_shared_for_one_dispatch(self):
         visits = []
         version = 1

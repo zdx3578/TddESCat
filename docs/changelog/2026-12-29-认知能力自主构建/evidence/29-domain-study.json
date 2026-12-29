@@ -1,0 +1,760 @@
+{
+  "archive": {
+    "intent": "d444ecf8b9579981301771d58fa6eebb443c1d19995fe0ddf6074a8216302682",
+    "segments": {
+      "archive_diagnostic": {
+        "costs": {
+          "command_comparisons": 54,
+          "event_withdrawals": 1,
+          "issue_baseline_bytes": 509427824,
+          "issue_baseline_calls": 1,
+          "issue_baseline_ns": 9652159973,
+          "issue_domain_bytes": 4846,
+          "issue_extra_bytes": 118151472,
+          "issue_extra_calls": 1,
+          "issue_extra_ns": 1725492117,
+          "issue_generated_reads_bytes": 66304,
+          "member_outcomes": 54,
+          "prior_comparisons": 54,
+          "program_withdrawals": 1,
+          "proof_bytes": 84,
+          "settle_baseline_bytes": 365698760,
+          "settle_baseline_calls": 18,
+          "settle_baseline_ns": 7757866891,
+          "settle_cost_bytes": 42350424,
+          "settle_cost_calls": 0,
+          "settle_cost_ns": 775863145,
+          "settle_domain_bytes": 1457,
+          "settle_extra_bytes": 20995936,
+          "settle_extra_calls": 0,
+          "settle_extra_ns": 352385096,
+          "settle_generated_reads_bytes": 36970,
+          "source_inspections": 54,
+          "support_withdrawals": 2
+        },
+        "first_use": {
+          "before": "event-1798111776820583780",
+          "boundary": "continuous",
+          "command": [
+            3,
+            -1,
+            -1
+          ],
+          "cost": {
+            "command_comparisons": 10,
+            "event_withdrawals": 1,
+            "issue_baseline_bytes": 1228416,
+            "issue_baseline_calls": 0,
+            "issue_baseline_ns": 4811014,
+            "issue_domain_bytes": 606,
+            "issue_extra_bytes": 56833336,
+            "issue_extra_calls": 1,
+            "issue_extra_ns": 688254259,
+            "issue_generated_reads_bytes": 17667,
+            "member_outcomes": 10,
+            "prior_comparisons": 10,
+            "program_withdrawals": 1,
+            "proof_bytes": 84,
+            "settle_baseline_bytes": 439960,
+            "settle_baseline_calls": 2,
+            "settle_baseline_ns": 2724268,
+            "settle_cost_bytes": 34016704,
+            "settle_cost_calls": 0,
+            "settle_cost_ns": 483345044,
+            "settle_domain_bytes": 329,
+            "settle_extra_bytes": 634912,
+            "settle_extra_calls": 0,
+            "settle_extra_ns": 18025531,
+            "settle_generated_reads_bytes": 6414,
+            "source_inspections": 10,
+            "support_withdrawals": 2
+          },
+          "domain": {
+            "before": "event-1798111776820583780",
+            "command": [
+              3,
+              -1,
+              -1
+            ],
+            "control": false,
+            "id": "generated-read/domain/b4619d08e5e7f739520912be2ebe44a649f3ea0d3396182ac18dcc777b309f4a",
+            "rows": [
+              {
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "prior": 1,
+                "program": "fd419a620ec3621d1856b204f5c279966ae31eaca2d5ea5649c9dd5fc384c076",
+                "proof": {
+                  "keys": [
+                    [
+                      1
+                    ],
+                    [
+                      2
+                    ]
+                  ],
+                  "opponents": [
+                    1
+                  ],
+                  "rebound": [
+                    [
+                      2
+                    ],
+                    [
+                      1
+                    ]
+                  ],
+                  "witnesses": [
+                    [
+                      [
+                        1,
+                        1
+                      ]
+                    ],
+                    [
+                      [
+                        2,
+                        1
+                      ]
+                    ]
+                  ]
+                },
+                "sites": [
+                  4096
+                ],
+                "split": [],
+                "status": "known",
+                "support": [
+                  4,
+                  10
+                ],
+                "value": 1,
+                "veto": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "source": "5bb838f0a2d01ec3c44224478ef2f98184afa8031fd38d7de74ad4d1133532ef",
+            "version": 1
+          },
+          "event": "event-1798111776821528369",
+          "receipt": {
+            "event": "event-1798111776821528369",
+            "id": "generated-read/domain/b4619d08e5e7f739520912be2ebe44a649f3ea0d3396182ac18dcc777b309f4a",
+            "uses": [
+              {
+                "actual": [
+                  1
+                ],
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "program": "fd419a620ec3621d1856b204f5c279966ae31eaca2d5ea5649c9dd5fc384c076",
+                "status": "supported"
+              }
+            ]
+          },
+          "segment": "archive_diagnostic",
+          "step": 271,
+          "withdrawals": {
+            "paid": true,
+            "programs": [
+              "fd419a620ec3621d1856b204f5c279966ae31eaca2d5ea5649c9dd5fc384c076"
+            ],
+            "sources": [
+              "event-1798111776802093667",
+              "event-1798111776820583780"
+            ],
+            "veto": [
+              [
+                1,
+                2
+              ]
+            ]
+          }
+        },
+        "median_ns": {
+          "issue_baseline_ns": 45223371,
+          "issue_extra_ns": 1711696,
+          "settle_baseline_ns": 115345113,
+          "settle_cost_ns": 9167,
+          "settle_extra_ns": 1445419
+        },
+        "paid_steps": [
+          271
+        ],
+        "probes": {
+          "forged_agreement": 9,
+          "insufficient_after_mask": 2,
+          "old_disagreement_restore": 1,
+          "omitted_claim": 9,
+          "omitted_member": 9,
+          "retired_caller": 1,
+          "retired_program": 1,
+          "typed_veto": 9,
+          "unauthorized_control": 9,
+          "withdrawn_source": 2,
+          "withdrawn_veto": 18
+        },
+        "summary": {
+          "cells": {
+            "declared": 9,
+            "hold": 1,
+            "issued": 1,
+            "right": 1,
+            "right_right": 1,
+            "unavailable": 8
+          },
+          "erased": {
+            "command_retained": 1,
+            "prior_retained": 1
+          },
+          "groups": {
+            "declared": 9,
+            "issued": 1,
+            "no_support": 5,
+            "singleton": 3,
+            "supported": 1
+          },
+          "steps": {
+            "attempted": 11,
+            "no_opportunity": 2,
+            "unavailable": 8,
+            "with_answer": 1,
+            "with_question": 9
+          },
+          "unique_declared_sites": 1,
+          "unique_paid_sites": 1
+        },
+        "unique_programs": 1,
+        "unique_supports": 2
+      },
+      "archive_sequential": {
+        "costs": {
+          "command_comparisons": 725,
+          "event_withdrawals": 27,
+          "issue_baseline_bytes": 133978936,
+          "issue_baseline_calls": 9,
+          "issue_baseline_ns": 1235371252,
+          "issue_domain_bytes": 17551,
+          "issue_extra_bytes": 25275664,
+          "issue_extra_calls": 27,
+          "issue_extra_ns": 205893905,
+          "issue_generated_reads_bytes": 1115739,
+          "member_outcomes": 725,
+          "prior_comparisons": 725,
+          "program_withdrawals": 27,
+          "proof_bytes": 2213,
+          "settle_baseline_bytes": 67033512,
+          "settle_baseline_calls": 57,
+          "settle_baseline_ns": 912026425,
+          "settle_cost_bytes": 162965744,
+          "settle_cost_calls": 0,
+          "settle_cost_ns": 1225392529,
+          "settle_domain_bytes": 9165,
+          "settle_extra_bytes": 24541376,
+          "settle_extra_calls": 1,
+          "settle_extra_ns": 258754343,
+          "settle_generated_reads_bytes": 323740,
+          "source_inspections": 725,
+          "support_withdrawals": 119
+        },
+        "first_use": {
+          "before": "event-1798111776823059794",
+          "boundary": "continuous",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "cost": {
+            "command_comparisons": 12,
+            "event_withdrawals": 1,
+            "issue_baseline_bytes": 2103032,
+            "issue_baseline_calls": 1,
+            "issue_baseline_ns": 9600137,
+            "issue_domain_bytes": 605,
+            "issue_extra_bytes": 496688,
+            "issue_extra_calls": 1,
+            "issue_extra_ns": 3243567,
+            "issue_generated_reads_bytes": 22756,
+            "member_outcomes": 12,
+            "prior_comparisons": 12,
+            "program_withdrawals": 1,
+            "proof_bytes": 84,
+            "settle_baseline_bytes": 567416,
+            "settle_baseline_calls": 2,
+            "settle_baseline_ns": 4014727,
+            "settle_cost_bytes": 2725832,
+            "settle_cost_calls": 0,
+            "settle_cost_ns": 39867828,
+            "settle_domain_bytes": 329,
+            "settle_extra_bytes": 469984,
+            "settle_extra_calls": 0,
+            "settle_extra_ns": 2415781,
+            "settle_generated_reads_bytes": 8535,
+            "source_inspections": 12,
+            "support_withdrawals": 2
+          },
+          "domain": {
+            "before": "event-1798111776823059794",
+            "command": [
+              2,
+              -1,
+              -1
+            ],
+            "control": false,
+            "id": "generated-read/domain/8a85105544768f4aa2ec297b48a12fe2da194ee4a30ae584a5f3a40ec335ec7c",
+            "rows": [
+              {
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "prior": 1,
+                "program": "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423",
+                "proof": {
+                  "keys": [
+                    [
+                      1
+                    ],
+                    [
+                      2
+                    ]
+                  ],
+                  "opponents": [
+                    1
+                  ],
+                  "rebound": [
+                    [
+                      2
+                    ],
+                    [
+                      1
+                    ]
+                  ],
+                  "witnesses": [
+                    [
+                      [
+                        1,
+                        1
+                      ]
+                    ],
+                    [
+                      [
+                        2,
+                        1
+                      ]
+                    ]
+                  ]
+                },
+                "sites": [
+                  4096
+                ],
+                "split": [],
+                "status": "known",
+                "support": [
+                  5,
+                  6
+                ],
+                "value": 1,
+                "veto": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "source": "91f8256c9b2434af9cf4db6488218fe69203d1abc45c71c59dd08d7b5d402656",
+            "version": 1
+          },
+          "event": "event-1798111776825808358",
+          "receipt": {
+            "event": "event-1798111776825808358",
+            "id": "generated-read/domain/8a85105544768f4aa2ec297b48a12fe2da194ee4a30ae584a5f3a40ec335ec7c",
+            "uses": [
+              {
+                "actual": [
+                  1
+                ],
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "program": "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423",
+                "status": "supported"
+              }
+            ]
+          },
+          "segment": "archive_sequential",
+          "step": 273,
+          "withdrawals": {
+            "paid": true,
+            "programs": [
+              "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423"
+            ],
+            "sources": [
+              "event-1798111776803627962",
+              "event-1798111776806681414"
+            ],
+            "veto": [
+              [
+                1,
+                2
+              ]
+            ]
+          }
+        },
+        "median_ns": {
+          "issue_baseline_ns": 21330833,
+          "issue_extra_ns": 6601457,
+          "settle_baseline_ns": 8807797,
+          "settle_cost_ns": 30970092,
+          "settle_extra_ns": 4787770
+        },
+        "paid_steps": [
+          273,
+          274,
+          276,
+          277,
+          278,
+          279,
+          280,
+          281,
+          282,
+          283,
+          284,
+          285,
+          286,
+          287,
+          288,
+          289,
+          290,
+          291,
+          292,
+          293,
+          294,
+          295,
+          296,
+          297,
+          298,
+          299,
+          300
+        ],
+        "probes": {
+          "count_still_sufficient": 111,
+          "forged_agreement": 29,
+          "insufficient_after_mask": 8,
+          "old_disagreement_restore": 27,
+          "omitted_claim": 29,
+          "omitted_member": 29,
+          "retired_caller": 27,
+          "retired_program": 27,
+          "typed_veto": 29,
+          "unauthorized_control": 29,
+          "withdrawn_source": 119,
+          "withdrawn_veto": 58
+        },
+        "summary": {
+          "cells": {
+            "declared": 29,
+            "hold": 27,
+            "issued": 27,
+            "right": 27,
+            "right_right": 27,
+            "unavailable": 2
+          },
+          "erased": {
+            "command_retained": 27,
+            "prior_lost": 5,
+            "prior_retained": 22
+          },
+          "groups": {
+            "declared": 29,
+            "issued": 27,
+            "singleton": 2,
+            "supported": 27
+          },
+          "steps": {
+            "attempted": 29,
+            "unavailable": 2,
+            "with_answer": 27,
+            "with_question": 29
+          },
+          "unique_declared_sites": 1,
+          "unique_paid_sites": 1
+        },
+        "unique_programs": 5,
+        "unique_supports": 33
+      }
+    },
+    "summary": "ab99c4861e73feaae60f2e4ab80a0b4f75f130937b70df61ac2b2b761afce233",
+    "trace": "bd8d2a37f32387103922928e273545c25db582e495260c4899429bb4801c268e"
+  },
+  "control": false,
+  "enrollment": "7398a4bf1194c31e566aabc04284899f85b3c22cbf54275050669bc892172975",
+  "issuer": "21a2c65dd0aa7c29aa2e96b2f7c86ac16c5ad903",
+  "ordinary_credit": false,
+  "sdk": {
+    "intent": "1a3f0c93f41b418817a95e0c5a934c56bb3a1b18ab0d91f792a8764fff5d947f",
+    "segments": {
+      "new_sdk": {
+        "costs": {
+          "command_comparisons": 1224,
+          "event_withdrawals": 38,
+          "issue_baseline_bytes": 594479768,
+          "issue_baseline_calls": 3,
+          "issue_baseline_ns": 8721514473,
+          "issue_domain_bytes": 30498,
+          "issue_extra_bytes": 147613720,
+          "issue_extra_calls": 38,
+          "issue_extra_ns": 1474685076,
+          "issue_generated_reads_bytes": 1656407,
+          "member_outcomes": 1224,
+          "prior_comparisons": 1224,
+          "program_withdrawals": 38,
+          "proof_bytes": 3126,
+          "settle_baseline_bytes": 417936000,
+          "settle_baseline_calls": 95,
+          "settle_baseline_ns": 5738917586,
+          "settle_cost_bytes": 326859104,
+          "settle_cost_calls": 0,
+          "settle_cost_ns": 1928422828,
+          "settle_domain_bytes": 15784,
+          "settle_extra_bytes": 49460848,
+          "settle_extra_calls": 0,
+          "settle_extra_ns": 396789090,
+          "settle_generated_reads_bytes": 379261,
+          "source_inspections": 1224,
+          "support_withdrawals": 203
+        },
+        "first_use": {
+          "before": "6863acafdb5622daee87be2bdb7b1d011eabfe42afb660644d2b347713ad33fc",
+          "boundary": "continuous",
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "cost": {
+            "command_comparisons": 11,
+            "event_withdrawals": 1,
+            "issue_baseline_bytes": 904528,
+            "issue_baseline_calls": 0,
+            "issue_baseline_ns": 3062430,
+            "issue_domain_bytes": 644,
+            "issue_extra_bytes": 56762736,
+            "issue_extra_calls": 1,
+            "issue_extra_ns": 514631602,
+            "issue_generated_reads_bytes": 18540,
+            "member_outcomes": 11,
+            "prior_comparisons": 11,
+            "program_withdrawals": 1,
+            "proof_bytes": 84,
+            "settle_baseline_bytes": 545328,
+            "settle_baseline_calls": 2,
+            "settle_baseline_ns": 4274684,
+            "settle_cost_bytes": 39303504,
+            "settle_cost_calls": 0,
+            "settle_cost_ns": 496595697,
+            "settle_domain_bytes": 368,
+            "settle_extra_bytes": 571696,
+            "settle_extra_calls": 0,
+            "settle_extra_ns": 14639161,
+            "settle_generated_reads_bytes": 6813,
+            "source_inspections": 11,
+            "support_withdrawals": 2
+          },
+          "domain": {
+            "before": "6863acafdb5622daee87be2bdb7b1d011eabfe42afb660644d2b347713ad33fc",
+            "command": [
+              2,
+              -1,
+              -1
+            ],
+            "control": false,
+            "id": "generated-read/domain/e72e25c3e5f3da70eb884f4fca99a16db757a7e57c2a9ba8dcef1a97f801cb25",
+            "rows": [
+              {
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "prior": 1,
+                "program": "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423",
+                "proof": {
+                  "keys": [
+                    [
+                      1
+                    ],
+                    [
+                      2
+                    ]
+                  ],
+                  "opponents": [
+                    1
+                  ],
+                  "rebound": [
+                    [
+                      2
+                    ],
+                    [
+                      1
+                    ]
+                  ],
+                  "witnesses": [
+                    [
+                      [
+                        1,
+                        1
+                      ]
+                    ],
+                    [
+                      [
+                        2,
+                        1
+                      ]
+                    ]
+                  ]
+                },
+                "sites": [
+                  4096
+                ],
+                "split": [],
+                "status": "known",
+                "support": [
+                  3,
+                  7
+                ],
+                "value": 1,
+                "veto": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "source": "3d076a3a7cb68b0955d01a76fa923e5f34e3e82695d0f302e7dd44dfcf04f914",
+            "version": 1
+          },
+          "event": "929f3da7190ca97f5a23d27bd8d0983fa2054145e4fe9d24738ab8c6c26ed3bc",
+          "receipt": {
+            "event": "929f3da7190ca97f5a23d27bd8d0983fa2054145e4fe9d24738ab8c6c26ed3bc",
+            "id": "generated-read/domain/e72e25c3e5f3da70eb884f4fca99a16db757a7e57c2a9ba8dcef1a97f801cb25",
+            "uses": [
+              {
+                "actual": [
+                  1
+                ],
+                "caller": "dbcd668aff165109c5d4b305bf4fabccbf214d045b692d5330e98a36b27bddc2",
+                "program": "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423",
+                "status": "supported"
+              }
+            ]
+          },
+          "segment": "new_sdk",
+          "step": 12,
+          "withdrawals": {
+            "paid": true,
+            "programs": [
+              "9d3530208ad8e40e2e7e23d3a76613dcfe8816854a3c8c84287d1f9993864423"
+            ],
+            "sources": [
+              "703b49d41c10e31e8d5bac2aecb7fc3f19c969f1141b7771a400ec71c5aaee02",
+              "7fb2307bf3ec280c4a5d7928ded2a160d586ba89125fbbf026de73cede964c1f"
+            ],
+            "veto": [
+              [
+                1,
+                2
+              ]
+            ]
+          }
+        },
+        "median_ns": {
+          "issue_baseline_ns": 9454903.5,
+          "issue_extra_ns": 3859678.0,
+          "settle_baseline_ns": 5064729.0,
+          "settle_cost_ns": 15352563.5,
+          "settle_extra_ns": 2948267.0
+        },
+        "paid_steps": [
+          12,
+          13,
+          14,
+          15,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          48,
+          49,
+          50
+        ],
+        "probes": {
+          "count_still_sufficient": 193,
+          "forged_agreement": 48,
+          "insufficient_after_mask": 10,
+          "old_disagreement_restore": 38,
+          "omitted_claim": 48,
+          "omitted_member": 48,
+          "retired_caller": 38,
+          "retired_program": 38,
+          "typed_veto": 48,
+          "unauthorized_control": 48,
+          "withdrawn_source": 203,
+          "withdrawn_veto": 96
+        },
+        "summary": {
+          "cells": {
+            "declared": 48,
+            "hold": 38,
+            "issued": 38,
+            "right": 38,
+            "right_right": 38,
+            "unavailable": 10
+          },
+          "erased": {
+            "command_retained": 38,
+            "prior_lost": 6,
+            "prior_retained": 32
+          },
+          "groups": {
+            "declared": 48,
+            "issued": 38,
+            "no_support": 5,
+            "singleton": 5,
+            "supported": 38
+          },
+          "steps": {
+            "attempted": 50,
+            "no_opportunity": 2,
+            "unavailable": 10,
+            "with_answer": 38,
+            "with_question": 48
+          },
+          "unique_declared_sites": 1,
+          "unique_paid_sites": 1
+        },
+        "unique_programs": 5,
+        "unique_supports": 43
+      }
+    },
+    "summary": "c4b7ff220529a2a08b18290e2566f6c5f5ce2a3bf8620fb7208fd6d4b58de582",
+    "trace": "20426d643076dbaa332187750604aa0c2c1fbd400e3e91c64a8be22e30dbb6b0"
+  }
+}
