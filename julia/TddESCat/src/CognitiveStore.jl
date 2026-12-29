@@ -1137,7 +1137,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10)
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)

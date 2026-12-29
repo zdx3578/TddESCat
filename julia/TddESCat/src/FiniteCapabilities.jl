@@ -1,0 +1,468 @@
+# Public, finite pure maps only. The first sort is Bool. Other sorts have
+# independent identities even when they happen to have equal cardinality.
+# A requirement records when each argument becomes available. The kernel
+# sees only its typed graph and completed rows, never a use or source name.
+function finite_signature(sizes,inputs,outputs,operations;available=zeros(Int,length(inputs)),phase=0)
+    ints(xs)=all(x->x isa Int,xs)
+    ints(sizes) && !isempty(sizes) && first(sizes)==2 && minimum(sizes)>0 &&
+        ints(inputs) && !isempty(inputs) && ints(outputs) && !isempty(outputs) &&
+        all(in(eachindex(sizes)),inputs) && all(in(eachindex(sizes)),outputs) &&
+        phase isa Int && phase in 0:1 && length(available)==length(inputs) && ints(available) &&
+        all(in(0:phase),available) || throw(ArgumentError("Invalid typed capability interface"))
+    for op in operations
+        length(op)>=4 && ints(op) || throw(ArgumentError("Malformed finite operation"))
+        kind,x,y,z=op
+        x in eachindex(sizes) && z in eachindex(sizes) || throw(ArgumentError("Undeclared finite sort"))
+        count=if kind==1 && x==y && z==1
+            0
+        elseif kind==2 && y==0
+            sizes[x]
+        elseif kind==3 && y in eachindex(sizes)
+            Base.checked_mul(sizes[x],sizes[y])
+        else
+            throw(ArgumentError("Incompatible finite operation"))
+        end
+        length(op)-4==count && all(v->0<=v<sizes[z],Iterators.drop(op,4)) ||
+            throw(ArgumentError("Operation is not total on its declared domain"))
+    end
+    (;sizes=collect(Int,sizes),inputs=collect(Int,inputs),outputs=collect(Int,outputs),
+        operations=Vector{Int}[collect(Int,op) for op in operations],available=collect(Int,available),phase)
+end
+
+function finite_arguments(sig,arguments,sorts)
+    length(arguments)==length(sorts) && all(i->arguments[i] isa Int &&
+        0<=arguments[i]<sig.sizes[sorts[i]],eachindex(sorts)) || throw(ArgumentError("Ill-typed finite input"))
+    nothing
+end
+
+function finite_languages(sig)
+    required=Set(sig.outputs)
+    while true
+        prior=length(required)
+        for op in sig.operations
+            op[4] in required || continue
+            push!(required,op[2])
+            op[3]>0 && push!(required,op[3])
+        end
+        length(required)==prior && break
+    end
+    nominal=setdiff(2:length(sig.sizes),sig.outputs)
+    for op in sig.operations
+        op[1]!=1 && op[4] in required && setdiff!(nominal,op[2:4])
+    end
+    (;nominal,required=sort!(collect(required)))
+end
+
+# The first occurrence of each atom gives its local name. Retain the
+# nominal transport when restricting to only the known arguments.
+function finite_pattern(language,sorts,arguments)
+    key=Int[]
+    for (i,s) in enumerate(sorts)
+        if s ∉ language.required
+            push!(key,0)
+        elseif s in language.nominal
+            representative=-1
+            last=-1
+            for k in 1:i-1
+                sorts[k]==s || continue
+                last=max(last,key[k])
+                if arguments[k]==arguments[i]
+                    representative=key[k]
+                    break
+                end
+            end
+            push!(key,representative<0 ? last+1 : representative)
+        else
+            push!(key,arguments[i])
+        end
+    end
+    key
+end
+
+function finite_expression(sig,nodes,arguments)
+    values=Vector{Int}(undef,length(nodes))
+    for (i,(op,a,b,_)) in pairs(nodes)
+        if op==0
+            values[i]=arguments[a]
+        else
+            row=sig.operations[op]
+            values[i]=row[1]==1 ? Int(values[a]==values[b]) : row[1]==2 ?
+                row[5+values[a]] : row[5+values[a]*sig.sizes[row[3]]+values[b]]
+        end
+    end
+    values
+end
+
+function check_finite_node(sig,nodes,i,op,a,b,t)
+    if op==0
+        a in eachindex(sig.inputs) && b==0 && t==sig.inputs[a] || error("Unbound finite argument")
+        return
+    end
+    op in eachindex(sig.operations) || error("Undeclared finite operation")
+    row=sig.operations[op]
+    0<a<i && nodes[a][4]==row[2] && (row[3]==0 ? b==0 : 0<b<i && nodes[b][4]==row[3]) &&
+        t==row[4] || error("Cyclic or mistyped finite expression")
+end
+
+# Keep canonical syntax in the executable. Alternative derivations remain
+# separately recoverable, even when diagnostic traces are disabled.
+function finite_slice(nodes,roots)
+    used=Set(roots)
+    for i in reverse(eachindex(nodes))
+        i in used || continue
+        op,a,b,_=nodes[i]
+        op==0 && continue
+        push!(used,a)
+        b!=0 && push!(used,b)
+    end
+    order=sort!(collect(used))
+    renumber=Dict(k=>i for (i,k) in pairs(order))
+    renumber[0]=0
+    code=NTuple{4,Int}[]
+    for i in order
+        op,a,b,t=nodes[i]
+        push!(code,op==0 ? nodes[i] : (op,renumber[a],renumber[b],t))
+    end
+    (;code,roots=[renumber[k] for k in roots])
+end
+
+function finite_synthesis(sig,rows;work=128,cursor=nothing)
+    !isempty(rows) && work isa Int && work>0 || throw(ArgumentError("Missing finite examples or work"))
+    sig==finite_signature(sig.sizes,sig.inputs,sig.outputs,sig.operations;sig.available,sig.phase) ||
+        throw(ArgumentError("Changed finite signature"))
+    width=[sig.inputs;sig.outputs]
+    foreach(r->finite_arguments(sig,r,width),rows)
+    worker=NativeActionCategory.CHANNEL[]
+    isnothing(worker) && error("Finite synthesis requires the live CAP process")
+    session=worker.kernel.session
+    key=response_digest((sig,rows))
+    token=0
+    if !isnothing(cursor)
+        cursor.status==:pending && cursor.session==session && cursor.key==key || error("Changed finite frontier")
+        token=cursor.token
+    end
+    request=IOBuffer()
+    println(request,length(rows))
+    println(request,join((length(sig.sizes),length(sig.inputs),length(sig.outputs),length(sig.operations),token,work),' '))
+    for values in (sig.sizes,sig.inputs,sig.outputs)
+        println(request,join(values,' '))
+    end
+    for op in sig.operations
+        println(request,length(op))
+        println(request,join(op,' '))
+    end
+    for row in rows
+        println(request,join(row,' '))
+    end
+    raw=NativeActionCategory.exchange(worker,request,"finite_terms")
+    length(raw)>=8 && raw[1]==1 || error("Missing finite synthesis envelope")
+    _,token,total,covered,examined,routes,visited,attempts=raw
+    total>0 && 0<=covered<=total && 0<=visited<=examined && routes>=0 && attempts>=0 ||
+        error("Inconsistent finite counts")
+    if token>0
+        length(raw)==8 && (covered==0 || visited<examined) || error("Incomplete program released early")
+        return (;status=:pending,token,session,key,total,covered,examined,visited,attempts)
+    end
+    p=length(sig.inputs)
+    token==0 && covered>0 && examined==visited &&
+        length(raw)==8+length(rows)+total*p+4*(examined+routes+length(sig.outputs)) ||
+        error("Truncated finite proof")
+    offset=8
+    take(n)=begin
+        base=offset
+        offset+=n
+        raw[base+1:offset]
+    end
+    projection=take(length(rows))
+    domain=[take(p) for _ in 1:total]
+    nodes=NTuple{4,Int}[Tuple(take(4)) for _ in 1:examined]
+    derivations=NTuple{4,Int}[Tuple(take(4)) for _ in 1:routes]
+    matches=NTuple{4,Int}[Tuple(take(4)) for _ in sig.outputs]
+    language=finite_languages(sig)
+    issorted(domain) && allunique(domain) && length(unique(projection))==covered || error("Invalid finite image")
+    for r in domain
+        finite_arguments(sig,r,sig.inputs)
+        finite_pattern(language,sig.inputs,r)==r || error("Noncanonical finite domain")
+    end
+    for (i,row) in pairs(rows)
+        1<=projection[i]<=total && domain[projection[i]]==finite_pattern(language,sig.inputs,row) ||
+            error("Projection changed its source")
+    end
+    for (i,node) in pairs(nodes)
+        check_finite_node(sig,nodes,i,node...)
+    end
+    for (k,op,a,b) in derivations
+        k in eachindex(nodes) || error("Unbound alternative definition")
+        check_finite_node(sig,nodes,examined+1,op,a,b,nodes[k][4])
+    end
+    rawvalues=[finite_expression(sig,nodes,r) for r in domain]
+    for (idx,values) in pairs(rawvalues), (k,op,a,b) in derivations
+        if op==0
+            values[k]==domain[idx][a] || error("Invalid projection alias")
+            continue
+        end
+        rule=sig.operations[op]
+        v=rule[1]==1 ? Int(values[a]==values[b]) : rule[1]==2 ? rule[5+values[a]] :
+            rule[5+values[a]*sig.sizes[rule[3]]+values[b]]
+        v==values[k] || error("Non-equivalent finite derivation")
+    end
+    roots=Int[]
+    for (j,(root,count,u,v)) in pairs(matches)
+        if u!=0 || v!=0
+            1<=u<v<=length(rows) && root==count==0 && projection[u]==projection[v] &&
+                rows[u][p+j]!=rows[v][p+j] || error("False finite counterexample")
+            return (;status=:conflict,witness=(u,v),port=j,projection,examined,attempts,covered)
+        end
+        candidates=[i for i in eachindex(nodes) if nodes[i][4]==sig.outputs[j] &&
+            all(k->rawvalues[projection[k]][i]==rows[k][p+j],eachindex(rows))]
+        length(candidates)==count && root==(count==0 ? 0 : first(candidates)) || error("Changed native factor")
+        count==0 && return (;status=:unexpressed,port=j,projection,examined,attempts,covered)
+        push!(roots,root)
+    end
+    slice=finite_slice(nodes,roots)
+    observed=sort!(unique(projection))
+    program=(;sig,language,domain,observed,slice.code,slice.roots)
+    all(r->execute_finite(program,r[1:p])==r[p+1:end],rows) || error("Finite program failed original observations")
+    status=covered==total ? :complete : :partial
+    (;status,program,nodes,derivations,matches,projection,covered,examined,attempts)
+end
+
+function execute_finite(program,arguments)
+    sig=program.sig
+    finite_arguments(sig,arguments,sig.inputs)
+    shape=finite_pattern(program.language,sig.inputs,arguments)
+    index=searchsortedfirst(program.domain,shape)
+    index in program.observed && program.domain[index]==shape || return nothing
+    finite_expression(sig,program.code,arguments)[program.roots]
+end
+
+# Compare only completions consistent with the prefix. For a missing fibre
+# retain the read and an explicit open result, never the first fitting answer.
+function finite_read_plan(program,known,selected)
+    sig=program.sig
+    visible=findall(==(0),sig.available)
+    late=findall(==(1),sig.available)
+    finite_arguments(sig,known,sig.inputs[visible])
+    !isempty(selected) && allunique(selected) && all(k->k isa Int && k in eachindex(sig.outputs),selected) ||
+        throw(ArgumentError("Unbound output request"))
+    pattern=finite_pattern(program.language,sig.inputs[visible],known)
+    rows=Int[]
+    answers=Vector{Int}[]
+    for (i,row) in pairs(program.domain)
+        finite_pattern(program.language,sig.inputs[visible],row[visible])==pattern || continue
+        i in program.observed || return (;status=:partial,needed=late,constant=nothing,witnesses=NTuple{3,Int}[])
+        push!(rows,i)
+        push!(answers,finite_expression(sig,program.code,row)[program.roots[selected]])
+    end
+    isempty(rows) && error("Missing legal completion")
+    all(==(first(answers)),answers) && return (;status=:constant,needed=Int[],constant=first(answers),witnesses=NTuple{3,Int}[])
+    witnesses=NTuple{3,Int}[]
+    for port in late
+        keep=setdiff(eachindex(sig.inputs),[port])
+        seen=Dict{Vector{Int},Int}()
+        for (k,i) in pairs(rows)
+            key=finite_pattern(program.language,sig.inputs[keep],program.domain[i][keep])
+            j=get!(seen,key,k)
+            if answers[j]!=answers[k]
+                push!(witnesses,(port,rows[j],i))
+                break
+            end
+        end
+    end
+    isempty(witnesses) && error("Nonconstant output without an essential argument")
+    (;status=:read,needed=first.(witnesses),constant=nothing,witnesses)
+end
+
+# The task identifier depends on the requested interface and domain.
+# Every support packet keeps original, ordered occurrences. A correction
+# must have its own identity, it cannot edit an old receipt in place.
+function typed_requirement!(knowledge,scope,inputs,outputs,phase;key=nothing)
+    !isempty(scope) && !isempty(outputs) && phase in (0,1) || throw(ArgumentError("Empty construction requirement"))
+    body=(;scope,inputs,outputs,phase)
+    question=isnothing(key) ? program_digest(body) : key
+    demands=knowledge.constructions.demands
+    request=get!(demands,question) do
+        (;question,body,status=:observed,evidence=Dict{String,NamedTuple}(),definitions=String[])
+    end
+    request.body==body || error("Changed construction requirement")
+    request
+end
+
+function register_finite_requirement!(knowledge,sig,scope,sources)
+    !isempty(sources) || throw(ArgumentError("No observed demand"))
+    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
+    domain=[sig.inputs;sig.outputs]
+    for source in sources
+        (;at,before,event,rows)=source
+        at isa Int && at>=0 && before isa String && event isa String && !isempty(before) && !isempty(event) &&
+            before!=event && !isempty(rows) || throw(ArgumentError("Unbound finite evidence"))
+        foreach(r->finite_arguments(sig,r,domain),rows)
+        evidence=(;at,before,event,rows=sort!(unique([collect(Int,r) for r in rows])))
+        prior=get!(request.evidence,event,evidence)
+        evidence==prior || error("Rewritten finite receipt")
+    end
+    request
+end
+
+# No reader or proof token is part of a reusable definition. A projection
+# from raw samples to each supported shape has alternative proofs for that
+# shape. All required shapes are conjunctive, so no product of proofs is
+# ever materialized.
+function finite_proofs!(knowledge,definition,program,sources)
+    index=knowledge.dependencies
+    p=length(program.sig.inputs)
+    paths=Dict(k=>Vector{String}[] for k in program.observed)
+    for source in sources
+        inputs=String[source.before,source.event]
+        isdisjoint(inputs,index.invalid) || continue
+        for row in source.rows
+            shape=finite_pattern(program.language,program.sig.inputs,row)
+            cell=searchsortedfirst(program.domain,shape)
+            haskey(paths,cell) && program.domain[cell]==shape &&
+                execute_finite(program,row[1:p])==row[p+1:end] || error("Unproved finite sample")
+            inputs in paths[cell] || push!(paths[cell],inputs)
+        end
+    end
+    dependencies=String[]
+    for k in program.observed
+        id="capability-shape/"*definition*"/"*string(k)
+        isempty(paths[k]) && throw(ArgumentError("No live root for a required fibre"))
+        register_consumer!(index,id,(;kind=:finite_shape,definition,shape=k,proof_paths=sort!(paths[k])))
+        id ∉ index.invalid || throw(ArgumentError("Withdrawn finite proof"))
+        push!(dependencies,id)
+    end
+    dependencies
+end
+
+function construct_finite!(knowledge,sig,scope,sources;work=128)
+    request=register_finite_requirement!(knowledge,sig,scope,sources)
+    index=knowledge.dependencies
+    live=sort!([r for r in values(request.evidence) if r.before ∉ index.invalid && r.event ∉ index.invalid];
+        by=r->(r.at,r.event))
+    isempty(live) && return (;status=:withdrawn)
+    bank=knowledge.constructions
+    # First collapse duplicates under the declared signature. A conflict
+    # keeps both raw rows and the two original occurrence references.
+    language=finite_languages(sig)
+    keys=Dict{Vector{Int},Int}()
+    rows=Vector{Int}[]
+    references=String[]
+    p=length(sig.inputs)
+    for source in live, row in source.rows
+        shape=finite_pattern(language,sig.inputs,row)
+        k=get!(keys,shape,length(rows)+1)
+        if k<=length(rows) && rows[k][p+1:end]==row[p+1:end]
+            continue
+        end
+        push!(rows,row)
+        push!(references,source.event)
+    end
+    # Rebinding a new witness must not run the synthesizer a second time.
+    for id in Iterators.reverse(request.definitions)
+        prior=get(bank.capabilities,id,nothing)
+        isnothing(prior) && continue
+        (prior.support in index.invalid || prior.article.id in index.invalid) && continue
+        prior.article.body.definition==response_digest(prior.program) || error("Changed finite program during reuse")
+        all(r->execute_finite(prior.program,r[1:p])==r[p+1:end],rows) || continue
+        finite_proofs!(knowledge,id,prior.program,live)
+        return (;status=:reused,definition=id,question=request.question)
+    end
+    session=NativeActionCategory.CHANNEL[]
+    prior=get(request,:pending,nothing)
+    cursor=!isnothing(prior) && !isnothing(session) && prior.session==session.kernel.session &&
+        prior.key==response_digest((sig,rows)) ? prior : nothing
+    result=finite_synthesis(sig,rows;work,cursor)
+    if result.status==:pending
+        bank.demands[request.question]=merge(request,(;status=:pending,pending=result))
+        return result
+    end
+    if result.status in (:conflict,:unexpressed)
+        witness=result.status==:conflict ? references[collect(result.witness)] : String[]
+        removed=String[]
+        for id in request.definitions
+            prior=get(bank.capabilities,id,nothing)
+            isnothing(prior) && continue
+            any(r->begin
+                value=execute_finite(prior.program,r[1:p])
+                !isnothing(value) && value!=r[p+1:end]
+            end,rows) || continue
+            append!(removed,invalidate_dependents!(index,[prior.support]))
+        end
+        bank.demands[request.question]=merge(request,(;result.status,pending=nothing,witness))
+        return (;result...,sources=witness,removed)
+    end
+    program=result.program
+    definition=program_digest((request.question,program))
+    dependencies=finite_proofs!(knowledge,definition,program,live)
+    at=maximum(r.at for r in live)
+    # A rebuilt proof may implement the same function. Give the release
+    # a new identity so no past permission or paid call can revive.
+    support="capability-proof/"*program_digest((definition,[r.event for r in live]))
+    # Scope and member proofs are separable from pure program knowledge.
+    register_consumer!(index,support,(;kind=:finite_program,definition,request.question);reads=dependencies)
+    support ∉ index.invalid || throw(ArgumentError("Invalidated program proof"))
+    article=knowledge_source(:program,support,1,at,program;premises=(:binding,:evidence),
+        inputs=(:finite_arguments,),output=:finite_results)
+    install_knowledge!(KnowledgeAdmissions(index),article)
+    bank.capabilities[definition]=(;request.question,program,support,article,dependencies,
+        result.nodes,result.derivations,result.matches,result.projection,references)
+    definition in request.definitions || push!(request.definitions,definition)
+    bank.demands[request.question]=merge(request,(;result.status,pending=nothing))
+    (;result.status,definition,request.question)
+end
+
+function live_finite(k,definition,scope,at)
+    cap=get(k.constructions.capabilities,definition,nothing)
+    isnothing(cap) && return :missing
+    req=k.constructions.demands[cap.question]
+    req.body.scope==scope || return :wrong_use
+    cap.article.body.acquired<at || return :future_source
+    index=k.dependencies
+    any(id->id in index.invalid || !haskey(index.owners,id),(cap.support,cap.article.id)) && return :withdrawn
+    # A late alternative must not retroactively license an earlier use
+    # when the original witness is withdrawn.
+    for id in cap.dependencies
+        (id in index.invalid || !haskey(index.owners,id)) && return :withdrawn
+        paths=index.owners[id].origin.proof_paths
+        any(paths) do path
+            before,event=path
+            source=get(req.evidence,event,nothing)
+            !isnothing(source) && source.before==before && source.at<at && isdisjoint(path,index.invalid)
+        end || return :future_source
+    end
+    cap.article.body.definition==response_digest(cap.program) &&
+        program_digest((cap.question,cap.program))==definition || error("Changed finite definition")
+    :live
+end
+
+function call_finite!(apply,k,definition,scope,reader,at,before,command,arguments,selected;reads=String[])
+    status=live_finite(k,definition,scope,at)
+    status==:live || return (;status,value=nothing,receipt=nothing)
+    bank=k.constructions
+    cap=bank.capabilities[definition]
+    !isempty(before) && command isa NTuple{3,Int} && !isempty(selected) && allunique(selected) &&
+        all(i->i in eachindex(cap.program.roots),selected) || throw(ArgumentError("Unbound capability call"))
+    query=(;scope,before,command,arguments,selected)
+    book=KnowledgeAdmissions(k.dependencies)
+    book.latest[(:program,cap.support)]=cap.article
+    result=read_knowledge!(apply,book,cap.article,cap.program,query;purpose=:computation,reader,at,
+        inputs=(:finite_arguments,),output=:finite_results,reads=unique([before;cap.support;reads]),
+        verify=q->(;binding=q.scope==scope && q.before==before,evidence=cap.support ∉ k.dependencies.invalid))
+    if result.status==:read
+        receipt=result.receipt
+        row=(;definition,cap.question,receipt)
+        get!(bank.capability_uses,receipt.id,row)==row || error("Repeated capability payment changed")
+    end
+    result
+end
+
+function apply_finite!(k,definition,scope,reader,at,before,command,arguments,selected)
+    status=live_finite(k,definition,scope,at)
+    status==:live || return (;status,value=nothing,receipt=nothing)
+    program=k.constructions.capabilities[definition].program
+    output=execute_finite(program,arguments)
+    isnothing(output) && return (;status=:uncovered,value=nothing,receipt=nothing)
+    call_finite!(k,definition,scope,reader,at,before,command,arguments,selected) do query
+        output[query.selected]
+    end
+end

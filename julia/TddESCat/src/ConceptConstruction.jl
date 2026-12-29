@@ -3812,8 +3812,9 @@ end
 
 function register_output_task!(knowledge,source_schema,model,family,root,selector,layout,sources,language;library_ready,
                                seed_batch=IdDict{Any,Any}())
-    count(s->s.readable && !isempty(s.rows),sources)>=2 || return
     question=semantic_hash([root,selector])
+    typed_requirement!(knowledge,root,(;selector,atoms=output_atoms(family)),language.output,0;key=question)
+    count(s->s.readable && !isempty(s.rows),sources)>=2 || return
     bank=knowledge.constructions
     haskey(bank.tasks,question) && return
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources;
@@ -3848,11 +3849,28 @@ function register_output_construction_interest!(knowledge,task)
         reads=unique([task.parent;[s.before for s in sources];[s.event for s in sources];role]),watches)
 end
 
+# Finite calls share the construction bank. They carry a typed signature
+# instead of a scene adapter, including when only one fact has arrived.
+function register_output_construction!(knowledge,signature,scope::String,sources;work=128)
+    construct_finite!(knowledge,signature,scope,sources;work)
+end
+
 function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing,
                                        seed_batch=IdDict{Any,Any}())
-    length(examples)>=2 || return
+    isempty(examples) && return
     family=first(examples).effect.family
-    family in (:pigment,:translation) && all(r->r.effect.family==family,examples) || return
+    # The observation is retained before deciding whether any existing
+    # adapter can generalize it. Unsupported readers leave an open demand.
+    for x in examples
+        effect=x.effect
+        port=get(x,:port,nothing)
+        key=semantic_hash([schema.ref,"effect",string(effect.family),length(effect.values),port])
+        request=typed_requirement!(knowledge,schema.ref,(:before,:command,port),
+            (effect.family,length(effect.values)),0;key)
+        source=(;before=x.before_ref,x.event,port)
+        get!(request.evidence,x.event,source)==source || error("Rebound observed occurrence")
+    end
+    length(examples)>=2 && family in (:pigment,:translation) && all(r->r.effect.family==family,examples) || return
     raw=[get(x,:expected,family==:pigment ? (last(x.effect.values),) : Tuple(x.effect.values)) for x in examples]
     length(unique(v for v in raw if !isnothing(v)))>=2 || return
     views=[public_components(x.before) for x in examples]

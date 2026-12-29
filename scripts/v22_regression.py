@@ -183,6 +183,7 @@ class Checks:
             (self.bench, "v22_scope_audit", self.gap),
             (self.bench, "v22_authority_trial", out/"authority"),
             (self.jl, "v22_kernel"),
+            (self.jl, "v22_finite_capabilities"),
         ])
         compute = (out/"compute.log").read_text()
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
