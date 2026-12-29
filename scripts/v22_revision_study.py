@@ -109,8 +109,19 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
     alt_plan, alt_payment = renamed.simulate(i, str(i-1), str(i), str(i), cmd, prior["frame"][-1], response["frame"],
                                              continuous, other, review)
 
+    def maps(issue, paid):
+        return ([tuple(t[k] for k in ("member", "expected", "guard", "port"))
+                 for name in ("probes", "choices") for t in issue.get("visible", {}).get(name, ())],
+                [(v["guard"], v["value"], v["port"], v["at"], len(v["events"]))
+                 for v in paid.get("visible", {}).get("proposed", ())],
+                [(v["member"], v["at"]) for v in paid.get("visible", {}).get("published", ())],
+                [(v["member"], v["expected"], v["actual"], v["published"])
+                 for v in paid.get("visible", {}).get("withdrawn", ())],
+                [(v["member"], v["expected"], v["actual"], v["status"], v["fresh"])
+                 for v in paid.get("visible", {}).get("results", ())])
+
     def outputs(issue, paid):
-        return ([tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
+        return (maps(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
                  for c in issue["calls"]],
                 [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
                 [(x["generation"], x["status"]) for x in paid["publications"]],
@@ -235,7 +246,7 @@ def replay_game(game, source, transact, trace, *, version=4):
 
 
 def revision_trials(ctx, pop, *, version=4):
-    require(type(version) is int and version in (4, 5), "invalid study method protocol")
+    require(type(version) is int and version in (4, 5, 6), "invalid study method protocol")
     root = ctx.output/"revisions"
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))

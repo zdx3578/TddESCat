@@ -61,7 +61,7 @@ function study()
         if kind=="start"
             isnothing(plan) || error("Reset with open method settlement")
             selected=get(q,"method_protocol",4)
-            selected in (4,5) || error("Unknown study method protocol")
+            selected in (4,5,6) || error("Unknown study method protocol")
             if q["fresh"]===true
                 version=selected
                 k=T.OnlineKnowledge()

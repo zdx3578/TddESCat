@@ -290,8 +290,11 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2, 3, 4, 5), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3, 4, 5, 6), "unsupported method protocol")
         self.version = version
+        if version >= 6:
+            from scripts.v22_visible_maps import VisibleMaps
+            self.maps = VisibleMaps()
         self.evidence = None
         self.checked_readers = set()
         self.library = Publications(version)
@@ -339,6 +342,11 @@ class MethodReview:
             def read(key, n):
                 return observed_row(frame, n, cmd, p["command"], self.active[key], profile)
             body["calls"], body["challenges"] = screen((profile or {}).get("basis"), calls, self.active, read)
+        if self.version >= 6:
+            from scripts.v22_visible_maps import compose, visible_view
+            area = len(frame)*len(frame[0])
+            view = visible_view(profile, cmd, p["command"], area) if ready else None
+            body["visible"] = compose(view, self.maps.propose(view, sequence), body, profile)
         if self.library.delayed:
             body["wakes"] = self.library.delayed.wake(requests, profile) if ready else []
             for w in body["wakes"]:
@@ -461,6 +469,13 @@ class MethodReview:
         if delayed:
             delayed.close(self.active, event, eligible)
             paid["pending"] = len(delayed.gaps)
+        if self.version >= 6:
+            from scripts.v22_visible_maps import visible_view
+            area = len(frame)*len(frame[0])
+            view = visible_view(profile, cmd, p["command"], area) if valid else None
+            amounts = ([answers["aggregate", area, n] for n in range(1, profile["binding"][1]+1)]
+                       if profile and ("aggregate", area, 1) in answers else None)
+            paid["visible"] = self.maps.settle(plan["visible"], view, event, before, group, amounts, bool(valid))
         self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame, answers=answers,
                               earlier=p["command"] if valid else None, profile=profile) if eligible else None)
         return plan, paid
@@ -477,6 +492,14 @@ class MethodReview:
         result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
                          withdrawn=sum(len(x["members"]) for x in paid["withdrawn"]),
                          unavailable=paid["unknown"], payments=1)
+        if self.version >= 6:
+            for k in ("proposed", "published", "withdrawn"):
+                result["visible_" + k] = len(paid["visible"][k])
+            result["visible_probes"] = len(plan["visible"]["probes"])
+            for v in paid["visible"]["results"]:
+                result["visible_" + v["status"]] += 1
+                if v["fresh"]:
+                    result["visible_fresh_" + v["status"]] += 1
         if self.library.delayed:
             result["obstructions"] += len(paid["obstructions"])
             result["pending"] += paid["pending"]

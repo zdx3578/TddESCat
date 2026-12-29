@@ -171,6 +171,12 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
     end
     answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route,profile,capability) :
         Dict{Tuple,Int}()
+    if plan.version>=6
+        issued=isnothing(decision_record) ? nothing : get(decision_record,"capability",nothing)
+        view=continuous ? visible_count_view(frame,plan.command,prev.command,profile,issued) : nothing
+        visible=settle_visible!(knowledge.dependencies,history.visible_maps,plan,view,event,group,answers,continuous)
+        receipt=merge(receipt,(;visible))
+    end
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
     if plan.version>=2
         reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
@@ -213,6 +219,7 @@ function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
     revision_version(history)>=2 && verify_revision_gaps(k,history)
+    revision_version(history)>=6 && verify_visible_maps(k,history)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active
