@@ -1643,6 +1643,22 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     selected_tickets=plan.questions
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
+    # Ranking, protected continuations, planning tickets and deletion replay
+    # are all fixed here. An experiment can read this very command, never a
+    # preparation or a request to continue an unselected plan.
+    if compatible_service_votes && any(c->c.source===:generated_route && !c.changed_command,contrasts)
+        for p in group
+            hasproperty(p,:generated_probe) && p.generated_probe.kind=="experiment" &&
+                p.question ∉ round_ready || continue
+            p.ready && p.source==:effect_discrimination && p.reason=="test_generated_route" &&
+                !p.control && !hasproperty(p,:control_use) && p.action==choice.action &&
+                p.generated_probe.command==action_key(choice.action) && p.question ∉ served ||
+                error("Invalid unranked generated experiment")
+            push!(ready,p.question)
+            push!(served,p.question)
+        end
+        sort!(served)
+    end
     control_offers=NamedTuple[]
     if control_collection
         for q in served

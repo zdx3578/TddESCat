@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -19,6 +20,18 @@ def replay(rows):
     for n, r in enumerate(rows, 1):
         event, prior, data, decision, check = (r[k] for k in ("event", "prior", "data", "decision", "check"))
         result = audit.verify(event, decision, check, prior, data, "continuous", history, n, f"p{n}")
+        if result["companion"]:
+            from tests.bench.v14_program_process import Fairness
+            # The fixture carries a protected confirmation into round 2.
+            # The public verifier recomputes its removal, vote and winner.
+            fairness = Fairness()
+            fairness.round_number = 2
+            offers = decision["task_arbitration"]["candidates"]
+            fairness.remaining = {p["question"]: p for p in offers if p["source"] == "repeat_confirmation"}
+            evidence = []
+            fairness.consume(event, decision, check, SimpleNamespace(record=lambda *x: evidence.append(x)))
+            if fairness.remaining or not evidence or result["changed"] or result["mode"] != "replicated":
+                raise ValueError("companion changed the vote, opportunity or scheduled comparison")
         for contract in decision["task_arbitration"]["contracts"]:
             if "generated_probe" in contract:
                 expected = verify_service(decision, contract, event, check)
@@ -49,6 +62,11 @@ def verify(sequence):
 
     for i, r in enumerate(sequence):
         issue = r["decision"]["generated_route"]
+        if issue.get("companion"):
+            reject(i, lambda t: t["decision"]["generated_route"].update(companion=False))
+            reject(i, lambda t: t["decision"]["generated_route"].pop("companion"))
+            reject(i, lambda t: t["decision"]["task_arbitration"]["ranking_ready"].append(issue["question"]))
+            reject(i, lambda t: t["decision"]["task_arbitration"]["served"].append(issue["question"]))
         if issue.get("answered"):
             reject(i, lambda t: t["decision"]["generated_route"]["answered"].clear())
             reject(i, lambda t: t["decision"]["generated_route"]["answered"][0].update(event="future"))
@@ -82,6 +100,8 @@ def main():
         raise ValueError("no successful protected two-step continuation")
     if not any(r["counts"]["changed_experiment"] for r in results):
         raise ValueError("missing same-prefix experimental change")
+    if len(sequences) >= 3 and not any(r["counts"]["companions"] for r in results):
+        raise ValueError("missing passive same-command observation")
     print(json.dumps(results, sort_keys=True))
 
 

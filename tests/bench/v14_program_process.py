@@ -3499,6 +3499,15 @@ class Fairness:
             expected.update(companions)
         if decision.get("regulation_experiment_version") == 1:
             expected.update(p["question"] for p in offers if "regulation_probe" in p and p["action"] == event["action"])
+        route = decision.get("generated_route") or {}
+        if "companion" in route:
+            from scripts.v22_generated_routes import companion
+            if companion(route, arb):
+                readings = [p for p in offers if "generated_probe" in p and p["action"] == event["action"]]
+                verify(len(readings) == 1 and readings[0]["generated_probe"]["kind"] == "experiment"
+                       and readings[0]["question"] == route["question"] and route["question"] not in expected_ranked
+                       and not readings[0]["control"], "A passive generated experiment claimed an active vote")
+                expected.add(route["question"])
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         phase = arb.get("phase_companion")

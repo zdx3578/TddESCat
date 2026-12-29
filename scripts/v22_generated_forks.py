@@ -45,6 +45,9 @@ def requests(history, plans, legacy):
                 (not same or unchanged and arm == "selected" and not p["separates"] and
                  p["predicted"]["selected"] == p["predicted"]["alternative"]),
                 "unreproducible retained comparison")
+        if p.get("companion"):
+            require(p["kind"] == "experiment" and mode == "replicated" and p["served"],
+                    "companion intervention claimed a directional comparison")
         require(set(p["predicted"]) == {"selected", "alternative"}, "partial projected frame")
         for changes in p["predicted"].values():
             last = (-1, -1)
@@ -89,6 +92,8 @@ def compare_case(game, plan, initial, arms, replies, reproduced):
                   states=[None if replies[k] is None else replies[k]["state"] for k in labels],
                   observed=None, joint=None, reversed=None, safe=None, damage=None, outside=None,
                   bounded=None, pure=None, exact=None, errors=None, own_goal=None)
+    if plan.get("companion"):
+        scores["companion"] = True
     if not comparable:
         return scores
     original = np.asarray(initial["frame"][-1], dtype=np.uint8)
@@ -205,7 +210,7 @@ def _metrics(samples):
     counts = Counter(planned=len(samples))
     for row in samples:
         counts.update(eligible=row["eligible"], measured=row["measured"], untested=row["untested"],
-                      served=int(row["served"]), reproduced=int(row["reproduced"] is True),
+                      served=int(row["served"]), companions=int(row.get("companion", False)), reproduced=int(row["reproduced"] is True),
                       members=row["members"], protected=row["protected"],
                       proposal_matches=int(row["proposal_matches"]))
         for name, progress in zip(("selected", "alternative"), row["progress"], strict=True):
