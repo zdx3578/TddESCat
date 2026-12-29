@@ -2220,7 +2220,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         check_method_permission(index,methods,before,action_key(action))
         if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
             methods==freeze_generated_methods(context.knowledge,last(obs.frames),before,methods.command,
-                methods.sequence;decision_record=record) || error("Revision reads no longer authorized")
+                methods.sequence;decision_record=record,version=methods.version) || error("Revision reads no longer authorized")
         end
     end
     check_member_permissions(index,record,action,before;obs,known)

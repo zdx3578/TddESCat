@@ -408,6 +408,7 @@ class Receipts:
         methods = review_method_payment(self.generated_methods, event, decision, check, prior, data, cmd, valid_history)
         if methods is not None:
             row["generated_methods"] = methods
+            row["method_evidence"] = self.generated_methods.evidence
         feedback = None
         if recovered is not None:
             feedback = position_feedback(recovered, prior, previous, event["action"],

@@ -27,10 +27,17 @@ function revision_observation(frame,n,command,earlier;delta=nothing,ports=1:REVI
     values
 end
 
-function revision_history(knowledge)
-    get(knowledge.constructions.method_tasks,REVISION_HISTORY,
-        (;kind=:revision_history,previous=nothing,active=Dict{String,NamedTuple}(),
-           waiting=Dict{String,Vector{NamedTuple}}(),sequence=0))
+function revision_history(knowledge,version=nothing)
+    prior=get(knowledge.constructions.method_tasks,REVISION_HISTORY,nothing)
+    if !isnothing(prior)
+        isnothing(version) || revision_version(prior)===version || error("Changed revision protocol")
+        return prior
+    end
+    history=(;kind=:revision_history,previous=nothing,active=Dict{String,NamedTuple}(),
+        waiting=Dict{String,Vector{NamedTuple}}(),sequence=0)
+    version===1 && return history
+    version===2 || isnothing(version) || error("Unsupported revision protocol")
+    (;history...,gaps=Dict{String,NamedTuple}(),snapshots=Dict{String,NamedTuple}())
 end
 
 # No answer field in a request. Only assigned slots are evaluated. An
@@ -53,7 +60,7 @@ function revision_calls(history,frame,command,invalid,requests,profile)
         groups=Dict{Tuple,Vector{Int}}()
         for n in item.members
             client_available(requests,item,n,profile) || continue
-            values=client_input(frame,n,command,history.previous.command,item.purpose,item.rows[1][1];ports=item.ports,profile)
+            values=revision_inputs(frame,n,command,history.previous.command,item,profile;ports=item.ports)
             inputs=values[vcat(1,item.ports .+ 1)]
             if -1 in inputs
                 unknown+=1
@@ -77,24 +84,39 @@ function revision_calls(history,frame,command,invalid,requests,profile)
     (;calls,unknown,reads=sort!(unique!(reads)))
 end
 
-function freeze_generated_methods(knowledge,frame,before,command,sequence;decision_record=nothing)
+function freeze_generated_methods(knowledge,frame,before,command,sequence;decision_record=nothing,version=nothing)
     requests,profile=revision_clients(decision_record,before,command,frame)
-    history=revision_history(knowledge)
+    history=revision_history(knowledge,version)
+    version=revision_version(history)
     prev=history.previous
     continuous=!isnothing(prev) && before==prev.event && size(frame)==prev.size &&
         sequence==history.sequence+1 && first(command) ∉ (0,7)
     invalid=knowledge.dependencies.invalid
     frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests,profile) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
-    base=(;version=1,before,command,sequence,frozen...)
+    base=(;version,before,command,sequence,frozen...)
+    if version==2
+        wakes=continuous && prev.event ∉ invalid ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
+        for w in wakes
+            append!(base.reads,w.events)
+        end
+        isempty(wakes) || sort!(unique!(base.reads))
+        base=merge(base,(;wakes))
+    end
     isempty(requests) || (base=merge(base,(;clients=client_signature(requests,profile))))
     (;base...,seal=response_digest(base))
 end
 
 function check_method_permission(index,plan,before,command)
-    plan.version==1 && plan.before==before && plan.command==command &&
+    (plan.version===1 && !haskey(plan,:wakes) || plan.version===2 && haskey(plan,:wakes)) &&
+        plan.before==before && plan.command==command &&
         response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Revision request changed after issue")
+    if plan.version===2
+        all(w->w.id ∉ index.invalid && haskey(index.owners,w.id) &&
+            index.owners[w.id].origin.kind===:revision_gap && isdisjoint(w.events,index.invalid),plan.wakes) ||
+            error("Withdrawn revision gap")
+    end
     all(x->haskey(index.owners,x.id) && x.id ∉ index.invalid &&
             index.owners[x.id].origin.kind===:revision_reader &&
             index.owners[x.id].origin.method==x.method &&
@@ -122,20 +144,27 @@ end
 
 function revision_scope(r,members,ports)
     basis=(;r.at,r.events,r.groups,r.dependencies,r.purpose,members,ports,r.rows,r.target,r.failure,r.parent)
-    response_digest(r.purpose===:aggregate ? merge(basis,(;r.binding)) : basis)
+    r.purpose===:aggregate && (basis=merge(basis,(;r.binding)))
+    haskey(r,:sensors) && (basis=merge(basis,(;r.sensors)))
+    response_digest(basis)
 end
 
 # Publish an invocation only if it actually regenerated the requested
 # graph and can distinguish the observed conflicting rows. Before the
 # first rule is available the concrete repair remains a teaching example.
-function revision_attempt!(knowledge,history,receipt,request)
+function revision_attempt!(knowledge,history,receipt,request,frame;selected=nothing)
     (;events,groups,dependencies,at,rows,target,members,purpose,ports,parent,failure)=request
     roots=sort!(unique(String[events;groups;dependencies]))
     index=knowledge.dependencies
     isdisjoint(roots,index.invalid) && allunique(groups) || return
-    port=revision_extension(rows,target,ports)
-    isnothing(port) && return
-    selected=[ports;port]
+    if isnothing(selected)
+        port=revision_extension(rows,target,ports)
+        if isnothing(port)
+            receipt.version==2 && deferred_revision!(knowledge,history,receipt,request,frame)
+            return
+        end
+        selected=[ports;port]
+    end
     scope=revision_scope(request,members,selected)
     old=Slot(0)
     tasks=knowledge.constructions.method_tasks
@@ -184,6 +213,12 @@ function revision_attempt!(knowledge,history,receipt,request)
     program=(;request...,id,scope,order,initial=members,ports=selected,origin,method,definition,invocation,
         generation,unseen,new_role,cross_purpose,teaching,old,new=term,functor,checked=false)
     history.active[id]=program
-    push!(receipt.repairs,(;id,scope,method,definition,invocation,generation,purpose,origin,
-        events,groups,members,ports=selected,program=term_shape(term),parent,failure,unseen,new_role))
+    if receipt.version==2 && (!isnothing(method) || haskey(request,:sensors))
+        revision_views!(history,events,frame)
+    end
+    issued=(;id,scope,method,definition,invocation,generation,purpose,origin,
+        events,groups,members,ports=selected,program=term_shape(term),parent,failure,unseen,new_role)
+    haskey(request,:sensors) && (issued=merge(issued,(;request.sensors)))
+    push!(receipt.repairs,issued)
+    id
 end

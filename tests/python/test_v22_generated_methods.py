@@ -247,3 +247,63 @@ class RevisionChallengeTests(unittest.TestCase):
         paid["uses"] = [dict(id="p", status="supported", expected=1, members=[1])]
         with self.assertRaises(ValueError):
             links.note(ledger, plan, paid)
+
+class LaterReads(unittest.TestCase):
+    def test_wake_uses_old_images_only_and_earns_no_early_correction(self):
+        def case(same=False, version=2, interrupt=False, tamper=False):
+            ledger, audit = MethodReview(version=version), MethodReview(version=version)
+            before = [[0, 0, 0, 0, 0]]
+            b = [[0, 0, 0, 0, 0 if same else 2]]
+            c = [[1, 0, 0, 0, 0 if same else 2]]
+            frame = before
+            log = []
+            for i, after in enumerate((b, c, before, before), 20):
+                args = (i, f"g{i-1}", f"g{i}", f"g{i}", [1, -1, -1], frame, [after], i!=22 or not interrupt)
+                q, r = ledger.simulate(*args)
+                if i == 22 and tamper:
+                    q["wakes"][0]["positions"] = [4]
+                log.append((q, r, audit.verify(*args, q, r)))
+                frame = after
+            return log
+        raw = case()
+        self.assertEqual(raw[1][1]["obstructions"][0]["members"], [1])
+        self.assertEqual(raw[2][0]["wakes"][0]["positions"], [5])
+        self.assertEqual(raw[2][0]["wakes"][0]["projection"], [[0],[2]])
+        self.assertFalse(raw[2][1]["uses"])
+        self.assertEqual(raw[3][1]["uses"][0]["status"], "supported")
+        self.assertEqual(raw[3][2]["resumed_outputs"], 1)
+        self.assertEqual(case(True)[2][1]["reopened"][0]["status"], "indistinguishable")
+        self.assertEqual(case(interrupt=True)[2][1]["reopened"][0]["status"], "discontinuity")
+        self.assertNotIn("wakes", case(version=1)[2][0])
+        with self.assertRaises(ValueError):
+            case(tamper=True)
+
+class IndependentEvidence(unittest.TestCase):
+    def test_only_verified_representatives_are_counted(self):
+        ledger = MethodReview()
+        examples = []
+        for args, (plan, receipt) in episode():
+            ledger.verify(*args, plan, receipt)
+            item = ledger.evidence
+            self.assertEqual(item["event"], args[2])
+            self.assertEqual(item["before"], args[1])
+            for category in ("conflicts", "repairs", "publications", "uses", "withdrawn", "reopened", "obstructions"):
+                self.assertEqual(sum(e["count"] for e in item[category]), len(receipt[category]))
+                self.assertFalse(any("members" in e for e in item[category]))
+            examples.append(item)
+        self.assertTrue(any(r["changed"] and r["masked"] == "indistinguishable"
+                            for e in examples for r in e["repairs"]))
+        self.assertTrue(any(r["first"] and r["method"] for e in examples for r in e["uses"]))
+        self.assertTrue(any(r["refutation"] and r["old_expected"] is not None
+                            for e in examples for r in e["repairs"]))
+        self.assertTrue(any(e["publications"] for e in examples))
+
+    def test_late_distinction_requires_a_joint_cover_when_no_single_read_suffices(self):
+        from scripts.v22_revision_gaps import discriminate
+        r = dict(rows=[[1, 1]] * 3, target=[0, 0, 1], ports=[])
+        frames = [b"011", b"101", b"111"]
+        self.assertEqual(discriminate(frames, r), [1, 2])
+        frames[-1] = b"110"
+        self.assertEqual(discriminate(frames, r), [3])
+        frames[1] = frames[-1]
+        self.assertFalse(discriminate(frames, r))

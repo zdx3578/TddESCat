@@ -9,6 +9,8 @@ from functools import lru_cache
 
 from scripts.v22_operational import require
 from scripts import v22_method_clients as client
+from scripts.v22_revision_gaps import Delayed
+from scripts.v22_revision_evidence import representatives
 from tests.bench.v14_computation_process import digest
 
 
@@ -54,6 +56,11 @@ def client_row(frame, n, command, earlier, purpose, value, profile):
     return row if purpose == "terminal" else (value, *row[1:], row[0])
 
 
+def observed_row(frame, n, command, earlier, item, profile):
+    base = client_row(frame, n, command, earlier, item["purpose"], item["rows"][0][0], profile)
+    return (*base, *(ink(frame, m) for m in item.get("sensors", ())))
+
+
 def project(row, ports):
     return (row[0], *(row[i] for i in ports))
 
@@ -85,7 +92,8 @@ def invocation(method, depth, at, reader, ports, width, result, roots):
 
 
 class Publications:
-    def __init__(self):
+    def __init__(self, version=2):
+        self.delayed = Delayed() if version == 2 else None
         self.methods = {}
         self.pending = defaultdict(list)
 
@@ -158,24 +166,34 @@ class Publications:
             waiting.append((current, source, event))
 
     def repair(self, state, when, members, events, groups, dependencies, rows, target,
-               purpose="terminal", parent=None, failure=None, binding=None):
+               purpose="terminal", parent=None, failure=None, binding=None, sensors=(), selected=None):
         if len(set(groups)) != len(groups):
             return
         known = failure["ports"] if failure else []
         require(table(rows, target, known) is None, "repair without conflict")
-        for port in range(1, len(rows[0])):
-            if port in known:
-                continue
-            ports = [*known, port]
-            reference = table(rows, target, ports)
-            if reference is not None:
-                break
-        else:
-            return
         basis = dict(at=when, events=events, groups=groups, dependencies=dependencies, purpose=purpose,
-                     members=members, ports=ports, rows=rows, target=target, failure=failure, parent=parent)
+                     members=members, ports=known, rows=rows, target=target, failure=failure, parent=parent)
         if purpose == "aggregate":
             basis["binding"] = binding
+        if sensors:
+            basis["sensors"] = sensors
+        if selected is not None:
+            ports = selected
+            reference = table(rows, target, ports)
+            require(reference is not None, "non-functional late distinction")
+        else:
+            for port in range(1, len(rows[0])):
+                if port in known:
+                    continue
+                ports = [*known, port]
+                reference = table(rows, target, ports)
+                if reference is not None:
+                    break
+            else:
+                if self.delayed:
+                    self.delayed.register(basis)
+                return
+        basis["ports"] = ports
         scope = digest(basis)
         roots = {*events, *groups, *dependencies}
         program = syntax(ports)
@@ -204,14 +222,20 @@ class Publications:
         item = dict(id=key, scope=scope, method=method, definition=desc, invocation=inv, generation=generation,
                     purpose=purpose, origin=origin, events=events, groups=groups, members=members, ports=ports,
                     program=program, parent=parent, failure=failure, unseen=unseen, new_role=new_role)
+        if sensors:
+            item["sensors"] = sensors
         state[key] = dict(item, at=when, rows=rows, target=target, checked=False, dependencies=dependencies,
                           reference=reference, roots=roots, teaching=teaching, cross_purpose=cross_purpose, binding=binding)
         return item
 
 
 class MethodReview:
-    def __init__(self):
-        self.library = Publications()
+    def __init__(self, version=2):
+        require(type(version) is int and version in (1, 2), "unsupported method protocol")
+        self.version = version
+        self.evidence = None
+        self.checked_readers = set()
+        self.library = Publications(version)
         self.active = {}
         self.previous = None
         self.sequence = -1
@@ -230,7 +254,7 @@ class MethodReview:
             for n in t["members"]:
                 if t["purpose"] != "terminal" and n not in (requests or {}).get((t["purpose"], t["rows"][0][0]), ()):
                     continue
-                row = client_row(frame, n, cmd, p["command"], t["purpose"], t["rows"][0][0], profile)
+                row = observed_row(frame, n, cmd, p["command"], t, profile)
                 v = project(row, t["ports"])
                 answer = t["reference"].get(v)
                 if answer is None:
@@ -241,8 +265,12 @@ class MethodReview:
                 calls.append(dict(id=key, method=t["method"], generation=t["generation"], purpose=t["purpose"],
                                   inputs=list(v), expected=t["reference"][v], members=sites))
                 reads.update(t["events"])
-        body = dict(version=1, before=before, command=cmd, sequence=sequence, calls=calls, reads=sorted(reads),
-                    unknown=unknown)
+        body = dict(version=self.version, before=before, command=cmd, sequence=sequence, calls=calls, unknown=unknown)
+        if self.library.delayed:
+            body["wakes"] = self.library.delayed.wake(requests, profile) if ready else []
+            for w in body["wakes"]:
+                reads.update(w["events"])
+        body["reads"] = sorted(reads)
         if requests:
             body["clients"] = client.client_seal(requests, profile)
         return dict(body, seal=digest(body))
@@ -259,8 +287,12 @@ class MethodReview:
         after = frames[-1]
         answers = client.measured(requests, frames, event, cmd, check, profile) if eligible else {}
         lost = defaultdict(set)
-        paid = dict(version=1, event=event, group=group, seal=plan["seal"], conflicts=[], repairs=[],
+        paid = dict(version=self.version, event=event, group=group, seal=plan["seal"], conflicts=[], repairs=[],
                     publications=[], uses=[], withdrawn=[], unknown=plan["unknown"])
+        delayed = self.library.delayed
+        if delayed:
+            delayed.begin(event, frame)
+            paid.update(obstructions=delayed.opened, reopened=[])
         for c in plan["calls"]:
             key = c["id"]
             item = self.active[key]
@@ -274,7 +306,7 @@ class MethodReview:
                     value = ink(after, n) if purpose == "terminal" else answers[purpose, bound, n]
                     state = "supported" if value == c["expected"] else "refuted"
                     if state == "refuted":
-                        row = client_row(frame, n, cmd, p["command"], purpose, bound, profile)
+                        row = observed_row(frame, n, cmd, p["command"], item, profile)
                 outputs[state, value, row].append(n)
             for (status, actual, row), sites in sorted(outputs.items()):
                 paid["uses"].append(dict(id=key, method=item["method"], generation=c["generation"],
@@ -296,7 +328,7 @@ class MethodReview:
                         added = self.library.repair(self.active, settled, sites, [*item["events"], event],
                             [*item["groups"], group], sorted({*item["dependencies"], before}),
                             [*item["rows"], row], [*item["target"], actual], item["purpose"],
-                            item["method"], evidence, item["binding"])
+                            item["method"], evidence, item["binding"], sensors=item.get("sensors", ()))
                         if added:
                             paid["repairs"].append(added)
         for key, sites in sorted(lost.items()):
@@ -305,6 +337,8 @@ class MethodReview:
             if not t["members"]:
                 del self.active[key]
             paid["withdrawn"].append(dict(id=key, members=sorted(sites), closed=not t["members"], cause="refutation"))
+        if delayed:
+            delayed.collect(self.library, self.active, plan, paid, valid, bool(group))
         if not valid:
             for key, t in sorted(self.active.items()):
                 paid["withdrawn"].append(dict(id=key, members=t["members"], closed=True, cause="discontinuity"))
@@ -332,17 +366,39 @@ class MethodReview:
                     return (client_row(p["frame"], n, p["command"], p["earlier"], purpose, value, p["profile"]),
                             client_row(frame, n, cmd, p["command"], purpose, value, profile))
                 client.conflicts(self.library, self.active, p, answers, observe, profile, event, group, settled, paid)
+        if delayed:
+            delayed.close(self.active, event, eligible)
+            paid["pending"] = len(delayed.gaps)
         self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame, answers=answers,
                               earlier=p["command"] if valid else None, profile=profile) if eligible else None)
         return plan, paid
 
     def verify(self, sequence, before, event, group, cmd, frame, frames, continuous, plan, receipt, decision=None, check=None):
+        self.evidence = None
+        version = plan.get("version")
+        if self.sequence < 0 and self.version != version:
+            self.__init__(version)
+        require(type(version) is int and self.version == version == receipt["version"], "changed method protocol")
         expected, paid = self.simulate(sequence, before, event, group, cmd, frame, frames, continuous, decision, check)
         require(digest(plan) == digest(expected), "wrong pre-action method invocation")
         require(digest(receipt) == digest(paid), "wrong method lineage, use, withdrawal or settlement")
         result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
                          withdrawn=sum(len(x["members"]) for x in paid["withdrawn"]),
                          unavailable=paid["unknown"], payments=1)
+        if self.library.delayed:
+            result["obstructions"] += len(paid["obstructions"])
+            result["pending"] += paid["pending"]
+            result["wakes"] += len(plan["wakes"])
+            for item in paid["reopened"]:
+                result["wake_" + item["status"]] += 1
+            result["resumed_outputs"] = 0
+            for u in paid["uses"]:
+                if u["id"] in self.library.delayed.released:
+                    size = len(u["members"])
+                    result["resumed_" + u["status"]] += size
+                    if u["status"] != "unknown":
+                        result["resumed_outputs"] += size
+                        result["resumed_generated" if u["method"] else "resumed_teacher"] += size
         for item in paid["publications"]:
             result[item["status"]] += 1
             result["revised"] += int(item["generation"] > 1)
@@ -372,6 +428,7 @@ class MethodReview:
                     key = {(True, True): "both_right", (False, True): "regressed",
                            (True, False): "improved", (False, False): "both_wrong"}
                     result[key[frozen_correct, static_correct]] += 1
+        self.evidence = representatives(self.checked_readers, self.active, before, expected, paid)
         return checked_counts(result)
 
 

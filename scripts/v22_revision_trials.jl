@@ -34,7 +34,9 @@ function ablate(k,frame,plan,ticket,minimum_generation)
         new.calls==expected && length(expected)<length(plan.calls) ||
         error("Incomplete or too broad method withdrawal")
     # Old applications do not return when an equivalent method is rebuilt.
-    filter!(p->first(p) ∉ blocked,T.revision_history(probe).active)
+    history=T.revision_history(probe)
+    filter!(p->first(p) ∉ blocked,history.active)
+    haskey(history,:gaps) && filter!(p->first(p) ∉ blocked,history.gaps)
     summary=(;disabled,child,reader=call.id,removed=length(plan.calls)-length(expected),
         retained=length(expected),before=plan.seal,after=new.seal)
     (;summary,probe,plan=new)
@@ -119,7 +121,10 @@ function study()
                 client_payment_ns=round(Int,1e9*actual.time),client_payment_bytes=actual.bytes,
                 recovery_ns=round(Int,1e9*alternative.time),recovery_bytes=alternative.bytes,
                 requests=worker.kernel.sequence-start[1],bridge_ns=Int(worker.elapsed_ns-start[2]))
-            emit((;receipt=meter.value,paid,clients...,alternative=alternative.value))
+            store=T.revision_history(k)
+            retained=(;snapshots=length(store.snapshots),pixels=sum(s->length(s.frame),values(store.snapshots);init=0),
+                pending=length(store.gaps))
+            emit((;receipt=meter.value,paid,clients...,alternative=alternative.value,retained))
             obs=after
             plan=other=nothing
         elseif kind=="end"

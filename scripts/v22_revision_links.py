@@ -13,11 +13,11 @@ class RevisionLinks:
         self.used = {}
         self.outcomes = Counter()
         self.cross = 0
+        self.refutations = {}
 
     def note(self, ledger, plan, paid):
         """Call only after reconstructing the ticket and payments independently."""
         seq, event = plan["sequence"], paid["event"]
-        failed = {}
         issued = {(c["id"], i): (c["inputs"], c["expected"]) for c in plan["calls"] for i in c["members"]}
         for u in paid["uses"]:
             if u["status"] == "unknown":
@@ -30,7 +30,7 @@ class RevisionLinks:
                            status=u["status"], member=u["members"][0], command=plan["command"])
             if u["status"] == "refuted" and u["method"]:
                 for site in u["members"]:
-                    failed[u["method"], u["purpose"], site] = (reader, outcome)
+                    self.refutations[event, u["method"], u["purpose"], site] = (reader, outcome)
             if u["status"] == "supported" and not u["method"]:
                 scope = digest(dict(reader=reader["scope"], site=outcome["member"]))
                 self.teachers.setdefault(scope, dict(reader=reader, use=outcome))
@@ -46,6 +46,8 @@ class RevisionLinks:
         for item in paid["repairs"]:
             reader = {k: item[k] for k in ("id", "scope", "method", "invocation", "generation", "events", "purpose",
                                           "ports", "program", "origin", "parent")}
+            if "sensors" in item:
+                reader["sensors"] = item["sensors"]
             reader["sequence"] = seq
             reader["new_role"] = item["new_role"]
             r = ledger.active[item["id"]]
@@ -58,9 +60,9 @@ class RevisionLinks:
             if item["failure"]:
                 f = item["failure"]
                 site = item["members"][0]
-                source, old = failed[item["parent"], item["purpose"], site]
+                source, old = self.refutations[f["event"], item["parent"], item["purpose"], site]
                 require(source["events"] == item["events"][:-1] and f["program"] == source["program"]
-                        and f["event"] == event and f["expected"] == old["expected"] != old["actual"],
+                        and f["event"] == old["event"] and f["expected"] == old["expected"] != old["actual"],
                         "lost counterexample to parent")
                 reader["failure"] = dict(reader=source, use=dict(old, member=site))
             self.readers[item["id"]] = reader

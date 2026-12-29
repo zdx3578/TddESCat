@@ -48,6 +48,9 @@ def withdrawn_copy(ledger, child):
         blocked.update(descendants)
     copy.library.methods = {k: m for k, m in methods.items() if k not in blocked}
     copy.active = {key: u for key, u in copy.active.items() if u["method"] not in blocked}
+    if copy.library.delayed:
+        pending = copy.library.delayed
+        pending.gaps = {k: r for k, r in pending.gaps.items() if r["parent"] not in blocked}
     return copy, disabled
 
 
@@ -106,6 +109,7 @@ def replay_game(game, source, transact, trace):
     reads, finite = GeneratedReadAudit(), FiniteAudit()
     readings = []
     costs = Counter()
+    peak = dict(snapshots=0, pixels=0, pending=0)
     prior = before = shadow = None
     disabled, rebuilt, seen = set(), set(), set()
     checked = False
@@ -159,6 +163,13 @@ def replay_game(game, source, transact, trace):
             inputs = (i, before, event, event, cmd, prior["frame"][-1], response["frame"], continuous)
             report = ledger.verify(*inputs, plan, reply["receipt"], decision, reply["check"])
             links.note(ledger, plan, reply["receipt"])
+            refs = {e for item in ledger.active.values() if item["method"] or item.get("sensors") for e in item["events"]}
+            waiting = ledger.library.delayed.gaps
+            refs.update(e for question in waiting.values() for e in question["events"])
+            retained = dict(snapshots=len(refs), pixels=sum(len(ledger.library.delayed.history[e][1]) for e in refs),
+                            pending=len(waiting))
+            require(retained == reply["retained"], "incomplete evidence or retained unused images")
+            peak = {k: max(peak[k], v) for k, v in retained.items()}
             check_renamed(renamed, i, cmd, prior, response, continuous, decision, reply["check"], plan, reply["receipt"])
             if shadow:
                 paid = reply["alternative"]
@@ -198,7 +209,7 @@ def replay_game(game, source, transact, trace):
     chains = links.finish()
     require(chains["descendant_outputs"] == sum(r["successor"] for r in readings), "lost generation from archive")
     costs["after_cross_purpose"] = chains["after_cross_purpose"]
-    return readings, costs, dict(chains, withdrawal=withdrawal)
+    return readings, costs, dict(chains, withdrawal=withdrawal, peak=peak)
 
 
 def revision_trials(ctx, pop):
@@ -247,6 +258,7 @@ def revision_trials(ctx, pop):
     save(root/"lineages.json", lineages)
     report = dict(scope=registration["scope"], seal=seal, trace=file_digest(book),
                   lineages=file_digest(root/"lineages.json"),
+                  peak={k: max(r["peak"][k] for r in lineages.values()) for k in ("snapshots", "pixels", "pending")},
                   metrics=metrics, costs=detail, total_cost=costs,
                   without_macros="closed_set_of_observed_rules", automatic_promotion=False)
     save(root/"report.json", report)
@@ -260,8 +272,10 @@ def verified_methods(receipt, stored, actual):
     """Recheck the selected physical attempt before any cross-game aggregation."""
     from scripts.v22_generated_methods import checked_counts
 
+    evidential = any("method_evidence" in r for r in stored) or any("wakes" in r.get("generated_methods", {}) for r in actual)
+
     def signature(rows):
-        return [(r["event"], r.get("generated_methods")) for r in rows]
+        return [(r["event"], r.get("generated_methods"), r.get("method_evidence") if evidential else None) for r in rows]
 
     require(receipt["actions"] == len(stored) == len(actual) == len({r["event"] for r in actual})
             and digest(signature(stored)) == digest(signature(actual)), "changed method transfer ledger")
@@ -293,6 +307,7 @@ def target_methods(public, dossier, receipt):
             row = dict(event=event["event_id"])
             if result is not None:
                 row["generated_methods"] = result
+                row["method_evidence"] = review.evidence
             cases.append(row)
         prior = current
     saved = json.loads((dossier/"receipts"/"steps.json").read_bytes())
