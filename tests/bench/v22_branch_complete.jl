@@ -56,9 +56,14 @@ function attach(t)
     isnothing(b) && error("Cannot separate payment rows")
     b
 end
-function induce(examples)
+function filtered(t;work=nothing)
+    b=C.refine_pair(t.rows,t.targets,t.ports,t.images;work)
+    isnothing(b) && error("Missing filtered binding")
+    b
+end
+function induce(examples,construct=attach)
     proposals=map(examples) do w
-        terms=B.learn(attach(w.task),w.row,w.image,w.actual)
+        terms=B.learn(construct(w.task),w.row,w.image,w.actual)
         (;terms,w.role,w.roots)
     end
     rule=B.induce(proposals...)
@@ -95,20 +100,20 @@ function full(d,r,f)
     end
     isnothing(b) ? get(d.cells,(h,x,z),nothing) : b
 end
-function compute(data,examples,mode)
-    initial=mode in (:adaptive,:learned) ? induce(examples) : mode===:fixed ? 2 : 1
+function compute(data,examples,mode,construct=attach)
+    initial=mode in (:adaptive,:learned) ? induce(examples,construct) : mode===:fixed ? 2 : 1
     result=Vector{Vector{Tuple{Union{Nothing,Int},Int,Int,Int}}}()
     for record in data
         rows=Tuple{Union{Nothing,Int},Int,Int,Int}[]
         sizehint!(rows,length(record.queries))
         if mode===:direct
-            direct=Eager[compile_eager(attach(t)) for t in record.tasks]
+            direct=Eager[compile_eager(construct(t)) for t in record.tasks]
             for q in record.queries
                 d=direct[q.task]
                 push!(rows,(full(d,q.row,q.image),1,2,1))
             end
         else
-            models=C.PairTable[C.compile_pair(attach(t)) for t in record.tasks]
+            models=C.PairTable[C.compile_pair(construct(t)) for t in record.tasks]
             orders=mode in (:trained,:local) ? C.trained.(models) : fill(initial,length(models))
             for q in record.queries
                 i=orders[q.task]
@@ -140,7 +145,50 @@ function benchmark(data,examples)
     end
     (;answers=expected,cost,allocations)
 end
-data=T.parse_json(read(only(ARGS),String))
+function inspect_tasks(tasks)
+    work=C.FilterWork()
+    for t in tasks
+        first=attach(t)
+        second=filtered(t;work)
+        first.fields==second.fields && first.labels==second.labels && first.rows==second.rows &&
+            first.raw==second.raw || error("Filtering changed a task")
+    end
+    work.accepted==length(tasks) && work.tables+work.skipped==work.tried ||
+        error("Incomplete filter counts")
+    (;work.tried,work.skipped,work.tables,work.accepted,work.screen,work.visits)
+end
+function paired(data,examples)
+    expected=Dict(mode=>compute(data,examples,mode) for mode in MODES)
+    for m in MODES
+        expected[m]==compute(data,examples,m,filtered) || error("Different field or order")
+    end
+    function timings()
+        Dict(m=>Int[] for m in MODES)
+    end
+    cost=(timings(),timings())
+    allocations=(timings(),timings())
+    # Alternate both implementations in adjacent slots; rotate the first
+    # workload to avoid allocating every cold or GC-heavy run to one order.
+    for offset in 1:2length(MODES)
+        for i in 1:length(MODES)
+            mode=MODES[mod1(i+offset,length(MODES))]
+            for j in (offset>length(MODES) ? (2,1) : (1,2))
+                metrics=j==1 ? (@timed compute(data,examples,mode)) :
+                    (@timed compute(data,examples,mode,filtered))
+                metrics.value==expected[mode] || error("Different measured result")
+                push!(cost[j][mode],round(Int,metrics.time*1e9))
+                push!(allocations[j][mode],metrics.bytes)
+            end
+        end
+    end
+    (;answers=expected,cost=cost[2],allocations=allocations[2],prior=(;cost=cost[1],allocations=allocations[1]),
+      work=inspect_tasks(vcat([r.tasks for r in data]...)))
+end
+length(ARGS)==1 || (length(ARGS)==2 && ARGS[2]=="--prune") || error("Unknown study")
+data=T.parse_json(read(first(ARGS),String))
 examples,records=decode_all(data)
-out=(;order=induce(examples),prefix=benchmark(records[1:1],examples),new=benchmark(records[2:end],examples))
+out=length(ARGS)==1 ?
+    (;order=induce(examples),prefix=benchmark(records[1:1],examples),new=benchmark(records[2:end],examples)) :
+    (;order=induce(examples,filtered),prefix=paired(records[1:1],examples),new=paired(records[2:end],examples),
+      teachers=inspect_tasks([w.task for w in examples]))
 println(stdout,T.JSON.json(out))

@@ -2,7 +2,7 @@ import unittest
 from itertools import product
 
 from tests.bench.v22_branch_search import Binding, evaluate
-from tests.bench.v22_branch_complete import learn, compile_table, predict, adjust, plan, summarize, MODES
+from tests.bench.v22_branch_complete import learn, compile_table, predict, adjust, plan, summarize, MODES, filter_count
 
 
 class ConditionalClosure(unittest.TestCase):
@@ -56,3 +56,10 @@ class ConditionalClosure(unittest.TestCase):
         self.assertEqual(summary["omitted"],"first")
         self.assertEqual(summary["extra_omitted"],"second")
         self.assertEqual(summary["without_extra_game"]["counts"]["extra_correct"],2)
+
+    def test_unsplit_third_row_prevents_premature_binding(self):
+        data=([(1,0)]*3,[0,1,1],[1],[b"\0\0\0", b"\0\1\1", b"\0\0\1"])
+        work=filter_count([data])
+        self.assertEqual(work["pruned"],dict(tried=3,screen=3,skipped=1,tables=2,accepted=1,visits=6))
+        self.assertEqual(work["original"]["tables"],3)
+        self.assertEqual(work["candidate_reads"],8)

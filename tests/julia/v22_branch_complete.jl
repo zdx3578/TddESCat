@@ -48,3 +48,46 @@ end
     @test_throws ArgumentError C.compile_pair(B.extend(b,2))
     @test_throws ArgumentError C.compile_pair(B.Basis(b.rows,b.labels,[UInt8[2],UInt8[2],UInt8[3]],b.fields))
 end
+
+
+using Random
+@testset "one conflict pair filters fields before constructing tables" begin
+    rng=MersenneTwister(20261229)
+    for trial in 1:1024
+        m=rand(rng,2:12)
+        width=rand(rng,2:8)
+        n=rand(rng,0:14)
+        rows=[rand(rng,0:3,width) for _ in 1:m]
+        old=[rand(rng,1:width-1)]
+        labels=rand(rng,0:2,m)
+        raw=[rand(rng,UInt8[0,1,2],n) for _ in 1:m]
+        if isodd(trial)
+            rows[2][1]=rows[1][1]
+            rows[2][1+only(old)]=rows[1][1+only(old)]
+            labels[2]=labels[1]+1
+        end
+        trial%7==0 && (rows[1][rand(rng,2:width)]=-1)
+        full=B.refine(rows,labels,old,raw)
+        measure=C.FilterWork()
+        fast=C.refine_pair(rows,labels,old,raw;work=measure)
+        @test isnothing(fast)==isnothing(full)
+        @test isnothing(fast) || (fast.fields==full.fields && fast.rows===rows && fast.raw===raw)
+        @test measure.tried==measure.skipped+measure.tables
+        @test measure.accepted==Int(!isnothing(fast))
+    end
+    b=[[0,1],[0,1],[0,1]]
+    raw=[zeros(UInt8,4096) for _ in b]
+    raw[2][4095]=1
+    raw[2][4096]=1
+    raw[3][4096]=1
+    meter=C.FilterWork()
+    # The first distinguished pair alone is insufficient. A third row
+    # makes the next-to-last field invalid.
+    out=C.refine_pair(b,[0,1,1],[1],raw;work=meter)
+    @test out.fields==[1,-4096]
+    @test (meter.tried,meter.skipped,meter.tables,meter.accepted)==(4096,4094,2,1)
+    @test isnothing(C.refine_pair(b,[0,1,1],[0],raw))
+    @test isnothing(C.refine_pair(b,[0,1,1],[1,2],raw))
+    @test isnothing(C.refine_pair(b,[0,1,1],[1],raw[1:2]))
+    @test isnothing(C.refine_pair([[0,1],[0,-1]],[0,1],[1],raw[1:2]))
+end

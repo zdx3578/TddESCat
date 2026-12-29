@@ -107,4 +107,69 @@ end
 function trained(c::PairTable)
     c.hits[2]>c.hits[1] ? 2 : 1
 end
+
+Base.@kwdef mutable struct FilterWork
+    tried::Int=0
+    skipped::Int=0
+    tables::Int=0
+    accepted::Int=0
+    screen::Int=0
+    visits::Int=0
+end
+
+"""Use an actual failed fibre to rule out impossible repairs before each full test.
+
+Every separating field has to distinguish the witness pair. Surviving
+fields still have to cover all other incompatible pairs, in the original
+public order. No table of all pairs or product of possible columns is built.
+"""
+function refine_pair(rows,labels,old,raw;work=nothing)
+    !isempty(rows) && length(rows)==length(labels)==length(raw) && length(old)==1 &&
+        allequal(length.(raw)) && allequal(length.(rows)) &&
+        1<=only(old)<length(first(rows)) || return
+    retained=only(old)
+    groups=Dict{Tuple{Int,Int},Int}()
+    a=b=0
+    for (i,row) in pairs(rows)
+        k=(first(row),row[retained+1])
+        -1 in k && return
+        if iszero(b)
+            j=get!(groups,k,i)
+            labels[j]==labels[i] || ((a,b)=(j,i))
+        end
+    end
+    iszero(b) && return
+    original=B.Basis(rows,labels,raw,old)
+    scratch=Dict{NTuple{3,Int},Int}()
+    for p in B.probes(original)
+        p==retained && continue
+        if !isnothing(work)
+            work.tried+=1
+            work.screen+=p<0
+        end
+        u=B.lookup(rows[a],raw[a],p)
+        v=B.lookup(rows[b],raw[b],p)
+        if u==v || u==-1 || v==-1
+            !isnothing(work) && (work.skipped+=1)
+            continue
+        end
+        !isnothing(work) && (work.tables+=1)
+        empty!(scratch)
+        valid=true
+        for (i,row) in pairs(rows)
+            y=labels[i]
+            x=i==a ? u : i==b ? v : B.lookup(row,raw[i],p)
+            !isnothing(work) && (work.visits+=1)
+            if x==-1 || get!(scratch,(first(row),row[retained+1],x),y)!=y
+                valid=false
+                break
+            end
+        end
+        if valid
+            !isnothing(work) && (work.accepted+=1)
+            return B.extend(original,p)
+        end
+    end
+    nothing
+end
 end

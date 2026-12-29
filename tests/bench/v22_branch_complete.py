@@ -10,7 +10,7 @@ from scripts.v22_operational import require
 from tests.bench.v22_branch_audit import IDENTITY, RECORD
 from tests.bench.v22_branch_cost import inputs, instruction, compiled, direct
 from tests.bench.v22_branch_extension import REPORT
-from tests.bench.v22_branch_search import attach,value
+from tests.bench.v22_branch_search import attach,value, probes
 from tests.bench.v22_ordered_query import bind
 from tddesc_tools.run import julia_command,julia_environment,runtime_paths
 
@@ -202,7 +202,51 @@ def summarize(cases):
                 without_extra_game=total([g for g in keys[1:] if g!=improved]))
 
 
-def run(root,output):
+def filter_count(tasks):
+    tally=dict(tried=0,screen=0,skipped=0,tables=0,accepted=0,visits=0)
+    prior=Counter()
+    scanned=0
+    for rows,y,old,frames in tasks:
+        b=attach(rows,y,old,frames)
+        require(b and len(old)==1,"not a task with one failed projection")
+        fixed=[(r[0],r[old[0]]) for r in rows]
+        i,j=next((i,j) for j in range(1,len(rows)) for i in range(j)
+                 if fixed[i]==fixed[j] and y[i]!=y[j])
+        for p in probes(b):
+            if p in old:
+                continue
+            column=[value(r,f,p) for r,f in zip(rows,frames,strict=True)]
+            tally["tried"]+=1
+            tally["screen"]+=int(p<0)
+            prior["candidate_reads"]+=len(rows)
+            if -1 not in column:
+                prior["tables"]+=1
+                table={}
+                for k,x in enumerate(column):
+                    prior["visits"]+=1
+                    prior["candidate_reads"]+=1
+                    if table.setdefault((fixed[k],x),y[k])!=y[k]:
+                        break
+            scanned+=2
+            if column[i]==column[j] or -1 in (column[i],column[j]):
+                tally["skipped"]+=1
+                continue
+            tally["tables"]+=1
+            for k,z in enumerate(column):
+                tally["visits"]+=1
+                scanned+=int(k not in (i,j))
+                if z==-1 or any(column[d]==z and fixed[k]==fixed[d] and y[d]!=y[k] for d in range(k)):
+                    break
+            else:
+                require(b.fields[-1]==p,"different first complete separator")
+                tally["accepted"]+=1
+                break
+        else:
+            raise ValueError("all separators denied")
+    return dict(original=prior,pruned=tally,candidate_reads=scanned)
+
+
+def run(root,output,prune=False):
     from statistics import median
     output.mkdir()
     data,payload=campaign(root)
@@ -211,6 +255,8 @@ def run(root,output):
     bind(source,payload,True)
     runtime=runtime_paths(ROOT)
     command=julia_command(ROOT,runtime,"-O2",str(Path(__file__).with_suffix(".jl")),str(source))
+    if prune:
+        command.append("--prune")
     bind(output/"launch.json",command,True)
     with (output/"worker.log").open("xb") as log:
         raw=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=log,cwd=ROOT,
@@ -229,6 +275,23 @@ def run(root,output):
                          allocated_bytes=median(native[k]["allocations"][m])) for m in MODES}
     report=dict(report=REPORT,engine="native_conditional_closure",signature=file_digest(source),
                 teacher=IDENTITY,order=initial,times=times,cases=games,**summarize(games))
+    if prune:
+        spec=json.loads(RECORD.read_bytes())
+        samples=[]
+        for w in spec["proofs"][:2]:
+            x=w["source"]
+            t=x["origins"]
+            samples.append((t["rows"],t["labels"],t["old"],[bytes.fromhex(f) for f in x["raw"]]))
+        work={"teachers":filter_count(samples)}
+        require(work["teachers"]["pruned"]==native["teachers"],"different source search")
+        reference={}
+        for k in ("prefix","new"):
+            work[k]=filter_count(case for game in report[k]["games"] for case in data[game][0].values())
+            require(work[k]["pruned"]==native[k]["work"],"different restored fields or costs")
+            bench=native[k]["prior"]
+            reference[k]={m:dict(elapsed_ns=bench["cost"][m],median_ns=median(bench["cost"][m]),
+                                 allocated_bytes=median(bench["allocations"][m])) for m in MODES}
+        report.update(engine="paired_conflict_filter",filter_work=work,unfiltered=reference)
     for label in ("prefix","new","without_largest","without_extra_game"):
         r=report[label]
         print(label,r["counts"],{m:n["reads"] for m,n in r["work"].items()},flush=True)
@@ -240,4 +303,5 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
     parser.add_argument("output",type=Path)
+    parser.add_argument("--prune",action="store_true")
     run(**vars(parser.parse_args()))
