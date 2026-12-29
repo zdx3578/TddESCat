@@ -47,7 +47,7 @@ def verify_service(decision, contract, event, check):
     issue, paid = decision["generated_route"], check["generated_route"]
     probe = probe_for(issue["before"], issue["offer"])
     companion(issue, decision["task_arbitration"])
-    require(issue["version"] in (1, 2) and issue["served"] is True and paid["served"] is True
+    require(issue["version"] in (1, 2, 3) and issue["served"] is True and paid["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_generated_route"
             and contract["subject"] == [probe["scope"]] and contract["queries"] == []
             and contract["before_ref"] == issue["before"] == paid["before"] == event["before_ref"]
@@ -330,6 +330,59 @@ def binding_proof(live, before, reads, caller_admitted, frame, forecast):
     return dict(effect_binding(live, forecast()), event=past)
 
 
+def opportunity(command, effect, last, history, width):
+    """Reconstruct whether another represented answer can change the empirical decision."""
+    old = last["reuse"]
+    if old is None or old["first"] or old["actual"] or old["prior"] or old["avoided"]:
+        return None
+    if (not old["same"] or old["previous"] != last["id"] or last["id"] != effect["id"]
+            or last["rivals"] != sorted(effect["rivals"]) or effect["phase"] or not effect["rivals"]):
+        return None
+    support = {r["value"]: r["sources"] for r in effect["evidence"]}
+    answers = sorted(support)
+    weights = [len(support[a]) for a in answers]
+    winner = effect["value"]
+    if sum(weights) != len(effect["sources"]) or any(
+            len(support[winner]) <= len(support[v])+1 for v in answers if v != winner):
+        return None
+    conditions = [[x, y, effect["prior"]] for x, y in effect["members"]]+sorted(effect["guards"])
+
+    def mismatch(ref):
+        frame = history[ref].prior
+        for x, y, value in conditions:
+            present = int(frame[x+width*y])
+            if present != value:
+                return [ref, x, y, value, present]
+        return None
+
+    for ref in old["opened"], old["event"]:
+        if ref not in support[winner] or ref not in history or history[ref].command != command or mismatch(ref):
+            return None
+    misses = []
+    for value in answers:
+        if value == winner:
+            continue
+        for ref in support[value]:
+            if ref not in history or history[ref].command != command:
+                return None
+            row = mismatch(ref)
+            if not row:
+                return None
+            misses.append(row)
+    if not misses:
+        return None
+    token = effect["prior"]*256+winner if winner != effect["prior"] else None
+    for ref, record in history.items():
+        if (record.command == command and not mismatch(ref)
+                and any(record.edits.get(x+width*y+1) != token for x, y in effect["members"])):
+            return None
+    scope = scope_of(dict(kind="experiment", command=command, plan=None, effect=effect))
+    return dict(key=use_key(command, effect), command=command, program=effect["id"], scope=scope,
+                opened=old["opened"], event=old["event"], first=old["first"], prior=old["prior"],
+                actual=old["actual"], avoided=old["avoided"], answers=answers, weights=weights,
+                post=[winner]*len(answers), misses=sorted(misses))
+
+
 class RouteReview:
     """An independent state machine. Only verified, issued events enter its history."""
 
@@ -347,6 +400,8 @@ class RouteReview:
         self.returned = {}
         self.paid = set()
         self.pending = {}
+        self.opportunities = {}
+        self.attempts = Counter()
         self.stats = defaultdict(lambda: dict(closed=0, used=0, avoided=0, events=[]))
 
     def align(self, samples, decision, before):
@@ -363,6 +418,84 @@ class RouteReview:
             self.reset()
         self.anchor = anchor
         return samples
+
+    def account(self, issue, checks, event):
+        paid = {c["id"]: c for c in checks}
+        for row in issue["predictions"]:
+            command = row["command"]
+            if command != issue["selected"]:
+                continue
+            for e in row["effects"]:
+                if e["phase"]:
+                    continue
+                reading = paid.get(e["id"])
+                if not reading:
+                    continue
+                key = reading["key"]
+                last = self.opportunities.pop(key, None)
+                if not e["rivals"]:
+                    continue
+                require(reading["id"] == e["id"] and len(reading["observed"]) == len(e["members"]),
+                        "incomplete forecast reuse")
+                actual = sum(v != e["value"] for v in reading["observed"])
+                rivals = sorted(e["rivals"])
+                reuse = None
+                if last is not None:
+                    require(event != last["event"], "duplicate forecast reuse")
+                    prior = sum(v != last["value"] for v in reading["observed"])
+                    reuse = dict(opened=last["event"], event=event, previous=last["id"],
+                                 same=last["rivals"] == rivals, first=last["actual"],
+                                 actual=actual, prior=prior, avoided=prior-actual)
+                self.opportunities[key] = dict(command=command, members=e["members"], id=e["id"],
+                                               guards=e["guards"], prior=e["prior"], value=e["value"],
+                                               rivals=rivals, actual=actual, event=event, reuse=reuse)
+
+    def rested(self, decision, frame, samples, projections, prefix, reads):
+        issue = decision["generated_route"]
+        expected = []
+        if self.opportunities and decision["task_arbitration"].get("remaining_actions", 2) > 1:
+            admitted = {action(r["action"]) for r in decision["candidates"]}
+            records = {s.event: s for s in samples if s.event in reads}
+            width = frame.shape[1]
+            ready = defaultdict(list)
+            for key, old in self.opportunities.items():
+                cmd, u = tuple(old["command"]), old["reuse"]
+                if (not u or u["first"] or u["prior"] or u["actual"] or not u["same"]
+                        or key in self.pending or cmd not in admitted
+                        or any(frame[y, x] != v for x, y, v in old["guards"])
+                        or any(frame[y, x] != old["prior"] for x, y in old["members"])):
+                    continue
+                ready[cmd].append((key, old))
+            for cmd, items in ready.items():
+                table = projections.get(cmd)
+                if table is None:
+                    focus = {x+1+width*y for _, item in items for x, y in item["members"]}
+                    table = frozen_effects(samples, frame, list(cmd), prefix=prefix, focus=focus)
+                for key, old in items:
+                    e = table.get(old["id"])
+                    if not e or use_key(list(cmd), e) != key:
+                        continue
+                    proof = opportunity(list(cmd), e, old, records, width)
+                    if proof and digest([proof["scope"], e["sources"], None]) not in self.failed:
+                        expected.append(proof)
+        reported = [r for r in issue["rested"] if "redirect" in r]
+        require(len(reported) <= 1, "charged multiple experiments to one decision")
+        if reported:
+            record, = reported
+            source = next((r for r in expected if r["key"] == record.get("key")), None)
+            selected = issue["offer"]
+            require(source is not None and selected and selected["kind"] == "experiment"
+                    and selected["scope"] not in {r["scope"] for r in expected}
+                    and selected["effect"]["phase"] == 0
+                    and len(selected["effect"]["members"]) == len(self.opportunities[source["key"]]["members"])
+                    and self.attempts[source["scope"]] == self.attempts[selected["scope"]]
+                    and self.stats[source["key"]]["avoided"] >= 0
+                    and self.stats[selected["trial"]["key"]]["avoided"] >= 0,
+                    "transferred an experiment outside its eligible class")
+            source.update(redirect=selected["scope"], attempts=self.attempts[source["scope"]])
+        require(issue["rested"] == sorted(expected, key=lambda p: p["key"])
+                and issue["experiments"] >= len(expected)+len(reported),
+                "changed first reuse or unjustified experimental transfer")
 
     def experiment(self, offer):
         trial, effect = offer["trial"], offer["effect"]
@@ -388,8 +521,9 @@ class RouteReview:
         before, selected = event["before_ref"], list(action(event["action"]))
         if self.version is None:
             self.version = issue["version"]
-        require(issue["version"] == self.version and self.version in (1, 2)
-                and ("answered" in issue) == (self.version == 2), "changed generated route journal")
+        require(issue["version"] == self.version and self.version in (1, 2, 3)
+                and ("answered" in issue) == (self.version >= 2)
+                and ("rested" in issue) == (self.version == 3), "changed generated route journal")
         require(issue["before"] == before and issue["selected"] == selected
                 and selected[0] in range(1, 7) and legal(selected, frame, menu)
                 and list(action(arb["choice"]["action"])) == selected, "wrong route prefix or command")
@@ -436,7 +570,9 @@ class RouteReview:
 
             proof = binding_proof(self.live, before, reads, admitted, frame, projection)
             require(issue.get("rebind") == proof, "different successor binding or omitted failed generator")
-        if self.version == 2:
+        if self.version == 3:
+            self.rested(decision, frame, samples, projections, prefix, reads)
+        if self.version >= 2:
             self.resolutions(issue, decision, frame, samples, projections, prefix, reads)
         if offer:
             p, = candidates
@@ -617,6 +753,7 @@ class RouteReview:
             error = int(np.count_nonzero(whole != frames[-1]))
         if paid:
             self.paid.add(paid["scope"])
+            self.attempts[paid["scope"]] += 1
             target = paid["effect"]["members"]
             if paid["kind"] == "prepare":
                 p = paid["plan"]
@@ -644,6 +781,8 @@ class RouteReview:
         withdrawn = paid["proof"] if paid and status in ("violated", "refuted") else None
         if withdrawn:
             self.failed.add(withdrawn)
+        if not cut and self.version == 3:
+            self.account(issue, checks, event_id)
         previous = self.pending.copy()
         closed, reused = self.close(issue, event_id, checks, cut, data["available_actions"])
         evidence = self.evidence(issue["offer"], previous, event_id, checks, closed, reused)
@@ -675,6 +814,10 @@ class RouteReview:
                    withdrawn=withdrawn, menu=prior["available_actions"], evidence=evidence,
                    answered=len(issue.get("answered", ())), version=issue["version"],
                    companion=issue.get("companion", False))
+        if self.version == 3:
+            row["rested"] = len(issue["rested"])
+            row["redirected"] = sum("redirect" in r for r in issue["rested"])
+            evidence["rested"] = next(iter(issue["rested"]), None)
         self.issued.append(row)
         return row
 
@@ -747,6 +890,8 @@ def summary(rows):
                       closed=r["closed"], reused=r["reused"], avoided=r["avoided"], progress=r["progress"],
                       withdrawn=int(bool(r["withdrawn"])), exact=int(r["error"] == 0),
                       outside=r["outside"] or 0, scoped=int(r["outside"] is not None))
+        if "rested" in r:
+            counts.update(rested=r["rested"], redirected=r["redirected"])
         if r["mode"]:
             counts["paired_"+r["mode"]] += 1
         if r["kind"]:

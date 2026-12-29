@@ -216,6 +216,7 @@ function information(answers,losses;weights=nothing)
 end
 
 include("GeneratedExperiments.jl")
+include("GeneratedUtility.jl")
 include("GeneratedHandoffs.jl")
 include("GeneratedSettlement.jl")
 end
