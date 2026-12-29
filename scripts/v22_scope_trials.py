@@ -8,7 +8,7 @@ from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
 from scripts.v22_fresh_readers import candidate_rows, evidence, prepare
 from scripts.v22_operational import require, digest
-from scripts.v22_reader_receipts import verified
+from scripts.v22_reader_receipts import source_binding, verified
 from scripts.v22_sdk_branches import TrialEnvironments, read_arm
 from tests.bench.v22_partition_audit import kernel
 from tests.bench.v22_reader_audit import words
@@ -54,8 +54,8 @@ def compare(questions, old, revised, answers):
 
 def execute(ctx, source):
     out = ctx.output
-    data = verified(source)
-    inputs = {k: data[k] for k in ("source", "commit", "seal", "arms")}
+    data = verified(source, consumer=out, stage="refine")
+    inputs = {k: data[k] for k in ("source", "commit", "seal", "arms", "binding")}
     panel = data["interventions"]
     inputs["interventions"] = digest(panel)
     save(out/"source.json", inputs)
@@ -137,6 +137,8 @@ def execute(ctx, source):
     replies = {(6, *xy): frame for xy, frame in images.items()}
     transfers = [branches.measure([rows], replies) for rows in programs]
     save(out/"outcomes.json", dict(answers=answers, counts=counts, trials=trials, generated=transfers))
+    require(source_binding(source, out, "refine") == data["binding"] and
+            json.loads((out/"source.json").read_bytes()) == inputs, "scope build changed after replay")
     summary = model["summary"]
     return dict(generated=transfers, source=inputs, reproduced=admission, changed=old["command"] != new["command"],
                 entry=seal, plan=schedule, levels=summary["depth"], aliases=summary["concrete_explanations"],
