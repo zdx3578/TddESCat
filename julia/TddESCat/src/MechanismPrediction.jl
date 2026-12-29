@@ -313,6 +313,8 @@ function effect_definition_groups(memo::EffectDefinitionMemo,head,guard)
     return current,get(memo.previous.hashes,key,nothing)
 end
 
+include("DefinitionDigests.jl")
+
 function effect_definition_pair(prefix,encoded::Vector{UInt8})
     expression_prefix=copy(prefix)
     SHA.update!(expression_prefix,encoded)
@@ -613,8 +615,15 @@ end
 
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope,recipes=nothing)
+    emit(prefix)=emit_effect_port_queries!(prefix,queries,retired,feedback,p,reads,guard_bytes,
+        predicate,truth,relation_reads,scope,recipes)
+    length(p.alternatives)>1 && return with_definition_prefix(emit,p.definition_head,guard_bytes)
+    emit(query_hash_prefix(p.definition_head,guard_bytes,","))
+end
+
+function emit_effect_port_queries!(definition_prefix,queries,retired,feedback,p,reads,guard_bytes,
+                                   predicate,truth,relation_reads,scope,recipes)
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
-    definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     isnothing(scope.attempted) || (scope.attempted[]+=2length(p.alternatives))
     plan=port_projection(queries,p,truth,definition_memo)
