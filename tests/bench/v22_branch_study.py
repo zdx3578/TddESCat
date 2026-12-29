@@ -13,6 +13,13 @@ from tests.bench.v22_method_chains import Direct
 from tests.bench.v22_ordered_panel import encode
 
 
+def unseen_input(b,row,screen):
+    """Include any selected screen column in the equality of the actual interface."""
+    sensors = [-p-1 for p in b.fields if p<0]
+    return not any(row==r and all(screen[j]==f[j] for j in sensors)
+                   for r,f in zip(b.rows,b.raw,strict=True))
+
+
 def select(rows):
     """Do not average different estimates for the same obligation."""
     candidates = [r for r in rows if r["answer"] is not None]
@@ -168,7 +175,7 @@ class Study:
             call = dict(name=t["id"],instance=key,row=x,member=n)
             calls.append(call)
             proof = proposal(b,x,screen,self.rule["program"])
-            require(proof["joined"] is None and x not in b.rows, "unpaid role was already covered")
+            require(proof["joined"] is None and unseen_input(b,x,screen), "unpaid role was already covered")
             if z["answer"] is not None:
                 self.first.setdefault("prediction",seq)
                 c["attempted"] += 1
