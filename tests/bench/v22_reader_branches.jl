@@ -9,7 +9,7 @@ const T=TddESCat
 const G=T.GeneratedReads
 const A=T.AdjacentEffects
 
-function learn(panel)
+function observations(panel)
     frame=T.matrix_frame(panel["frame"])
     before=T.semantic_hash(panel["frame"])
     menu=unique(Int[first(r["command"]) for r in panel["arms"]])
@@ -20,8 +20,9 @@ function learn(panel)
         ref=T.semantic_hash((before,arm))
         push!(changes,A.action_frame_diff(ref,before,c,frame,frames;menu))
     end
-    G.transfer_program(changes)
+    changes
 end
+learn(panel)=G.transfer_program(observations(panel))
 
 function run(input,target,output)
     training=T.content_hash_file(input)

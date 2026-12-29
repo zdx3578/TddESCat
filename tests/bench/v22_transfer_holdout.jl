@@ -9,28 +9,29 @@ const S=TransferScopeTrials
 const T=S.T
 const G=S.G
 
-bucket(order,c,n)=mod(searchsortedfirst(order,c)-1,n)+1
+stamp(c,hashed)=hashed ? T.semantic_hash(c) : c
+bucket(order,c,n,hashed)=mod(searchsortedfirst(order,stamp(c,hashed))-1,n)+1
 command(c)=Tuple(Int.(c))
 
-function train(panels,n)
-    order=sort!(unique(G.Command[command(a["command"]) for p in panels for a in p["arms"]]))
+function train(panels,n;builder=S.learn,hashed=false)
+    order=sort!(unique([stamp(command(a["command"]),hashed) for p in panels for a in p["arms"]]))
     length(order)>=n>1 || error("Invalid number of disjoint groups")
     phases=NamedTuple[]
     for k in 1:n
         kept=[Dict("frame"=>p["frame"],
-            "arms"=>filter(a->bucket(order,command(a["command"]),n)!=k,p["arms"])) for p in panels]
+            "arms"=>filter(a->bucket(order,command(a["command"]),n,hashed)!=k,p["arms"])) for p in panels]
         active=findall(p->!isempty(p["arms"]),kept)
-        models,rules=S.learn(kept[active])
+        models,rules=builder(kept[active])
         push!(phases,(;k,active,training=T.semantic_hash(kept[active]),models,rules))
     end
     order,phases
 end
 
-function predict(order,phases,request,n)
+function predict(order,phases,request,n;hashed=false)
     answers=NamedTuple[]
     for p in phases
         fold=copy(request)
-        fold["commands"]=filter(c->bucket(order,command(c),n)==p.k,request["commands"])
+        fold["commands"]=filter(c->bucket(order,command(c),n,hashed)==p.k,request["commands"])
         claims=S.predict(p.models,p.rules,fold)
         models=T.semantic_hash.(p.models)
         push!(answers,(;p.k,p.active,p.training,models,p.rules,claims,commands=fold["commands"]))

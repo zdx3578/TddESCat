@@ -1,7 +1,7 @@
 # Independent interventions branch from a single confirmed predecessor.
 # Never append these siblings to a sequential history. Shared member sets
 # are inferred from every raw pixel, not a test harness's selected roots.
-function transfer_program(changes)
+function transfer_observations(changes;changed_only=false)
     isempty(changes) && error("Missing intervention panel")
     panel=first(changes)
     frame=panel.initial
@@ -29,6 +29,9 @@ function transfer_program(changes)
         all(t->t[3]==prior,shape) || error("Incorrect input fiber")
         answers=Dict{Command,Vector{Point}}()
         for (i,c) in pairs(commands)
+            # A connected-domain search starts only from changed members.
+            # Other observed addresses remain reconstructible from commands.
+            changed_only && iszero(block.answers[i]) && continue
             # A click is typed by the public point it binds. Translation
             # preserves that point relative to an entire observed member.
             key=first(c)==6 ? (6,c[2]-u,c[3]-v) : c
@@ -36,6 +39,11 @@ function transfer_program(changes)
         end
         push!(get!(Vector{NamedTuple},classes,shape),(;origin=(u,v),answers))
     end
+    (;before=panel.before,events,commands,classes)
+end
+
+function transfer_program(changes)
+    (;before,events,classes)=transfer_observations(changes)
     charts=NamedTuple[]
     for (shape,instances) in sort!(collect(classes);by=first)
         length(instances)>1 || continue
@@ -53,7 +61,7 @@ function transfer_program(changes)
         id=semantic_hash((shape,origins,readings,events))
         push!(charts,(;id,shape,origins,readings))
     end
-    (;before=panel.before,events,charts)
+    (;before,events,charts)
 end
 
 function transfer_apply(program,frame,commands)

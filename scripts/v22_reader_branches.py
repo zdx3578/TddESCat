@@ -24,7 +24,7 @@ def original_panel():
     return dict(frame=frame, arms=[dict(command=[6, *point], frames=frames) for point, frames in rows])
 
 
-def charts(panel):
+def observed_roles(panel):
     """Dense endpoint histories, independent of the native incremental quotient."""
     frame = np.asarray(panel["frame"], dtype=np.uint8)
     before = digest(panel["frame"])
@@ -50,6 +50,11 @@ def charts(panel):
         u, v = min(cells)
         shape = tuple((x-u, y-v, prior) for x, y in sorted(cells))
         classes[shape][u, v] = outcomes
+    return before, events, commands, classes
+
+
+def charts(panel):
+    before, events, commands, classes = observed_roles(panel)
     found = []
     for shape, instances in sorted(classes.items()):
         if len(instances) <= 1:
@@ -162,7 +167,7 @@ def schedule(ctx, prefix, commands, *, extra=None):
         script = "v22_reader_branches.jl"
     else:
         from scripts.v22_transfer_plan import launch_files
-        paths = [root/name for name in launch_files()]
+        paths = [root/name for name in launch_files(components=True)]
         script = "v22_transfer_plan.jl"
     argv = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"tests/bench"/script), *map(str, paths))
     with (root/"branch-model.log").open("xb") as log:

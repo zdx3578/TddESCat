@@ -3,14 +3,16 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 
+from scripts import v22_partial_roles as partial
 from scripts.v21_capture_identity import action_category_identity
 from scripts.v22_operational import digest, require
 from scripts.v22_reader_branches import charts, proposals
 from scripts.v22_transfer_scope import audit, audit_holdout, evidence_overlap, grouped, ablate, held_scores
 
 
-def launch_files():
-    return ("panels.json", "binding.json", "branch-model.json", "scope-model.json", "scope-holdout.json")
+def launch_files(*, components=False):
+    common = ("panels.json", "binding.json", "branch-model.json", "scope-model.json", "scope-holdout.json")
+    return common+("scope-components.json",) if components else common
 
 
 @dataclass(frozen=True)
@@ -21,16 +23,21 @@ class Plan:
     held: list
     sizes: list
     overlap: dict
+    projections: list | None = None
+    diagnostics: list | None = None
 
     @property
     def commitment(self):
-        return dict(version=1, commands=len(self.request["commands"]), binding=digest(self.request),
+        seal = dict(version=1, commands=len(self.request["commands"]), binding=digest(self.request),
                     files=digest(self.files), projection=digest(self.issued), holdout=digest(self.held),
                     splits=digest(self.sizes), overlap=digest(self.overlap))
+        if self.projections is not None:
+            seal.update(version=2, components=digest(self.projections), omissions=digest(self.diagnostics))
+        return seal
 
 
-def checked(root, ticket):
-    require(set(ticket) == set(launch_files()), "missing role files")
+def checked(root, ticket, *, components=False):
+    require(set(ticket) == set(launch_files(components=components)), "missing role files")
 
     def read(name):
         data = (root/name).read_bytes()
@@ -46,29 +53,44 @@ def checked(root, ticket):
             "changed role baseline")
     audit(panels, issued, request)
     held, sizes = audit_holdout(panels, request, issued, holdout)
-    return Plan(ticket.copy(), request, issued, held, sizes, evidence_overlap(panels, request, issued))
+    projections = diagnostics = None
+    if components:
+        extended = read("scope-components.json")
+        require(set(extended) == {"n", "training", "application", "backend", "answers", "control"} and
+                all(extended[k] == issued[k] for k in ("training", "application", "backend")),
+                "different component sources")
+        projections = partial.verify(panels, request, extended)
+        require(projections[0]["prior"] == held, "different ordered control")
+        diagnostics = partial.diagnose(panels, request, issued["claims"], projections)
+    return Plan(ticket.copy(), request, issued, held, sizes, evidence_overlap(panels, request, issued),
+                projections, diagnostics)
 
 
 def settle(plan, commitment, replies):
-    """Only score the two original projections, on the same complete receipts."""
+    """Score only the signed projections, on the same complete receipts."""
     require(commitment == plan.commitment, "role commitment changed after signing")
     require(list(replies) == list(map(tuple, plan.request["commands"])), "different issued commands")
     claims = plan.issued["claims"]
-    return dict(mode="precommitted", authority=False, ordinary_credit=False, commitment=commitment,
-                overlap=plan.overlap, summary=grouped(claims, replies),
-                holdout=dict(folds=plan.sizes, **held_scores(claims, plan.held, replies)),
-                deletion=ablate(plan.issued, plan.request, replies))
+    result = dict(mode="precommitted", authority=False, ordinary_credit=False, commitment=commitment,
+                  overlap=plan.overlap, summary=grouped(claims, replies),
+                  holdout=dict(folds=plan.sizes, **held_scores(claims, plan.held, replies)),
+                  deletion=ablate(plan.issued, plan.request, replies))
+    if plan.projections is not None:
+        result["components"] = partial.compare(claims, plan.projections, plan.diagnostics, replies)
+    return result
 
 
 def verify(root, manifest, request, actual, recorded, replies):
-    enabled = "v22_transfer_plan.jl" in manifest["verifier"]["benchmarks"]
+    builds = manifest["verifier"]["benchmarks"]
+    enabled = "v22_transfer_plan.jl" in builds
+    components = "v22_partial_roles.jl" in builds
     generated = request["generated"]
     if not enabled:
-        require("scope" not in request and "scope-model.json" not in generated and
-                "scope-holdout.json" not in generated and actual is None and recorded is None,
+        require(not components and "scope" not in request and actual is None and recorded is None and
+                {"scope-model.json", "scope-holdout.json", "scope-components.json"}.isdisjoint(generated),
                 "unsigned projection in a historical stage")
         return None
     require("scope" in request and actual is not None and recorded is not None, "missing precommitted scope")
-    result = settle(checked(root, generated), request["scope"], replies)
+    result = settle(checked(root, generated, components=components), request["scope"], replies)
     require(actual == recorded == result, "changed role scope after settlement")
     return result

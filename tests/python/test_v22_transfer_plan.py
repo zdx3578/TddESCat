@@ -78,3 +78,52 @@ class RolePlan(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "changed", checked, root, ticket)
             ticket[path.name] = file_digest(path)
             self.assertRaisesRegex(ValueError, "misassigned", checked, root, ticket)
+
+    def test_component_edges_and_hash_control_are_signed_before_settlement(self):
+        from scripts.v22_partial_roles import compile_roles, partitions
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ticket = make(root)
+            self.assertRaisesRegex(ValueError, "missing", checked, root, ticket, components=True)
+            panels = json.loads((root/"panels.json").read_bytes())
+            req = json.loads((root/"binding.json").read_bytes())
+            native = dict(training=ticket["panels.json"], application=ticket["binding.json"],
+                          backend=action_category_identity(), n=5, answers=[], control=[])
+            for hashed in (False, True):
+                plans = []
+                for k, active, training, query in partitions(panels, req, 5, hashed):
+                    m, rules = compile_roles(training)
+                    meta = dict(k=k, active=active, training=digest(training), commands=query["commands"])
+                    plans.append(dict(**meta, models=list(map(digest, m)), rules=rules,
+                                      claims=predict(m, rules, query), sections=m[0]["sections"]))
+                    if hashed:
+                        native["control"].append(dict(**meta, **program(training, query)))
+                native["answers"].append(dict(hashed=hashed, plans=plans))
+            path = root/"scope-components.json"
+
+            def sign(payload):
+                path.write_text(json.dumps(payload))
+                ticket[path.name] = file_digest(path)
+                return checked(root, ticket, components=True)
+
+            plan = sign(native)
+            self.assertEqual(set(launch_files(components=True)), set(ticket))
+            request = dict(generated=ticket, scope=plan.commitment)
+            replies = {(6, 2, 0): None, (6, 1, 0): None}
+            result = settle(plan, plan.commitment, replies)
+            self.assertEqual(result["commitment"]["version"], 2)
+            self.assertTrue(all(c["combined"]["bound"] == c["combined"]["unknown"] for c in result["components"]))
+            builds = {"v22_transfer_plan.jl": "hash", "v22_partial_roles.jl": "hash"}
+            manifest = dict(verifier=dict(benchmarks=builds))
+            self.assertEqual(verify(root, manifest, request, result, result, replies), result)
+            builds.pop("v22_partial_roles.jl")
+            self.assertRaises(ValueError, verify, root, manifest, request, result, result, replies)
+            plan.projections[1]["combined"].append({})
+            self.assertRaisesRegex(ValueError, "commitment", settle, plan, request["scope"], replies)
+            forged = deepcopy(native)
+            forged["answers"][1]["plans"][0]["sections"].append({"edges": [[1, 2, 1]]})
+            self.assertRaisesRegex(ValueError, "incidence", sign, forged)
+            forged = deepcopy(native)
+            forged["control"][0]["training"] = native["training"]
+            self.assertRaisesRegex(ValueError, "control", sign, forged)
+            self.assertRaisesRegex(ValueError, "sources", sign, dict(native, answers_hint=[]))
