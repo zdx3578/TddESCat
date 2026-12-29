@@ -471,8 +471,16 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     readers=Dict{String,Vector{Vector{Any}}}()
     conditions=Dict{String,RevisionConditionBytes}()
     readings=RevisionReadings()
+    equal_pairs=shared_candidates=compared_candidates=0
     for (prior,model) in pairs_to_check
         (isnothing(prior) || prior===model) && continue
+        same=unchanged_revision_inputs!(readings,prior,model)
+        if !isnothing(same)
+            equal_pairs+=1
+            shared_candidates+=same.shared
+            compared_candidates+=same.total-same.shared
+            continue
+        end
         prior_numeric=revision_readings!(readings,prior)
         next_numeric=revision_readings!(readings,model)
         parent=mechanism_version(prior,prior_numeric,readings)
@@ -500,6 +508,11 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     count_work!("revision_semantic_columns",length(readings.semantic_text))
     count_work!("revision_numeric_claims",readings.claims)
     count_work!("revision_numeric_expressions",length(readings.expressions))
+    # These counts concern raw candidates in unchanged pairs. They include
+    # out-of-scope claims and cannot be added to the qualified term count.
+    count_work!("revision_unchanged_pairs",equal_pairs)
+    count_work!("revision_shared_candidates",shared_candidates)
+    count_work!("revision_equal_candidates",compared_candidates)
     isempty(readers) && return revisions
     count_work!("revision_condition_encodings",length(conditions))
     count_work!("revision_condition_reuses",2length(revisions)-length(conditions))

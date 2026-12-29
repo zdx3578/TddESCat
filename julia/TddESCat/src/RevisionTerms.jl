@@ -165,6 +165,98 @@ function revision_row!(work,row)
     work.rows[frozen]=numeric_row_version(row)
 end
 
+# Decide version equality before allocating sorted syntax. This proof is
+# local to the two read-only owners being compared. A different key order
+# merely falls back to full construction. No verdict, source or permission
+# is ever transferred between owners.
+function same_revision_claim(a,b,k,x,h,y,images)
+    k isa ScalarClaimKey && h isa ScalarClaimKey && k==h || return false
+    x===y || valid_numeric_claim(a,x,images)==valid_numeric_claim(b,y,images)
+end
+
+# A grammar step can enqueue new programs without establishing them. Prove
+# that the smaller table is a subset and *each* additional claim is still
+# unqualified. The larger table can be either owner, including withdrawal.
+function revision_extension(a,b,k,x,images)
+    k isa ScalarClaimKey || return -1
+    h=getkey(b.claims,k,nothing)
+    if isnothing(h)
+        return valid_numeric_claim(a,x,images) ? -1 : 0
+    end
+    same_revision_claim(a,b,k,x,h,b.claims[h],images) ? 1 : -1
+end
+
+function same_revision_frontier!(work,a,b)
+    a===b && return true
+    a.order==b.order || return false
+    for event in a.order
+        x,y=a.rows[event],b.rows[event]
+        x===y || revision_row!(work,x)==revision_row!(work,y) || return false
+    end
+    a.claims===b.claims && return true
+    if length(a.claims)!=length(b.claims)
+        large,small=length(a.claims)>length(b.claims) ? (a,b) : (b,a)
+        matches=0
+        for (k,x) in large.claims
+            found=revision_extension(large,small,k,x,work.histories)::Int
+            found<0 && return false
+            matches+=found
+        end
+        return matches==length(small.claims)
+    end
+    for ((k,x),(h,y)) in zip(a.claims,b.claims)
+        same_revision_claim(a,b,k,x,h,y,work.histories) || return false
+    end
+    true
+end
+
+# An unchanged colour guard can have thousands of offsets. Compare these
+# concrete ordered fields before building records. Unsupported or different
+# forms go through the complete version computation. No numerical coercion
+# is possible in the typed Pixel and Int vectors below.
+same_revision_atom(x,y)=x===y
+same_revision_atom(x::ComponentColor,y::ComponentColor)=
+    x.at==y.at && x.pigment==y.pigment && x.offsets==y.offsets
+same_revision_atom(x::HistorySuffix,y::HistorySuffix)=x.actions==y.actions
+function same_revision_atom(x::CompetingGuards,y::CompetingGuards)
+    a,b=x.alternatives,y.alternatives
+    length(a)==length(b) && all(same_revision_atoms(u,v) for (u,v) in zip(a,b))
+end
+function same_revision_atoms(a,b)
+    a===b || length(a)==length(b) && all(same_revision_atom(x,y) for (x,y) in zip(a,b))
+end
+
+# Only model-local observations outside the version (e.g. another unknown
+# trial) may differ. Shared frontiers need no visits to the grammar. For
+# separately restored tables, check every key and its qualification first.
+function unchanged_revision_inputs!(work,prior,model)
+    left,right=prior.rule.effects,model.rule.effects
+    length(left)==length(right) && prior.rule.id==model.rule.id || return nothing
+    total=shared=0
+    for (x,y) in zip(left,right)
+        a,b=x.numeric,y.numeric
+        if isnothing(a) || isnothing(b)
+            a===b || return nothing
+            continue
+        end
+        a===b || a.order==b.order || return nothing
+        n=length(a.claims)+length(b.claims)
+        total+=n
+        a===b && (shared+=n)
+    end
+    total>0 || return nothing
+    same_revision_atoms(prior.condition.atoms,model.condition.atoms) || return nothing
+    # Compare the rest of the same version prefix with a common placeholder
+    # for the atom lists whose identical records were just proved.
+    JSON.json(mechanism_version_prefix(prior,nothing))==
+        JSON.json(mechanism_version_prefix(model,nothing)) || return nothing
+    for (x,y) in zip(left,right)
+        isnothing(x.numeric) && continue
+        same_revision_frontier!(work,x.numeric,y.numeric) || return nothing
+    end
+    (;total,shared)
+end
+
 # Specialize on the concrete program, guard and claim layout at the
 # boundary of ScalarFrontier.claims, whose public table is heterogeneous.
 function revision_claim_slot!(work,frontier,key,claim)
