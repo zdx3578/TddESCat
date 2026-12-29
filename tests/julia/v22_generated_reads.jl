@@ -215,11 +215,31 @@ end
     @test all(r->all(e->e.value!=4,r.effects),T.discovery_requirements(d,obs([d.frame],1),"e3"))
 end
 
+@testset "同一证据纤维只核算一次，逐命令和新事件重新绑定" begin
+    d=G.History()
+    G.begin!(d,"a",UInt8[1 1 1])
+    for (before,event,cmd,value) in (("a","b",1,2),("b","c",2,1))
+        G.advance!(d,A.action_frame_diff(event,before,(cmd,-1,-1),d.frame,[fill(UInt8(value),1,3)]))
+    end
+    answers=only(d.groups).answers
+    a=G.query(d,(1,-1,-1),answers)
+    @test a.status=="known" && a.active==[1] && only(a.steps).alternatives==[(0,i) for i in 0:3]
+    b=G.query(d,(2,-1,-1),answers)
+    @test b.status=="known" && b.active==[2] && only(b.steps).removed==1
+    @test length(d.port_groups)==1 && length(d.gains)==1
+    @test length(d.port_groups[(1,2)].representatives)==2
+    G.advance!(d,A.action_frame_diff("d","c",(1,-1,-1),d.frame,[UInt8[1 2 2]]))
+    @test isempty(d.port_groups) && isempty(d.gains)
+    @test G.query(d,(1,-1,-1),first(d.groups).answers).status!="known"
+end
+
 @testset "保持全部合取限制，按请求改绑，不展开独立分支的乘积" begin
     conditions=[[i,i+1] for i in 1:2:99]
     columns=[Int[1;[Int(j ∉ edge) for edge in conditions]] for j in 1:100]
     N.with_backend(N.contract()) do
+        initial=N.CHANNEL[].kernel.sequence
         raw=G.prove_conditions(columns,conditions)
+        @test N.CHANNEL[].kernel.sequence-initial==1
         @test raw.status=="factored"
         @test length(raw.minimal)<=51
         @test all(key->length(key)==50 && all(e->!isdisjoint(key,e),conditions),raw.minimal)
