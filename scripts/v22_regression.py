@@ -96,7 +96,7 @@ class Checks:
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
                                                 "TDDE_OBSERVATION_CASE", "TDDE_TRANSLATED_ROLE",
-                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
+                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS", "TDDE_LIFT_CASE",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
                                                 "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
@@ -143,6 +143,8 @@ class Checks:
             env["TDDE_TRANSLATED_ROLE"] = str(self.root/"translated-role.json")
         elif name == "v21_repeated_coverage":
             env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
+        elif name == "v21_lift_conflicts":
+            env["TDDE_LIFT_CASE"] = str(self.root/"joint-lift.json")
         elif name == "v21_order_context":
             env["TDDE_CONTEXT_CASE"] = str(self.root/"context.json")
         elif name == "v18_partition_rewrite":
@@ -220,7 +222,7 @@ class Checks:
             ("v22_role_pushout",), ("v22_rigid_ports",), ("v21_response_composites",), ("v21_rigid_supports",),
             ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v19_numeric_partitions",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
-            ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
+            ("v21_lift_conflicts",), ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
@@ -288,6 +290,10 @@ class Checks:
         relation = (out/"relation-receipts.log").read_text()
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
+        from scripts.v22_capabilities import paired_receipts
+        self.run("lift-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_lift_conflicts"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_LIFT_CASE=str(out/"joint-lift.json")))
+        paired_receipts(out, "lift-receipts", self.results["lift-receipts"], (out/"lift-receipts.log").read_bytes())
         self.run("forecast-receipts", [*PY, "-m", "unittest", "-v",
                                        "tests.python.test_v22_native_effects.ForecastReceipts"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_SELF_FORECAST=str(out/"self-forecast.json")))

@@ -610,6 +610,9 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "lift-receipts": (("test_v21_lift_conflicts",), {"joint-lift.json"},
+                      {"test_v21_lift_conflicts.JointLiftTests.test_all_pairs_overlap_but_the_full_group_is_distinguished",
+                       "test_v21_lift_conflicts.JointLiftTests.test_live_julia_handoff"}),
     "forecast-receipts": (("test_v22_native_effects.ForecastReceipts",),
                           {"self-forecast.json"},
                           {"test_v22_native_effects.ForecastReceipts.test_held_out_parent_errors"}),

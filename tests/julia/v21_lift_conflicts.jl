@@ -103,6 +103,10 @@ end
                 assess_use=_->error("Group probe wrongly required a control prediction"))
         end
         @test_throws ErrorException arbitrate(merge(tagged,(control_use=(;grant=nothing),)))
+        wrong=merge(item,(action=Dict("id"=>6,"x"=>1,"y"=>1),))
+        @test wrong.action!=item.action
+        @test_throws ErrorException arbitrate(merge(tagged,(item=wrong,)))
+        @test_throws ErrorException arbitrate(merge(tagged,(note=merge(tagged.note,Dict("status"=>"ready")),)))
         arb=arbitrate(tagged)
         @test arb.goal_offer===tagged && arb.choice.action==item.action
         candidate=only(c for c in arb.candidates if hasproperty(c,:lift_probe))
