@@ -4,6 +4,8 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+import ..TddESCat
+using ..TddESCat: GeneratedRoutes
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
@@ -392,11 +394,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     projection_cache=ProjectionCache()
     adjacent_memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
     position_cache=Ref{Any}(nothing)
+    generated_enabled=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION &&
+        isdefined(TddESCat,:discovery_forecasts)
+    generated_routes=isnothing(restored) ? GeneratedRoutes.Memory() :
+        get(restored.state,:generated_routes,GeneratedRoutes.Memory())
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
     current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
-        common_control,numeric_history_version=NUMERIC_HISTORY_VERSION,
+        common_control,generated_routes,numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
@@ -877,7 +883,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         empty_followups=object_probes && relation_tasks ? Set{PublicActionKey}() : nothing
         interventions = if object_probes
             intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
-                explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
+                explore=!frozen,goal_learning=relation_goals,confirmed_count=count,adaptive=generated_enabled,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view,empty_followups)
         elseif !frozen && services.allow.primitive
@@ -1133,6 +1139,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             push!(relation_offers,joint_trial.offer)
         end
         arbitration_phase!("effect_invention")
+        active_discovery=(@isdefined discovery) ? discovery : nothing
+        generated=if generated_enabled && !isnothing(active_discovery)
+            commands=[action_key(r.action) for r in decision.ranked]
+            forecasts=TddESCat.discovery_forecasts(active_discovery,obs,rec.before_ref,commands)
+            needs=remaining>1 ? TddESCat.discovery_requirements(active_discovery,obs,rec.before_ref) : ()
+            GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;
+                invalid=knowledge.dependencies.invalid)
+        end
+        generated_offers=isnothing(generated) ? () : generated.offers
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
                 admitted_only=get(session_contract,"phase_branch_version",0) in (1,2),
@@ -1159,7 +1174,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             finite_route=action_comparison && compact_version==2,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
-            control_collection,construction_offers,effect_offers,window_history,preservation,preservation_feedback_version,
+            control_collection,construction_offers,effect_offers,generated_offers,window_history,preservation,preservation_feedback_version,
             service_projection=isnothing(endpoint_projections) ? nothing : NativeActionCategory.projection,
             control_routing,revisits,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
@@ -1193,6 +1208,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("prediction")
         prediction_started = time_ns()
         selected = arbitration.choice
+        generated_record=isnothing(generated) ? nothing : GeneratedRoutes.freeze(generated,arbitration;
+            lookup=extra->TddESCat.discovery_forecasts(active_discovery,obs,rec.before_ref,extra))
         if !isnothing(comparison) && selected.action != comparison.action
             comparison = nothing
         end
@@ -1311,6 +1328,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
+        isnothing(generated_record) || union!(plan_reads,generated_record.reads)
         effect_cursor=goal_selected ? get(arbitration.goal_offer,:effect_cursor,nothing) : nothing
         if !isnothing(effect_cursor)
             for model in knowledge.active
@@ -1585,6 +1603,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        isnothing(generated_record) || (decision_record["generated_route"]=generated_record)
         isnothing(task_review) || (decision_record["controller_review"]=task_review)
         if !isnothing(role_admission)
             decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)

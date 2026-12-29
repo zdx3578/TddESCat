@@ -4,7 +4,8 @@ Only the existing arbiter and the public permission handler may issue commands.
 All inputs to the finite diagrams are values available at the sealed prefix.
 """
 module GeneratedRoutes
-using ..TddESCat: NativeActionCategory, AdjacentEffects
+using ..TddESCat: NativeActionCategory, AdjacentEffects, semantic_hash, action_key, click_action,
+    service_question_key, grid_to_screen, receipt_query_boundary, action_object_owner, response_source_roots
 const N=NativeActionCategory
 const A=AdjacentEffects
 const Command=NTuple{3,Int}
@@ -213,4 +214,10 @@ function information(answers,losses;weights=nothing)
     gain=max(0.0,before-after)
     (;groups,changes=gain>0,before,after,gain)
 end
+
+include("GeneratedExperiments.jl")
+include("GeneratedHandoffs.jl")
+include("GeneratedSettlement.jl")
 end
+
+const GeneratedRouteJournal=GeneratedRoutes.GeneratedRouteJournal

@@ -208,7 +208,7 @@ class Checks:
             ("v22_response_calibration",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
-            ("v22_generated_control",),
+            ("v22_generated_control",), ("v22_generated_routes",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap), ("v22_frame_repair", self.gap),

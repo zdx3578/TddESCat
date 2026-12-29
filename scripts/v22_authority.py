@@ -38,6 +38,13 @@ def rights(decision):
     if transfer.get("version") == 2:
         version = digest([transfer["active"], transfer["archived"]])
         witnesses.append(dict(kind=4, scope=None, version=version, count=0))
+    generated = decision.get("generated_route")
+    if generated is not None:
+        reads = generated["reads"]
+        require(reads == sorted(set(reads)) and generated["scope"] == digest(reads),
+                "incorrect generated source scope")
+        if reads:
+            witnesses.append(dict(kind=5, scope=None, version=generated["scope"], count=0))
     return witnesses
 
 

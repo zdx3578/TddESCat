@@ -69,7 +69,7 @@ function project_exploration(admissible,priority,ready,settings)
     pending_history(p)=p.source==:relation && p.reason=="test_history_response" &&
         !(fresh && action_key(p.action) in reproduced && observational_history_start(p))
     protected(p)=p.control || p.source==:repeat_confirmation ||
-        hasproperty(p,:common_probe) || hasproperty(p,:endpoint_repetition) ||
+        hasproperty(p,:common_probe) || fresh_measurement(p) ||
         hasproperty(p,:permutation_probe) || hasproperty(p,:goal_continuation) ||
         hasproperty(p,:visual_continuation) || pending_history(p)
     retained(p)=action_key(p.action) ∉ resolved || protected(p)

@@ -1,0 +1,200 @@
+module GeneratedRouteTests
+
+using TddESCat, Test
+const T=TddESCat
+const G=T.GeneratedRoutes
+const N=T.NativeActionCategory
+const front=UInt8[1 1 3; 4 4 5]
+const arm=(1,-1,-1)
+const role=(2,-1,-1)
+const click=(6,2,1)
+const menu=[arm,role,click]
+const pair=[(0,0),(1,0)]
+const reads=["start","u","v","w","before"]
+action(c)=first(c)==6 ? T.click_action(c[2:3]) : Dict("id"=>first(c))
+obs(frame=front;frames=[frame],command=role,level=0,state="NOT_FINISHED") =
+    T.PublicObservation("opaque","same",frames,state,level,1,action(command),[1,2,6,7],false)
+function effect(id,prior,value,src;members=pair,guards=NTuple{3,Int}[],phase=0,other=nothing)
+    evidence=NamedTuple[(;value,sources=[src])]
+    isnothing(other) || push!(evidence,(;value=other,sources=["w"]))
+    rivals=Int[e.value for e in evidence if e.value!=value]
+    (;id,members,prior,value,phase,guards,rivals,evidence,sources=sort!([s for e in evidence for s in e.sources]))
+end
+row(c,es...;before="before",history=reads)=(;command=c,before,reads=history,effects=NamedTuple[es...])
+entry(o,before)=(;observation=o,event=Dict("event_id"=>before))
+next(o,e="after";before="before")=(;observation=o,event=Dict("before_ref"=>before,"event_id"=>e))
+function vote(route;base=role)
+    T.task_arbitration((;action=action(base),reason="coverage"),nothing,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false,
+        generated_offers=route.offers,compatible_service_votes=true,source_routes=true)
+end
+function freeze(route;base=role)
+    ar=vote(route;base)
+    order=G.freeze(route,ar)
+    @test order.before==route.before
+    @test order.selected==T.action_key(ar.choice.action) && !ar.choice.control
+    @test !order.changed || order.without!=order.selected
+    order
+end
+prepare(book,rows,requires=();o=obs(),before="before",commands=menu,remaining=8,kw...)=
+    G.prepare(book,o,before,commands,rows,requires,remaining;kw...)
+
+function test_routes()
+    N.begin_dispatch!()
+    a=effect("a",1,2,"u")
+    r=effect("r",2,1,"v";guards=[(0,0,2),(1,0,2),(2,0,3)])
+    clash=effect("rival",1,2,"u";other=7)
+    guarded=UInt8[2 2 3;4 4 5]
+    @testset "实验按实际菜单与前提开放，不以奇偶、模七或平方步数控制" begin
+        memory=T.InterventionMemory()
+        ranked=[(;action=action(c),rank=i) for (i,c) in enumerate([menu;(7,-1,-1)])]
+        choice(n)=T.intervention_offers(memory,(),obs(),ranked,Dict();explore=true,goal_learning=false,
+            confirmed_count=n,adaptive=true)
+        active=choice(0)
+        @test all(i->choice(i)==active,1:15)
+        @test [p.action["id"] for p in active]==[1,2,6]
+        result=T.observe_intervention!(memory,first(active),entry(obs(),"before"),next(obs(;command=arm)),
+            (;effects=());ordinal=1,adaptive=true)
+        @test result.schedule.outcome==:unchanged && result.schedule.eligible_at==1
+        @test first(choice(1)).action==action(arm)
+    end
+    if isdefined(T,:GeneratedReads)
+        @testset "从学习到的后继定义域发现下一项真实调用，不传判断列" begin
+            d=T.GeneratedReads.History()
+            initial=copy(front)
+            changed=UInt8[2 2 3;4 4 5]
+            T.GeneratedReads.begin!(d,"e0",initial)
+            function learn!(i,cmd,from,to)
+                diff=T.AdjacentEffects.action_frame_diff("e$i","e$(i-1)",cmd,from,[to])
+                T.GeneratedReads.advance!(d,diff)
+            end
+            learn!(1,arm,initial,changed)
+            learn!(2,role,changed,initial)
+            now=obs(initial)
+            reader=T.discovery_forecasts(d,now,"e2",[arm,role])
+            needs=T.discovery_requirements(d,now,"e2")
+            @test reader[1].effects[1].value==2 && !isempty(needs)
+            journal=G.Memory()
+            task=prepare(journal,reader,needs;before="e2",o=now,commands=[arm,role])
+            @test task.offer.kind=="prepare" && task.offer.plan.caller==role
+            locked=freeze(task)
+            @test locked.changed && locked.served && locked.selected==arm
+            prior=entry(now,"e2")
+            arrived=next(obs(changed;command=arm),"e3";before="e2")
+            tested=G.settle!(journal,locked,prior,arrived)
+            @test tested.handoff.status=="ready"
+            learn!(3,arm,initial,changed)
+            forecast=T.discovery_forecasts(d,arrived.observation,"e3",[arm,role])
+            request=prepare(journal,forecast;before="e3",o=arrived.observation,commands=[arm,role],remaining=1)
+            @test request.offer.kind=="continue" && request.offer.command==role
+            renewed=freeze(request;base=arm)
+            paid=G.settle!(journal,renewed,arrived,next(now,"e4";before="e3"))
+            @test paid.handoff.status=="executed" && only(paid.checks).matched
+        end
+    end
+    @testset "问题来自真实分歧，固定前缀去掉新供方，按首次实收再用核用途" begin
+        book=G.Memory()
+        plain=prepare(book,[row(arm,a)])
+        @test isempty(plain.offers)
+        @test isempty(prepare(book,[row(arm,clash)];remaining=1).offers)
+        @test isempty(prepare(book,[row(arm,clash)];invalid=Set(["w"])).offers)
+        @test_throws ErrorException prepare(book,[row(arm,clash;before="later")])
+        @test_throws ErrorException prepare(book,[row(arm,merge(a,(;prior=8)))])
+        @test_throws ErrorException prepare(book,[row(arm,merge(a,(;sources=["future"])))])
+        trial=prepare(book,[row(arm,clash,clash)])
+        @test length(trial.offers)==length(trial.experiments)==1
+        @test only(trial.experiments).risk.gain==1 && isnothing(only(trial.experiments).chance)
+        sealed=freeze(trial)
+        @test sealed.changed && sealed.without==role && sealed.selected==arm && sealed.served
+        @test sealed.offer.kind=="experiment" && sealed.question==only(trial.offers).probe.question
+        @test_throws ErrorException G.settle!(book,sealed,entry(obs(),"before"),next(obs(guarded)))
+        alter=UInt8[7 7 3;4 4 5]
+        actual=next(obs(alter;command=arm))
+        feedback=G.settle!(book,sealed,entry(obs(),"before"),actual)
+        @test !only(feedback.checks).matched && only(feedback.checks).observed==[7,7]
+        @test length(book.pending)==1 && isempty(feedback.reused)
+        ar=vote(trial)
+        contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action),"before",(),nothing)
+        c=only(contracts)
+        @test c.generated_probe.question==c.question
+        @test T.question_result(c,(),(;generated=feedback);event="after")==(:resolved,:generated_response)
+        @test_throws ErrorException T.question_result(c,(),(;generated=feedback);event="other")
+        dispatch=T.receipt_dispatch_inputs(Dict("generated_route"=>sealed),"digest","before",nothing,ar.choice)
+        @test dispatch.decision_record["generated_route"]==sealed && Set(dispatch.read_events)==Set(reads)
+        @test_throws ErrorException G.settle!(book,sealed,entry(obs(),"before"),actual)
+        again=prepare(book,[row(arm,effect("new",1,7,"v");before="later",history=[reads;"after";"later"])];
+            before="later")
+        receipt=G.settle!(book,freeze(again;base=arm),entry(obs(),"later"),
+            next(obs(alter;command=arm),"again";before="later"))
+        @test only(receipt.reused).avoided==2 && isempty(book.pending)
+        @test only(values(book.stats)).used==1
+    end
+    @testset "目标原像不混配无共同来源的成员，保留平行准备命令和保护域" begin
+        book=G.Memory()
+        need=[row(role,r)]
+        mixed=[effect("first",1,2,"u";members=pair[1:1]),effect("second",1,2,"v";members=pair[2:2])]
+        @test isempty(prepare(book,[row(arm,mixed...)],need).offers)
+        @test isempty(prepare(book,[row(arm,a)],need;remaining=1).offers)
+        @test isempty(prepare(book,[row(arm,a)],need;commands=[arm]).offers)
+        @test isempty(prepare(book,[row(arm,a,effect("damage",3,8,"u";members=[(2,0)],phase=1))],need).offers)
+        proposal=prepare(book,[row(arm,a),row(click,a)],need)
+        @test proposal.offer.kind=="prepare" && length(proposal.offers)==1
+        @test sort(proposal.offer.plan.candidates)==[arm,click]
+        @test proposal.offer.plan.holds==[(2,0,3)]
+        @test isempty(proposal.offer.plan.universal)
+        @test isempty(prepare(book,[],need;commands=[(7,-1,-1)]).offers)
+        @test_throws ErrorException prepare(book,[row((6,2,0),a)],need)
+        @test_throws ErrorException prepare(book,[],need;commands=[(6,64,0)])
+    end
+    @testset "只付当前一步，逐相位保护，重绑必须保全原成员与末端作用" begin
+        book=G.Memory()
+        order=freeze(prepare(book,[row(arm,a)],[row(role,r)]))
+        @test order.selected==arm && order.served
+        @test isnothing(book.live)
+        wrong=deepcopy(guarded)
+        wrong[1,3]=0
+        transient=next(obs(guarded;frames=[wrong,guarded],command=arm))
+        lost=G.settle!(deepcopy(book),order,entry(obs(),"before"),transient)
+        @test lost.handoff.status=="violated" && lost.damage==[(1,2,0,3,0)]
+        partial=deepcopy(guarded)
+        partial[1,2]=1
+        miss=next(obs(partial;command=arm))
+        @test G.settle!(deepcopy(book),order,entry(obs(),"before"),miss).handoff.status=="refuted"
+        boundary=next(obs(guarded;command=arm,level=1))
+        crossing=G.settle!(deepcopy(book),order,entry(obs(),"before"),boundary)
+        @test crossing.handoff.status=="boundary" && crossing.progress==1 && isempty(crossing.checks)
+        reached=next(obs(guarded;command=arm))
+        good=G.settle!(book,order,entry(obs(),"before"),reached)
+        @test good.handoff.status=="ready" && book.live.event=="after"
+        @test good.outside==0 && good.error==0 && only(good.checks).matched
+        reachable=effect("r",2,1,"v";guards=[(2,0,3)])
+        resume(e;kw...)=prepare(book,[row(role,e;before="after",history=[reads;"after"])];
+            o=reached.observation,before="after",kw...)
+        @test isempty(resume(merge(reachable,(;value=3,evidence=[(;value=3,sources=["v"])]))).offers)
+        @test isempty(resume(merge(reachable,(;members=pair[2:2]))).offers)
+        @test isempty(resume(reachable;invalid=Set(["u"])).offers)
+        rebound=resume(reachable;remaining=1)
+        @test rebound.offer.kind=="continue" && rebound.rebind.status=="natural"
+        paid=freeze(rebound;base=arm)
+        @test paid.selected==role && paid.served
+        follow=G.settle!(book,paid,reached,next(obs(),"return";before="after"))
+        @test follow.handoff.status=="executed" && isnothing(book.live)
+        @test follow.handoff.opened=="after" && follow.error==0
+        record=Dict("generated_route"=>order,"action"=>action(arm))
+        index=Set{String}()
+        knowledge=(;dependencies=(;invalid=index))
+        @test isnothing(G.revision(knowledge,entry(obs(),"before"),record))
+        push!(index,"v")
+        stale=G.revision(knowledge,entry(obs(),"before"),record)
+        @test stale.reason==:generated_sources && stale.previous!=stale.current
+        empty!(index)
+        push!(index,T.action_object_owner("v"))
+        @test G.revision(knowledge,entry(obs(),"before"),record).excluded==["v"]
+        @test isnothing(G.freeze(prepare(G.Memory(),[]),(;choice=(;action=Dict("id"=>7)))))
+    end
+end
+test_routes()
+N.with_backend(N.contract()) do
+    test_routes()
+end
+end

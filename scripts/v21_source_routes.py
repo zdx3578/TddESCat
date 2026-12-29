@@ -12,6 +12,10 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 def supplier(p):
     if p.get("source") == "operational":
         return "operational"
+    if "generated_probe" in p:
+        require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_generated_route"
+                and p.get("control") is False, "relabelled a generated route")
+        return "generated_route"
     if "effect_probe" in p:
         require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_generated_phase_relation",
                 "relabelled a generated relation")
@@ -74,7 +78,8 @@ def domain(arb, offers, previous, continued):
     starts = set()
     if not committed and not history:
         if not branches:
-            ready.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
+            ready.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p
+                            or (p.get("generated_probe") or {}).get("fresh") is True)
             ready.update(p["question"] for p in offers if "operational_probe" in p
                             and p["operational_probe"]["priority"][0] == 1)
         starts.update(p["question"] for p in offers if (h := prospective_history_offer(p))
@@ -173,7 +178,7 @@ def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     candidates = arb["candidates"]
     offers = [p for p in candidates if p["ready"]]
     require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
-    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ()) + ("operational",)
+    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ()) + ("operational", "generated_route")
     exposed = {supplier(p) for p in offers}
     names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")

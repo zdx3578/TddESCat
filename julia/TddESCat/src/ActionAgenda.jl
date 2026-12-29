@@ -712,7 +712,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
         end
     end
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
+        union!(round_ready,(p.question for p in available if fresh_measurement(p)))
         union!(round_ready,(p.question for p in available if hasproperty(p,:common_probe)))
         # A never-issued complete command can still test an old binding.
         # Repeated commands wait for their normal round.
@@ -730,7 +730,13 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
         visual_continuations,branch_continuations)
 end
 
+# An unresolved generated effect has the same one-shot opportunity to be
+# measured as an endpoint repetition. The two keep independent suppliers.
+fresh_measurement(p)=hasproperty(p,:endpoint_repetition) ||
+    hasproperty(p,:generated_probe) && p.generated_probe.fresh
+
 function proposal_source(p;phase=false)
+    hasproperty(p,:generated_probe) && return :generated_route
     p.source===:operational && return :operational
     phase && hasproperty(p,:effect_probe) && return :phase_relation
     hasproperty(p,:regulation_probe) && return :regulation
@@ -755,7 +761,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,revisits=nothing,service_projection=nothing,
-                          construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),effect_offers=(),generated_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -868,6 +874,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:effect_discrimination,offer.action,"test_generated_phase_relation",p.definitions;
             identity=("phase_writes",p.command,p.definitions))
         proposals[end]=merge(last(proposals),(effect_probe=p,))
+    end
+    for offer in generated_offers
+        p=offer.probe
+        add(:effect_discrimination,offer.action,"test_generated_route",[p.scope];
+            identity=offer.identity,measure=p.scope,contrast=true)
+        p.question==last(proposals).question || error("Changed generated question")
+        proposals[end]=merge(last(proposals),(generated_probe=p,))
     end
     for offer in construction_offers
         add(:effect_discrimination,offer.action,"observe_construction_source",offer.question_family;
@@ -1619,6 +1632,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     replay_sources && without_source(:regulation)
     replay_sources && phase_routes && without_source(:phase_relation)
     replay_sources && without_source(:operational)
+    replay_sources && without_source(:generated_route)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal

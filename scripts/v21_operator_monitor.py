@@ -480,7 +480,8 @@ class OperatorMonitorAudit:
         temporal.verify_service(timing or {}, decision, check, event, prior, response, groups, self.temporal,
                                 initial=initial)
         if active and session["response_operator_version"] >= 27 and "candidates" in arb:
-            verify_reconsideration(arb, check, event, prior, response, trace[0])
+            verify_reconsideration(arb, check, event, prior, response, trace[0],
+                                   adaptive="generated_route" in decision)
         comparison = arb.get("comparison") or {}
         require(("operator_experiment" in comparison) == (baseline is not None), "Unbound operator experiment")
         if "placement_experiment" in comparison:
