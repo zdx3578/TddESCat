@@ -12,6 +12,11 @@ from scripts.v20_target_audit import load, require
 from scripts.v21_native_report import summarize, totals
 from scripts.v21_capture_identity import SUITE, original_case, require_original, verifier_identity
 from scripts import v22_window_archive as windows
+from scripts.v22_case_review import review_cases
+
+
+REVIEW_ERRORS = (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
+                 EOFError, zlib.error)
 
 
 def check_census(row):
@@ -101,7 +106,20 @@ def aggregate(games, reports, missing, errors, unsealed=()):
     return summary
 
 
-def batch(directory, output):
+def _review_native(work):
+    game, case, output, archive = work
+    try:
+        if archive is not None:
+            seal, original = archive
+            windows.verify(case.parent.parent/"checks"/game, seal, original)
+        report = inspect_case(case, game)
+    except REVIEW_ERRORS as exc:
+        return dict(game=game, error=f"{type(exc).__name__}: {exc}")
+    (output / f"{game}.json").write_text(json.dumps(report, indent=2) + "\n")
+    return dict(game=game, report=report)
+
+
+def batch(directory, output, *, jobs=1):
     games = tomllib.loads(SUITE.read_text())["game_ids"]
     require(len(games) == len(set(games)) == 25, "Invalid official Public25 suite")
     require(not output.resolve().is_relative_to(directory.resolve()), "Keep reports outside the captures")
@@ -116,7 +134,7 @@ def batch(directory, output):
                 and [r["game"] for r in closing["rows"]] == games, "Different collection identities")
         status = {r["game"]: r for r in closing["rows"]}
     reports, errors, missing, unsealed = {}, {}, [], []
-    originals = {}
+    originals, work = {}, []
     for game in games:
         case = directory / game
         if not case.exists():
@@ -126,21 +144,27 @@ def batch(directory, output):
             unsealed.append(game)
             continue
         try:
+            archive = None
             if sealed:
                 original = original_case(case, game, seal)
                 originals[game] = dict(original=original, stages=status[game]["stages"])
                 require_original(original, game, seal["budget"], status[game])
                 if windows.report_name(seal) == windows.ARCHIVE:
-                    windows.verify(directory.parent/"checks"/game, seal, status[game])
-            report = inspect_case(case, game)
-        except (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
-                EOFError, zlib.error) as exc:
+                    archive = (seal, {k: status[game][k] for k in ("game", "capture", "original", "window_archive")})
+            work.append((game, case, output, archive))
+        except REVIEW_ERRORS as exc:
             errors[game] = f"{type(exc).__name__}: {exc}"
             print(game, errors[game], flush=True)
+    for result in review_cases(directory, work, _review_native, jobs, output / "native-review.json"):
+        game = result["game"]
+        if "error" in result:
+            errors[game] = result["error"]
+            print(game, errors[game], flush=True)
             continue
-        (output / f"{game}.json").write_text(json.dumps(report, indent=2) + "\n")
+        report = result["report"]
         reports[game] = report
         print(game, report["actions"], report["patterns"], flush=True)
+    errors = {game: errors[game] for game in games if game in errors}
     result = aggregate(games, reports, missing, errors, unsealed)
     result.update(verification=reviewer, collection_sealed=sealed, original_publications=originals)
     if sealed:
@@ -157,5 +181,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="One diagnostic directory per official game ID")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--jobs", type=int, default=1)
     args = parser.parse_args()
-    raise SystemExit(0 if batch(args.directory, args.output) else 1)
+    raise SystemExit(0 if batch(args.directory, args.output, jobs=args.jobs) else 1)
