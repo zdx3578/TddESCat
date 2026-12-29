@@ -174,6 +174,7 @@ class Checks:
                 "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]),
             (self.run, "unittest", [*PY, "-c", IMPORTS+PYTHON, out/"tests.json"]),
             (self.bench, "v22_partition_audit", self.gap),
+            (self.bench, "v22_finite_terms", self.gap),
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
             (self.bench, "v22_role_audit", self.gap),
             (self.bench, "v22_task_cut", out/"cut"),
@@ -188,6 +189,7 @@ class Checks:
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
         if not {"finite actions checked 4369", "finite startup requirements checked 16",
+                "finite term image and closure checked 5 shapes 32 predicates 3 roots",
                 "rooted sections checked 27 mixed 6 withdrawals 81",
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")

@@ -8,9 +8,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python/src"), str(ROOT / "scripts"), str(ROOT)]
-from scripts.v21_action_category import ACTION_OPERATIONS
-from tddesc_tools.toolchain import runtime_config
-from tests.bench.v22_partition_audit import kernel
+from scripts.v21_action_category import ACTION_OPERATIONS  # noqa: E402
+from tddesc_tools.toolchain import runtime_config  # noqa: E402
+from tests.bench.v22_partition_audit import kernel  # noqa: E402
 
 
 class TransferKernel(unittest.TestCase):
@@ -191,7 +191,7 @@ class TransferKernel(unittest.TestCase):
                          "4\n2 3 1 1 1 5", "5\n1 3 2 0\n0 1 0 1 0 2 2",
                          "6\n0 0 0 0\n1 0 1 0", "7\n0 0\n1 1 66 1 2 0 -1 -1 0 0 0",
                          "8\n1 2 0 0\n1 2 3 4", "8\n2 1 2 2\n1 2 3 4 2 5"):
-            result = subprocess.run(argv, input=f"22 9 0 0 0\n22 9 1 40 1\n{question}\n22 9 2 0 0\n",
+            result = subprocess.run(argv, input=f"23 9 0 0 0\n23 9 1 40 1\n{question}\n23 9 2 0 0\n",
                                     text=True, capture_output=True, timeout=60)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("finished", result.stdout)

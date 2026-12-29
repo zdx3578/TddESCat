@@ -11,6 +11,7 @@ import json
 import resource
 import random
 import subprocess
+import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +46,13 @@ def independent(columns, length):
 
 @contextmanager
 def kernel(settings, *, root=ROOT):
+    sys.path.insert(0, str(root))
+    try:
+        from scripts.v22_protocol import PACKAGE, parse
+        contract = parse((root/PACKAGE/"protocol.tsv").read_text())
+    finally:
+        sys.path.pop(0)
+    version = str(contract.version)
     config = tomllib.loads(settings.read_text())
     binary = config["executable"]
     command = [binary, "-l", ";".join(config["package_roots"]), "-b", "-q", "-r", "-A",
@@ -58,7 +66,7 @@ def kernel(settings, *, root=ROOT):
         def talk(op, length, tag, body):
             nonlocal sequence
             sequence += 1
-            header = f"22 {session} {sequence} {op} {length}\n"
+            header = f"{version} {session} {sequence} {op} {length}\n"
             payload = header + "".join(" ".join(map(str, row))+"\n" for row in body)
             before = perf_counter_ns()
             process.stdin.write(payload)
@@ -68,23 +76,23 @@ def kernel(settings, *, root=ROOT):
             metrics["sent"] += len(payload)
             metrics["received"] += len(line)
             fields = line.split()
-            require(fields[:4] == [tag, "22", str(session), str(sequence)], "wrong kernel response")
+            require(fields[:4] == [tag, version, str(session), str(sequence)], "wrong kernel response")
             values = list(map(int, fields[4:]))
             require(values[0] == len(values)-1, "wrong answer width")
             return values[1:]
 
         try:
-            print("22", session, "0 0 0", file=process.stdin, flush=True)
+            print(version, session, "0 0 0", file=process.stdin, flush=True)
             ready = process.stdout.readline().split()
             expected = [config["versions"][k] for k in ("gap", "cap", "finsets_for_cap")]
-            require(ready[:7] == ["ready", "22", str(session), "0", *expected]
-                    and ready[7].split(",")[8:10] == ["minima", "partitions"], "unsealed partition kernel")
+            require(ready[:7] == ["ready", version, str(session), "0", *expected]
+                    and ready[7].split(",") == list(contract.operations), "unsealed partition kernel")
             metrics["startup_ns"] = perf_counter_ns()-start
             yield talk, metrics
-            print("22", session, sequence+1, "0 0", file=process.stdin, flush=True)
+            print(version, session, sequence+1, "0 0", file=process.stdin, flush=True)
             process.stdin.close()
             end = process.stdout.read().split()
-            require(len(end) == 6 and end[:4] == ["finished", "22", str(session), str(sequence+1)]
+            require(len(end) == 6 and end[:4] == ["finished", version, str(session), str(sequence+1)]
                     and process.wait(timeout=30) == 0, "unclean kernel termination")
         finally:
             if process.poll() is None:
