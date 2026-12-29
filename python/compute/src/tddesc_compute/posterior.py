@@ -93,9 +93,13 @@ class CircuitTarget:
             self.designs.append(fixed)
             self.observed_events.append(event)
 
-    def prepare_sampling(self):
-        from .posterior_execution import MassPlan, folded_coordinates
+    def prepare_coordinates(self):
+        from .posterior_execution import folded_coordinates
         self.params, self.permutation = folded_coordinates(self.model, self.params, self.dimension)
+
+    def prepare_sampling(self):
+        from .posterior_execution import MassPlan
+        self.prepare_coordinates()
         self.mass_plans = MassPlan(self.model, self.data), MassPlan(self.model, self.designs)
 
     def conditional_log_masses(self):
@@ -570,6 +574,11 @@ def query(payload):
     base = {k:posterior[k] for k in ("format","target","layout","policy","threads","artifact_sha256","schema_sha256",
                                      "contract","sample_events","observed_events")}
     check_progress(posterior,base,target.dimension)
+    # Validate the public layout and every continuation before selecting
+    # the execution graph. Queries bind their own evidence and never need
+    # the training mass plans.
+    if target.dimension and rows:
+        target.prepare_coordinates()
     if (target.dimension and len(rows)>1 and len(events)==len(rows)
             and not update_prediction and all(e is None for e in events)):
         from .design_batch import design_batch

@@ -158,6 +158,6 @@ function client_requests!(knowledge,history,receipt,plan,frame,event,group,answe
             purpose,ports=Int[],parent=nothing,failure=nothing)
         purpose===:aggregate && (request=merge(request,(;profile.binding)))
         push!(receipt.conflicts,(;members,request.events,purpose))
-        revision_attempt!(knowledge,history,receipt,request)
+        revision_attempt!(knowledge,history,receipt,request,frame)
     end
 end

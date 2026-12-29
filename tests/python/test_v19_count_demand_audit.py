@@ -256,3 +256,52 @@ class CountDemandAuditTests(unittest.TestCase):
                        dict(observation_reason="unbound_role")):
             with self.assertRaises(ValueError):
                 verify_receipt(q, dict(receipt, **change), event, 1, True, gap=gap, scope=scope)
+
+    def test_incomplete_count_with_motion_replays_every_residual_and_phase(self):
+        from copy import deepcopy
+        from scripts.v19_count_demand_audit import count_frame_gap
+
+        # A split and a merge relocate the two-cell shape without changing
+        # the pigment of any of its source or destination pixels.
+        self.frame[7][1:4] = [9] * 3
+        self.frame[7][9:11] = [9] * 2
+        middle = deepcopy(self.frame)
+        middle[7][3] = 5
+        after = deepcopy(middle)
+        after[7][7:9] = [9, 9]
+        action = dict(id=2)
+        event = dict(action=action, event_id="after", before_ref="before")
+        scope = dict(family="count", source=dict(exclusions=[self.binding], include_displays=False),
+                     meters=[self.binding])
+        effect = dict(family="translation", before=[[9, 7, 9], [10, 7, 9]], after=[[1, 7, 9], [2, 7, 9]],
+                      changed=[], values=[-8, 0], context=dict(unmatched_before=1, stationary=0))
+        key = digest(["translation", None, effect["before"], effect["after"], effect["values"]])
+        phases = [dict(query=key, values=[None, [-8, 0]])]
+        delta = dict(response_trace=[dict(response_frame=i, changed_pixels=i+1) for i in (0, 1)], phase_outputs=phases)
+        residual = [[3, 7], [7, 7], [8, 7]]
+        evidence = dict(action=action, event_ref="after", before_ref="before", complete=False,
+                        residual=residual, effects=[effect], frames=[0, 1], public_delta=delta,
+                        uncertain_meters=[], live_meters=[self.binding],
+                        alternatives=["intermediate_frames_require_separate_interpretation"])
+
+        def prove(**edits):
+            return count_frame_gap(scope, event, dict(evidence, **edits), self.frame, [middle, after])
+
+        gap = prove()
+        self.assertEqual(gap, dict(changed=[1, 2], unreadable={}, residual=residual, translations=1))
+        self.assertIsNone(prove(effects=[]))
+        for edit in (dict(residual=[]), dict(residual=residual[1:]), dict(effects=[effect, effect]),
+                     dict(effects=[dict(effect, changed=[[9, 7]])]), dict(effects=[dict(effect, values=[-7, 0])]),
+                     dict(public_delta=dict(delta, phase_outputs=[dict(query=key, values=[[0, 0], [-8, 0]])])),
+                     dict(public_delta=dict(delta, phase_outputs=phases*2)), dict(live_meters=[])):
+            with self.assertRaises(ValueError):
+                prove(**edit)
+        q = dict(query_ref="q", definition="d", definition_version="v", qualification="a",
+                 semantic_digest="digest", context="c", channel="count", holds=True, guard="proven",
+                 window="final", phase=-1, semantics="sufficient", value=0)
+        receipt = dict(q, event="after", observable=False, independent=True, raw_value=None, raw_effect=None,
+                       observation_reason="local_receipt_incomplete", joint_status="unresolved", actual=None,
+                       applicability="applicable", agreement="unknown", status="unknown")
+        self.assertEqual(verify_receipt(q, receipt, event, 0, True, gap=gap, scope=scope), "unknown")
+        with self.assertRaises(ValueError):
+            verify_receipt(q, receipt, event, 1, True, gap=gap, scope=scope)

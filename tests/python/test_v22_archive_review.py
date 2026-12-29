@@ -8,7 +8,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from tests.bench.v22_archive_review import _embedded_status, _native, _publication, _selection, _source, run
+from tests.bench.v22_archive_review import (
+    _check_charges, _embedded_status, _estimate, _native, _publication, _selection, _source, run,
+)
 
 
 class ArchiveReview(TestCase):
@@ -112,3 +114,24 @@ class ArchiveReview(TestCase):
             windows.assert_called_with(self.root / "checks" / "first", self.seal, row)
             inspect.assert_called_with(Path(row["capture"]), "first")
             self.assertEqual(json.loads((out / "native.json").read_bytes()), report)
+
+    def test_only_selected_attempt_earns_credit_but_every_charge_is_retained(self):
+        census = dict(actions=43, resets=2, diagnostic=dict(attempt="transport-retry", earlier_charges=7))
+        previous = dict(attempt="initial", selected=False, charged_actions=7, resets=1)
+        chosen = dict(attempt="transport-retry", selected=True, charged_actions=43, resets=2)
+        _check_charges(census, [previous, chosen])
+        for attempts in ([chosen], [chosen, previous], [dict(previous, selected=True), chosen],
+                         [previous, dict(chosen, attempt="initial")], [previous, dict(chosen, charged_actions=50)],
+                         [previous, dict(chosen, resets=3)], [dict(previous, charged_actions=6), chosen]):
+            with self.assertRaisesRegex(ValueError, "archive charges"):
+                _check_charges(census, attempts)
+
+    def test_schedule_uses_only_public_file_sizes_and_preserves_sealed_order(self):
+        self.put("captures/first/first/public/checks/c2.json", {})
+        self.put("captures/second/second/transport-retry/public/decisions/c2.json", [1, 2])
+        self.put("captures/first/first/private/decisions/other.json", ["private"]*100)
+        games = self.seal["games"]
+        tasks = [(self.root, None, None, None, game, None) for game in games]
+        scheduled = [t[4] for t in sorted(tasks, key=_estimate, reverse=True)]
+        self.assertEqual(scheduled, ["second", "first"])
+        self.assertEqual(_selection(games, scheduled), ["first", "second"])

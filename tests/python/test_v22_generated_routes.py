@@ -224,6 +224,44 @@ class GeneratedPairs(unittest.TestCase):
         self.assertEqual(summary["by_mode"]["retained"]["served"], 0)
         self.assertEqual(summary["by_mode"]["changed"]["planned"], 0)
 
+    def test_partial_goals_cannot_be_spliced_into_a_shared_command(self):
+        from scripts.v22_generated_forks import compare_case
+        left, right = screen(1), screen(1)
+        left[0, 0] = right[0, 1] = 2
+        replies = dict(selected=dict(self.initial, frame=[left.tolist()]),
+                       alternative=dict(self.initial, frame=[right.tolist()]))
+        result = compare_case("g", self.plan, self.initial, self.arms, replies, True)
+        goal = result["inverse"]["selected"]["target"]
+        self.assertFalse(goal["preimage"])
+        self.assertEqual(goal["unreachable"], 0)
+        self.assertEqual([x["via"] for x in goal["conflict"]], ["selected", "alternative"])
+        self.assertEqual([x["point"] for x in goal["conflict"]], [[0, 0], [1, 0]])
+        replies["alternative"] = self.initial
+        result = compare_case("g", self.plan, self.initial, self.arms, replies, True)
+        gap = result["inverse"]["selected"]["target"]
+        self.assertFalse(gap["conflict"])
+        self.assertEqual(gap["unreachable"], 1)
+        self.assertEqual(gap["first_missing"]["point"], [1, 0])
+
+    def test_conditional_estimates_resample_whole_games_only(self):
+        from scripts.v22_generated_forks import compare_case, statistics
+        first = compare_case("g", self.plan, self.initial, self.arms, self.replies, True)
+        reverse = dict(selected=self.initial, alternative=self.replies["selected"])
+        other = compare_case("h", self.plan, self.initial, self.arms, reverse, True)
+        def report(game, cases):
+            return dict(game=game, cases=cases, receipts=[dict(reuse=None) for _ in cases])
+        opts = dict(bootstrap_seed=41, bootstrap_replicates=200)
+        twice = report("g", [first, dict(first, prefix="q")])
+        single = statistics([twice], opts)["control"]["changed"]["target"]
+        self.assertEqual((single["games"], single["prefixes"], single["estimate"]), (1, 2, 1.0))
+        self.assertIsNone(single["interval95"])
+        both = statistics([report("g", [first]), report("h", [other])], opts)["control"]
+        self.assertEqual(both["changed"]["target"]["interval95"], [-1.0, 1.0])
+        self.assertEqual(both["changed"]["protected"]["estimate"], 0)
+        self.assertIsNone(both["retained"]["target"]["estimate"])
+        self.assertEqual(both["changed"]["progress"]["prefixes"], 2)
+        self.assertEqual(both["changed"]["direction"]["losses"], 1)
+
     def test_two_arms_external_progress_and_reversal(self):
         from scripts.v22_generated_forks import compare_case
         def verdict():
@@ -237,6 +275,10 @@ class GeneratedPairs(unittest.TestCase):
         self.assertTrue(lost["joint"] and not lost["safe"] and lost["exact"])
         self.assertEqual(lost["damage"], [[[1, 2, 0, 3, 5]], []])
         self.assertEqual(lost["guard_visits"], [2, 1])
+        result = lost["inverse"]["selected"]
+        self.assertEqual(result["target"]["preimage"], ["selected"])
+        self.assertEqual(result["protected"]["preimage"], [])
+        self.assertEqual([item["role"] for item in result["protected"]["conflict"]], ["target", "guard"])
         self.replies["selected"]["frame"] = [screen(2, 4).tolist()]
         beyond = verdict()
         self.assertTrue(beyond["joint"] and not beyond["exact"] and not beyond["pure"])
@@ -260,6 +302,7 @@ class GeneratedPairs(unittest.TestCase):
         from unittest.mock import patch
 
         from scripts.v21_collect import save
+        from scripts.v22_forks import read
         from scripts.v22_generated_forks import review, run, statistics
         legacy = [dict(index=1, prefix="p", selected=ONE, alternative=TWO)]
 
@@ -285,6 +328,14 @@ class GeneratedPairs(unittest.TestCase):
             self.assertEqual((stats["reuse"], stats["extra_arms"], stats["counts"]["directional"]), (1, 0, 1))
             self.assertFalse(stats["causal_credit"])
             self.assertIsNone(stats["direction_interval95"])
+            evidence = root/"generated"/"control-evidence.json"
+            clean = read(evidence)
+            false = deepcopy(clean)
+            false["prefixes"]["p"]["inverse"]["selected"]["target"]["preimage"] = ["alternative"]
+            save(evidence, false)
+            with self.assertRaisesRegex(ValueError, "inverse"):
+                review(root, "g", self.history, [self.plan], legacy, ids)
+            save(evidence, clean)
             expected["cases"][0]["outside"] = [1, 0]
             save(root/"generated"/"summary.json", expected)
             with self.assertRaisesRegex(ValueError, "claim"):

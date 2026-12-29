@@ -51,22 +51,26 @@ def _candidates(queries, rows, wanted):
                   and q.get("holds") is not None and q.get("value") is not None
                   and not (q.get("source_slice") is not None and q.get("binding") is not None)
                   and rows[q["query_ref"]].get("observable") is True}
-    ports, first, unresolved = defaultdict(set), {}, set()
+    ports, first, unresolved, dependent_first = defaultdict(set), {}, set(), set()
     for q in queries:
         owner = count_owner(q)
         if owner not in candidates:
             continue
         ports[owner].add(q["port"])
+        row = rows[q["query_ref"]]
+        if q["port"] == 1 and row.get("independent") is False:
+            dependent_first.add(owner)
         if not q.get("numeric_scope"):
             continue
-        row = rows[q["query_ref"]]
         if (row.get("observation_reason") == "unobserved_role"
                 or (row.get("status") == "unknown" and q["holds"] is not None)
                 or (q["guard"] == "proven" and first.setdefault((owner, q["port"]), q["value"]) != q["value"])):
             unresolved.add(owner)
-    # An empty quantity portfolio has no claim. A gap only triggers inspection,
-    # it cannot prove that an absent port was genuinely empty.
-    return {owner for owner, ids in ports.items() if max(ids) > len(ids) or (len(ids) > 1 and owner in unresolved)}
+    # An empty trailing portfolio leaves no gap in the ordinals. A genuinely
+    # single-port forecast is independent, so a lone dependent first port also
+    # needs a checkpoint. Neither hint proves that a sibling was actually empty.
+    return {owner for owner, ids in ports.items() if max(ids) > len(ids)
+            or (len(ids) == 1 and owner in dependent_first) or (len(ids) > 1 and owner in unresolved)}
 
 
 def _port(view, part, q, row, values, pixels, frame, components_at_end):
@@ -120,7 +124,9 @@ def _defer(rows, ports):
 
 def pending_quantity_refs(public, event, queries, rows, prior, data, wanted, *, ticket=None):
     """Use actual dispatch groups. Multiple qualifications of one port are never siblings."""
-    if not wanted or not (owners := _candidates(queries, rows, wanted)):
+    # A declaration-only reader has no dispatch pages. It can never claim a
+    # missing quantity as the reason to withhold a vote.
+    if public is None or not wanted or not (owners := _candidates(queries, rows, wanted)):
         return frozenset()
     view = _dispatch(public, event)
     if ticket is None:

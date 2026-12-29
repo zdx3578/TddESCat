@@ -899,3 +899,35 @@ end
         end
     end
 end
+
+@testset "检查点保留队列每次出现的边，换序或换身份后逐项重建" begin
+    T=TddESCat
+    programs=[T.ScalarProgram(i) for i in 1:4]
+    queue=Tuple[(p,(("n",i),)) for i in 1:9 for p in programs]
+    append!(queue,queue)
+    function snapshot(root,epoch)
+        x=T.pack_cognition(root;epoch)
+        T.parse_json(T.JSON.json((;schema_version=1,root=x.root,epoch.types,epoch.nodes)))
+    end
+    for first_queue in (true,false)
+        epoch=T.CognitiveEpoch()
+        owner=first_queue ? (;queue,programs) : (;programs,queue)
+        original=snapshot(owner,epoch)
+        slot=epoch.objects[queue]
+        @test copy(epoch.edges[slot])==[epoch.objects[item] for pair in queue for item in pair]
+        @test snapshot(owner,epoch)==original
+        expected=copy(queue)
+        queue[1],queue[2]=queue[2],queue[1]
+        changed=snapshot(owner,epoch)
+        @test changed!=original
+        @test T.unpack_cognition(original).queue==expected
+        @test T.unpack_cognition(changed).queue==queue
+        queue[1]=(deepcopy(queue[1][1]),queue[1][2])
+        renewed=snapshot(owner,epoch)
+        @test renewed!=changed && T.unpack_cognition(renewed).queue==queue
+        pop!(queue)
+        @test T.unpack_cognition(snapshot(owner,epoch)).queue==queue
+        push!(queue,expected[end])
+        queue[1],queue[2]=expected[1],expected[2]
+    end
+end

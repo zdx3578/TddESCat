@@ -28,7 +28,7 @@ function witness_revision!(knowledge,history,receipt,item,plan,event,group,query
     all(s->s.test!=event,pending) && push!(pending,r)
 end
 
-function revision_refutation!(knowledge,history,receipt,item,plan,event,group,query,actual,expected,members)
+function revision_refutation!(knowledge,history,receipt,item,plan,event,group,query,actual,expected,members,frame)
     isnothing(item.method) && return
     prior=item.ports
     failure=(;parent=item.definition,issued=2plan.sequence,settled=2plan.sequence+1,
@@ -38,7 +38,8 @@ function revision_refutation!(knowledge,history,receipt,item,plan,event,group,qu
         at=2plan.sequence+1,rows=[item.rows;[query]],target=[item.target;actual],members,
         item.purpose,ports=prior,parent=item.method,failure)
     item.purpose===:aggregate && (repair=merge(repair,(;item.binding)))
-    revision_attempt!(knowledge,history,receipt,repair)
+    haskey(item,:sensors) && (repair=merge(repair,(;item.sensors)))
+    revision_attempt!(knowledge,history,receipt,repair,frame)
 end
 
 # Members with the same demonstration stay grouped. If their outputs
@@ -61,7 +62,7 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
                     answers[(item.purpose,item.rows[1][1],n)]
                 status=call.expected==actual ? :supported : :refuted
                 if status===:refuted
-                    query=Tuple(client_input(frame,n,plan.command,history.previous.command,item.purpose,item.rows[1][1];profile))
+                    query=Tuple(revision_inputs(frame,n,plan.command,history.previous.command,item,profile))
                 end
             end
             push!(get!(Vector{Int},outcomes,(status,actual,query)),n)
@@ -76,12 +77,12 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             new_role && (use=merge(use,(;item.cross_purpose)))
             push!(receipt.uses,use)
             if status===:supported
-                row=client_input(frame,first(members),plan.command,history.previous.command,item.purpose,item.rows[1][1];profile)
+                row=revision_inputs(frame,first(members),plan.command,history.previous.command,item,profile)
                 witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
             elseif status===:refuted
                 append!(get!(Vector{Int},lost,id),members)
                 revision_refutation!(knowledge,history,receipt,item,plan,event,group,collect(query),
-                    actual,call.expected,members)
+                    actual,call.expected,members,frame)
             end
         end
     end
@@ -122,13 +123,13 @@ function discover_revision_requests!(knowledge,history,receipt,plan,frame,after,
             at=2plan.sequence+1,rows=[collect(old),collect(new)],target=[old[1],actual],
             members,purpose=:terminal,ports=Int[],parent=nothing,failure=nothing)
         push!(receipt.conflicts,(;members,request.events,request.purpose))
-        revision_attempt!(knowledge,history,receipt,request)
+        revision_attempt!(knowledge,history,receipt,request,frame)
     end
 end
 
 function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         boundary=:continuous,generated_reads=nothing,generated_route=nothing,frames=(after,),decision_record=nothing,capability=nothing)
-    history=revision_history(knowledge)
+    history=revision_history(knowledge,plan.version)
     history.sequence<plan.sequence || error("Duplicate revision settlement")
     response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Changed revision request")
@@ -143,11 +144,20 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         size(frame)==size(after) && first(plan.command) ∉ (0,7) && event ∉ invalid
     continuous=eligible && !isnothing(prev) && prev.event==plan.before && prev.size==size(frame) &&
         history.sequence+1==plan.sequence && prev.event ∉ invalid
-    receipt=(;version=1,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
+    receipt=(;plan.version,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
+    if plan.version==2
+        receipt=merge(receipt,(;obstructions=NamedTuple[],reopened=NamedTuple[]))
+        expected=continuous ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
+        live=isempty(invalid) ? plan.wakes : filter(w->w.id ∉ invalid,plan.wakes)
+        continuous && expected!=live && error("Changed deferred computation")
+    end
     answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route,profile,capability) :
         Dict{Tuple,Int}()
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
+    if plan.version==2
+        reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
+    end
     for id in sort!(collect(keys(history.active)))
         if !continuous || id in invalid
             item=pop!(history.active,id)
@@ -170,6 +180,11 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         earlier=continuous ? prev.command : nothing
         previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers,profile)
     end
+    if plan.version==2
+        kept=revision_source_ids(history)
+        filter!(entry->first(entry) in kept,history.snapshots)
+        receipt=merge(receipt,(;pending=length(history.gaps)))
+    end
     knowledge.constructions.method_tasks[REVISION_HISTORY]=merge(history,(;previous,plan.sequence))
     receipt
 end
@@ -177,6 +192,7 @@ end
 function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
+    revision_version(history)==2 && verify_revision_gaps(k,history)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active

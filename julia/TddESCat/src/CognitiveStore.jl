@@ -226,10 +226,25 @@ end
 const ScalarWirePair=NTuple{2,ScalarWireRef}
 @inline cognitive_slot(slot::Int,compact::Bool)=compact ? ScalarWireRef(slot) : Any["ref",slot]
 
-function packed_scalar_work(work,pack)
+# A program and its guard may already have been traversed through the
+# claim table. Keep every ordered work edge, but do not redispatch the
+# recursive object writer for an edge to a slot seen in this very walk.
+@inline function scalar_work_reference(x,pack,epoch,seen,edges)
+    slot=get(epoch.objects,x,0)
+    if slot>0 && slot in seen
+        push!(edges,slot)
+        return ScalarWireRef(slot)
+    end
+    pack(x,0,true)::ScalarWireRef
+end
+
+function packed_scalar_work(work,pack,epoch,seen,parent)
     entries=Vector{ScalarWirePair}(undef,length(work))
+    edges=epoch.edges[parent]
+    sizehint!(edges,2length(work))
     for (i,item) in pairs(work)
-        entries[i]=(pack(item[1],0,true),pack(item[2],0,true))
+        entries[i]=(scalar_work_reference(item[1],pack,epoch,seen,edges),
+                    scalar_work_reference(item[2],pack,epoch,seen,edges))
     end
     Any["scalar_work",entries]
 end
@@ -273,6 +288,31 @@ function scalar_claim_suffix(claim,key,code)
     return derived_scalar_suffix(suffix,key,code)
 end
 
+# The enclosing table uses abstract key and value types. Enter each row
+# once with the actual tuple layouts so that extracting the axes and
+# comparing the remaining proof do not allocate a second boxed row.
+function same_scalar_claim(key::ScalarClaimKey,claim,slots,row,programs,guards,extras,codes)
+    i,j,k=slots[row]
+    key[1]===programs[i] && key[2]===guards[j] && scalar_claim_suffix(claim,key,codes[i])===extras[k]
+end
+same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes)=false
+
+function scalar_palette_index!(items,@nospecialize(key))
+    index=get(items,key,0)
+    index==0 || return index
+    return items[key]=length(items)+1
+end
+
+function index_scalar_claim!(key::ScalarClaimKey,claim,programs,guards,extras,codes,indices)
+    program=scalar_palette_index!(programs,key[1])
+    program>length(codes) && push!(codes,string(key[1].code))
+    suffix=scalar_claim_suffix(claim,key,codes[program])
+    isnothing(suffix) && return false
+    push!(indices,(program,scalar_palette_index!(guards,key[2]),scalar_palette_index!(extras,suffix)))
+    true
+end
+index_scalar_claim!(key,claim,programs,guards,extras,codes,indices)=false
+
 # The indices are immutable once published. They can outlive one particular
 # set of answer maps. Validate every row in the current dictionary order
 # before touching pack, so a mismatch can rebuild without extra edges.
@@ -284,9 +324,7 @@ function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
     programs,guards,extras=palette(old[2]),palette(old[3]),palette(old[4])
     codes=String[string(p.code) for p in programs]
     for (row,(key,claim)) in enumerate(table)
-        i,j,k=slots[row]
-        key isa ScalarClaimKey && key[1]===programs[i] && key[2]===guards[j] || return nothing
-        scalar_claim_suffix(claim,key,codes[i])===extras[k] || return nothing
+        same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes) || return nothing
     end
     # A proof can still contain a mutable witness. Traverse all palettes
     # normally and defer the answer column until external aliases are known.
@@ -308,13 +346,7 @@ function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
     sizehint!(indices,n)
     codes=String[]
     for (key,claim) in table
-        key isa ScalarClaimKey || return nothing
-        program=get!(programs,key[1],length(programs)+1)
-        program>length(codes) && push!(codes,string(key[1].code))
-        suffix=scalar_claim_suffix(claim,key,codes[program])
-        isnothing(suffix) && return nothing
-        row=(program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1))
-        push!(indices,row)
+        index_scalar_claim!(key,claim,programs,guards,extras,codes,indices) || return nothing
         # No benefit if the palettes would grow as fast as the two products.
         length(programs)+length(guards)+length(extras)<2n || return nothing
     end
@@ -448,8 +480,10 @@ end
 # dictionary when reconstructing two different rows from the same slot.
 function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk=false)
     private=IdDict{ScalarAnswerMap,Bool}()
+    sizehint!(private,sum(t->length(t[2]),pending;init=0))
     for (_,table,_) in pending, claim in values(table)
-        m=claim.answers
+        # scalar_claim_suffix validated this first field on every row.
+        m=getfield(claim,1)::ScalarAnswerMap
         if length(m)>=2 && !haskey(epoch.objects,m)
             private[m]=!haskey(private,m)
         end
@@ -465,7 +499,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
         column=kind[6]
         sizehint!(column,length(table))
         for claim in values(table)
-            m=claim.answers
+            m=getfield(claim,1)::ScalarAnswerMap
             if get(private,m,false)
                 index=if !full_walk && m isa NumericHistory && m.shared
                     get!(images,m.entries) do
@@ -909,7 +943,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         elseif x isa Vector{Tuple} && !isnothing(epoch) && length(x)>=32 && all(k->k isa ScalarClaimKey,x)
             # Work shares both axes with the claim table but has its own order
             # and may revisit the same pair. Never deduplicate the work list.
-            packed_scalar_work(x,pack)
+            packed_scalar_work(x,pack,epoch,seen,slot)
         elseif x isa FrozenProofColumn
             Any["proof_column",typeid(eltype(x)),[pack(v) for v in x]]
         elseif x isa FrozenReadColumn
@@ -1005,7 +1039,11 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         # A previously private answer in a sealed branch might now also be
         # reachable through a new table or a direct reader. Rebuild the
         # whole graph before publication so both paths name the same node.
-        if !isempty(reused)
+        # With no table candidate and no answer object in the visited
+        # graph the two possible alias paths are both empty. Do not rescan
+        # millions of closed declarations in unrelated intervention commits.
+        if !isempty(reused) && !isempty(epoch.private_tables) &&
+                (!isempty(private) || any(s->epoch.by_slot[s] isa ScalarAnswerMap,seen))
             for slot in epoch.private_tables
                 slot ∉ seen && slot in reachable || continue
                 x=epoch.by_slot[slot]::ScalarClaimTable

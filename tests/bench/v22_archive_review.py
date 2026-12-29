@@ -10,7 +10,7 @@ import traceback
 from scripts import v22_health_review, v22_reflection, v22_review_timing, v22_window_archive
 from scripts.v14_public_prefix import open_public_file, read_public_file
 from scripts.v21_capture_identity import file_digest, verifier_identity
-from scripts.v21_public25 import inspect_case
+from scripts.v21_public25 import aggregate as aggregate_native, inspect_case
 from scripts.v22_evidence_effects import verified_build, verify_attempt
 from scripts.v22_health import require
 from scripts.v22_receipts import aggregate, inspect
@@ -154,8 +154,31 @@ def _review(work):
     return result
 
 
+def _check_charges(census, attempts):
+    selected, previous = attempts[-1], attempts[:-1]
+    diagnostic = census["diagnostic"]
+    require(selected["selected"] is True and not any(a["selected"] for a in previous)
+            and selected["attempt"] == diagnostic["attempt"]
+            and selected["charged_actions"] == census["actions"] and selected["resets"] == census["resets"]
+            and sum(a["charged_actions"] for a in previous) == diagnostic["earlier_charges"],
+            "native and selected archive charges disagree")
+
+
+def _estimate(work):
+    """Schedule long replays first using file sizes only. The published order remains unchanged."""
+    root, _, _, _, game, _ = work
+    case = root / "captures" / game / game
+    total = 0
+    for attempt in (case, case / "transport-retry"):
+        for name in ("decisions", "checks", "predictions"):
+            directory = attempt / "public" / name
+            if directory.resolve() == directory and directory.is_dir():
+                total += sum(path.lstat().st_size for path in directory.glob("*.json"))
+    return total
+
+
 def _summarize(dest, results):
-    rows, services = [], set()
+    rows, services, reports = [], set(), {}
     for item in results:
         for attempt in item["attempts"]:
             key = tuple(attempt["service"])
@@ -163,17 +186,27 @@ def _summarize(dest, results):
             services.add(key)
         directory = dest / item["game"]
         require(file_digest(directory / "native.json") == item["native_sha256"], "altered native census")
+        census = _read(directory, "native.json")
+        _check_charges(census, item["attempts"])
+        reports[item["game"]] = census
         detail = _read(directory, "receipts/summary.json")
         detail["by_action"] = {int(k): v for k, v in detail["by_action"].items()}
         rows.append(dict(item, receipts=detail, health=_read(directory, "health.json")))
     receipts = aggregate([r["receipts"] for r in rows])
     windows = v22_reflection.aggregate([r["reflection"] for r in rows])
-    require(windows["counts"]["actions"] == receipts["actions"] and not windows["statuses"].get("violated")
+    census = aggregate_native([r["game"] for r in rows], reports, [], {})
+    require(census["complete"] and census["verified"] == receipts["games"]
+            and census["peak_levels"] == receipts["peak_levels"]
+            and census["actions"] == windows["counts"]["actions"] == receipts["actions"]
+            and census["windows"] == windows["counts"]["windows"]
+            and not windows["statuses"].get("violated")
             and not windows["counts"]["missing_windows"] and not windows["counts"]["terminal_pending"],
             "unresolved archive review")
     _write(dest / "archive-latency.json", v22_review_timing.batch(dest, rows))
     _write(dest / "archive-health.json", v22_health_review.batch_health(rows, formal=True))
-    return dict(receipts=receipts, windows=windows, native={r["game"]: r["native"] for r in rows})
+    totals = {k: census[k] for k in ("verified", "charged_actions", "actions", "earlier_charges", "retry_games",
+                                     "resets", "windows", "peak_levels", "wins")}
+    return dict(receipts=receipts, windows=windows, census=totals, native={r["game"]: r["native"] for r in rows})
 
 
 def run(root, destination, *, games=(), jobs=1):
@@ -193,7 +226,9 @@ def run(root, destination, *, games=(), jobs=1):
         results = list(map(_review, tasks))
     else:
         with ProcessPoolExecutor(max_workers=min(jobs, len(tasks)), mp_context=get_context("spawn")) as pool:
-            results = list(pool.map(_review, tasks))
+            scheduled = sorted(tasks, key=_estimate, reverse=True)
+            completed = {row["game"]: row for row in pool.map(_review, scheduled)}
+            results = [completed[game] for game in selected]
     require(all("error" not in row for row in results), "archive diagnostic failed, see individual archive-result.json")
     summary = _summarize(destination, results)
     require(verifier_identity() == reviewer and _opening(root) == (manifest, source), "archive or reviewer changed")
