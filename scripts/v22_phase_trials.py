@@ -1,4 +1,4 @@
-"""Issue ordinary predictions before a fresh SDK reply on a fixed command schedule."""
+"""Issue ordinary predictions before a fresh SDK reply on a fixed prefix or an autonomously chosen extension."""
 import argparse
 from collections import Counter
 from contextlib import contextmanager
@@ -16,6 +16,7 @@ from scripts.v22_finite_capabilities import FiniteAudit
 from scripts.v22_generated_reads import GeneratedReadAudit, Prefix
 from scripts.v22_operational import action, digest, require
 from scripts.v22_phase_contract import contract_at
+from scripts.v22_phase_questions import challenge_group, discover, verify_cut
 from scripts.v22_phase_regions import audit_region
 from scripts.v22_sdk_branches import versions
 from scripts.v22_whole_trials import seal
@@ -123,38 +124,34 @@ def challenge(prefix, plan, actual, proof, totals):
         totals["withdrawals"] += 1
         root = row["ref"]
         require(row["retired"] == claim["id"], "lost dependency")
-        index = next(i for i, r in enumerate(prefix.samples) if r.event == root)
-        next_plan = row["restored"]
-        if index == len(prefix.samples)-1:
-            require(next_plan is None, "issued against a removed current frame")
-            totals["closed"] += 1
-            continue
-        # The immediate follower refers to the withdrawn predecessor too.
-        suffix = prefix.samples[index+2:]
-        ids = [s.before for s in suffix]+[plan["before"]]
-        require(next_plan and next_plan["reads"] == ids and next_plan["anchor"] == ids[0] and root not in ids and
-                all(plan[k] == next_plan[k] for k in ("image", "extent", "before", "command", "version")) and
-                next_plan["seal"] == digest({k: v for k, v in next_plan.items() if k != "seal"}),
-                "rebound an earlier or unauthorized phase source")
-        remaining = Prefix(suffix, prefix.current.reshape(plan["extent"]), plan["command"])
-        remaining.verify_rows(next_plan, Counter())
-        other = audit_region(remaining, next_plan, [claim["id"]], strict=True)
-        if not other:
-            totals["closed"] += 1
-        elif other["status"] == "disputed":
-            totals["disputed"] += 1
-        else:
-            same = any(o["phases"] == q["phases"] and o["words"] == q["words"] and o["kind"] == q["kind"]
-                       for o in claim["options"] for q in other["options"])
-            totals["rebound" if same else "different"] += 1
+        totals[verify_cut(prefix, plan, root, row["restored"])] += 1
 
 
-def paid(log, game, program, initial, worker, sdk):
+def paid(log, game, program, initial, worker, sdk, questions=0):
     fresh = log.fresh
     reads = GeneratedReadAudit(strict_regions=True)
     finite, totals, examples = FiniteAudit(), Counter(), []
     prior = state = anchor = None
-    for n, cmd in enumerate([[*RESET], *program]):
+    history, seeds, completed = set(), None, 0
+    for n in range(1+len(program)+questions):
+        proposal = None
+        if n > len(program):
+            if seeds is None:
+                seeds = {s.event for s in reads.samples}
+            proposed = worker(op="discover", step=n) if fresh else None
+            proposal = log.record(n, "proposal", proposed)["proposal"]
+            expected_choice = None
+            if 6 in state.menu and state.current[0] == "NOT_FINISHED":
+                expected_choice = discover(reads.samples, np.asarray(prior["frame"][-1], dtype=np.uint8),
+                                           history, seeds)
+            require(digest(proposal) == digest(expected_choice), "invented question, cause or ranking")
+            if proposal is None:
+                totals["exhausted"] += 1
+                break
+            cmd = proposal["command"]
+            require(tuple(cmd) not in history and proposal["before"] == anchor, "reused or late command")
+        else:
+            cmd = program[n-1] if n else list(RESET)
         question = Issue(n, tuple(cmd), {})
         expected = None
         if n:
@@ -169,7 +166,10 @@ def paid(log, game, program, initial, worker, sdk):
             plan = ticket["generated_reads"]
             prefix = Prefix(reads.samples, np.asarray(prior["frame"][-1], dtype=np.uint8), cmd)
             require(plan["seal"] == digest({k: v for k, v in plan.items() if k != "seal"}), "broken native seal")
-            audit_region(prefix, plan, (), strict=True)
+            claim = audit_region(prefix, plan, (), strict=True)
+            if proposal:
+                require(claim and any(o["kind"] == proposal["kind"] and o["added"] > 0 for o in claim["options"]),
+                        "new command has no previously missed observation")
         else:
             require(ticket is None, "unearned reset prediction")
         # This is the sole dispatch path. The issue was flushed above,
@@ -199,6 +199,9 @@ def paid(log, game, program, initial, worker, sdk):
                           finite_uses=len(capability["uses"]), legacy_uses=result["counts"]["uses"])
             totals.update({k: v for k, v in result["counts"].items() if k.startswith("region_")})
             challenge(prefix, plan, check["generated_reads"], row["withdrawal"], totals)
+            history.add(tuple(cmd))
+            completed += 1
+            require(("group" in row) == bool(proposal), "missing or extra class withdrawal")
             if "region" in plan:
                 r = plan["region"]
                 examples.append(dict(step=n, command=cmd, event=ref, before=anchor, paid=r["id"],
@@ -206,28 +209,58 @@ def paid(log, game, program, initial, worker, sdk):
                                      options=[dict(kind=o["kind"], proof=o["proof"], added=o["added"],
                                                    phases=o["phases"], sites=len(o["words"]),
                                                    conflicts=len(o["conflicts"])) for o in r["options"]]))
+                if proposal:
+                    outcome = result["region"]["settlement"]["status"]
+                    totals["autonomous"] += 1
+                    totals["autonomous_"+outcome] += 1
+                    totals["autonomous_"+proposal["kind"]] += 1
+                    totals["new_parents"] += sum(p not in seeds for p in proposal["parents"])
+                    if outcome == "supported":
+                        totals["autonomous_extra"] += r["options"][0]["added"]
+                    if check["generated_reads"]["status"] == "settled":
+                        cuts = challenge_group(prefix, plan, seeds, row["group"], totals)
+                    else:
+                        require(row["group"] is None, "an unresolved trial acquired an answer")
+                        cuts = None
+                    examples[-1].update(proposal=proposal, cuts=cuts)
         prior, anchor = visible, ref
     if fresh:
-        require(worker(op="done", steps=len(program)) == dict(steps=len(program), last=anchor), "incomplete closure")
+        require(worker(op="done", steps=completed) == dict(steps=completed, last=anchor), "incomplete closure")
     return dict(totals=dict(totals), examples=examples, last=anchor, chain=log.finish())
 
 
-def collect(game, through, out, worker=None, sdk=None):
+def stimulus(game, through, questions, prefix_ticket):
+    require(type(questions) is int and questions >= 0 and type(through) is int and through > 0 and
+            bool(questions) == (prefix_ticket is not None), "invalid question assignment")
+    if not questions:
+        source = SOURCE/(game+".jsonl.gz")
+        require(source.parent == SOURCE and not source.is_symlink(), "invalid source")
+        return source, commands(source, through), {}
+    # The only source is the previously sealed fixed intent. There are no
+    # answers, addresses beyond 'through', or targets in this input.
+    seed = json.loads(prefix_ticket.read_bytes())
+    require(set(seed) == {"producer", "sdk", "game", "source", "commands", "ordinary_credit", "authority",
+                         "phase_region_version", "native"} and seed["game"] == game and
+            seed["phase_region_version"] == 1 and seed["ordinary_credit"] is False and seed["authority"] is False
+            and seed["sdk"] == versions() and seed["native"] == action_category_identity() and
+            contract_at(seed["producer"]) and len(seed["commands"]) == through, "changed or contaminated seed")
+    return prefix_ticket, seed["commands"], dict(questions=questions, proposal_version=1)
+
+
+def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None):
     fresh = worker is not None
-    source = SOURCE/(game+".jsonl.gz")
-    require(source.parent == SOURCE and not source.is_symlink(), "invalid source")
-    program = commands(source, through)
+    source, program, extension = stimulus(game, through, questions, prefix_ticket)
     manifest = out/"intent.json"
     producer = (subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
                 if fresh else json.loads(manifest.read_bytes())["producer"])
     require(contract_at(producer), "issuer predates ordered readers")
     expected = action_category_identity()
     intent = dict(producer=producer, sdk=versions(), game=game, source=file_digest(source), commands=program,
-                  ordinary_credit=False, authority=False, phase_region_version=1, native=expected)
+                  ordinary_credit=False, authority=False, phase_region_version=1, native=expected, **extension)
     stamp = seal(manifest, intent, fresh)
     path = out/"paid.jsonl.gz"
     with gzip.open(path, "xb" if fresh else "rb", compresslevel=3) as raw:
-        summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk)
+        summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions)
     require(file_digest(manifest) == stamp and file_digest(source) == intent["source"], "changed fixed stimulus")
     result = dict(producer=producer, game=game, authority=False, ordinary_credit=False, intent=stamp,
                   trace=file_digest(path), **summary)
@@ -235,7 +268,7 @@ def collect(game, through, out, worker=None, sdk=None):
     return result
 
 
-def run(game, through, out):
+def run(game, through, out, *, questions=0, prefix_ticket=None):
     from scripts.v22_acceptance import plan, verify_bundle
     games, bundle = plan()
     verify_bundle(bundle, games)
@@ -243,7 +276,8 @@ def run(game, through, out):
             "unofficial game or dirty build")
     out.mkdir(parents=True)
     with native(out) as worker:
-        return collect(game, through, out, worker, PublicSDK(bundle, out/"sdk"))
+        return collect(game, through, out, worker, PublicSDK(bundle, out/"sdk"),
+                       questions=questions, prefix_ticket=prefix_ticket)
 
 
 if __name__ == "__main__":
@@ -251,7 +285,10 @@ if __name__ == "__main__":
     parser.add_argument("--game", required=True)
     parser.add_argument("--through", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--questions", type=int, default=0)
+    parser.add_argument("--prefix-ticket", type=Path)
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args()
-    result = (collect if args.inspect else run)(args.game, args.through, args.output)
+    result = (collect if args.inspect else run)(args.game, args.through, args.output,
+                                               questions=args.questions, prefix_ticket=args.prefix_ticket)
     print(json.dumps(result["totals"], ensure_ascii=False, sort_keys=True))

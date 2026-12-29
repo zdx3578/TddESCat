@@ -80,6 +80,8 @@ def checked_payment_seal(public, session, decision, event, decision_digest, chec
 
 def public_library_head(public):
     """Read the library from the same committed snapshot as its scientific consumers."""
+    from scripts.v19_cognitive_pages import decoded_construction_release
+
     public=Path(public)
     session=public/"learning/session.json"
     if session.is_file() and json.loads(read_public_file(public,Path("learning/session.json"))[0]).get("knowledge_release_version")==1:
@@ -88,7 +90,7 @@ def public_library_head(public):
             return {}
         current=json.loads(read_public_file(public,pointer)[0])
         manifest=json.loads(public_blob(public,current["manifest"]))
-        release=manifest["knowledge_release"]
+        release=decoded_construction_release(manifest["knowledge_release"], lambda ref: public_blob(public,ref))
         if not isinstance(release["generation"],int) or release["generation"]<0 or not isinstance(release["pending"],dict):
             raise ValueError("Knowledge release has no matching dependency generation or pending consumers")
         return release["library"]
@@ -782,6 +784,8 @@ def check_pending_order(diagnosis, original, later=None):
 
 
 def committed_action_verdicts(public, head, *, observations=None):
+    from scripts.v19_cognitive_pages import decoded_construction_release
+
     verdicts = {}
     cursor = head
     path = Path("learning/session.json")
@@ -795,6 +799,7 @@ def committed_action_verdicts(public, head, *, observations=None):
     prev_ref = later = None
     while cursor is not None:
         epoch = json.loads(public_blob(public,cursor))
+        release = decoded_construction_release(epoch.get("knowledge_release") or {}, lambda ref: public_blob(public, ref))
         current = epoch.get("self_diagnosis")
         if stable and current is not None:
             if current["record"] != prev_ref:
@@ -828,7 +833,6 @@ def committed_action_verdicts(public, head, *, observations=None):
                     manifest=cursor, event=event, sequence=epoch["sequence"], parent=epoch["parent"],
                     publication_ns=diagnosis["publication_ns"], bytes=diagnosis["record_bytes"], phase=phase)
             if event is not None and progress.get("confirmed") == event:
-                release = epoch.get("knowledge_release") or {}
                 if phase == "event_fit":
                     observations["fits"].setdefault(event, cursor)
                 observations["watermarks"].setdefault(event, dict(
@@ -1240,7 +1244,7 @@ def freeze_prefix(public, destination, selected):
         dst.write_bytes(data)
         os.utime(dst,ns=(info.st_atime_ns,info.st_mtime_ns))
         return dst
-    from scripts.v19_cognitive_pages import CODEC, decoded_page
+    from scripts.v19_cognitive_pages import CODEC, decoded_construction_release, decoded_page
     page_keys = set()
     page_blocks = {}
 
@@ -1299,7 +1303,13 @@ def freeze_prefix(public, destination, selected):
     def walk(item):
         if isinstance(item,dict):
             if "knowledge_release" in item:
-                head = item["knowledge_release"]["library"]
+                release = item["knowledge_release"]
+                logical = decoded_construction_release(release, lambda ref: public_blob(public, ref))
+                if logical is not release:
+                    # Copy the physical owner and then walk its logical rows once.
+                    walk(release["pending"]["open_construction"]["cursors"]["source"]["chunks"])
+                    item = dict(item, knowledge_release=logical)
+                head = logical["library"]
                 for kind in ("publication", "construction"):
                     if kind in head:
                         copy_library(kind, head[kind])

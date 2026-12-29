@@ -358,13 +358,20 @@ def continue_chain(target, saved, index, policy):
              "draws":rows,"predictive":pred,"divergences":divergent,"warmup_divergences":warmup_divergent}, failure)
 
 
+def configure_threads(threads):
+    # Foreground queries and background sampling have separate native workers.
+    # Bind the sealed policy before either worker constructs a tensor graph.
+    if type(threads) is not int or threads < 1:
+        raise ValueError("Invalid posterior thread count")
+    if torch.get_num_threads() != threads:
+        torch.set_num_threads(threads)
+
+
 def sample(payload):
     policy = payload["policy"]
     validate_policy(policy)
     threads = payload["threads"]
-    if type(threads) is not int or threads<1:
-        raise ValueError("Invalid posterior thread count")
-    torch.set_num_threads(threads)
+    configure_threads(threads)
     contract = payload["contract"]
     schema = checked_schema_digest(payload["schema_sha256"])
     target = CircuitTarget(payload["artifact"],payload["samples"],contract,policy["prior_scale"])
@@ -551,6 +558,7 @@ def query(payload):
             or posterior["contract"]!=contract or posterior["schema_sha256"]!=schema):
         raise ValueError("Cannot use posterior draws with another circuit or phase contract")
     validate_policy(posterior["policy"])
+    configure_threads(posterior.get("threads"))
     target = CircuitTarget(payload["artifact"],[],contract,posterior["policy"]["prior_scale"])
     if target.layout!=posterior["layout"]:
         raise ValueError("Posterior parameter map changed")

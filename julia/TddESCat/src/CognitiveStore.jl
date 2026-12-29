@@ -1497,6 +1497,7 @@ function read_cognitive_owner(store,owner)
 end
 
 include("CognitivePages.jl")
+include("ConstructionCursors.jl")
 
 """Bind the completed source prefix and any unfinished source work to the epoch."""
 function source_watermarks!(store,event,phase,previous,parent)
@@ -1873,7 +1874,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             boundary=now
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
             if !isnothing(release)
-                manifest=merge(manifest,(knowledge_release=release,))
+                stored=store_construction_cursors(store,release,previous;metrics)
+                manifest=merge(manifest,(knowledge_release=stored,))
             end
             now=time_ns()
             metrics["knowledge_release_ns"]=Int(now-boundary)
@@ -1958,8 +1960,8 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
     if haskey(manifest,"knowledge_release")
         release=manifest["knowledge_release"]
         actual=release_descriptor(owners["run"].state,release["library"];construction=haskey(release["pending"],"open_construction"))
-        descriptor=parse_json(JSON.json(actual))
-        if haskey(release["pending"],"open_construction")
+        descriptor=parse_json(JSON.json(checked_cursor_release(store,actual,release)))
+        if haskey(release["pending"],"open_construction") && release["pending"]["open_construction"]["cursors"] isa AbstractVector
             old=release["pending"]["open_construction"]["cursors"]
             current=descriptor["pending"]["open_construction"]["cursors"]
             for (prior,cursor) in zip(old,current)

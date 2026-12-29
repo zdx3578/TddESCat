@@ -1126,6 +1126,32 @@ class QuestionEvidenceTest(unittest.TestCase):
                              sorted([old+".json", pub+".json", "construction-"+construction+".json", "joint-compositions"]))
             self.assertEqual((frozen/joint_composition_path(joint)).read_bytes(),
                              (public/joint_composition_path(joint)).read_bytes())
+            # The construction owner's physical chunks and the logical row
+            # references must both survive a frozen prefix.
+            nested = block(dict(source="construction"))
+            rows = [dict(id="active", execution=dict(program="p", source=nested))]
+            contents = json.dumps(rows).encode()
+            import zlib
+            compressed = zlib.compress(contents)
+            part = hashlib.sha256(compressed).hexdigest()
+            (public/"blobs"/part).write_bytes(compressed)
+            owner = dict(codec="zlib-gear-v1", chunks=[part], bytes=len(contents),
+                         sha256=hashlib.sha256(contents).hexdigest())
+            cursor = dict(format="construction-cursors/v1", source=owner, count=1)
+            pending = dict(open_construction=dict(cursors=cursor))
+            revised = dict(manifest, knowledge_release=dict(manifest["knowledge_release"], pending=pending))
+            updated = dict(manifest=block(revised))
+            write(marker, updated)
+            write(journal, updated)
+            retained = Path(directory) / "construction"
+            freeze_prefix(public, retained, [event])
+            self.assertEqual(public_library_head(retained), head)
+            self.assertEqual((retained/"blobs"/nested).read_bytes(), (public/"blobs"/nested).read_bytes())
+            self.assertEqual((retained/"blobs"/part).read_bytes(), compressed)
+            (retained/"blobs"/part).write_bytes(b"damaged")
+            with self.assertRaisesRegex(ValueError, "blob changed"):
+                public_library_head(retained)
+            write(marker, {"manifest":root})
             write(journal, {"manifest":block(dict(manifest, orphan=True))})
             with self.assertRaisesRegex(ValueError, "uncommitted"):
                 freeze_prefix(public, Path(directory)/"invalid", [event])

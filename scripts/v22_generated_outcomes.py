@@ -121,7 +121,7 @@ def _predecessor(cmd, locations, needed, guards):
     return [all(complete), any(complete), unknown], observations.keys()
 
 
-def preparations(book, decision, frame, menu, samples, projections, prefix):
+def preparations(book, decision, frame, menu, samples, projections, prefix, *, audit=False):
     """Rebuild *all* live predecessors once a completed consumer can affect priority."""
     offered = []
     commands = {action(p["action"]): None for p in decision["candidates"]
@@ -144,10 +144,13 @@ def preparations(book, decision, frame, menu, samples, projections, prefix):
                 sources.update(events)
         for cmd, safety in candidates.items():
             scope = digest(["prepare", cmd, e["members"], e["guards"], 0, e["prior"], e["value"], caller])
-            if scope in removed or digest([scope, e["sources"], sorted(sources)]) in book.failed:
+            support = sorted(sources)
+            lost = digest([scope, e["sources"], support]) in book.failed
+            if scope in removed or (lost and not audit):
                 continue
+            audit_fields = dict(withdrawn=lost, sources=support) if audit else {}
             offered.append(dict(command=list(cmd), scope=scope, effect=e,
-                                plan=dict(caller=caller, holds=hold), safety=safety))
+                                plan=dict(caller=caller, holds=hold), safety=safety, **audit_fields))
     return sorted(offered, key=lambda p: (book.attempts[p["scope"]], not p["safety"][0]))
 
 

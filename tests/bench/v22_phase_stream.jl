@@ -5,6 +5,8 @@ const T=TddESCat
 const N=T.NativeActionCategory
 include("../../scripts/v22_revision_clients.jl")
 
+include("v22_phase_questions.jl")
+
 function emit(row)
     println("PHASE ",T.JSON.json(row))
     flush(stdout)
@@ -60,6 +62,9 @@ function serve(native)
     knowledge=history=obs=ticket=nothing
     deltas=A.ActionFrameDiff[]
     sequence=0
+    paid=Set{G.Command}()
+    seeds=pending=removed=nothing
+    exhausted=false
     for raw in eachline(stdin)
         q=T.parse_json(raw)
         if q["op"]=="open"
@@ -69,14 +74,31 @@ function serve(native)
             obs,_=response(q["visible"],Dict("id"=>0))
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
+        elseif q["op"]=="discover"
+            matching(q,("op","step"))
+            isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
+                isnothing(pending) && !exhausted || error("Unpaid or repeated proposal")
+            isnothing(seeds) && (seeds=Set(s.event for s in history.samples))
+            if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
+                pending=discover(history,paid,seeds)
+            end
+            exhausted=isnothing(pending)
+            emit((;proposal=pending))
         elseif q["op"]=="ask"
             matching(q,("op","step","command"))
             c=Tuple(Int.(q["command"]))
             isnothing(ticket) && !isnothing(history) && G.legal(c) && q["step"]==sequence+1 ||
                 error("Unordered or unbound command")
+            if !isnothing(seeds)
+                !isnothing(pending) && pending.command==c && pending.before==history.before ||
+                    error("Fixed or altered command after autonomous issue")
+            end
             sequence+=1
             N.begin_dispatch!()
             ticket=obligations(knowledge,history,obs,c,sequence)
+            if !isnothing(pending)
+                removed=cohort(history,ticket,seeds)
+            end
             emit(ticket)
         elseif q["op"]=="close"
             matching(q,("op","step","event","visible"))
@@ -89,18 +111,26 @@ function serve(native)
                 "action"=>cmd,"response_blob"=>blob,"completion"=>"confirmed")
             result=payment!(knowledge,history,obs,after,entry,ticket)
             withdrawal=probe(knowledge,deltas,obs,ticket,result.check["generated_reads"],event)
+            extra=if isnothing(pending)
+                (;)
+            else
+                group=challenge_group(knowledge,deltas,obs,ticket,result.check["generated_reads"],removed)
+                (;group)
+            end
+            push!(paid,T.action_key(cmd))
             if result.boundary==:continuous
                 push!(deltas,A.action_frame_diff(event,prior,T.action_key(cmd),last(obs.frames),after.frames;
                     menu=obs.available_actions,progress=(obs.levels_completed,after.levels_completed)))
             else
                 empty!(deltas)
             end
-            emit((;result...,withdrawal))
+            emit((;result...,withdrawal,extra...))
+            pending=removed=nothing
             obs=after
             ticket=nothing
         elseif q["op"]=="done"
             matching(q,("op","steps"))
-            isnothing(ticket) && sequence==q["steps"]>0 || error("Open obligations")
+            isnothing(ticket) && isnothing(pending) && sequence==q["steps"]>0 || error("Open obligations")
             emit((;steps=sequence,last=history.before))
             return
         else
