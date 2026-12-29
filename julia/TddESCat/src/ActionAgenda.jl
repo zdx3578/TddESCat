@@ -1562,7 +1562,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 error("Unqualified observation companion")
             push!(observation_companions,p.question)
         end
-        length(observation_companions)<=1 || error("Several observation roots for one pending command")
+        allunique(observation_companions) || error("Repeated observation companion")
+        sort!(observation_companions)
     end
     regulation_companions=String[p.question for p in group if hasproperty(p,:regulation_probe) &&
         p.question ∉ round_ready]

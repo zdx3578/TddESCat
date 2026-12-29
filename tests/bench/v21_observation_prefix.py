@@ -28,7 +28,11 @@ def census(public, *, role_questions=False, rebind=False):
             if role_questions:
                 decision["unclaimed_version"] = 2
             before = previous[1]
-            pending = [] if "isolated_probe" in decision else audit.pending(before, event["before_ref"], rebind=rebind)
+            deliveries = []
+            service = decision.get("observation_service_version", 0) == 1
+            dispatch = dict(command=event["action"], deliveries=deliveries) if service else {}
+            pending = [] if "isolated_probe" in decision else audit.pending(
+                before, event["before_ref"], rebind=rebind, **dispatch)
             readers = {}
             if rebind:
                 if "observation_companions" not in decision["task_arbitration"]:
@@ -38,6 +42,9 @@ def census(public, *, role_questions=False, rebind=False):
             selected = [(readers.get(p["scope"]), p) for p in pending if p["action"] == event["action"]]
             if rebind and {p["scope"] for q, p in selected if p["mode"] == "repeat"} != readers.keys():
                 raise ValueError("Different paid reader")
+            if service:
+                selected = [(q, p) for q, p in selected if p["mode"] == "repeat"]
+                selected.extend((None, p) for p in deliveries)
             check = json.loads(read_public_file(public, Path("checks") / name)[0])
             expected = audit.settle(before, response, event, decision, check, selected)
             rows.append(dict(event=event["event_id"], pending=pending, expected=expected))

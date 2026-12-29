@@ -187,7 +187,7 @@ class ObservationAudit:
         self.members = MemberAudit()
         self.frontiers = FrontierAudit()
 
-    def pending(self, prior, before, *, rebind=False):
+    def pending(self, prior, before, *, rebind=False, command=None, deliveries=None):
         screen = Screen(prior["frame"][-1])
         choices = {}
 
@@ -199,11 +199,18 @@ class ObservationAudit:
             proposal = reader(self.facts[scope].values(), screen, before)
             if not proposal:
                 continue
+            if deliveries is not None and proposal["action"] == command:
+                deliveries.append(proposal)
             key = tuple(action_key(proposal["action"])), proposal["mode"] != "repeat"
             if key not in choices or order(proposal) < order(choices[key]):
                 choices[key] = proposal
+        if deliveries is not None:
+            # The ranking is unchanged. The winning repeat already has a
+            # question contract. Dispatch the rest once per distinct scope.
+            winner = choices.get((tuple(action_key(command)), False))
+            deliveries[:] = sorted((p for p in deliveries if p is not winner), key=order)
         if rebind:
-            for proposal in choices.values():
+            for proposal in (*choices.values(), *(deliveries or ())):
                 if proposal["mode"] == "repeat" and proposal["spec"]["kind"] == "role_destination":
                     proposal["role_rebinding"] = projection(self.facts, scopes, proposal)
         return [choices[k] for k in sorted(choices)]
@@ -260,6 +267,12 @@ class ObservationAudit:
                 or type(decision.get("unclaimed_version", 0)) is not int
                 or decision.get("unclaimed_version", 0) != version):
             raise ValueError("Invalid observation protocol")
+        service = session.get("observation_service_version", 0)
+        if (type(service) is not int or service not in (0, 1)
+                or type(decision.get("observation_service_version", 0)) is not int
+                or decision.get("observation_service_version", 0) != service
+                or service and version < 4):
+            raise ValueError("Invalid observation service protocol")
         if version < 9 and ("frontier_forecast" in decision or "role_frontiers" in check
                             or "frontier_forecast" in (prediction or {}).get("predicted_values", {})):
             raise ValueError("Unversioned frontier forecast")
@@ -273,10 +286,14 @@ class ObservationAudit:
             return
         if session["frozen"] or event["completion"] != "confirmed":
             raise ValueError("Unconfirmed or frozen observation")
-        pending = [] if "isolated_probe" in decision else self.pending(prior, event["before_ref"], rebind=version >= 4)
+        selected = []
+        dispatch = dict(command=event["action"], deliveries=selected) if service else {}
+        pending = [] if "isolated_probe" in decision else self.pending(
+            prior, event["before_ref"], rebind=version >= 4, **dispatch)
         expected = {question_key(["effect_discrimination", ["unclaimed", p["scope"], p["facts"]]]): p
                     for p in pending if p["mode"] == "repeat"}
-        selected = [p for p in pending if p["mode"] != "repeat" and p["action"] == event["action"]]
+        if not service:
+            selected = [p for p in pending if p["mode"] != "repeat" and p["action"] == event["action"]]
         evidence = (prediction or {}).get("predicted_values", {})
         actual = set()
         for offer in offers:
@@ -304,14 +321,15 @@ class ObservationAudit:
                     or contract["queries"] or evidence.get("question-" + q) != contract):
                 raise ValueError("Unbound first observation contract")
             consumed.append((q, expected[q]))
-        if ([decision["observation_forecast"]] if "observation_forecast" in decision else []) != selected or (
-                [evidence["observation_forecast"]] if "observation_forecast" in evidence else []) != selected:
-            raise ValueError("Changed subsequent observation forecast")
+        for record in (decision, evidence):
+            if ("observation_forecast" in record) != bool(selected) or (
+                    selected and digest(record["observation_forecast"]) != digest(selected if service else selected[0])):
+                raise ValueError("Changed subsequent observation forecast")
         if sharing:
             same = {q for q, p in expected.items() if p["action"] == event["action"]}
             paid = [q for q, _ in consumed]
             companions = sorted(same - set(arb["ranking_ready"]))
-            if (len(same) > 1 or sorted(paid) != sorted(same) or companions != arb["observation_companions"]
+            if (sorted(paid) != sorted(same) or companions != arb["observation_companions"]
                     or arb["choice"]["question"] in companions or not same.issubset(arb["ready"])
                     or not same.issubset(arb["served"]) or any(
                         p["question"] in same and (not p["ready"] or p["control"] or "control_use" in p)

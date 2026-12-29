@@ -2048,7 +2048,7 @@ const DISPATCH_SELECTORS=(
     "spatial_replication_version","control_object_proof_version","history_input_carrier_version",
     "history_projection_version","receipt_endpoint_reuse_version","dispatch_registration_version","dispatch_inventory_version","metered_motion_version",
     "goal_probability_version","motion_experiment_version","source_route_version","phase_route_version","join_pair_version","component_key_version","effect_transport_version","phase_branch_version","read_generation_version","read_factor_version","read_opportunity_version","information_route_version","policy_evidence_version","regulation_experiment_version")
-const LEARNING_SELECTORS=("exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
+const LEARNING_SELECTORS=("observation_service_version","exact_response_version","receipt_guard_version","motion_application_version","motion_priority_version","unclaimed_version","phase_partition_version","recursive_discovery_version","control_components_version",
     "coverage_predecessor_version","action_domain_coverage_version","family_audit_version")
 
 function register_dispatch!(record,session,frozen;unfinished=nothing)
@@ -2213,6 +2213,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     record=ticket.decision_record
     get(record,"scoped_use_version",0)>=2 && check_scoped_permission(index,record,arbitration.contracts;obs)
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
+    check_observation_services(index,record,arbitration.contracts,action,before)
     check_effect_permissions(index,record,action,before;context)
     check_motion_priority(index,record,withhold_priority)
     if haskey(record,"generated_methods")

@@ -1937,6 +1937,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Read opportunity changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
+            get(record,"observation_service_version",0)===get(ticket.decision_record,"observation_service_version",0) &&
+                get(record,"observation_forecast",nothing)==parse_json(JSON.json(get(ticket.decision_record,"observation_forecast",nothing))) ||
+                error("Observation audience changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
             get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
@@ -2064,6 +2067,10 @@ function cognitive_run_protocol(session,frozen)
     observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
+    delivery=get(session,"observation_service_version",0)
+    delivery===0 || delivery===OBSERVATION_SERVICE_VERSION && observations>=4 && !frozen ||
+        error("Invalid service observation contract")
+    delivery==1 && (fields=merge(fields,(observation_service_version=delivery,)))
     regulation=get(session,"regulation_experiment_version",0)
     regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations in 3:UNCLAIMED_VERSION &&
         get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
@@ -2408,6 +2415,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
                 error("Missing regulation research ticket")
+            get(record,"observation_service_version",0)===get(protocol,:observation_service_version,0) ||
+                error("Missing observation service ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
                 get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
                     error("Missing observation companion ticket")
