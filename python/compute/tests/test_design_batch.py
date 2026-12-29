@@ -72,6 +72,20 @@ class ProspectiveBatch(unittest.TestCase):
                 answers[0]["status"] = "changed"
                 self.assertEqual(answers[4], expected[4])
 
+    def test_unfolded_predictions_conditioning_and_projection_match_exactly(self):
+        for indicators in (False, True):
+            batch = request(indicators)
+            single = dict(batch, evidence=batch["evidence"][:1], random_evidence=[[0, 1]])
+            observed = dict(batch, projections=[], outcome_evidence=[
+                [0, None], [None, 1], {"disjoint": [[0, 1], [1, None]]}, [0, 1]]*2)
+            for query in (batch, single, observed, dict(observed, predict_after_outcome=True)):
+                before = stable_bytes(query)
+                with patch.object(posterior.CircuitTarget, "prepare_coordinates", lambda model: None):
+                    expected = posterior.query(query)
+                actual = posterior.query(query)
+                self.assertEqual(stable_bytes(actual), stable_bytes(expected))
+                self.assertEqual(stable_bytes(query), before)
+
     def test_use_only_admissible_columns_at_the_exact_matrix_limit(self):
         query = request(indicators=True)
         query.update(evidence=[[0, j, 0, None, None] for j in range(3)], random_evidence=[[]]*3)
