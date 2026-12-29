@@ -256,6 +256,81 @@ class ContrastEligibility(unittest.TestCase):
 
 
 class DispatchPageMath(unittest.TestCase):
+    def test_named_headers_are_graph_local_and_never_replace_a_row_check(self):
+        fields = ["ref", 1]
+        rows = [["tuple", [["symbol", "left"], ["symbol", "right"]]],
+                ["named", fields, [1, 2]], ["named", fields, [3, 4]],
+                ["named", fields, [5]], ["named", fields, [6, 7, 8]],
+                ["named", ["ref", True], [9, 10]], ["named", ["ref", 1.0], [11, 12]]]
+        graph = dict(root=["ref", 2], nodes=len(rows), page_size=128, types="types", pages=["page"])
+
+        def open_graph():
+            data = {"page": json.dumps(rows).encode(), "types": b"[]"}
+            return _DispatchValues(graph, data.__getitem__)
+
+        reader = open_graph()
+        first = reader.named(["ref", 2])
+        self.assertEqual(first, dict(left=1, right=2))
+        first.clear()
+        self.assertEqual(reader.named(["ref", 3]), dict(left=3, right=4))
+        self.assertEqual(reader.named(["ref", 2]), dict(left=1, right=2))
+        self.assertEqual(reader._names, {1: ("left", "right")})
+        for pos in range(4, 8):
+            with self.assertRaises(ValueError):
+                reader.named(["ref", pos])
+        rows[0][1].reverse()
+        self.assertEqual(open_graph().named(["ref", 2]), dict(right=1, left=2))
+        for invalid in (["symbol", "right"], ["symbol", 0], ["text", "left"]):
+            rows[0][1][1] = invalid
+            broken = open_graph()
+            with self.assertRaises(ValueError):
+                broken.named(["ref", 2])
+            self.assertEqual(broken._names, {})
+
+    def test_scalar_claims_check_all_ordinals_and_first_appearance_before_publishing(self):
+        def ref(i):
+            return ["ref", i]
+
+        slots = [[i, j, min(i, 3)] for i in range(1, 9) for j in range(1, 5)]
+        block = ["scalar_claims", list(map(ref, range(2, 10))), list(map(ref, range(10, 14))),
+                 list(map(ref, range(14, 17))), slots, [ref(17)] * len(slots)]
+        rows = [block] + [["struct", 1, [str(i), ref(10)]] for i in range(8)]
+        rows += [["tuple", [i]] for i in range(4)]
+        rows += [["named", [], []], ["named", ["cover_only"], [True]],
+                 ["named", ["cover_only"], [False]], ["answer_map", ref(10)]]
+        graph = dict(root=ref(1), nodes=len(rows), page_size=128, types="types", pages=["p"])
+
+        def open_graph(table, reader=_DispatchValues):
+            data = {"p": json.dumps([table, *rows[1:]]).encode(), "types": b'[["type","ScalarProgram"]]'}
+            return reader(graph, data.__getitem__)
+
+        expected = list(open_graph(block, DispatchGraph).scalar_claims(ref(1)))
+        self.assertEqual(len(expected), 32)
+        self.assertEqual(expected, list(open_graph(block).scalar_claims(ref(1))))
+        for pos in (0, 15, 31):
+            for col in range(3):
+                for invalid in (False, True, float(slots[pos][col]), 0, -1, len(block[col + 1]) + 1):
+                    bad = deepcopy(block)
+                    bad[4][pos][col] = invalid
+                    view = open_graph(bad)
+                    with self.subTest(pos=pos, column=col, value=invalid), self.assertRaisesRegex(
+                            ValueError, "Invalid scalar claim index"):
+                        list(view.scalar_claims(ref(1)))
+                    self.assertNotIn(1, view.contrasts)
+        for col in range(3):
+            jump = deepcopy(block)
+            jump[4][0][col] = 2
+            with self.assertRaisesRegex(ValueError, "Invalid scalar claim index"):
+                list(open_graph(jump).scalar_claims(ref(1)))
+            unused = deepcopy(block)
+            unused[col + 1].append(unused[col + 1][0])
+            with self.assertRaisesRegex(ValueError, "Unused scalar claim column"):
+                list(open_graph(unused).scalar_claims(ref(1)))
+        duplicate = deepcopy(block)
+        duplicate[4][-1] = slots[0]
+        with self.assertRaisesRegex(ValueError, "Repeated scalar claim"):
+            list(open_graph(duplicate).scalar_claims(ref(1)))
+
     def test_scalar_claim_palettes_and_answer_identity(self):
         def view(rows):
             storage = {"types": b'[["type","ScalarProgram"],["type","BigInt"]]', "page": json.dumps(rows).encode()}

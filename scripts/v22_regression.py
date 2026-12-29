@@ -65,6 +65,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_binding_order.", "test_v22_phase_trials.", "test_v22_phase_questions.", "test_v22_phase_followup.",
           "test_v22_reversible_arms.", "test_v22_reversible_opportunities.", "test_v22_reversible_delay.",
           "test_v22_growth_effects.", "test_revision_terms.", "test_v22_issued_circuit.",
+          "test_v22_joint_revision.", "test_v18_numeric_dispatch.",
           "test_v22_phase_opening.", "test_v22_phase_recovery.", "test_v22_ordered_blind.",
           "test_v22_cold_accounting.", "test_v22_cold_method.", "test_v22_cold_sdk.",
           "test_v22_dispatch_audit.", "test_v22_dispatch_follow.", "test_v22_dispatch_probes.",

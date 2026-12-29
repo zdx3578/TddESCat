@@ -1184,13 +1184,17 @@ end
 # claims without hashing the large program/guard keys again for assignment.
 withdraw_numeric_cover(c)=isnothing(get(c,:numeric_cover,nothing)) ? c : merge(c,(;numeric_cover=nothing))
 detach_numeric_answers(c)=merge(c,(answers=copy(c.answers),))
+detach_withdrawn_answers(c)=detach_numeric_answers(withdraw_numeric_cover(c))
 
 # Continue on a new owner just like advanced_numeric_frontier. A refit
 # can write every old answer, so detach all answer maps up front. Old
 # observations, syntax and published proofs are only read or replaced.
-function refit_numeric_frontier(source)
+# A guaranteed first append invalidates every old partition on this
+# private fork. Avoid copying the proof just to replace it with nothing.
+# The observation still performs its own withdrawal before evaluation.
+function refit_numeric_frontier(source;withdraw=false)
     f=advanced_numeric_frontier(source,0)
-    map!(detach_numeric_answers,values(f.claims))
+    map!(withdraw ? detach_withdrawn_answers : detach_numeric_answers,values(f.claims))
     return f
 end
 
