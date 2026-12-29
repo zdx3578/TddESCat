@@ -1,0 +1,1985 @@
+{
+  "command": {
+    "location": "command-regions-r01/live01",
+    "summary": "65dbf2bc0e219b33f83a0942fc7bbe7db1b1ba6a6bbb45a604de520c95a821e4",
+    "commit": "759a542abf86a210948534f933ef8750155a7e04",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "authority": false,
+    "ordinary_credit": false,
+    "history": {
+      "audit": "4a04f48972fea60f8a252055d736d1ef040f14f78cabd0b29a00f18bf1cbf411",
+      "game": "tn36-ab4f63cc",
+      "intro": "c9b7544c243f871cf2dbe66f03059dfca3c9cfa7349d4b226f39c168e4219086",
+      "prefix": "e1d856f6211fea7891973495fb711ec1a300c1177a3758a486d027fea31a147a",
+      "previous": "436c923a28f9dc877679817726ab98d2bd564f9aef937708145525ff557b23a0",
+      "sets": [
+        22,
+        253
+      ],
+      "source": {
+        "constructions": "8f5867a89ad35b0b905b0015ca1328f16b4cc10c7e5763ea2fc9a1c4e9ce8071",
+        "derived": "4a8d2050e9f0f2db7541bec4a97c4795bf8525e05ee5b8beb3653855b2354a39",
+        "readers": "ad3d91a83481b1058e012ddf51bcbeda5a3fcb5a4e885b4626d41a358fcaf66b",
+        "refine": "aecaf9e4a0734b8acaddaea5a13070287e26feb17eafa486822eab1766c2f82e"
+      }
+    },
+    "interior": {
+      "scores": {
+        "by_kind": {
+          "interval": {
+            "attempted": 45,
+            "endpoint": 45,
+            "errors": 0,
+            "improved": 45,
+            "lost": 0,
+            "old_endpoint": 12,
+            "old_errors": 2064,
+            "old_window": 0,
+            "paid": 45,
+            "regressed": 0,
+            "restored": 33,
+            "temporal": 12,
+            "unknown": 0,
+            "window": 45
+          },
+          "product": {
+            "attempted": 48,
+            "endpoint": 48,
+            "errors": 0,
+            "improved": 48,
+            "lost": 0,
+            "old_endpoint": 19,
+            "old_errors": 1572,
+            "old_window": 0,
+            "paid": 48,
+            "regressed": 0,
+            "restored": 29,
+            "temporal": 19,
+            "unknown": 0,
+            "window": 48
+          }
+        },
+        "total": {
+          "attempted": 93,
+          "endpoint": 93,
+          "errors": 0,
+          "improved": 93,
+          "lost": 0,
+          "old_endpoint": 31,
+          "old_errors": 3636,
+          "old_window": 0,
+          "paid": 93,
+          "regressed": 0,
+          "restored": 62,
+          "temporal": 31,
+          "unknown": 0,
+          "window": 93
+        }
+      },
+      "files": {
+        "issued": "4c42cab130fb20613a98ace4101c7fd44165693f3d83be79364aba055ba2b402",
+        "request": "76ce6fbfab60faf86bf85eded59df3736255651431a02967f2a9c28273171ffc",
+        "training": "da3f8bc325355b06c1cc62eab6a51d75a6ebfb69e30e8c46708c2cd17bf7e67c"
+      },
+      "proofs": {
+        "all_withdrawn": 93,
+        "closed": 74,
+        "rebound": 145
+      },
+      "paid": {
+        "aligned": 93,
+        "attempted": 93,
+        "end": 1798572374523261397,
+        "launched": 1798572332625955197,
+        "receipts": "07d6e64233ecbff345b3b9db396a36a6a10a0064ddbf0e695a238d0161904d2d",
+        "schedule": "ca284cfc4cb7074bff8e5c7cfbe78cbfc42ec4857015aacee922cca400c4e8a1",
+        "start": 1798572332636202202
+      },
+      "disputed": 0,
+      "classes": {
+        "active": 5,
+        "baseline": 1,
+        "unreplicated": 1
+      }
+    },
+    "boundary": {
+      "scores": {
+        "by_kind": {
+          "neighbor": {
+            "attempted": 83,
+            "endpoint": 69,
+            "errors": 628,
+            "improved": 60,
+            "lost": 12,
+            "old_endpoint": 34,
+            "old_errors": 2616,
+            "old_window": 21,
+            "paid": 83,
+            "regressed": 21,
+            "restored": 47,
+            "temporal": 13,
+            "unknown": 0,
+            "window": 60
+          }
+        },
+        "total": {
+          "attempted": 83,
+          "endpoint": 69,
+          "errors": 628,
+          "improved": 60,
+          "lost": 12,
+          "old_endpoint": 34,
+          "old_errors": 2616,
+          "old_window": 21,
+          "paid": 83,
+          "regressed": 21,
+          "restored": 47,
+          "temporal": 13,
+          "unknown": 0,
+          "window": 60
+        }
+      },
+      "files": {
+        "issued": "c88ebd8d430b22b5617b3ea237d8554616a8043f2b28a1efe83b7cbb0aee9185",
+        "request": "805aea9d89f23fc299c91dc77e6796ca244b075ee620d18c112ef2b5c9f3da6c",
+        "training": "5bc8fc3aaf7a41452a2fda36d5645d953f16039b017ad97418a515c9b27cd066"
+      },
+      "proofs": {
+        "all_withdrawn": 83,
+        "closed": 83
+      },
+      "paid": {
+        "aligned": 83,
+        "attempted": 83,
+        "end": 1798572425261434336,
+        "launched": 1798572393789983435,
+        "receipts": "e21ffce57662c7bc24f4a34f94c877702ca566f5712356228c489a5b1ff186cc",
+        "schedule": "ebd09411c9c1766c683b32d6db5f10e3a863f19bbd1d14976500400188d53cee",
+        "start": 1798572393798715604
+      },
+      "disputed": 0,
+      "classes": {
+        "active": 5,
+        "baseline": 1,
+        "unreplicated": 1
+      }
+    },
+    "new": {
+      "attempted": 51,
+      "endpoint": 47,
+      "errors": 264,
+      "improved": 41,
+      "lost": 4,
+      "old_endpoint": 21,
+      "old_errors": 1752,
+      "old_window": 10,
+      "paid": 51,
+      "regressed": 10,
+      "restored": 30,
+      "temporal": 11,
+      "unknown": 0,
+      "window": 41
+    },
+    "run": {
+      "elapsed_seconds": 147.73,
+      "maximum_rss_kib": 1163212,
+      "log_digest": "0441d961524781da381f4cafc66d708a670ce063e8523c4038a5e2a0911e4133"
+    },
+    "inspect": {
+      "elapsed_seconds": 236.12,
+      "maximum_rss_kib": 207780,
+      "log_digest": "75a3ea5f41210034aab9fa398e49477a7b1900ebe4c750a8c8a47e212d0bfaf5"
+    }
+  },
+  "context": {
+    "location": "context-regions-r01/live01",
+    "summary": "f27f16c74dfde3db261d74219b532ab5a8183f759ad8c78fc560a9c4b967c6dd",
+    "commit": "9a7b1d32d452b85393a24ef489420e5eff91dac2",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "authority": false,
+    "ordinary_credit": false,
+    "history": "e2153f1938b229523fec9d6b8c815dbe8b788dadd68d22b8e2e15359c7b55f5b",
+    "decision": "29558e08d7739fef9cd3d4eedd9235f88d24bafe420c44ba038d825531635460",
+    "activated": [
+      [
+        6,
+        16,
+        57
+      ],
+      [
+        6,
+        8,
+        63
+      ],
+      [
+        6,
+        51,
+        59
+      ],
+      [
+        6,
+        42,
+        53
+      ],
+      [
+        6,
+        23,
+        53
+      ],
+      [
+        6,
+        49,
+        31
+      ],
+      [
+        6,
+        44,
+        31
+      ]
+    ],
+    "extension": [
+      6,
+      0,
+      2
+    ],
+    "damage": {
+      "neither": {
+        "cases": 2,
+        "lost_endpoints": 0,
+        "predicted_errors": 12,
+        "prior_errors": 6,
+        "references": 0,
+        "teachers": 0
+      },
+      "regressed": {
+        "cases": 21,
+        "lost_endpoints": 12,
+        "predicted_errors": 616,
+        "prior_errors": 0,
+        "references": 29,
+        "teachers": 21
+      },
+      "supported": {
+        "cases": 60,
+        "lost_endpoints": 0,
+        "predicted_errors": 0,
+        "prior_errors": 2610,
+        "references": 0,
+        "teachers": 0
+      }
+    },
+    "prior": {
+      "paid": {
+        "aligned": 23,
+        "attempted": 23,
+        "end": 1798572949882884392,
+        "launched": 1798572943008663221,
+        "receipts": "bdc34efcb8b70aada32615935f2b02d4af6aba82d6dc9c01e94afa49f315bbe0",
+        "schedule": "73a2613f88999c6469e81803ffa0b23533230d6b511d46995ec60f9af3263e81",
+        "start": 1798572943015639397
+      },
+      "scores": {
+        "all": {
+          "baseline_endpoint": 12,
+          "baseline_errors": 408,
+          "baseline_window": 9,
+          "disputed": 1,
+          "endpoint": 21,
+          "errors": 28,
+          "explained": 0,
+          "issued": 23,
+          "known": 22,
+          "window": 21
+        },
+        "disputed": {
+          "disputed": 1,
+          "explained": 0,
+          "issued": 1
+        },
+        "neighbor": {
+          "baseline_endpoint": 3,
+          "baseline_errors": 138,
+          "baseline_window": 1,
+          "endpoint": 6,
+          "errors": 28,
+          "issued": 7,
+          "known": 7,
+          "window": 6
+        },
+        "product": {
+          "baseline_endpoint": 1,
+          "baseline_errors": 270,
+          "baseline_window": 0,
+          "endpoint": 7,
+          "errors": 0,
+          "issued": 7,
+          "known": 7,
+          "window": 7
+        },
+        "revised": {
+          "baseline_endpoint": 8,
+          "baseline_errors": 0,
+          "baseline_window": 8,
+          "endpoint": 8,
+          "errors": 0,
+          "issued": 8,
+          "known": 8,
+          "window": 8
+        },
+        "selected": {
+          "baseline_endpoint": 9,
+          "baseline_errors": 270,
+          "baseline_window": 8,
+          "disputed": 1,
+          "endpoint": 15,
+          "errors": 0,
+          "explained": 0,
+          "issued": 16,
+          "known": 15,
+          "window": 15
+        },
+        "selected_without_transport": {
+          "baseline_endpoint": 9,
+          "baseline_errors": 270,
+          "baseline_window": 8,
+          "disputed": 1,
+          "endpoint": 15,
+          "errors": 0,
+          "explained": 0,
+          "issued": 16,
+          "known": 15,
+          "window": 15
+        },
+        "without": {
+          "baseline_endpoint": 6,
+          "baseline_errors": 408,
+          "baseline_window": 3,
+          "endpoint": 13,
+          "errors": 160,
+          "issued": 16,
+          "known": 16,
+          "window": 13
+        },
+        "without_revision": {
+          "baseline_endpoint": 8,
+          "baseline_errors": 0,
+          "baseline_window": 8,
+          "endpoint": 2,
+          "errors": 270,
+          "issued": 8,
+          "known": 8,
+          "window": 0
+        }
+      }
+    },
+    "later": {
+      "paid": {
+        "aligned": 23,
+        "attempted": 23,
+        "end": 1798572956945479157,
+        "launched": 1798572950122627934,
+        "receipts": "ce482449cd618b098d8f675c81da2520cac99bf4a3f500b5bc093fe72e33cf5e",
+        "schedule": "df1161ae36094fe36d894eeb425edadc731830d899872a54a80fce6f1befbc3a",
+        "start": 1798572950128403496
+      },
+      "scores": {
+        "all": {
+          "baseline_endpoint": 12,
+          "baseline_errors": 408,
+          "baseline_window": 9,
+          "disputed": 1,
+          "endpoint": 21,
+          "errors": 28,
+          "explained": 0,
+          "issued": 23,
+          "known": 22,
+          "window": 21
+        },
+        "disputed": {
+          "disputed": 1,
+          "explained": 0,
+          "issued": 1
+        },
+        "neighbor": {
+          "baseline_endpoint": 3,
+          "baseline_errors": 138,
+          "baseline_window": 1,
+          "endpoint": 6,
+          "errors": 28,
+          "issued": 7,
+          "known": 7,
+          "window": 6
+        },
+        "product": {
+          "baseline_endpoint": 1,
+          "baseline_errors": 270,
+          "baseline_window": 0,
+          "endpoint": 7,
+          "errors": 0,
+          "issued": 7,
+          "known": 7,
+          "window": 7
+        },
+        "revised": {
+          "baseline_endpoint": 8,
+          "baseline_errors": 0,
+          "baseline_window": 8,
+          "endpoint": 8,
+          "errors": 0,
+          "issued": 8,
+          "known": 8,
+          "window": 8
+        },
+        "selected": {
+          "baseline_endpoint": 9,
+          "baseline_errors": 270,
+          "baseline_window": 8,
+          "disputed": 1,
+          "endpoint": 15,
+          "errors": 0,
+          "explained": 0,
+          "issued": 16,
+          "known": 15,
+          "window": 15
+        },
+        "selected_without_transport": {
+          "baseline_endpoint": 9,
+          "baseline_errors": 270,
+          "baseline_window": 8,
+          "disputed": 1,
+          "endpoint": 0,
+          "errors": 15,
+          "explained": 0,
+          "issued": 16,
+          "known": 15,
+          "window": 0
+        },
+        "without": {
+          "baseline_endpoint": 6,
+          "baseline_errors": 408,
+          "baseline_window": 3,
+          "endpoint": 13,
+          "errors": 160,
+          "issued": 16,
+          "known": 16,
+          "window": 13
+        },
+        "without_revision": {
+          "baseline_endpoint": 8,
+          "baseline_errors": 0,
+          "baseline_window": 8,
+          "endpoint": 2,
+          "errors": 270,
+          "issued": 8,
+          "known": 8,
+          "window": 0
+        }
+      }
+    },
+    "run": {
+      "elapsed_seconds": 70.91,
+      "maximum_rss_kib": 1233784,
+      "log_digest": "6d5df3189b631ebe23907a44d01f6ff523fdf20c4451a5be9c76d73aa96ab30e"
+    },
+    "inspect": {
+      "elapsed_seconds": 256.38,
+      "maximum_rss_kib": 241524,
+      "log_digest": "a9c1392362e4fada5f28aa3710f7a88a1e62a296c3c411ca43eeb1219aada3a3"
+    }
+  },
+  "failure": {
+    "location": "axis-fail-r01/live02",
+    "summary": "3153bdf9eec2405325d45473e501935b999c64b96edb697497ab29976f491ead",
+    "commit": "1380e9d5e92ee0f9b213c000a047f82d50edc1d5",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "authority": false,
+    "ordinary_credit": false,
+    "history": "e2153f1938b229523fec9d6b8c815dbe8b788dadd68d22b8e2e15359c7b55f5b",
+    "decision": "e6b561fd34df6d9958012f38f33d1fd078baf249d9368b8ae018c8f7559d0808",
+    "proof": {
+      "active": 7,
+      "asked": 63,
+      "claims": [
+        {
+          "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+          "command": [
+            6,
+            16,
+            56
+          ],
+          "id": "c8a32522acc98dddd06e158aa763b62afba11b975f7868f91699c194a442a346",
+          "prior": [
+            "4bf39fe4f6b49bb73552d9abb4d8b5cbc09702b419660a1d0c07b34dbf129b90",
+            "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b"
+          ],
+          "proofs": [
+            {
+              "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+              "events": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+                "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e"
+              ],
+              "port": [
+                "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b",
+                6,
+                2,
+                1,
+                16
+              ],
+              "triggers": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915"
+              ]
+            }
+          ]
+        },
+        {
+          "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+          "command": [
+            6,
+            16,
+            58
+          ],
+          "id": "f35746ab4958b7020bf8df9e78bed9db5b79b16c88256921bacb50d51f03ae44",
+          "prior": [
+            "4bf39fe4f6b49bb73552d9abb4d8b5cbc09702b419660a1d0c07b34dbf129b90",
+            "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b"
+          ],
+          "proofs": [
+            {
+              "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+              "events": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+                "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e"
+              ],
+              "port": [
+                "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b",
+                6,
+                2,
+                1,
+                16
+              ],
+              "triggers": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915"
+              ]
+            }
+          ]
+        },
+        {
+          "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+          "command": [
+            6,
+            16,
+            59
+          ],
+          "id": "7839c5ef71181171074d2d085141f39220507e38619d85d5ecd1eb46a7494ebf",
+          "prior": [
+            "4bf39fe4f6b49bb73552d9abb4d8b5cbc09702b419660a1d0c07b34dbf129b90",
+            "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b"
+          ],
+          "proofs": [
+            {
+              "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+              "events": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+                "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e"
+              ],
+              "port": [
+                "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b",
+                6,
+                2,
+                1,
+                16
+              ],
+              "triggers": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915"
+              ]
+            }
+          ]
+        },
+        {
+          "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+          "command": [
+            6,
+            16,
+            60
+          ],
+          "id": "faa6dfd45c4326277f54393582e1c776a2d28a6efa8c2b2c363107f78fa48d10",
+          "prior": [
+            "4bf39fe4f6b49bb73552d9abb4d8b5cbc09702b419660a1d0c07b34dbf129b90",
+            "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b"
+          ],
+          "proofs": [
+            {
+              "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+              "events": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+                "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e"
+              ],
+              "port": [
+                "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b",
+                6,
+                2,
+                1,
+                16
+              ],
+              "triggers": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915"
+              ]
+            }
+          ]
+        },
+        {
+          "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+          "command": [
+            6,
+            16,
+            62
+          ],
+          "id": "176966c2877e399075ba06400c7b226cf122828ab31930466f0ccf787e4888fe",
+          "prior": [
+            "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b"
+          ],
+          "proofs": [
+            {
+              "answer": "460e3f1108491cdf3e131201d33d2ec6310be1f6f39fc9bf2b6b2ec99dd20325",
+              "events": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+                "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e"
+              ],
+              "port": [
+                "af853816b819bb5a07636d5c20089de612f09362543cc4cbde8dd502d2c1922b",
+                6,
+                2,
+                1,
+                16
+              ],
+              "triggers": [
+                "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915"
+              ]
+            }
+          ]
+        }
+      ],
+      "conflicts": 0,
+      "paid": 16,
+      "retracted": 0
+    },
+    "withdrawals": [
+      {
+        "event": "592ef0b9761c51e0a1b3c4503f1a9c28326bdc548a84b858e4a39e3ee7eab915",
+        "retained": []
+      },
+      {
+        "event": "afe2bbd0ab964e7d131e7ac9f2753b36526efbeec90ccd20a9373a99ec796b3e",
+        "retained": []
+      }
+    ],
+    "prior": {
+      "paid": {
+        "aligned": 5,
+        "attempted": 5,
+        "end": 1798573625880111307,
+        "launched": 1798573623889115186,
+        "receipts": "a666417a6d76fd46b7f47d75d34c7c430858f96d5d466627a95778168442da6e",
+        "schedule": "009f6c0b8786ce657681ac31756dbef00c73dc3059c9a8b0aeecd4da98aedde1",
+        "start": 1798573623895523496
+      },
+      "counts": {
+        "disputed": 4,
+        "endpoint": 5,
+        "errors": 0,
+        "lost": 0,
+        "paid": 5,
+        "solved": 5,
+        "supported": 5,
+        "unknown": 0
+      }
+    },
+    "later": {
+      "paid": {
+        "aligned": 5,
+        "attempted": 5,
+        "end": 1798573627227222927,
+        "launched": 1798573625994695413,
+        "receipts": "a91141794d9cc7592a08f9c669ae47b2c7136486ab963102229ed8330eea355e",
+        "schedule": "acd3d2a9576c691af62d4f2f3e6f352c42699b29abe94283ea80806ed2500925",
+        "start": 1798573626001455344
+      },
+      "counts": {
+        "disputed": 4,
+        "endpoint": 5,
+        "errors": 0,
+        "lost": 0,
+        "paid": 5,
+        "solved": 5,
+        "supported": 5,
+        "unknown": 0
+      }
+    },
+    "run": {
+      "elapsed_seconds": 37.91,
+      "maximum_rss_kib": 1111104,
+      "log_digest": "4cbb004bdb810671a9a8b30bda4bb107cdfe4730baec112de4ef49dcb5ebcc83"
+    },
+    "inspect": {
+      "elapsed_seconds": 240.0,
+      "maximum_rss_kib": 241620,
+      "log_digest": "71963f801e3af9a430d1964887bc165499973501b4b27aad5a910eab36d0a4da"
+    }
+  },
+  "new": {
+    "location": "fresh-regions-r01/live01",
+    "summary": "4c8ad320b609f2c91630543ce774f21f4e8c13a753b959c15d672d7ed2d539f2",
+    "commit": "894cd97c4ef3059c19273ab4b33d9b74df7422ab",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "authority": false,
+    "ordinary_credit": false,
+    "game": "lp85-305b61c3",
+    "components": 40,
+    "attempts": 182,
+    "comparable": 182,
+    "sampling": "c096d039ae839e6cdd24e6fbeb5b707d2c824094ccc00ed6460921bb53bc0256",
+    "stages": {
+      "first": {
+        "scores": {
+          "by_kind": {
+            "interval": {
+              "attempted": 6,
+              "endpoint": 6,
+              "errors": 0,
+              "improved": 6,
+              "lost": 0,
+              "old_endpoint": 0,
+              "old_errors": 1758,
+              "old_window": 0,
+              "paid": 6,
+              "regressed": 0,
+              "restored": 6,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 6
+            },
+            "neighbor": {
+              "attempted": 4,
+              "endpoint": 1,
+              "errors": 879,
+              "improved": 1,
+              "lost": 3,
+              "old_endpoint": 3,
+              "old_errors": 293,
+              "old_window": 3,
+              "paid": 4,
+              "regressed": 3,
+              "restored": 1,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 1
+            },
+            "product": {
+              "attempted": 6,
+              "endpoint": 6,
+              "errors": 0,
+              "improved": 6,
+              "lost": 0,
+              "old_endpoint": 0,
+              "old_errors": 1758,
+              "old_window": 0,
+              "paid": 6,
+              "regressed": 0,
+              "restored": 6,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 6
+            }
+          },
+          "total": {
+            "attempted": 16,
+            "endpoint": 13,
+            "errors": 879,
+            "improved": 13,
+            "lost": 3,
+            "old_endpoint": 3,
+            "old_errors": 3809,
+            "old_window": 3,
+            "paid": 16,
+            "regressed": 3,
+            "restored": 13,
+            "temporal": 0,
+            "unknown": 0,
+            "window": 13
+          }
+        },
+        "files": {
+          "issued": "f940b1cc7fb2452a96d6b5de34820e3d503e0c50e112fa48c9235b4949a9715a",
+          "request": "e6497b7aafd6d09e7c5351e76f0e787fb4d29bfaf3619b918cd232f9ee8a1581",
+          "training": "fb73d3a921b96213540c765e07b1c4e9a3d7262037a5008fedb4283930d6ae50"
+        },
+        "proofs": {
+          "all_withdrawn": 16,
+          "closed": 24,
+          "rebound": 6
+        },
+        "paid": {
+          "aligned": 16,
+          "attempted": 16,
+          "end": 1798573708567015823,
+          "launched": 1798573708027602123,
+          "receipts": "68b0e99b314e64e07ecc4f23169d434b71cc72f369138e67606ce77ac0650972",
+          "schedule": "c4090746669fc0569069e5ec6efc65865b9ac735db8e2feefba9c1d28db9127c",
+          "start": 1798573708033400791
+        },
+        "disputed": 0,
+        "classes": {
+          "active": 2,
+          "baseline": 1
+        }
+      },
+      "renewed": {
+        "scores": {
+          "by_kind": {
+            "interval": {
+              "attempted": 14,
+              "endpoint": 14,
+              "errors": 0,
+              "improved": 14,
+              "lost": 0,
+              "old_endpoint": 0,
+              "old_errors": 4102,
+              "old_window": 0,
+              "paid": 14,
+              "regressed": 0,
+              "restored": 14,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 14
+            },
+            "neighbor": {
+              "attempted": 13,
+              "endpoint": 3,
+              "errors": 2930,
+              "improved": 3,
+              "lost": 10,
+              "old_endpoint": 10,
+              "old_errors": 879,
+              "old_window": 10,
+              "paid": 13,
+              "regressed": 10,
+              "restored": 3,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 3
+            },
+            "product": {
+              "attempted": 23,
+              "endpoint": 23,
+              "errors": 0,
+              "improved": 23,
+              "lost": 0,
+              "old_endpoint": 0,
+              "old_errors": 6739,
+              "old_window": 0,
+              "paid": 23,
+              "regressed": 0,
+              "restored": 23,
+              "temporal": 0,
+              "unknown": 0,
+              "window": 23
+            }
+          },
+          "total": {
+            "attempted": 50,
+            "endpoint": 40,
+            "errors": 2930,
+            "improved": 40,
+            "lost": 10,
+            "old_endpoint": 10,
+            "old_errors": 11720,
+            "old_window": 10,
+            "paid": 50,
+            "regressed": 10,
+            "restored": 40,
+            "temporal": 0,
+            "unknown": 0,
+            "window": 40
+          }
+        },
+        "files": {
+          "issued": "7783317cef254080a8de55354dbfc7a3a77fce1407cb8c2549803a013c1eb51e",
+          "request": "e3e26298ee55574364fe0e8957ae48040a56fae28e4a13882882ad01948aa981",
+          "training": "ab9322ed25f90f112e720adbbe26f2f4073aeafd888e34d4c3ab6b0a8ed5c77c"
+        },
+        "proofs": {
+          "all_withdrawn": 50,
+          "closed": 37,
+          "rebound": 61
+        },
+        "paid": {
+          "aligned": 50,
+          "attempted": 50,
+          "end": 1798573715850459838,
+          "launched": 1798573713788460315,
+          "receipts": "c33aa6338f21630177d242b17110b362b5968f8319169bad228ee62b5082f120",
+          "schedule": "d5af94189f0801ec09d3ce30a20eb5943754217f3b690a4b84381fd96c37553c",
+          "start": 1798573713797728909
+        },
+        "disputed": 0,
+        "classes": {
+          "active": 2,
+          "baseline": 1
+        }
+      }
+    },
+    "run": {
+      "elapsed_seconds": 35.19,
+      "maximum_rss_kib": 1174092,
+      "log_digest": "1b8c1dc82751ce63c966801127245f52a5e8646d384aef0986b8226de21ee30d"
+    },
+    "inspect": {
+      "elapsed_seconds": 6.03,
+      "maximum_rss_kib": 117108,
+      "log_digest": "fdcafe51d572cdeaff20870ae75a2f42dafce2165043e2ad92b83b266e81b0a2"
+    }
+  },
+  "archive": {
+    "evidence": "c87cec0551f8ced91cffaf0410dd28a571fd9529dcb5fd995b2269f7a256cdec",
+    "archive_only": true,
+    "selected": "lp85",
+    "origin": [
+      {
+        "game": "lp85",
+        "file": "lp85-305b61c3.jsonl.gz",
+        "sha256": "8c443f8dba7613002c19fbccb98a3e2182c96529296bf3e14ec5cc5c848f4866",
+        "eligible": true,
+        "distinct": 99,
+        "largest": 17
+      },
+      {
+        "game": "su15",
+        "file": "su15-4c352900.jsonl.gz",
+        "sha256": "d6461cdb601e4d53b38f8c1d7f0ec652b6438ac56925a162e282f032a14602b9",
+        "eligible": true,
+        "distinct": 97,
+        "largest": 5
+      },
+      {
+        "game": "tn36",
+        "file": "tn36-ab4f63cc.jsonl.gz",
+        "sha256": "024b4db276ae5661e8da73e655705053ba237f7f2d42578ac7c14e18e3c9bb5a",
+        "eligible": true,
+        "distinct": 87,
+        "largest": 5
+      },
+      {
+        "game": "vc33",
+        "file": "vc33-9851e02b.jsonl.gz",
+        "sha256": "eba7c28a13b293fbafb1e992258e01472d39c2ccd853cc8384934f0eb29b5906",
+        "eligible": true,
+        "distinct": 34,
+        "largest": 6
+      },
+      {
+        "game": "r11l",
+        "file": "r11l-aa269680.jsonl.gz",
+        "sha256": "3230202f3bad9c201961ded61f7d357cea834178bc6d914d499574829619cb8a",
+        "eligible": true,
+        "distinct": 25,
+        "largest": 5
+      },
+      {
+        "game": "sb26",
+        "file": "sb26-7fbdac44.jsonl.gz",
+        "sha256": "f2a6d251759f2993583dfa678d5fe1ccee89124c57b54b34aeda5a0d6b669e25",
+        "eligible": true,
+        "distinct": 25,
+        "largest": 3
+      },
+      {
+        "game": "s5i5",
+        "file": "s5i5-a48e4b1d.jsonl.gz",
+        "sha256": "2153f8905eb93185fc8aa65d307d2c331151b456e4f021d529059e000d79fd5f",
+        "eligible": true,
+        "distinct": 15,
+        "largest": 6
+      },
+      {
+        "game": "dc22",
+        "file": "dc22-4c9bff3e.jsonl.gz",
+        "sha256": "b8dec43fed4d951adedd0df5531fc7f68262af688794433aaa747e21c576f79e",
+        "eligible": true,
+        "distinct": 8,
+        "largest": 2
+      },
+      {
+        "game": "ka59",
+        "file": "ka59-9f096b4a.jsonl.gz",
+        "sha256": "62b757bcf16408b0749d6aa7802c4a8e76ffb8ab28c1fcd753d8bd09dcc603c2",
+        "eligible": true,
+        "distinct": 6,
+        "largest": 2
+      },
+      {
+        "game": "sc25",
+        "file": "sc25-f9b21a2f.jsonl.gz",
+        "sha256": "1523a82029a0daae63929360dc4519817b0d61bd6acf3d9e989b3c10c589580d",
+        "eligible": true,
+        "distinct": 4,
+        "largest": 2
+      },
+      {
+        "game": "cn04",
+        "file": "cn04-65d47d14.jsonl.gz",
+        "sha256": "b8f31f636719dddbaa49c94dc6a4145161554aeb09f25e0416de315f108773a5",
+        "eligible": true,
+        "distinct": 2,
+        "largest": 2
+      },
+      {
+        "game": "cd82",
+        "file": "cd82-fb555c5d.jsonl.gz",
+        "sha256": "33f1b2f4298df099cc14824e9f3bf7ac0908aa43601f1acc014ae9091f72e968",
+        "eligible": true,
+        "distinct": 2,
+        "largest": 2
+      },
+      {
+        "game": "sp80",
+        "file": "sp80-0ee2d095.jsonl.gz",
+        "sha256": "b81cc053a94d2a719fe50bb5927a22aba5406c760df6f4befcb2effa35ca3aaf",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "sk48",
+        "file": "sk48-41055498.jsonl.gz",
+        "sha256": "aa2a696cf34b7cd0bfcb7ffb1f3049a953447069402572728e9bd927a58926c0",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "m0r0",
+        "file": "m0r0-dadda488.jsonl.gz",
+        "sha256": "fc4628adc9da474129c8e0b54617f2f23315e9951d43887cf41d247ecfb9bc4a",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "lf52",
+        "file": "lf52-271a04aa.jsonl.gz",
+        "sha256": "d30b414b886f3ea8b3a5fe5af4e22d512a6e9a607a11a213d57f3fee2100e18d",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "ft09",
+        "file": "ft09-0d8bbf25.jsonl.gz",
+        "sha256": "e8e558e2111dccba3062c56fcffa131ffca407e7165c187ddcee3b4ccfe34020",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "bp35",
+        "file": "bp35-0a0ad940.jsonl.gz",
+        "sha256": "53ddc5302fc67214c3f3f57a6cf02b96826e4db15a1a0d3c0bf6d7eb8d5392b9",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "ar25",
+        "file": "ar25-e3c63847.jsonl.gz",
+        "sha256": "6b5420c1b6da32c243f6e461cfcecd22deed30b320c1a5f6fd2d17aa6d0153db",
+        "eligible": true,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "wa30",
+        "file": "wa30-ee6fef47.jsonl.gz",
+        "sha256": "8d7e9790183ce047b2986886461b3749df02c0a171f44768df7a063a5a4bcc8b",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "tu93",
+        "file": "tu93-2b534c15.jsonl.gz",
+        "sha256": "69f17700ad9ae7e6d8bb2dd41643df1a27eae8cf83f2949b3cc0c093cb79adf8",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "tr87",
+        "file": "tr87-cd924810.jsonl.gz",
+        "sha256": "c07f87416c990d501acfcaa4dd19b5efb9093de25e1476e4bff5763843426dd4",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "re86",
+        "file": "re86-4e57566e.jsonl.gz",
+        "sha256": "1d09d93986d36d8e9fdf7924506b07c7cd990835211e066311f67c790eb62b42",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "ls20",
+        "file": "ls20-9607627b.jsonl.gz",
+        "sha256": "2499167bb30f2dbda7942b0ece5249f54f56bdf4ca32e4c9a7ee63d18c5d3d78",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      },
+      {
+        "game": "g50t",
+        "file": "g50t-5849a774.jsonl.gz",
+        "sha256": "2742bcac9cd213fdba83ccf77a855ac9337083bb5ce3099c17a89a2eaa7b4adc",
+        "eligible": false,
+        "distinct": 0,
+        "largest": 0
+      }
+    ],
+    "comparisons": [
+      {
+        "file": "events-ft09-0d8bbf25.jsonl.gz",
+        "original": "f843cd13abe2a13b49eeca34cd096fb19e735d0c3482928eae47a038716f0726",
+        "current": "aa040ecf778f71011b6d4dd1ac7f4451e87deacab6050caa100d7585dc491192",
+        "dispatches": 300,
+        "unchanged": 288,
+        "additional_bytes": 45367,
+        "outcomes": {
+          "supported": 12
+        },
+        "rows": [
+          {
+            "number": 10,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 50,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 65,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 82,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "product"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 101,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 122,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 145,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 170,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 197,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 226,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 257,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "product"
+            ],
+            "additions": [
+              160
+            ]
+          },
+          {
+            "number": 290,
+            "status": "supported",
+            "alternatives": 1,
+            "kind": [
+              "interval"
+            ],
+            "additions": [
+              160
+            ]
+          }
+        ]
+      },
+      {
+        "file": "events-lp85-305b61c3.jsonl.gz",
+        "original": "51250450e1497ad58c54df234678ca171124a9d9101a9e61dfaddad8c50c1fc8",
+        "current": "51250450e1497ad58c54df234678ca171124a9d9101a9e61dfaddad8c50c1fc8",
+        "dispatches": 300,
+        "unchanged": 300,
+        "additional_bytes": 0,
+        "outcomes": {},
+        "rows": []
+      }
+    ],
+    "verified": {
+      "ft09": {
+        "commitment": "37cd52c365e92ded0dd620125bb1ab1133b7fa78f094054ad943151160bbbb07",
+        "trace": "aa040ecf778f71011b6d4dd1ac7f4451e87deacab6050caa100d7585dc491192",
+        "archive": "e8e558e2111dccba3062c56fcffa131ffca407e7165c187ddcee3b4ccfe34020",
+        "generated_reads": {
+          "region_checked": 12,
+          "region_supported": 12,
+          "region_interval": 10,
+          "region_new_edits": 1920,
+          "region_product": 2
+        }
+      },
+      "lp85": {
+        "commitment": "29c9e9102d5dd6cc6c2cb9bf7297634fa47423eb5ce75c2b0fcc654fb6568683",
+        "trace": "51250450e1497ad58c54df234678ca171124a9d9101a9e61dfaddad8c50c1fc8",
+        "archive": "8c443f8dba7613002c19fbccb98a3e2182c96529296bf3e14ec5cc5c848f4866",
+        "generated_reads": {}
+      }
+    }
+  },
+  "fixed": {
+    "location": "phase-live-r01/live01",
+    "commit": "0b233a33f87fef7494f51615a15b16fb13acc375",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "source": "e8e558e2111dccba3062c56fcffa131ffca407e7165c187ddcee3b4ccfe34020",
+    "authority": false,
+    "ordinary_credit": false,
+    "game": "ft09-0d8bbf25",
+    "summary": "08c4fbed15fd0aa4ec882ee694bb05f4349b1328f3c68f8049e23037333ba44a",
+    "intent": "c25aa4b5c689df5ab1ca90a81473b4e666303b2cd9673c2265353e7ec2bd22d5",
+    "trace": "0304f2dd09bd563ee5b9eaa1383893114e5fd5bb6ddbd7dc85d6e4c8342a79ad",
+    "chain": "a516cbf699eb4399933900f8a13a76dc0eeb5f2b05b28ee6940af7a89ed1c20a",
+    "totals": {
+      "attempted": 100,
+      "continuous": 100,
+      "finite_uses": 198,
+      "legacy_uses": 15840,
+      "rebound": 10,
+      "region_checked": 4,
+      "region_interval": 3,
+      "region_new_edits": 640,
+      "region_product": 1,
+      "region_supported": 4,
+      "withdrawals": 10
+    },
+    "run": {
+      "elapsed_seconds": 150.54,
+      "maximum_rss_kib": 1343780,
+      "log_digest": "c83397659a692086388a216b5f8eb0324fae287ac3f3275c9019c3e937d96763"
+    },
+    "inspect": {
+      "elapsed_seconds": 5.65,
+      "maximum_rss_kib": 146452,
+      "log_digest": "031c7e95ae0c7503b141d5339d11c9a4d863eb9c13d2857cd27b37284a55a458"
+    }
+  },
+  "autonomous": {
+    "location": "phase-questions-r01/live01",
+    "commit": "56b16152fa7ce532f138c3b461bf70e8f87a06ec",
+    "sdk": {
+      "arc-agi": "0.9.10",
+      "arcengine": "0.9.3"
+    },
+    "source": "c25aa4b5c689df5ab1ca90a81473b4e666303b2cd9673c2265353e7ec2bd22d5",
+    "authority": false,
+    "ordinary_credit": false,
+    "game": "ft09-0d8bbf25",
+    "summary": "e99485619363a3c67763c00b8600affbc582c5abf483fd063d339dc25a6d88e9",
+    "intent": "eb46d90d2c28ce08077a079f8703cd1c07f1b8bc6cb8674c53a437af157cee42",
+    "trace": "471e0966cf0b10c0bc2a7b79b3b5de7aeb0b9db0c908717f9c3119fa8fc33f73",
+    "chain": "74d321d18f0f4413cdd586c4a68c82fb69da35b4715fc81fe667d03246bcafaf",
+    "totals": {
+      "all_closed": 16,
+      "all_withdrawn": 1720,
+      "attempted": 116,
+      "autonomous": 16,
+      "autonomous_extra": 2560,
+      "autonomous_interval": 6,
+      "autonomous_product": 10,
+      "autonomous_supported": 16,
+      "closed": 8,
+      "continuous": 116,
+      "different": 4,
+      "finite_uses": 230,
+      "initial_closed": 4,
+      "initial_different": 4,
+      "initial_rebound": 8,
+      "initial_withdrawn": 1600,
+      "legacy_uses": 18400,
+      "masked_closed": 16,
+      "new_parents": 27,
+      "rebound": 35,
+      "region_checked": 20,
+      "region_interval": 9,
+      "region_new_edits": 3200,
+      "region_product": 11,
+      "region_supported": 20,
+      "withdrawals": 47
+    },
+    "run": {
+      "elapsed_seconds": 152.28,
+      "maximum_rss_kib": 1357308,
+      "log_digest": "6e9f8a06d854888cd1dc2c212f24e79aaa07dca3df725c5d3bcdb5875d777432"
+    },
+    "inspect": {
+      "elapsed_seconds": 10.02,
+      "maximum_rss_kib": 147820,
+      "log_digest": "f852e038fc98b449286261c9b53abfed68518bd91d99a301aca2d0c569c2260d"
+    }
+  },
+  "posthoc": {
+    "fixed": "0304f2dd09bd563ee5b9eaa1383893114e5fd5bb6ddbd7dc85d6e4c8342a79ad",
+    "extended": "471e0966cf0b10c0bc2a7b79b3b5de7aeb0b9db0c908717f9c3119fa8fc33f73",
+    "full_archive": "e8e558e2111dccba3062c56fcffa131ffca407e7165c187ddcee3b4ccfe34020",
+    "historical": 300,
+    "historical_unique": 18,
+    "matched_reset": 1,
+    "matched_prefix": 100,
+    "observations": "a1a57465dfc9dbacc7953f6a7c6c75d159cd535170d0846bb2f4d671c0563051",
+    "questions": 16,
+    "earlier_archive_overlap": [
+      [
+        6,
+        0,
+        1
+      ],
+      [
+        6,
+        1,
+        63
+      ]
+    ],
+    "decisions": [
+      {
+        "step": 101,
+        "command": [
+          6,
+          0,
+          2
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 30,
+        "pairs": 13,
+        "source": 1,
+        "parents": [
+          26,
+          37
+        ],
+        "issued": [
+          1,
+          26
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "closed"
+        },
+        "recovered": null
+      },
+      {
+        "step": 102,
+        "command": [
+          6,
+          0,
+          1
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 24,
+        "pairs": 14,
+        "source": 1,
+        "parents": [
+          37,
+          101
+        ],
+        "issued": [
+          1,
+          37
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "closed"
+        },
+        "recovered": null
+      },
+      {
+        "step": 103,
+        "command": [
+          6,
+          2,
+          2
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 23,
+        "pairs": 15,
+        "source": 1,
+        "parents": [
+          26,
+          101
+        ],
+        "issued": [
+          1,
+          2,
+          26
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "closed"
+        },
+        "recovered": null
+      },
+      {
+        "step": 104,
+        "command": [
+          6,
+          1,
+          2
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 24,
+        "pairs": 16,
+        "source": 1,
+        "parents": [
+          101,
+          103
+        ],
+        "issued": [
+          1,
+          2,
+          26
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            103
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 105,
+        "command": [
+          6,
+          1,
+          63
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 21,
+        "pairs": 17,
+        "source": 1,
+        "parents": [
+          1,
+          104
+        ],
+        "issued": [
+          1,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "closed"
+        },
+        "recovered": null
+      },
+      {
+        "step": 106,
+        "command": [
+          6,
+          2,
+          63
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 22,
+        "pairs": 20,
+        "source": 1,
+        "parents": [
+          103,
+          105
+        ],
+        "issued": [
+          1,
+          103
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            103,
+            105
+          ],
+          "kind": "product",
+          "same_path": true
+        }
+      },
+      {
+        "step": 107,
+        "command": [
+          6,
+          1,
+          32
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 25,
+        "pairs": 23,
+        "source": 1,
+        "parents": [
+          104,
+          105
+        ],
+        "issued": [
+          1,
+          2,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 108,
+        "command": [
+          6,
+          2,
+          32
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 39,
+        "pairs": 26,
+        "source": 1,
+        "parents": [
+          103,
+          106
+        ],
+        "issued": [
+          103,
+          107
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            103,
+            107
+          ],
+          "kind": "product",
+          "same_path": true
+        }
+      },
+      {
+        "step": 109,
+        "command": [
+          6,
+          1,
+          17
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 41,
+        "pairs": 28,
+        "source": 1,
+        "parents": [
+          104,
+          107
+        ],
+        "issued": [
+          1,
+          2,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 110,
+        "command": [
+          6,
+          2,
+          17
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 42,
+        "pairs": 29,
+        "source": 1,
+        "parents": [
+          103,
+          108
+        ],
+        "issued": [
+          103,
+          109
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            103,
+            109
+          ],
+          "kind": "product",
+          "same_path": true
+        }
+      },
+      {
+        "step": 111,
+        "command": [
+          6,
+          1,
+          9
+        ],
+        "outcome": "supported",
+        "kind": "interval",
+        "pool": 43,
+        "pairs": 32,
+        "source": 1,
+        "parents": [
+          104,
+          109
+        ],
+        "issued": [
+          1,
+          26,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 112,
+        "command": [
+          6,
+          1,
+          13
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 48,
+        "pairs": 35,
+        "source": 1,
+        "parents": [
+          109,
+          111
+        ],
+        "issued": [
+          50,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "different"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 113,
+        "command": [
+          6,
+          1,
+          11
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 50,
+        "pairs": 38,
+        "source": 1,
+        "parents": [
+          111,
+          112
+        ],
+        "issued": [
+          65,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "different"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 114,
+        "command": [
+          6,
+          1,
+          10
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 52,
+        "pairs": 41,
+        "source": 1,
+        "parents": [
+          111,
+          113
+        ],
+        "issued": [
+          5,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "different"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 115,
+        "command": [
+          6,
+          1,
+          12
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 51,
+        "pairs": 42,
+        "source": 1,
+        "parents": [
+          112,
+          113
+        ],
+        "issued": [
+          2,
+          104
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "different"
+        },
+        "recovered": {
+          "proof": [
+            102,
+            104,
+            105
+          ],
+          "kind": "interval",
+          "same_path": true
+        }
+      },
+      {
+        "step": 116,
+        "command": [
+          6,
+          2,
+          9
+        ],
+        "outcome": "supported",
+        "kind": "product",
+        "pool": 50,
+        "pairs": 45,
+        "source": 1,
+        "parents": [
+          103,
+          110
+        ],
+        "issued": [
+          103,
+          111
+        ],
+        "mask_lost": true,
+        "cuts": {
+          "all": "closed",
+          "initial": "rebound"
+        },
+        "recovered": {
+          "proof": [
+            103,
+            111
+          ],
+          "kind": "product",
+          "same_path": true
+        }
+      }
+    ]
+  }
+}
