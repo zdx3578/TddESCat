@@ -1,0 +1,2687 @@
+{
+  "authority": false,
+  "commit": "4dea2f169b791202eaa8e3f1c191e62837fbd715",
+  "counts": {
+    "activated_lost": 10,
+    "after_refuted": 10,
+    "after_supported": 10,
+    "after_withdrawn": 20,
+    "authorization_accepted": 10,
+    "authorization_lost": 20,
+    "authorization_missing_support": 10,
+    "combined_refuted": 10,
+    "combined_supported": 10,
+    "combined_withdrawn": 20,
+    "condition_lost": 10,
+    "issued": 10,
+    "qualified_supported": 10,
+    "qualified_withdrawn": 30,
+    "single_substitute": 10,
+    "support_different": 10
+  },
+  "mode": "post_settlement",
+  "native": "d5b837e5ac820c38c071c27d4146ddb6697cf410576f9fb4506249b0a4b566fb",
+  "ordinary_credit": false,
+  "original": "50b647a59c2932713c8ad17ed8dfa32fa4a90793907f16e672f0dc9b1aacfdcd",
+  "source": {
+    "binding": "466bda2a9f7300469ee3b65f45e0c55fa8ee82fda822b07f755bf5594f3f0b9b",
+    "manifest": "6c77648d97301720434b5fe0062c69f963e7a03b22294996ea39552be1197209",
+    "panels": "35cfc4c17c5aa94ee569b9e3114177cdec2b0c10955d7466efad843efdcc9f2b",
+    "plan": "4d38414409ac87a0b037a6e3f943d4daf061edb8cc55a64a4c58e92f3642dfb4",
+    "scope-components": "628782538af90baa3c3e464eecd0b9bf6325c697900746bf7a25c92e12178621",
+    "scope-holdout": "dac3104df2a5a5874bea69c48d9ec99b5c164e90c005a95cd2804205174b8171",
+    "status": "aecaf9e4a0734b8acaddaea5a13070287e26feb17eafa486822eab1766c2f82e"
+  },
+  "trials": [
+    {
+      "folds": [
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "a11ce15848f54ee5e65e1894831b61d3d59041f45d1f7e82bdaba8cfded1e7d5",
+              "command": [
+                6,
+                9,
+                48
+              ],
+              "members": [
+                [
+                  8,
+                  47
+                ],
+                [
+                  8,
+                  48
+                ],
+                [
+                  8,
+                  49
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "569526e90942a5bca757f8ac9f7965127f1b52fc2e571c4d1f7cfa7a679ef84a",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                8,
+                9,
+                10,
+                13,
+                14,
+                15
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 0,
+                "combined": null,
+                "events": [
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "146933aa33040d3e79df215441c1f6cbaf8a0b951c5f682de1b0f75b26c9f44c",
+                  "164cd7a943586af2a54bca48acace183093e0baf0859cee73d42e48aced19b8c",
+                  "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "1f879b6c978aeb87fbc0caa2c011828c4b40a8470ef3532b1a62272c0cbc559a",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "23740ee643462e5d40fd453c3678136b40179d6c2ded55b1a8178375c4ea248a",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3e62d68b4c9f75b2f4a18478e2b76282a5c93680f2fc0c39521eb0ae0f09aef6",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "420796f25e2b2dc8a6c5f2589378c4763ce688752e1529753b19e1c914fb0d32",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "5582c29e6a3727ae81436c4e6dd1f2ece150cdefc8fca89960aaeea441ad2834",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "5a53c18f116d3937fecdefdb5585339d26100dffa83d0ac0480215a4a5d8f596",
+                  "5e0d05d2aefbf0423ccd42a6220e82f7b8321ff695500b6c63d76fc4435a82f2",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6c3ecfd38efdb64f6c9346de900647a9f94eb8baf17f7360bf3fdb9d7f7d9320",
+                  "6edd925c1e6676a7781127b01f4b5734570142db29c15fe63391681ce994a41b",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a57a28bcc196e12f4075d00e20015063b92b74b09ce4946ea123fdb94450f2f",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "9ffd939170eaeba03f46456bc8ad4b9fc7d3d4b0297c436532d2db2343ecf129",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a53e4b148b6c38dbce9daeeea30707cb04b0a1a0cf4a7b4391ec42cc547b19dc",
+                  "a69295af43ea4a09108bc4962854cf288d12fc76ad38a47b546efa490788b15c",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "adbbf08b2739dd129832847172cb77210a59c4fc632e6b366765f6b49766f231",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+                  "bf93ef62f06fdf714b6b9c217e9855b273038e499c5a230fe574649d27da6fc8",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c364ccf5ba34cb53cd0ada238f84add657f7738d5587e4b783da3e5642932e76",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c69bc3d2d13d63936d9ac82623aa92efb637596ed3489ea68bab517d20c7a6c7",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d1619a08ca980d76b1ea403427b68b7857d4a91725f3d54dbdf561c335c953bb",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d5799dea95fc2a64f9a23b28b3d76ff36b003968ae0031f8eed9468b51c9bc98",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d85856d0f4a016e6d688a4d132e5af14defaf1001cdb96f4d9ef8d900f33fd4a",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "dfdabcb45e4ccb36240d6de7afada2bf370fb2da72616bb70c2bb58b9da35cce",
+                  "e258ead7ae445cbaf59424a8f250f9cfa9dfd51072b01f332641a7de36510b9d",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e5f3f1e26e50205a0b7775ac834cd6aa89186841bfc594f3284b786e273888eb",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "ebbb41a8072b0050635b8aa4d3c37d32513a3e55a9eed05752c3eee52b86f295",
+                  "ebd1faa7825550f8963bd3057c186e4f112efc3e31a4c6e82152d3487ee82fcc",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ffa716f088255720b9a925b94d41322bf6bf01dd97f4f34e7448025e5fa18e13",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "fb97813f914d51dcec8ee4ee3e84e34a4c44caa1d2736c686999e4a6474e3d3b"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 89,
+                "combined": null,
+                "events": [
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "12e8e68c8a2088e26bf6050255cd1a534a1788e081b51a296cf2a7dfa07ad28b",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "53783227061ca718910db1935c94ad1b0e3b54ea64f6a9c5891b60baffe169d3",
+                  "5c34e8441997863a6cc0e6d78bb07bd681f7d4554752ebbc244f2f945738b960",
+                  "6cf87e647703396cc7da8f7a7b680c83b33fded19edbbd26421601d5def8ed97",
+                  "6ee331e73b973b4f0f7fb08b2e5ae2a910910b7ef81487f3b1b07f8b2aff1d0b",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a8e699e0a0dd115ef08757f428fa8953f1c90e57bebba4d68303cfadbc7bfd35",
+                  "a8f0ac17bf1fa523efad721cbb0692c3adb69f138c5a39c40bab57868d6fbdc6",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d1be4318487b1bf899972fa302c63cebe16edc106abd048e4eb2bbd156468b56",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "c8c54fb83b4d3f359e2f958889fa37ee9f6645e93f826d585f3c90096a94ec43"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 102,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "d1be4318487b1bf899972fa302c63cebe16edc106abd048e4eb2bbd156468b56"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "12e8e68c8a2088e26bf6050255cd1a534a1788e081b51a296cf2a7dfa07ad28b",
+                    "53783227061ca718910db1935c94ad1b0e3b54ea64f6a9c5891b60baffe169d3",
+                    "5c34e8441997863a6cc0e6d78bb07bd681f7d4554752ebbc244f2f945738b960",
+                    "6cf87e647703396cc7da8f7a7b680c83b33fded19edbbd26421601d5def8ed97",
+                    "6ee331e73b973b4f0f7fb08b2e5ae2a910910b7ef81487f3b1b07f8b2aff1d0b",
+                    "a8e699e0a0dd115ef08757f428fa8953f1c90e57bebba4d68303cfadbc7bfd35",
+                    "a8f0ac17bf1fa523efad721cbb0692c3adb69f138c5a39c40bab57868d6fbdc6"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "5010c0399e2f44356c572ae6046640fb7147aff4d0a4bce7928c179efc78ceaa",
+                "training": "f775f055edd44b31db6b0d805ba31395bf8d046dfe2f9d1a8b0809c97a5c49be"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 100,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "12e8e68c8a2088e26bf6050255cd1a534a1788e081b51a296cf2a7dfa07ad28b",
+                  "53783227061ca718910db1935c94ad1b0e3b54ea64f6a9c5891b60baffe169d3",
+                  "5c34e8441997863a6cc0e6d78bb07bd681f7d4554752ebbc244f2f945738b960",
+                  "6cf87e647703396cc7da8f7a7b680c83b33fded19edbbd26421601d5def8ed97",
+                  "6ee331e73b973b4f0f7fb08b2e5ae2a910910b7ef81487f3b1b07f8b2aff1d0b",
+                  "a8e699e0a0dd115ef08757f428fa8953f1c90e57bebba4d68303cfadbc7bfd35",
+                  "a8f0ac17bf1fa523efad721cbb0692c3adb69f138c5a39c40bab57868d6fbdc6",
+                  "d1be4318487b1bf899972fa302c63cebe16edc106abd048e4eb2bbd156468b56"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "5a4d4ac243f18cb946a66dd74cd7eebb38dc39f824345102c930c37aedbf130b",
+                "training": "29668e57ca7fa45470e5c4b2092cebf0cf8bac22467583390994d548d328aacf"
+              }
+            }
+          },
+          "k": 1,
+          "ports": {
+            "all_lost": 40,
+            "different": 0,
+            "eligible": 40,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 320,
+            "reverted_to_error": 0,
+            "substituted": 320,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "624aa3dfb67ad36816e20f982bab0f4acc126e9114a071b6499cfa1896fb8a63",
+              "command": [
+                6,
+                8,
+                40
+              ],
+              "members": [
+                [
+                  7,
+                  39
+                ],
+                [
+                  8,
+                  39
+                ],
+                [
+                  9,
+                  39
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "545a53bec3d1cf282fe07364ea1825468965e3a7381b563ec96e8d0c018f8324",
+              "status": "accepted",
+              "support": [
+                3,
+                4,
+                7,
+                8
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 66,
+                "combined": null,
+                "events": [
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "3af1b916c74edee42fc3917be35df8a41ac86165b3f6ae40d50836e2b6b65339",
+                  "605fdeed4823a3d567027bd50fad1567375c66aad8b9fce6aad2732237b1bfaa",
+                  "9cf57e5ac630fc0c55ef4e8839fd41564f3d4395f6b79c655785c0ebfeb467f6",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "d24a3dc12ae2dd662035271d446f6766f099802e111f7d6af0f105a77c79da99",
+                  "d316315efd90f68b9b8e2a4e738aff1a5b9b8434ac81b928857c685775a7e159",
+                  "f33b9da527ea1273e559a207ea269e6a704b47027a1485f3f200b2c8c2dcf307"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "12f34f45f665db85ce73c0c5eb3fefc0f1f333dcbe5a6ac786aaf2b845b8e1e1"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 93,
+                "combined": null,
+                "events": [
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "3af1b916c74edee42fc3917be35df8a41ac86165b3f6ae40d50836e2b6b65339",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e",
+                  "605fdeed4823a3d567027bd50fad1567375c66aad8b9fce6aad2732237b1bfaa",
+                  "9cf57e5ac630fc0c55ef4e8839fd41564f3d4395f6b79c655785c0ebfeb467f6",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "f33b9da527ea1273e559a207ea269e6a704b47027a1485f3f200b2c8c2dcf307"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "4ed1504b77cd69ac29c3c56de9b7325ef89e69b7a2b8e3b4e9905e18ba889aad"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 102,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                    "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                    "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "9908f7a81191e1fbd3c579954613b07acd06a9475b39fb8e08e37f89a94de4a3",
+                "training": "6dbd4808aeeff21a9db384c16e53744fa3f27113eb0f8cc0712d914c4e4e4e39"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 102,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "a9d7a93ff68926fa832b84ce388bbe9b269d527dacd7644fd07edbdb7bed8128",
+                "training": "1af805e7cd96d9baf5db17382d950ace172b12ebff637144b94b72289268332d"
+              }
+            }
+          },
+          "k": 2,
+          "ports": {
+            "all_lost": 46,
+            "different": 0,
+            "eligible": 46,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 368,
+            "reverted_to_error": 0,
+            "substituted": 368,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "f389b95160f165ef8ecc82e6f420f648a574a2e8b48cb09fc1c0437096479c00",
+              "command": [
+                6,
+                12,
+                35
+              ],
+              "members": [
+                [
+                  13,
+                  35
+                ],
+                [
+                  13,
+                  36
+                ],
+                [
+                  13,
+                  37
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "10be985106ac95c539b4811ee78ee1fde1821dba7238ad8901818d7b7b51a00c",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                6,
+                7,
+                8,
+                9,
+                13,
+                14,
+                15,
+                16
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 3,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "146933aa33040d3e79df215441c1f6cbaf8a0b951c5f682de1b0f75b26c9f44c",
+                  "164cd7a943586af2a54bca48acace183093e0baf0859cee73d42e48aced19b8c",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "23740ee643462e5d40fd453c3678136b40179d6c2ded55b1a8178375c4ea248a",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "3e62d68b4c9f75b2f4a18478e2b76282a5c93680f2fc0c39521eb0ae0f09aef6",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "5582c29e6a3727ae81436c4e6dd1f2ece150cdefc8fca89960aaeea441ad2834",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "5a53c18f116d3937fecdefdb5585339d26100dffa83d0ac0480215a4a5d8f596",
+                  "5e0d05d2aefbf0423ccd42a6220e82f7b8321ff695500b6c63d76fc4435a82f2",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6c3ecfd38efdb64f6c9346de900647a9f94eb8baf17f7360bf3fdb9d7f7d9320",
+                  "6edd925c1e6676a7781127b01f4b5734570142db29c15fe63391681ce994a41b",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "7f809521253c7d902885bc7f0dc829c5be604dcca37f22704ca62885fbbb8afc",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "93e521c989a48bf8fcb78d4e56390a94634375dd10c5a4d0d7440521c80eca26",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "9ffd939170eaeba03f46456bc8ad4b9fc7d3d4b0297c436532d2db2343ecf129",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a69295af43ea4a09108bc4962854cf288d12fc76ad38a47b546efa490788b15c",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "adbbf08b2739dd129832847172cb77210a59c4fc632e6b366765f6b49766f231",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "b931f4dfb62125db158e6536db76812349849385f5ee46dad6688c5e7f78e23a",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c364ccf5ba34cb53cd0ada238f84add657f7738d5587e4b783da3e5642932e76",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "c69bc3d2d13d63936d9ac82623aa92efb637596ed3489ea68bab517d20c7a6c7",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "ca2f00068634c1c3992a9cc951ae5ef45f4cd98a096198fe6e80a3be00de7d15",
+                  "cb55310704eb8fd7928246c781d03c285b6ec3f03480e3c67655c155b5792b86",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d1619a08ca980d76b1ea403427b68b7857d4a91725f3d54dbdf561c335c953bb",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d5799dea95fc2a64f9a23b28b3d76ff36b003968ae0031f8eed9468b51c9bc98",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d82bcd99a0f489fe1dc726ffad0fae1e86d1bc4531499819dd62cc12510cd89b",
+                  "e258ead7ae445cbaf59424a8f250f9cfa9dfd51072b01f332641a7de36510b9d",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e5f3f1e26e50205a0b7775ac834cd6aa89186841bfc594f3284b786e273888eb",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "ebbb41a8072b0050635b8aa4d3c37d32513a3e55a9eed05752c3eee52b86f295",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da",
+                  "ffa716f088255720b9a925b94d41322bf6bf01dd97f4f34e7448025e5fa18e13",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "5ec7b9d000183d1118f608d96b68d8dbb90951f8bb1ca7c5571336e94a7c65ac"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 89,
+                "combined": null,
+                "events": [
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "20f240f2da41bfbffbaa885e951fd6484423d8f759f6adaf5f1a2310a65057c0",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "3a43f167c88e21d513fbb5beb906a87781f14b67709e68086ccdbab5d687f4cf",
+                  "408602672abadced86b83f7dd6380afd4e5231b019224b317290e7f6ff53c6ba",
+                  "4dc2d960f86211e053078aefe2b246901c423417165b3e31d865d0f2cace8d95",
+                  "6253c5810613781b3be0bc5a19104386450f7ae2176ba84edd141d5f9c86fef2",
+                  "71c49e3ac5ba920a8b2e32074559439d7202489cc83a54d2f693ec162e862e7d",
+                  "8bbc218de8cd76a0cd70f0e9087234d376d2795dbd9b4434831e23d5333803a7",
+                  "8d379bad2ed59bddce51cf76310683e46d01a4191b5dc09579ca9b0da98987b1",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "bc0a39f917c64f66527668b03a5d92ec939fb79c394d08450e3076a0f9c52bf6",
+                  "dfaa8cc20bcd690e1c91a272a6ae961077e30a46847ce8c0e803a0e2c0d270a8",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "b1a6d5481220002b292a4f79063d7a58766ca73a9bfcfcac11ccbc9315ad06f1"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 97,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "20f240f2da41bfbffbaa885e951fd6484423d8f759f6adaf5f1a2310a65057c0"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "3a43f167c88e21d513fbb5beb906a87781f14b67709e68086ccdbab5d687f4cf",
+                    "408602672abadced86b83f7dd6380afd4e5231b019224b317290e7f6ff53c6ba",
+                    "4dc2d960f86211e053078aefe2b246901c423417165b3e31d865d0f2cace8d95",
+                    "6253c5810613781b3be0bc5a19104386450f7ae2176ba84edd141d5f9c86fef2",
+                    "71c49e3ac5ba920a8b2e32074559439d7202489cc83a54d2f693ec162e862e7d",
+                    "8bbc218de8cd76a0cd70f0e9087234d376d2795dbd9b4434831e23d5333803a7",
+                    "8d379bad2ed59bddce51cf76310683e46d01a4191b5dc09579ca9b0da98987b1",
+                    "bc0a39f917c64f66527668b03a5d92ec939fb79c394d08450e3076a0f9c52bf6",
+                    "dfaa8cc20bcd690e1c91a272a6ae961077e30a46847ce8c0e803a0e2c0d270a8"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "b6d35fefa243b3df463e71abdbb4c626f6a3ba8601d6be69cdcb5ed3532b7d8e",
+                "training": "05c68ee2816780f6659418e47b15802fc2d2851f4303aa254408a0f69a66d528"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 96,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "20f240f2da41bfbffbaa885e951fd6484423d8f759f6adaf5f1a2310a65057c0",
+                  "3a43f167c88e21d513fbb5beb906a87781f14b67709e68086ccdbab5d687f4cf",
+                  "408602672abadced86b83f7dd6380afd4e5231b019224b317290e7f6ff53c6ba",
+                  "4dc2d960f86211e053078aefe2b246901c423417165b3e31d865d0f2cace8d95",
+                  "6253c5810613781b3be0bc5a19104386450f7ae2176ba84edd141d5f9c86fef2",
+                  "71c49e3ac5ba920a8b2e32074559439d7202489cc83a54d2f693ec162e862e7d",
+                  "8bbc218de8cd76a0cd70f0e9087234d376d2795dbd9b4434831e23d5333803a7",
+                  "8d379bad2ed59bddce51cf76310683e46d01a4191b5dc09579ca9b0da98987b1",
+                  "bc0a39f917c64f66527668b03a5d92ec939fb79c394d08450e3076a0f9c52bf6",
+                  "dfaa8cc20bcd690e1c91a272a6ae961077e30a46847ce8c0e803a0e2c0d270a8"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "6da535d7a185e1a9a31d31f3df15a6de2f210fac3b10dd9a3e3e94b9851f522e",
+                "training": "1447e57c6db3a7cfae8f76b6e3cd6810328da80cd1f9f332b6c5ebcc5da7a7a5"
+              }
+            }
+          },
+          "k": 3,
+          "ports": {
+            "all_lost": 45,
+            "different": 0,
+            "eligible": 45,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 360,
+            "reverted_to_error": 0,
+            "substituted": 360,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "de6c1240e477f1f1b7b26f30daed66b1c6b8d68d9cb9712bf867d82407e009f9",
+              "command": [
+                6,
+                12,
+                36
+              ],
+              "members": [
+                [
+                  13,
+                  35
+                ],
+                [
+                  13,
+                  36
+                ],
+                [
+                  13,
+                  37
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "d52adf4b9e53530ba47ba71f8b43265b0333e2d3bdc87c1cac5e78178aaf95e5",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                6,
+                7,
+                8,
+                9,
+                13,
+                14,
+                15,
+                16
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 0,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "164cd7a943586af2a54bca48acace183093e0baf0859cee73d42e48aced19b8c",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "1f879b6c978aeb87fbc0caa2c011828c4b40a8470ef3532b1a62272c0cbc559a",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "23740ee643462e5d40fd453c3678136b40179d6c2ded55b1a8178375c4ea248a",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "3e62d68b4c9f75b2f4a18478e2b76282a5c93680f2fc0c39521eb0ae0f09aef6",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "420796f25e2b2dc8a6c5f2589378c4763ce688752e1529753b19e1c914fb0d32",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6edd925c1e6676a7781127b01f4b5734570142db29c15fe63391681ce994a41b",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "7a57a28bcc196e12f4075d00e20015063b92b74b09ce4946ea123fdb94450f2f",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "7f809521253c7d902885bc7f0dc829c5be604dcca37f22704ca62885fbbb8afc",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "93e521c989a48bf8fcb78d4e56390a94634375dd10c5a4d0d7440521c80eca26",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a53e4b148b6c38dbce9daeeea30707cb04b0a1a0cf4a7b4391ec42cc547b19dc",
+                  "a69295af43ea4a09108bc4962854cf288d12fc76ad38a47b546efa490788b15c",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "adbbf08b2739dd129832847172cb77210a59c4fc632e6b366765f6b49766f231",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "b931f4dfb62125db158e6536db76812349849385f5ee46dad6688c5e7f78e23a",
+                  "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+                  "bf93ef62f06fdf714b6b9c217e9855b273038e499c5a230fe574649d27da6fc8",
+                  "c364ccf5ba34cb53cd0ada238f84add657f7738d5587e4b783da3e5642932e76",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "c69bc3d2d13d63936d9ac82623aa92efb637596ed3489ea68bab517d20c7a6c7",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "ca2f00068634c1c3992a9cc951ae5ef45f4cd98a096198fe6e80a3be00de7d15",
+                  "cb55310704eb8fd7928246c781d03c285b6ec3f03480e3c67655c155b5792b86",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d1619a08ca980d76b1ea403427b68b7857d4a91725f3d54dbdf561c335c953bb",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d82bcd99a0f489fe1dc726ffad0fae1e86d1bc4531499819dd62cc12510cd89b",
+                  "d85856d0f4a016e6d688a4d132e5af14defaf1001cdb96f4d9ef8d900f33fd4a",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "dfdabcb45e4ccb36240d6de7afada2bf370fb2da72616bb70c2bb58b9da35cce",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e5f3f1e26e50205a0b7775ac834cd6aa89186841bfc594f3284b786e273888eb",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "ebbb41a8072b0050635b8aa4d3c37d32513a3e55a9eed05752c3eee52b86f295",
+                  "ebd1faa7825550f8963bd3057c186e4f112efc3e31a4c6e82152d3487ee82fcc",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da",
+                  "ffa716f088255720b9a925b94d41322bf6bf01dd97f4f34e7448025e5fa18e13"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "006a1d314804f6e4abd632c7bf94a36a0a0f85d685455f2746c506e4ef2a2668"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 90,
+                "combined": null,
+                "events": [
+                  "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137",
+                  "161b3def06fce077b6bdef920a588dce52a951e3f6d385bff97efac5e127612b",
+                  "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                  "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "bd97994240a88199f89c83b9bb447dbdd776847f1d05db8dbd8d9e955928ae34",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2",
+                  "ffd630d4b4da897b1374cf9ba4b32a9e6be362154c0394839ab46f72ba2192e6"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "4792bd2b989b717129475e1508af446856f70675ddb48822a05b516921f1b9a8"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 99,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                    "161b3def06fce077b6bdef920a588dce52a951e3f6d385bff97efac5e127612b",
+                    "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                    "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                    "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                    "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                    "bd97994240a88199f89c83b9bb447dbdd776847f1d05db8dbd8d9e955928ae34",
+                    "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2",
+                    "ffd630d4b4da897b1374cf9ba4b32a9e6be362154c0394839ab46f72ba2192e6"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "91fd7ff6a578c433662f3c1f2fcf18a9a33811b5182ef94f1006c012a909e11d",
+                "training": "ced8f7c9eb0db70adbc9438fc01821fb5728e33a3918177e123a72b9778dcacf"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 99,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                  "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137",
+                  "161b3def06fce077b6bdef920a588dce52a951e3f6d385bff97efac5e127612b",
+                  "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                  "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                  "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                  "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                  "bd97994240a88199f89c83b9bb447dbdd776847f1d05db8dbd8d9e955928ae34",
+                  "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2",
+                  "ffd630d4b4da897b1374cf9ba4b32a9e6be362154c0394839ab46f72ba2192e6"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "bf6a576b2b7243433c4d6c819feb88a608dd95e137256712063e2459ce6bf45b",
+                "training": "8dc28d767f3bf5b31baeb1935a7c3798967c86707444e44b685e1b58349e21ae"
+              }
+            }
+          },
+          "k": 4,
+          "ports": {
+            "all_lost": 44,
+            "different": 0,
+            "eligible": 44,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 352,
+            "reverted_to_error": 0,
+            "substituted": 352,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "6e10b790208dd71fc15fd3e3988743e8c87194cbffd8af38baccba038c913c34",
+              "command": [
+                6,
+                9,
+                47
+              ],
+              "members": [
+                [
+                  8,
+                  47
+                ],
+                [
+                  8,
+                  48
+                ],
+                [
+                  8,
+                  49
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "8fca1d55b9fb28a5f689fc505a8af440ffed02bc4cedbccc97be46b7900dbbe0",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                8,
+                9,
+                10,
+                13,
+                14,
+                15
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 3,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "146933aa33040d3e79df215441c1f6cbaf8a0b951c5f682de1b0f75b26c9f44c",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "1f879b6c978aeb87fbc0caa2c011828c4b40a8470ef3532b1a62272c0cbc559a",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "420796f25e2b2dc8a6c5f2589378c4763ce688752e1529753b19e1c914fb0d32",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "5582c29e6a3727ae81436c4e6dd1f2ece150cdefc8fca89960aaeea441ad2834",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "5a53c18f116d3937fecdefdb5585339d26100dffa83d0ac0480215a4a5d8f596",
+                  "5e0d05d2aefbf0423ccd42a6220e82f7b8321ff695500b6c63d76fc4435a82f2",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6c3ecfd38efdb64f6c9346de900647a9f94eb8baf17f7360bf3fdb9d7f7d9320",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a57a28bcc196e12f4075d00e20015063b92b74b09ce4946ea123fdb94450f2f",
+                  "7f809521253c7d902885bc7f0dc829c5be604dcca37f22704ca62885fbbb8afc",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "93e521c989a48bf8fcb78d4e56390a94634375dd10c5a4d0d7440521c80eca26",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "9ffd939170eaeba03f46456bc8ad4b9fc7d3d4b0297c436532d2db2343ecf129",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a53e4b148b6c38dbce9daeeea30707cb04b0a1a0cf4a7b4391ec42cc547b19dc",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "b931f4dfb62125db158e6536db76812349849385f5ee46dad6688c5e7f78e23a",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+                  "bf93ef62f06fdf714b6b9c217e9855b273038e499c5a230fe574649d27da6fc8",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "ca2f00068634c1c3992a9cc951ae5ef45f4cd98a096198fe6e80a3be00de7d15",
+                  "cb55310704eb8fd7928246c781d03c285b6ec3f03480e3c67655c155b5792b86",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d5799dea95fc2a64f9a23b28b3d76ff36b003968ae0031f8eed9468b51c9bc98",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d82bcd99a0f489fe1dc726ffad0fae1e86d1bc4531499819dd62cc12510cd89b",
+                  "d85856d0f4a016e6d688a4d132e5af14defaf1001cdb96f4d9ef8d900f33fd4a",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "dfdabcb45e4ccb36240d6de7afada2bf370fb2da72616bb70c2bb58b9da35cce",
+                  "e258ead7ae445cbaf59424a8f250f9cfa9dfd51072b01f332641a7de36510b9d",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "ebd1faa7825550f8963bd3057c186e4f112efc3e31a4c6e82152d3487ee82fcc",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "30c45089dbe4b7eba14c61b79e0d1ae5ed139ae240b999b8712828df365d6bdc"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 86,
+                "combined": null,
+                "events": [
+                  "4efb2b3d6ae6c883511a8eecf0bd87c6ac3798a3ce1df0453efe2536e7c021b3",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6b88e0b937d62acffa80efa78fce7a89b719c4866cef745b6d4a558d0303bd2f",
+                  "7119470f6f714d0f35a5e4c603cb3701eba1dd20cb168618251f48e75bdb5cfe",
+                  "76ff1c8c6258c8d5bbee41c26f2d801a46c356fb4b4d621298ac79d83d414d0a",
+                  "805884d3601babd8e06ecd0e55ec91687ac1fa190e0a4a1c062053ee9461bb16",
+                  "89ba76e2d495b38243bcec3fca43b926d7e0bebda9724e29a15028e118d36ae8",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "e2d06876d4fba86a11bca857a145f564fce6e6c629a75b381c980537771200ce",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f10632219159bf59b6d4be894e80ac5fe9a4587313782ce42ac9006bed0cfe6b",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "db34bf5ea01591938a5852349dac0cdf62f95ebe1907ef216de51e24d468002a"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 98,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "805884d3601babd8e06ecd0e55ec91687ac1fa190e0a4a1c062053ee9461bb16"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "4efb2b3d6ae6c883511a8eecf0bd87c6ac3798a3ce1df0453efe2536e7c021b3",
+                    "6b88e0b937d62acffa80efa78fce7a89b719c4866cef745b6d4a558d0303bd2f",
+                    "7119470f6f714d0f35a5e4c603cb3701eba1dd20cb168618251f48e75bdb5cfe",
+                    "76ff1c8c6258c8d5bbee41c26f2d801a46c356fb4b4d621298ac79d83d414d0a",
+                    "89ba76e2d495b38243bcec3fca43b926d7e0bebda9724e29a15028e118d36ae8",
+                    "e2d06876d4fba86a11bca857a145f564fce6e6c629a75b381c980537771200ce",
+                    "f10632219159bf59b6d4be894e80ac5fe9a4587313782ce42ac9006bed0cfe6b"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "04fb04ce37b968b745ecbcf3ee51e03242d710550c63a5bd9352729428538222",
+                "training": "d6d93f039d67b1159113f85091ea3697f117e1a1cea2563e8d0abc82e456be71"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 97,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "4efb2b3d6ae6c883511a8eecf0bd87c6ac3798a3ce1df0453efe2536e7c021b3",
+                  "6b88e0b937d62acffa80efa78fce7a89b719c4866cef745b6d4a558d0303bd2f",
+                  "7119470f6f714d0f35a5e4c603cb3701eba1dd20cb168618251f48e75bdb5cfe",
+                  "76ff1c8c6258c8d5bbee41c26f2d801a46c356fb4b4d621298ac79d83d414d0a",
+                  "805884d3601babd8e06ecd0e55ec91687ac1fa190e0a4a1c062053ee9461bb16",
+                  "89ba76e2d495b38243bcec3fca43b926d7e0bebda9724e29a15028e118d36ae8",
+                  "e2d06876d4fba86a11bca857a145f564fce6e6c629a75b381c980537771200ce",
+                  "f10632219159bf59b6d4be894e80ac5fe9a4587313782ce42ac9006bed0cfe6b"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "526816acaa32ef5c1a29af4ca0d0c18319ea969d7cb37a1b62c1539611631419",
+                "training": "283f9c3de11e816ca212a64087652a8a2d3e49ff18d049b6e29ee40894e62f62"
+              }
+            }
+          },
+          "k": 5,
+          "ports": {
+            "all_lost": 45,
+            "different": 0,
+            "eligible": 45,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 360,
+            "reverted_to_error": 0,
+            "substituted": 360,
+            "witnesses": 88
+          }
+        }
+      ],
+      "hashed": false
+    },
+    {
+      "folds": [
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "86ad20ed47e8c1558865efe2e6b876256c4ba270588cab71edd8052ea39505b9",
+              "command": [
+                6,
+                7,
+                48
+              ],
+              "members": [
+                [
+                  8,
+                  47
+                ],
+                [
+                  8,
+                  48
+                ],
+                [
+                  8,
+                  49
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "f5790752cbe04513c283ba8a4c5cb3e336f57ea3da0fcc07a69b0f44b5902fd3",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                4,
+                9,
+                10,
+                11,
+                15,
+                16
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 0,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "164cd7a943586af2a54bca48acace183093e0baf0859cee73d42e48aced19b8c",
+                  "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "1f879b6c978aeb87fbc0caa2c011828c4b40a8470ef3532b1a62272c0cbc559a",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "23740ee643462e5d40fd453c3678136b40179d6c2ded55b1a8178375c4ea248a",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "3e62d68b4c9f75b2f4a18478e2b76282a5c93680f2fc0c39521eb0ae0f09aef6",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "420796f25e2b2dc8a6c5f2589378c4763ce688752e1529753b19e1c914fb0d32",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "5a53c18f116d3937fecdefdb5585339d26100dffa83d0ac0480215a4a5d8f596",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6c3ecfd38efdb64f6c9346de900647a9f94eb8baf17f7360bf3fdb9d7f7d9320",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "7f809521253c7d902885bc7f0dc829c5be604dcca37f22704ca62885fbbb8afc",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a53e4b148b6c38dbce9daeeea30707cb04b0a1a0cf4a7b4391ec42cc547b19dc",
+                  "a69295af43ea4a09108bc4962854cf288d12fc76ad38a47b546efa490788b15c",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "adbbf08b2739dd129832847172cb77210a59c4fc632e6b366765f6b49766f231",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "b931f4dfb62125db158e6536db76812349849385f5ee46dad6688c5e7f78e23a",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+                  "bf93ef62f06fdf714b6b9c217e9855b273038e499c5a230fe574649d27da6fc8",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c364ccf5ba34cb53cd0ada238f84add657f7738d5587e4b783da3e5642932e76",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "c69bc3d2d13d63936d9ac82623aa92efb637596ed3489ea68bab517d20c7a6c7",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "cb55310704eb8fd7928246c781d03c285b6ec3f03480e3c67655c155b5792b86",
+                  "d1619a08ca980d76b1ea403427b68b7857d4a91725f3d54dbdf561c335c953bb",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d5799dea95fc2a64f9a23b28b3d76ff36b003968ae0031f8eed9468b51c9bc98",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d85856d0f4a016e6d688a4d132e5af14defaf1001cdb96f4d9ef8d900f33fd4a",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "dfdabcb45e4ccb36240d6de7afada2bf370fb2da72616bb70c2bb58b9da35cce",
+                  "e258ead7ae445cbaf59424a8f250f9cfa9dfd51072b01f332641a7de36510b9d",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e5f3f1e26e50205a0b7775ac834cd6aa89186841bfc594f3284b786e273888eb",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "ebbb41a8072b0050635b8aa4d3c37d32513a3e55a9eed05752c3eee52b86f295",
+                  "ebd1faa7825550f8963bd3057c186e4f112efc3e31a4c6e82152d3487ee82fcc",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ffa716f088255720b9a925b94d41322bf6bf01dd97f4f34e7448025e5fa18e13",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "8224a9cd9dfb90f47ff9b9fe65ff3a66be213aaad6e246b80f36a2086eb67120"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 93,
+                "combined": null,
+                "events": [
+                  "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                  "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                  "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "686147f8308ebf977bf0541498c1c300dbcbf14ba3a7112df13e6ad0da3a6f3c",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "e6b43c7b05bdeb5718abf3d554ce9235247d6db8d74476158cea4fd09ef7278c"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 105,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "686147f8308ebf977bf0541498c1c300dbcbf14ba3a7112df13e6ad0da3a6f3c"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                    "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137",
+                    "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                    "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                    "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                    "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                    "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "5a1833d59b6190774f8e267d856b8aa9417b41ca34aac0c81160ddbe1ad7a181",
+                "training": "5df975ca0bc26348e771690fc341dd1c2f13fae904921fc995247c9c79a34b57"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 105,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "0658e22aecde925bdf7f268e557ed934b996e22b9fb1210e6a626ace11b0d0f1",
+                  "154923fcb350fb70d1d681995f11d24d6f4182776bf2b03bcd2e4afab5670137",
+                  "2c75c6e7266583ceedeb3d036daaf60a1b6d3acd87fc65b1422aa2baff33ba34",
+                  "2c842ba14b16d862474d1b088affe92157b0873b88f7003be8acb181f688977b",
+                  "3fd4a22b98fade435473813e791cb9591ddf686036b0a75cfa973edfb5ffd468",
+                  "43f8684fd09a4b3d913961268415553b43dbb5b069624d140bf4f39ba693592e",
+                  "686147f8308ebf977bf0541498c1c300dbcbf14ba3a7112df13e6ad0da3a6f3c",
+                  "dd3a1d42fa81edd40e1a4894e8cf8a6a417ebe9c842edf7dd0df3952617c55e2"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "3c7bfb4ecfb95b8e649914fe647cd59454bc9ac840209bde91a95b1f8231beb3",
+                "training": "cd66637a20a5f3dd80f29f1232e2e7f60ae88ac49e7a8785723b46dfff9c6660"
+              }
+            }
+          },
+          "k": 1,
+          "ports": {
+            "all_lost": 46,
+            "different": 0,
+            "eligible": 46,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 368,
+            "reverted_to_error": 0,
+            "substituted": 368,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "60d8a59cad2e95f411e17a3e51faffe1d353824b2fb17fa1bf934205b764246a",
+              "command": [
+                6,
+                8,
+                42
+              ],
+              "members": [
+                [
+                  8,
+                  41
+                ],
+                [
+                  8,
+                  42
+                ],
+                [
+                  8,
+                  43
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "df49de30bb1ce9063da40d0a84000ce72b372b645d5d0f70b48cc87a42375cc4",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                4,
+                9,
+                10,
+                11,
+                15,
+                16
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 0,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "146933aa33040d3e79df215441c1f6cbaf8a0b951c5f682de1b0f75b26c9f44c",
+                  "164cd7a943586af2a54bca48acace183093e0baf0859cee73d42e48aced19b8c",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "1f879b6c978aeb87fbc0caa2c011828c4b40a8470ef3532b1a62272c0cbc559a",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2343b5fa52a0ca8dea4a04d288ba67a24087277664e6a12f16084eca0b142e81",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "29c04e3df36b4b6c03936267ac4f3a0d38ca053addab70b613bd3d78a4ca1cae",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "41e020cac1e40c6199062d698a03d085705751563de1dedb567d909fb8802474",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "5582c29e6a3727ae81436c4e6dd1f2ece150cdefc8fca89960aaeea441ad2834",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "5910711f7ae429cad9c1510ac81179f1b29bb1a3d38982321251821d334ed710",
+                  "5a53c18f116d3937fecdefdb5585339d26100dffa83d0ac0480215a4a5d8f596",
+                  "5e0d05d2aefbf0423ccd42a6220e82f7b8321ff695500b6c63d76fc4435a82f2",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6c3ecfd38efdb64f6c9346de900647a9f94eb8baf17f7360bf3fdb9d7f7d9320",
+                  "6edd925c1e6676a7781127b01f4b5734570142db29c15fe63391681ce994a41b",
+                  "7051660c00a8777004ebea2ee64cbe44d4408a4c9135587417bcd45c4e5c8043",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a57a28bcc196e12f4075d00e20015063b92b74b09ce4946ea123fdb94450f2f",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8a0f3e0a7266858faf24aa90b400e10337eb61759ae42087d90aa2a03e006fd1",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "93e521c989a48bf8fcb78d4e56390a94634375dd10c5a4d0d7440521c80eca26",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9f0732530b08d94eb484eaaa34c4841def554c8507ea418f9b3c9301aa619571",
+                  "9ffd939170eaeba03f46456bc8ad4b9fc7d3d4b0297c436532d2db2343ecf129",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a69295af43ea4a09108bc4962854cf288d12fc76ad38a47b546efa490788b15c",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+                  "b931f4dfb62125db158e6536db76812349849385f5ee46dad6688c5e7f78e23a",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "bf93ef62f06fdf714b6b9c217e9855b273038e499c5a230fe574649d27da6fc8",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c364ccf5ba34cb53cd0ada238f84add657f7738d5587e4b783da3e5642932e76",
+                  "c3eba356ccd64220c290f788b956a203c6383b0c174a2f75907a79c989eec525",
+                  "c69bc3d2d13d63936d9ac82623aa92efb637596ed3489ea68bab517d20c7a6c7",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "ca2f00068634c1c3992a9cc951ae5ef45f4cd98a096198fe6e80a3be00de7d15",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d3e429715f3e3d188a66bfd6be34cd26b123b217f79d223fa9188a7be008f3e7",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d82bcd99a0f489fe1dc726ffad0fae1e86d1bc4531499819dd62cc12510cd89b",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "dfdabcb45e4ccb36240d6de7afada2bf370fb2da72616bb70c2bb58b9da35cce",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f025f0922c47b65f2ca99b127b703ce4394b60786ce34ad562e24c3243b82072",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "67772f4c7c7245febc34b574fabe3d3fbaa8eac4bcaa96a9572eb7fac62ef8a1"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 80,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "2289dd06cefd0706e9681b14d1c15a7d5b871edd2ce685f4dcc0536c366683f1",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "5c9e38fc67b373fe22ad18d24d74ff0fca02f38b044bf7bd1a42c2cf798635fc",
+                  "67f8341dc88380bd54ed5dc0c5209b4437bb3ee7a1298b398d51bb09aa2820f0",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "79a68d290ca96a3893aeb1f1660c051d2b54962a1b8d92befe46190db8b467d1",
+                  "7a77bbd8e418998bfdb3910d51652965e48093bd92dc7a6c0beb79a4a11edf8d",
+                  "895e3570422f9eb8905a9620e3626a0987a0e112a4b4c446ee9de30a7d1d44ed",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "8e64aae5eee5a6fc4e73c258dece754c6d472be35341077502082ef303068802",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "ab467cb1bf695fe30795f788498af58a649206acd7756fc625382fbe16737b89",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c0461bb2d0e90785df167746efcf23cfdefc25bf5b9610ad5ad987b9e4422316",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "05f922696c145ba92bcd390e733c039c6e09b8331f721608a9a009a48ac29e45"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 90,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "c0461bb2d0e90785df167746efcf23cfdefc25bf5b9610ad5ad987b9e4422316"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "5c9e38fc67b373fe22ad18d24d74ff0fca02f38b044bf7bd1a42c2cf798635fc",
+                    "67f8341dc88380bd54ed5dc0c5209b4437bb3ee7a1298b398d51bb09aa2820f0",
+                    "79a68d290ca96a3893aeb1f1660c051d2b54962a1b8d92befe46190db8b467d1",
+                    "7a77bbd8e418998bfdb3910d51652965e48093bd92dc7a6c0beb79a4a11edf8d",
+                    "895e3570422f9eb8905a9620e3626a0987a0e112a4b4c446ee9de30a7d1d44ed",
+                    "8e64aae5eee5a6fc4e73c258dece754c6d472be35341077502082ef303068802",
+                    "ab467cb1bf695fe30795f788498af58a649206acd7756fc625382fbe16737b89"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "9d214686aa835bf3847d161287a5121e59804f63ba7c5bbeeda6aca62015e3b4",
+                "training": "e467b986c4a657de37207b63a4f16dc67b99208a9f7b5f7fa888d95e5aadd78a"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 90,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "5c9e38fc67b373fe22ad18d24d74ff0fca02f38b044bf7bd1a42c2cf798635fc",
+                  "67f8341dc88380bd54ed5dc0c5209b4437bb3ee7a1298b398d51bb09aa2820f0",
+                  "79a68d290ca96a3893aeb1f1660c051d2b54962a1b8d92befe46190db8b467d1",
+                  "7a77bbd8e418998bfdb3910d51652965e48093bd92dc7a6c0beb79a4a11edf8d",
+                  "895e3570422f9eb8905a9620e3626a0987a0e112a4b4c446ee9de30a7d1d44ed",
+                  "8e64aae5eee5a6fc4e73c258dece754c6d472be35341077502082ef303068802",
+                  "ab467cb1bf695fe30795f788498af58a649206acd7756fc625382fbe16737b89",
+                  "c0461bb2d0e90785df167746efcf23cfdefc25bf5b9610ad5ad987b9e4422316"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "d34c9102e4c8d5ebf39d0b466eeff3b5e68d10c34b6f94d2edbef3a181d47947",
+                "training": "00dad0faa5a134b9d13c095e86bacdc3411c8eb350816aaa99d7fdc6131e4fdc"
+              }
+            }
+          },
+          "k": 2,
+          "ports": {
+            "all_lost": 42,
+            "different": 0,
+            "eligible": 42,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 336,
+            "reverted_to_error": 0,
+            "substituted": 336,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "716faf4befb02b4a307d423dc0a1401ce977b9d8cb7100f928ca5e71b9fe0529",
+              "command": [
+                6,
+                8,
+                46
+              ],
+              "members": [
+                [
+                  7,
+                  45
+                ],
+                [
+                  8,
+                  45
+                ],
+                [
+                  9,
+                  45
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "ca99d384bfcf5cb0fb0d6675a197f8a7e37610b9cf2cccfd50c1757c0f407f78",
+              "status": "accepted",
+              "support": [
+                4,
+                5,
+                6,
+                11,
+                12
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 70,
+                "combined": null,
+                "events": [
+                  "1d467509f9803834420e5daa8db9d0693ac7c371494d93dec73bef62189a8947",
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "3af1b916c74edee42fc3917be35df8a41ac86165b3f6ae40d50836e2b6b65339",
+                  "848e35962a01a76c79598d419e1b4fe2fd9360b8fdc526d821c79b7fe1d34a2d",
+                  "95b5030c0ca7c01167359d13f0581f0aa42e9d2eea1f802aa2d60efcac168764",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "b728ff4d546ad320da7ef86fcbe5983c27707d09d95315770eaf799c601bde85",
+                  "c83af6cbf45a382ba460317ad1ca2b8e93da48ed3f967c21dce40d10cff70655",
+                  "d24a3dc12ae2dd662035271d446f6766f099802e111f7d6af0f105a77c79da99",
+                  "d316315efd90f68b9b8e2a4e738aff1a5b9b8434ac81b928857c685775a7e159",
+                  "dab8eae829ae63b6c9d46fd37ced667a32908b50bdba48266179afc06996c1c7"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "dd8678de3847eb3e393074c3755a4671413f6c89781f076efce42d81aac5e3d8"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 100,
+                "combined": null,
+                "events": [
+                  "1d467509f9803834420e5daa8db9d0693ac7c371494d93dec73bef62189a8947",
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "3af1b916c74edee42fc3917be35df8a41ac86165b3f6ae40d50836e2b6b65339",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "848e35962a01a76c79598d419e1b4fe2fd9360b8fdc526d821c79b7fe1d34a2d",
+                  "95b5030c0ca7c01167359d13f0581f0aa42e9d2eea1f802aa2d60efcac168764",
+                  "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c",
+                  "a3c45bb60654cc8b94a7d3f88199f5f33434ce79bde2de6b648c11975b264e84",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "b728ff4d546ad320da7ef86fcbe5983c27707d09d95315770eaf799c601bde85",
+                  "c83af6cbf45a382ba460317ad1ca2b8e93da48ed3f967c21dce40d10cff70655",
+                  "dab8eae829ae63b6c9d46fd37ced667a32908b50bdba48266179afc06996c1c7"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "03f7bf0feab82a268942f584a8cb104bc6c262e95b3fa583a8d4eaef1ebc17c4"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 106,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "a3c45bb60654cc8b94a7d3f88199f5f33434ce79bde2de6b648c11975b264e84"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                    "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                    "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                    "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "1eb723e6487df067ef7b94df3e758a8807b2173b86488a2f1fe5805626976f4d",
+                "training": "7248f5d36ff931043013d1703d28051f97c10664be6336e85da9a106ca41341e"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 106,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c",
+                  "a3c45bb60654cc8b94a7d3f88199f5f33434ce79bde2de6b648c11975b264e84"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "08d468f0e9c51413f54ba6a27a347a4d05d1a43e18e5314c2df64c6ac9f9f8ae",
+                "training": "9c273723289ce0c3af06876870ef301e8c2bc71b68bd8d1d34330839acd80c7b"
+              }
+            }
+          },
+          "k": 3,
+          "ports": {
+            "all_lost": 46,
+            "different": 0,
+            "eligible": 46,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 368,
+            "reverted_to_error": 0,
+            "substituted": 368,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "040626a8357fb30cd786cb005e380e8fe1fac4b39069ec8a33f1a0c65951fe77",
+              "command": [
+                6,
+                8,
+                40
+              ],
+              "members": [
+                [
+                  7,
+                  39
+                ],
+                [
+                  8,
+                  39
+                ],
+                [
+                  9,
+                  39
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "e11765e4467884e67bfc2460c1be7a1018b217ef8a2a38896a841fe716e65d88",
+              "status": "accepted",
+              "support": [
+                3,
+                4,
+                5,
+                8,
+                9,
+                10,
+                11
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 81,
+                "combined": null,
+                "events": [
+                  "1d467509f9803834420e5daa8db9d0693ac7c371494d93dec73bef62189a8947",
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "605fdeed4823a3d567027bd50fad1567375c66aad8b9fce6aad2732237b1bfaa",
+                  "95b5030c0ca7c01167359d13f0581f0aa42e9d2eea1f802aa2d60efcac168764",
+                  "9cf57e5ac630fc0c55ef4e8839fd41564f3d4395f6b79c655785c0ebfeb467f6",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "d24a3dc12ae2dd662035271d446f6766f099802e111f7d6af0f105a77c79da99",
+                  "dab8eae829ae63b6c9d46fd37ced667a32908b50bdba48266179afc06996c1c7",
+                  "f33b9da527ea1273e559a207ea269e6a704b47027a1485f3f200b2c8c2dcf307"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "77cc5d9b850224ad78ad29e5f6edabc98a186d15613d6d4ec7719c0bffa09b5b"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 46,
+                "combined": null,
+                "events": [
+                  "1d467509f9803834420e5daa8db9d0693ac7c371494d93dec73bef62189a8947",
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "21a51761fb5f29d65f506dcb8490b60a67f168db4f06925adecd5c69cc3924cd",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e",
+                  "605fdeed4823a3d567027bd50fad1567375c66aad8b9fce6aad2732237b1bfaa",
+                  "7f899488565245337060e233f0343a2201c57238667294284ddb04a7522c6296",
+                  "95b5030c0ca7c01167359d13f0581f0aa42e9d2eea1f802aa2d60efcac168764",
+                  "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c",
+                  "9cf57e5ac630fc0c55ef4e8839fd41564f3d4395f6b79c655785c0ebfeb467f6",
+                  "a7c20b4049858c5bb4bc7cb13a9becd90fc13f8b3ee4ede4780f3e3a40c0a5b6",
+                  "c427d14ff2d3323787e4b11b24b3839768177d42279ce7985bcb1007656b3b1c",
+                  "dab8eae829ae63b6c9d46fd37ced667a32908b50bdba48266179afc06996c1c7",
+                  "f33b9da527ea1273e559a207ea269e6a704b47027a1485f3f200b2c8c2dcf307"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "f8ea9eec7ce689f88655c1725b0356416f774eac7bdab62fd5624639e65327f8"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 101,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                    "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                    "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                    "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e",
+                    "7f899488565245337060e233f0343a2201c57238667294284ddb04a7522c6296",
+                    "c427d14ff2d3323787e4b11b24b3839768177d42279ce7985bcb1007656b3b1c"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "db10ea62362c7179c1c7ac5976dc80cdf9f3d975043240e2f3175cbefa235ca7",
+                "training": "ffc143d8f5674b81d4d17a1647483a0085cdb02d6d8869a9e193479b8206cf45"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 101,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "202fc2aaaa5894a73fb5d756af3c90e4d87d58958f9210f5a09f7d6032573aa7",
+                  "43fdc42995f2b933acd035ba1f9158c120bc83674900c8def4d32895cfb937c5",
+                  "4a8601c3f910af734718442fca392ca30cd3b3e429262952dee6261a109d1047",
+                  "5a4cd9a06939856e1aa78588402d36194bd066b8e156a2c6ca08afaae5235b2e",
+                  "7f899488565245337060e233f0343a2201c57238667294284ddb04a7522c6296",
+                  "967e7b32de39908c90f7afcce8bee2523494d3850ab498750d3a65ffbe79534c",
+                  "c427d14ff2d3323787e4b11b24b3839768177d42279ce7985bcb1007656b3b1c"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "8fbdaec61a26455b5e49a9a6301a46e6cf4f41f067e6bc05118bc4ae626a30a2",
+                "training": "0a91d537c5973dd511809f1af8acbd7aa2bc328af09b6a1f7e3e00c1693cf565"
+              }
+            }
+          },
+          "k": 4,
+          "ports": {
+            "all_lost": 45,
+            "different": 0,
+            "eligible": 45,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 360,
+            "reverted_to_error": 0,
+            "substituted": 360,
+            "witnesses": 88
+          }
+        },
+        {
+          "conditional": {
+            "actual": [
+              1,
+              1,
+              1
+            ],
+            "claim": {
+              "after": [
+                1,
+                1,
+                1
+              ],
+              "before": null,
+              "chart": "5cb3ca10a24aad4bafe4ef5fbb71f4b80c322201e58d019632f3ca3def2b5047",
+              "command": [
+                6,
+                7,
+                49
+              ],
+              "members": [
+                [
+                  8,
+                  47
+                ],
+                [
+                  8,
+                  48
+                ],
+                [
+                  8,
+                  49
+                ]
+              ],
+              "model": 1,
+              "new": true,
+              "rule": "aba8d00e191eae677fde276d545884bfc515636a34ac0ca04979bad7c88e7240",
+              "status": "accepted",
+              "support": [
+                2,
+                3,
+                8,
+                9,
+                14,
+                15
+              ],
+              "used": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8
+              ]
+            },
+            "trials": {
+              "activated": {
+                "after": null,
+                "baseline": null,
+                "claims": 3,
+                "combined": null,
+                "events": [
+                  "033039eae586fbe74f999193c1017aecf8252dc339c36eb5e76c6df63961e354",
+                  "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+                  "089af83fc5d888a706c110eb6ec7b501766c90248df97126157ebffa54e7230b",
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "09b04ffb96cda1e2467c281ec23b8af3f54c7f821e3b59bf751e4250d5f8d8f6",
+                  "09fcc6cf9e032a525cd2c9de624ca196423fe2bc90ceebbae342948bd52fca61",
+                  "0dae06429507633494c69541466ee96d36754cdc55831159d2f9bbdd276c95b3",
+                  "0e65d5821130cc71d2edc0262758e735c6101b476158620f88a3e61627912927",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "10d1e3ead7b8968485e1f8359edfdddb9ead3e07cb2506467e76b39fa1f68543",
+                  "146933aa33040d3e79df215441c1f6cbaf8a0b951c5f682de1b0f75b26c9f44c",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+                  "1f2321738d2e3689d39a30b5aff3b59f42302a4d03de0fe11c734d9ec50e721e",
+                  "23740ee643462e5d40fd453c3678136b40179d6c2ded55b1a8178375c4ea248a",
+                  "277be82a84fc0e189fae1bf1b04dae72dc3763e77779b8f140c3adb76fabcb43",
+                  "2b9d24aed3341613c07d95ef74485235ced0c1e63313a2b1382c733b2139e29b",
+                  "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+                  "2ff2288ce5211b03c5691151da3b726d1ea114303fdd43d929874b3345a54239",
+                  "313f539eeed17af83ad2969b72a49fb10551d5d2d80a05f969b94aeab8b9fe25",
+                  "3469068c8af2f1b5a986d95f4afbf37dfb40813afb98c5988a04ddeae912b2c6",
+                  "35ddc6e7f56937ee7e40eb4298395d16f28506148bacfa0d2d84b153b159627a",
+                  "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+                  "3e62d68b4c9f75b2f4a18478e2b76282a5c93680f2fc0c39521eb0ae0f09aef6",
+                  "40640b93e162116945f2d584336f694510107323bf6f61c6b1815fa84d264aa4",
+                  "420796f25e2b2dc8a6c5f2589378c4763ce688752e1529753b19e1c914fb0d32",
+                  "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+                  "461114f210a51e3a327b1c91ed07fd8715cd89073015b7fdfa25672f38fa275b",
+                  "4739f5c8890a27c150628db33123d653688542f93ca9027a62b9d2655fe4b4c1",
+                  "4a134e8af7f612d6b7024656be3835e1ca8134743d0e9adfb0ab0b4a331d0386",
+                  "4a57b32eb01ed8f77fbdb3699f9fe41a55830bc64e5c0bfd4f2ef1ca83df9120",
+                  "4aaa93e453d052d2d9a8f21948ec6ef29fa3a18d5a09e0a98dd5bb2cc2e01f61",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "5582c29e6a3727ae81436c4e6dd1f2ece150cdefc8fca89960aaeea441ad2834",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "583243da7f5319d07d28ba76d1c9a39229f4c2f50d6c08a5134fa329fe8f5dc9",
+                  "58b64c893f8aedf30d38eeb63ab7f4aa7c2af93a1a8248be2ca2df6e7574727d",
+                  "5e0d05d2aefbf0423ccd42a6220e82f7b8321ff695500b6c63d76fc4435a82f2",
+                  "60238532dc24e85e82c2decce66d871ca445ac6d0467125072e63fa65482e5b3",
+                  "611b6c85df70fa6066e6ea9eb9e3369cc542ff1005ffdd25326e476118e033dd",
+                  "647483cbe9ba3dee39ec9420b5503ca81b40603bd0208a8dd2ba51f817ae352b",
+                  "666e029e799e364141acb559c8f8e15a431d31fa51945e421497d0a73608ec66",
+                  "6a30fe00080c718663e5f4434f79642628f5c64a37d189becdabbd2d7cb47998",
+                  "6edd925c1e6676a7781127b01f4b5734570142db29c15fe63391681ce994a41b",
+                  "731eb59530ec283fb781035674c3fcf5d11d222a31acb47252d395f7d3fa7c01",
+                  "7a57a28bcc196e12f4075d00e20015063b92b74b09ce4946ea123fdb94450f2f",
+                  "7a689bc4fb3a3149cfc6f4e721b457407dc9556064b81bb8ef7da63468dcbc7e",
+                  "7f809521253c7d902885bc7f0dc829c5be604dcca37f22704ca62885fbbb8afc",
+                  "881a872ee90216e19ca9c7d07f0ac72fe394b8118ed152f963e1c5ac06e1c32e",
+                  "8bfb1b4c043a21572ed5abeb26c25ad2bad0b81f6a46cb1822efc99f1aa8346b",
+                  "93e521c989a48bf8fcb78d4e56390a94634375dd10c5a4d0d7440521c80eca26",
+                  "97c06bd22ba67960f8641bcb9e8887cbcd67855891c997698d662c165bf2fda2",
+                  "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "9b89583c3f6d5d53b4ec447befd4636700ce334b67884ac47b90fb7ed7f2723f",
+                  "9ffd939170eaeba03f46456bc8ad4b9fc7d3d4b0297c436532d2db2343ecf129",
+                  "a0d4d99e34f4300aef596ffc6ace9e43b75dc1c67a97947c2bdb39af7879654f",
+                  "a17341fe787f3e38a9b32484ab18b16a035949557389b79bc80496922c10dca3",
+                  "a2206aa4ac2719759497f867daa3ff54f64b306cafd2f42f0f46a7af51fba1db",
+                  "a2c605e81781faa84f4599489c35d230fd72b968575c87874d8f32be6959e8cf",
+                  "a53e4b148b6c38dbce9daeeea30707cb04b0a1a0cf4a7b4391ec42cc547b19dc",
+                  "a8aebd0bac3ded67dc9c520d889d5db4d54c7ac1dbf5935378f8d705bc54b969",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+                  "adbbf08b2739dd129832847172cb77210a59c4fc632e6b366765f6b49766f231",
+                  "af011cd0ff9450f0ab917b845bb0fcc2f25c8fefb072949ddef7cb03dd332b34",
+                  "b3b59f0db87b152db84d432f975d328c63ff53bd9092d6f7a740cd4d38427748",
+                  "b4dd089ac5b5d4702c356a9dedb5bd6a5f3b797f6fdf0aac92b64fddb644b476",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+                  "c015b831cb44bab5249dab49c6ac3243d5fdffcd9dfe3316c3d5dacf1e11e906",
+                  "c5aef44f96d2a0c9833fca2db22a0086179285e416416afb5a65e8fb18ed5de9",
+                  "c854fb0ddeaae6e1ce6c85b9b3e5f3f5179f192850f62f75d693723233577053",
+                  "ca2f00068634c1c3992a9cc951ae5ef45f4cd98a096198fe6e80a3be00de7d15",
+                  "cb55310704eb8fd7928246c781d03c285b6ec3f03480e3c67655c155b5792b86",
+                  "d02472ba8dae9f24de52427794de0ae26cb3891f55f40d55e2cc0928e84c21df",
+                  "d1619a08ca980d76b1ea403427b68b7857d4a91725f3d54dbdf561c335c953bb",
+                  "d5799dea95fc2a64f9a23b28b3d76ff36b003968ae0031f8eed9468b51c9bc98",
+                  "d81739b97a11935264c7162aae91ddaf1115fa99555abe2a0438cc92edf86bc9",
+                  "d82bcd99a0f489fe1dc726ffad0fae1e86d1bc4531499819dd62cc12510cd89b",
+                  "d85856d0f4a016e6d688a4d132e5af14defaf1001cdb96f4d9ef8d900f33fd4a",
+                  "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+                  "e258ead7ae445cbaf59424a8f250f9cfa9dfd51072b01f332641a7de36510b9d",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "e5f3f1e26e50205a0b7775ac834cd6aa89186841bfc594f3284b786e273888eb",
+                  "e6e06d66769d00a3a14347c65687d74855f248f0de7dc4afda2e386d81b85cef",
+                  "e9cb4b9107e90c9e36b72a13ceb473db99a265753b70940ad65ba9e9fb4a4152",
+                  "ebbb41a8072b0050635b8aa4d3c37d32513a3e55a9eed05752c3eee52b86f295",
+                  "ebd1faa7825550f8963bd3057c186e4f112efc3e31a4c6e82152d3487ee82fcc",
+                  "ee168a771a76c061d6e5589387880d89f8118e5c816e80b2cd117f3a7389ae0b",
+                  "efad9cc04d197e5662d2812eeae36d65817a60b935c4ca50e88b2d308f3a62b6",
+                  "f2c0ae37f9f63bcd23be959b67c95ad4f754fb4f8abbac86afcdae4ea719d1cc",
+                  "fb461ac215212ccb586994cb679e059db7af80f49b0e231ed50400a7da01018f",
+                  "fb6461d46a945daec33a2ae76fe415ae888293add425082724b30808a455bb11",
+                  "fc962df419bb3a47bebb7eb9f43968be0e34802d59b7f3f8014d40890383966b",
+                  "fcf7201d1455e4afa073d37a59ecfb76981fa75cf4a8b2e431328f71f641d36e",
+                  "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da",
+                  "ffa716f088255720b9a925b94d41322bf6bf01dd97f4f34e7448025e5fa18e13",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "d1e1d5aa2b14364bd31f575233858ffa462608c7e7dd7c0abe9aa5a8fa155ed0"
+              },
+              "condition": {
+                "after": null,
+                "baseline": null,
+                "claims": 82,
+                "combined": null,
+                "events": [
+                  "0912883bfb9328f675956af51f7d3732b7f925c749b9b83c54b8106a39d3d8d3",
+                  "09299403fb5efb9a135f9387ac927532dfdb19cb4cb4c421726363783464d552",
+                  "0f33face894988c92e18b60921309f06ece1a12a22e0bfec50ee3d08e6f519be",
+                  "186f6dbb85bbb05412a3378131f11c0504a645996929d08b626c720d8da87951",
+                  "18b81ea5d5083d019d26dd150529f575facda11903c953e22c34ca83bd3e955f",
+                  "19d2f2ec8dc3244aa049b5b4707500ca77572d1e927a91cf55f8dd4a4fcf8940",
+                  "3d9688ff97de059f70a6661b853f08e2bc3079482baf164e6872ec0d60d06974",
+                  "4b91400c50b282df6054bd883a7c2d45f836986e99f4e6e2cb6257792a5ad53c",
+                  "55ca57b11233986bc6a3f82b4440375d2af59f4f79fec03dc7600893bd323ed7",
+                  "5d8af893b7e2a7148a16847bac6dea94c67f074c9c6dd1cc7beb40640f183883",
+                  "6f02591ef4b2892e49da6d73b7e45e62c174ea7b028b5e34332efe84ed407ae4",
+                  "9b5b1b193a041aa76eab671f5af61c6fdf90e6230a4dcc443292dcd3dbfd8f46",
+                  "aba86f7b0a7e59341b35021969bb30fd643f6fc7f267e01a81c561082b815b89",
+                  "b5a2d6155e9e7628599e573d1660dd1bc20dd06951d4cea8e4f217286d685cbf",
+                  "b79651a2ce9acef11c9e07c156e815433e57e24adc3067de9abbaddbdb3112bc",
+                  "badc4529e6dfb615a1888def770aff871aafb4297bc81a03996d6d0d28f3c1c8",
+                  "e354a0b60ff430e5e540ca828afa86d153993ae7c96ce6b085049d032406bb71",
+                  "ffb0d58cc0dabe6a0792ef65424dc9e68aeb5ca3bbf7241cbc13623708d8d181"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "lost"
+                },
+                "result": "lost",
+                "rule": null,
+                "training": "08b5cc9e2585b9c630108939f6b3b56240034dceee722e7c776188b5ee991902"
+              },
+              "single": {
+                "after": [
+                  1,
+                  1,
+                  1
+                ],
+                "baseline": null,
+                "claims": 96,
+                "combined": [
+                  1,
+                  1,
+                  1
+                ],
+                "events": [
+                  "6f02591ef4b2892e49da6d73b7e45e62c174ea7b028b5e34332efe84ed407ae4"
+                ],
+                "qualified": {
+                  "after": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "covered": [
+                    "186f6dbb85bbb05412a3378131f11c0504a645996929d08b626c720d8da87951",
+                    "3d9688ff97de059f70a6661b853f08e2bc3079482baf164e6872ec0d60d06974",
+                    "5d8af893b7e2a7148a16847bac6dea94c67f074c9c6dd1cc7beb40640f183883",
+                    "b5a2d6155e9e7628599e573d1660dd1bc20dd06951d4cea8e4f217286d685cbf",
+                    "b79651a2ce9acef11c9e07c156e815433e57e24adc3067de9abbaddbdb3112bc"
+                  ],
+                  "status": "accepted"
+                },
+                "result": "substitute",
+                "rule": "f6daa83d8a715428a4cead7537140edea4b0dac4e3b1fcc362a7367de54bbae1",
+                "training": "0122ee2b98b1354096c4538b9b385a8c50e705d08a1f4caa7fee21f13fb65650"
+              },
+              "support": {
+                "after": [
+                  5,
+                  5,
+                  5
+                ],
+                "baseline": null,
+                "claims": 96,
+                "combined": [
+                  5,
+                  5,
+                  5
+                ],
+                "events": [
+                  "186f6dbb85bbb05412a3378131f11c0504a645996929d08b626c720d8da87951",
+                  "3d9688ff97de059f70a6661b853f08e2bc3079482baf164e6872ec0d60d06974",
+                  "5d8af893b7e2a7148a16847bac6dea94c67f074c9c6dd1cc7beb40640f183883",
+                  "6f02591ef4b2892e49da6d73b7e45e62c174ea7b028b5e34332efe84ed407ae4",
+                  "b5a2d6155e9e7628599e573d1660dd1bc20dd06951d4cea8e4f217286d685cbf",
+                  "b79651a2ce9acef11c9e07c156e815433e57e24adc3067de9abbaddbdb3112bc"
+                ],
+                "qualified": {
+                  "after": null,
+                  "covered": [],
+                  "status": "missing_support"
+                },
+                "result": "different",
+                "rule": "655a354976715dfa94c9296b03f43e3f91b5ecfef0a9c0d7f9e77547771d84b6",
+                "training": "99c7c41972cf9ebb16ca393dd9f24ea573d0e6c79ae0b147316bde58c7f6b502"
+              }
+            }
+          },
+          "k": 5,
+          "ports": {
+            "all_lost": 41,
+            "different": 0,
+            "eligible": 41,
+            "lost": 0,
+            "proofs": 88,
+            "removed": 328,
+            "reverted_to_error": 0,
+            "substituted": 328,
+            "witnesses": 88
+          }
+        }
+      ],
+      "hashed": true
+    }
+  ]
+}
