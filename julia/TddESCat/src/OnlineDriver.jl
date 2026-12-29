@@ -398,8 +398,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     discovery=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION ?
         GeneratedReads.History() : nothing
     position_cache=Ref{Any}(nothing)
-    generated_enabled=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION &&
-        isdefined(TddESCat,:discovery_forecasts)
+    generated_enabled=!isnothing(discovery)
     generated_routes=isnothing(restored) ? GeneratedRoutes.Memory() :
         get(restored.state,:generated_routes,GeneratedRoutes.Memory())
     common_control=isnothing(restored) ? CommonControl.Memory() :
@@ -1146,7 +1145,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             GeneratedReads.refresh!(discovery,knowledge,obs,rec.before_ref)
         end
         arbitration_phase!("effect_invention")
-        generated=if generated_enabled && !isnothing(discovery)
+        generated=if generated_enabled
             commands=[action_key(r.action) for r in decision.ranked]
             forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
             needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()

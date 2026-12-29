@@ -10,6 +10,7 @@ from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_finite_capabilities import FiniteAudit, finite_window
+from scripts.v22_generated_routes import RouteReview, summary as route_summary, totals as route_totals
 from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, scope_guards, sufficient_readings
 from tests.bench.v22_object_closure import handoffs, payment_key, question_outcomes
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
@@ -334,6 +335,7 @@ class Receipts:
         self.position_events = {}
         self.generated_reads = GeneratedReadAudit()
         self.finite = FiniteAudit()
+        self.route_review = RouteReview()
         self.previous = None
         self.generated_methods = MethodReview()
         self.deletions = {}
@@ -354,6 +356,7 @@ class Receipts:
         self.prefix = digest([prefix, cmd, observation(data)])
         if not cmd[0]:
             self.generated_reads.reset()
+            self.route_review.reset()
             self.reset.append(dict(event=event_id, step=self.step, prefix=prefix, state=data["state"]))
             self.segment += 1
             return
@@ -398,6 +401,10 @@ class Receipts:
                    trials=len(offers), admitted=sum(o["admitted"] for o in offers),
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
+        route = self.route_review.verify(event, decision, check, prior, data, boundary,
+                                         self.generated_reads.samples, self.step, prefix)
+        if route is not None:
+            row["generated_route"] = route
         discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
         if discovery is not None:
             row["generated_reads"] = discovery
@@ -522,7 +529,7 @@ class Receipts:
             discoveries = Counter()
             for r in part:
                 discoveries.update(r.get("generated_reads", {}).get("counts", {}))
-            windows.append(dict(capability=finite_window(part), generated_reads=discoveries, first=first+1, last=first+len(part), tail=len(part)<5,
+            windows.append(dict(capability=finite_window(part), generated_reads=discoveries, generated_route=route_summary(part), first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
@@ -536,6 +543,9 @@ class Receipts:
                                for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),
                     generated_reads=sum((Counter(w["generated_reads"]) for w in windows), Counter()),
                     capability=finite_window(self.rows),
+                    generated_route=route_summary(self.rows),
+                    generated_by_action={a: route_summary([r for r in self.rows if r["action"][0] == a])
+                                         for a in range(1, 8)},
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
@@ -567,7 +577,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))
     for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),
-                       ("steps", ledger.rows), ("resets", ledger.reset), ("deletions", ledger.deletions),
+                       ("generated-plans", ledger.route_review.scheduled), ("steps", ledger.rows), ("resets", ledger.reset), ("deletions", ledger.deletions),
                        ("law_history", history), ("summary", summary)):
         save(directory/(name+".json"), item)
     return summary
@@ -582,6 +592,9 @@ def aggregate(rows):
         values = [r["rates"][k] for r in rows if r["rates"][k] is not None]
         per_game[k] = dict(games=len(values), mean=mean(values) if values else None)
     return dict(games=len(rows), counts=counts, rates=ratios(counts), game_means=per_game,
+                generated_route=route_totals(r.get("generated_route", {}) for r in rows),
+                generated_by_action={a: route_totals(r.get("generated_by_action", {}).get(a, {}) for r in rows)
+                                     for a in range(1, 8)},
                 actions=sum(r["actions"] for r in rows), peak_levels=sum(r["peak"] for r in rows),
                 by_action={a: sum((Counter(r["by_action"][a]["counts"]) for r in rows), Counter()) for a in range(1, 8)},
                 consumption=sum(r["consumption"] for r in rows), plans=sum(r["plans"] for r in rows),

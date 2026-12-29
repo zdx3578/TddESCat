@@ -215,3 +215,5 @@ N.with_backend(N.contract()) do
     test_routes()
 end
 end
+
+isempty(ARGS) || include(joinpath(@__DIR__, "..", "bench", "v22_generated_routes.jl"))
