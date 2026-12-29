@@ -55,6 +55,15 @@ def withdrawn_copy(ledger, child, *, shape=False):
         if withdrawn:
             copy.active = {k: r for k, r in copy.active.items() if withdrawn.isdisjoint(r["dependencies"])}
         pending.gaps = {k: r for k, r in pending.gaps.items() if r["parent"] not in blocked}
+    if hasattr(copy, "ordered"):
+        # The v7 reader has an independent work queue. Removing only the
+        # v1-v6 declarations would leave its trial and grant dispatchable.
+        queue = copy.ordered
+        retired = {k for k, r in queue.requests.items() if r["parent"] in blocked}
+        for k in retired:
+            queue.active.pop(k, None)
+            del queue.requests[k]
+        queue.supported = {k: v for k, v in queue.supported.items() if k[0] in copy.active}
     return copy, disabled
 
 
