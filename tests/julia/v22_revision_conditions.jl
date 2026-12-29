@@ -373,4 +373,45 @@ const T=TddESCat
     end
     @test T.JSON.json(T.revision_version_column!(work,copy(prior)))==T.JSON.json(prior)
 end
+
+@testset "单条件与复合条件按同一顺序出证，首次发布的槽位不得回写内部次序" begin
+    work=T.RevisionReadings()
+    syntax=T.RevisionSyntax()
+    f=T.ScalarFrontier()
+    push!(f.order,"初")
+    one=(("特征，甲",1),)
+    two=(only(one),("特征，乙",0))
+    term=T.ScalarProgram(big(2)^111+17,("端口\n\"\\",))
+    for guard in (two,(),one)
+        f.claims[term,guard]=(;answers=T.NumericHistory(Dict("初"=>:positive),false))
+    end
+    group=T.revision_reading!(work,f)
+    @test group==T.numeric_meaning(f)
+    @test length(work.single_indices)==1 && length(work.indices)==2
+    @test sort!([collect(values(work.single_indices));collect(values(work.indices))])==[1,2,3]
+    versions=T.revision_version_column!(work,group)
+    @test T.JSON.json(versions)==T.JSON.json(group)
+    @test_throws Base.CanonicalIndexError setindex!(versions,versions[2],1)
+    fallback=T.revision_version_column!(work,copy(group))
+    fields=Any["机制",(["初"],fallback,[]),(["初"],versions,["旧"])]
+    @test T.revision_digest!(T.revision_version_json,work,fields)==T.content_hash(T.JSON.json(fields))
+    meaning=(;numeric=[group,group],conditions=[],effect="原始",feasible=true)
+    first=T.revision_evidence!(syntax,meaning,nothing,work)
+    @test first.digest==T.semantic_hash(meaning)
+    a,b=first.meaning.numeric
+    @test a.slots!==b.slots && a.slots!==work.projections[group]
+    reverse!(a.slots)
+    @test collect(a)!=group && collect(b)==group
+    again=T.revision_evidence!(syntax,meaning,nothing,work)
+    @test collect.(again.meaning.numeric)==[group,group]
+    @test again.digest==first.digest
+    @test T.canonical_bytes(work.semantic_text[group])==T.canonical_bytes(group)
+    f.claims[term,one].answers["初"]=:counterexample
+    withdrawn=T.revision_reading!(work,f)
+    @test withdrawn==T.numeric_meaning(f) && length(withdrawn)==2
+    @test T.JSON.json(versions)==T.JSON.json(group)
+    @test T.canonical_bytes(work.semantic_text[group])==T.canonical_bytes(group)
+    f.claims[term,one].answers["初"]=:positive
+    @test T.revision_reading!(work,f)===group
+end
 end
