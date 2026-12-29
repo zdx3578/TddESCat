@@ -58,17 +58,7 @@ function portfolio_plan(program,first,second)
         key=Tuple(finite_pattern(program.language,visible,pair))
         table[key]=get(table,key,0)+n
     end
-    groups=NamedTuple[]
-    needed=zeros(Int,length(PORTFOLIO_CALLERS))
-    for key in sort!(collect(keys(table)))
-        plans=[finite_read_plan(program,collect(key),collect(s)) for (_,s) in PORTFOLIO_CALLERS]
-        weights=table[key]
-        for (i,plan) in pairs(plans)
-            isempty(plan.needed) || (needed[i]+=weights)
-        end
-        push!(groups,(;key,weights,plans))
-    end
-    (;groups,needed)
+    finite_groups(program,table,[collect(s) for (_,s) in PORTFOLIO_CALLERS])
 end
 
 function portfolio_proof(k,at)
@@ -145,43 +135,18 @@ end
 
 # Execute once per actually encountered shape. In particular no argument
 # representing a future result is passed to a constant consumer.
-function portfolio_values(program,plans,counts;audience=eachindex(PORTFOLIO_CALLERS))
+function portfolio_totals(program,results)
     totals=zeros(Int,length(program.roots))
-    open=zeros(Int,length(PORTFOLIO_CALLERS))
-    demand=Dict{NTuple{2,Int},Vector{Int}}()
-    # A closed fibre is paid entirely from the pre-dispatch multiplicity.
-    # In particular a comparison with no disagreement can run before
-    # the receipt is exposed to either the audit or the training collector.
-    for g in plans, i in audience
-        rule=g.plans[i]
-        if isempty(rule.needed)
-            for (port,value) in zip(PORTFOLIO_CALLERS[i][2],rule.constant)
-                totals[port]+=g.weights*value
-            end
-        else
-            push!(get!(Vector{Int},demand,g.key),i)
-        end
+    for (i,(_,ports)) in pairs(PORTFOLIO_CALLERS)
+        totals[collect(ports)]=results[i]
     end
-    isempty(demand) && return (;totals,open,evaluations=0)
-    cache=Dict{NTuple{3,Int},Union{Nothing,Vector{Int}}}()
-    for (key,n) in counts
-        shape=Tuple(finite_pattern(program.language,program.sig.inputs,key))
-        readers=get(demand,shape[1:2],nothing)
-        isnothing(readers) && continue
-        result=get!(cache,shape) do
-            execute_finite(program,key)
-        end
-        for i in readers
-            if isnothing(result)
-                open[i]+=n
-                continue
-            end
-            for port in PORTFOLIO_CALLERS[i][2]
-                totals[port]+=n*result[port]
-            end
-        end
-    end
-    (;totals,open,evaluations=length(cache))
+    totals
+end
+
+function portfolio_values(program,plans,counts;audience=eachindex(PORTFOLIO_CALLERS))
+    selections=[collect(s) for (_,s) in PORTFOLIO_CALLERS]
+    batch=finite_reduce(program,plans,selections,counts;audience)
+    (;totals=portfolio_totals(program,batch.totals),batch.open,batch.evaluations)
 end
 
 portfolio_application(c,before,cmd)=semantic_hash([c.question,c.definition,program_digest([before,cmd,c.material]),c.reader,c.role])
@@ -229,13 +194,13 @@ function settle_portfolio!(k,before,after,event,plan)
         # Consumer and audit never share an output column. The raw receipt
         # is collected for the next request after today's payments close.
         if !isnothing(definition)
-            scores=portfolio_values(proof.program,plan.plan.groups,counts)
-            for (slot,(reader,ports)) in pairs(PORTFOLIO_CALLERS)
-                arguments=(;root,plan.seal,needed=plan.plan.needed[slot])
-                use=call_finite!(k,definition,PORTFOLIO_SCOPE,reader,sequence,plan.before,cmd,
-                        arguments,collect(ports);reads=[ref;plan.reads]) do query
-                    (;counts=scores.totals[query.selected],missing=scores.open[slot])
-                end
+            requests=[(;reader,selected=collect(ports),arguments=(;root,plan.seal))
+                for (reader,ports) in PORTFOLIO_CALLERS]
+            batch=apply_finite_counts!(k,definition,PORTFOLIO_SCOPE,sequence,plan.before,cmd,
+                requests,counts;reads=[ref;plan.reads])
+            batch.status==:read && batch.needed==plan.plan.needed || error("Changed capability demand")
+            for (slot,use) in pairs(batch.uses)
+                reader=requests[slot].reader
                 use.status==:read || error("Lost finite capability grant")
                 status=use.value.missing==0 ? "supported" : "unreadable"
                 push!(uses,(;reader,status,id=portfolio_application(callers[slot],plan.before,cmd),answer=use.value))
@@ -244,8 +209,10 @@ function settle_portfolio!(k,before,after,event,plan)
                     paid=use.receipt.id
                 end
             end
-            any(>(0),scores.open) && (outcome="partial")
-            values_paid=scores
+            open=[u.value.missing for u in batch.uses]
+            totals=portfolio_totals(proof.program,[u.value.counts for u in batch.uses])
+            any(>(0),open) && (outcome="partial")
+            values_paid=(;totals,open,batch.evaluations)
         end
         costs=[count(i->v[i]!=actual[i],eachindex(actual)) for v in (a,b)]
         errors=[costs;isnothing(plan.selected) ? nothing : costs[plan.selected]]

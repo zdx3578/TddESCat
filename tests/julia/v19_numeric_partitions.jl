@@ -263,6 +263,31 @@ end
     live=epoch.nodes[epoch.objects[table]]
     canonical=[ref[2] for column in live[2:4] for ref in column]
     @test epoch.edges[epoch.objects[table]][1:length(canonical)]==canonical
+    # A known slot avoids an identity lookup. The parent still emits
+    # every edge in the original order and the child is visited normally.
+    checked=Int[]
+    visited=Int[]
+    visit_known=function(v,i,compact)
+        @test compact && v===epoch.by_slot[i]
+        push!(visited,i)
+        T.ScalarWireRef(i)
+    end
+    repeated_entry=T.repeated_claim_columns(table,live,epoch.by_slot,visit_known,checked)
+    @test checked==visited==canonical
+    @test all(repeated_entry[i]===live[i] for i in 2:5)
+    for bad in (Any["bad",1],Any["ref",0],Any["ref",true],
+                Any["ref",1.0],Any["ref",big(typemax(UInt))+2],Any["ref",1,1])
+        altered=deepcopy(live)
+        altered[4][end]=bad
+        empty!(checked)
+        empty!(visited)
+        @test_throws ErrorException T.repeated_claim_columns(table,altered,epoch.by_slot,visit_known,checked)
+        @test isempty(checked) && isempty(visited)
+    end
+    missing=copy(epoch.by_slot)
+    missing[last(canonical)]=nothing
+    @test_throws ErrorException T.repeated_claim_columns(table,live,missing,visit_known,checked)
+    @test isempty(checked) && isempty(visited)
     initial=deepcopy(epoch.edges)
     @test save_columns()==raw
     @test epoch.edges==initial
@@ -302,6 +327,46 @@ end
     @test length(entry(raw))==7 && length(entry(raw)[7])==1
     @test count(T.strict_integer,entry(raw)[6])==length(table)-3
     @test length(epoch.objects)<2length(table)
+    # Both the wire and the retained slot vectors must preserve order.
+    unpackref=ref->epoch.by_slot[ref[2]]
+    for I in (UInt,BigInt)
+        block=deepcopy(entry(raw))
+        block[5]=[I.(row) for row in block[5]]
+        block[6]=Any[T.strict_integer(ref) ? I(ref) : ref for ref in block[6]]
+        before=T.restore_scalar_claims(block,unpackref)
+        @test eltype(first(block[5]))===I
+        retained=T.restore_scalar_claims(block,unpackref,true)
+        positions=block[5]
+        @test positions isa Vector{NTuple{3,Int}}
+        after=T.restore_scalar_claims(block,unpackref,true)
+        @test positions===block[5]
+        @test before==retained==after==table
+        @test collect(keys(before))==collect(keys(retained))==collect(keys(after))
+        @test retained[key(1,1)].answers===after[key(1,2)].answers===shared
+        @test before[key(1,4)].answers!==after[key(1,4)].answers
+        @test after[key(1,4)].numeric_cover.evidence===evidence
+    end
+    for j in 1:3, bad in (false,1.0,-1,0,2,big(typemax(UInt))+2)
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        rows[1][j]=bad
+        @test_throws ErrorException T.restore_scalar_claims(block,unpackref,true)
+        @test rows===block[5]
+    end
+    for bad in (true,0,big(typemax(UInt))+2)
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        block[6][end]=bad
+        @test_throws ErrorException T.restore_scalar_claims(block,unpackref,true)
+        @test rows===block[5]
+    end
+    for suffix in ((contrast_only=7,),(numeric_cover=(expression=nothing,),))
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        decode=ref->ref===block[4][1] ? suffix : unpackref(ref)
+        @test_throws ErrorException T.restore_scalar_claims(block,decode,true)
+        @test rows===block[5]
+    end
     restored_epoch=T.CognitiveEpoch()
     # A live writer owns its decoded node vector. Keep the original wire image separate.
     r=T.unpack_cognition(deepcopy(raw);epoch=restored_epoch)
@@ -372,6 +437,48 @@ end
     table[key(1,3)]=(;answers=shared,unknown=true)
     @test entry(save_columns())[1]=="dict"
     @test T.unpack_cognition(save_columns()).table==table
+end
+
+@testset "重复封存逐字段核对端口、守卫和原始见证身份" begin
+    T=TddESCat
+    slots=[(1,1,1)]
+    guards=((),(("f",1),),(("f",1),("g",2)))
+    for ports in ((),("p",),("","p"),ntuple(string,35)), guard in guards
+        term=T.ScalarProgram(17,ports)
+        key=(term,guard)
+        code=string(term.code)
+        expression=(;code,ports,guard)
+        evidence=[1]
+        rest=(;anchor="e",evidence,extension=(;order=("x","y")))
+        extra=(;numeric_cover=rest)
+        claim=(;answers=T.NumericHistory(),numeric_cover=(;expression,rest...))
+        matches(c,e=extra)=T.same_scalar_claim(key,c,slots,1,Any[term],Any[guard],Any[e],[code])
+        @test matches(claim)
+        @test matches(merge(claim,(;answers=Dict("e"=>:positive))))
+        @test !matches(merge(claim,(;answers="missing")))
+        @test !matches(merge(claim,(;cover_only=false)))
+        @test !matches(merge(claim,(;cover_only=false)),merge(extra,(;cover_only=false)))
+        @test matches((;claim.answers,cover_only=false,claim.numeric_cover),(;cover_only=false,extra...))
+        @test !matches(claim,(;numeric_cover=merge(rest,(;evidence=copy(evidence)))))
+        @test !matches(claim,(;numeric_cover=(;evidence,anchor="e",rest.extension)))
+        @test !matches(claim,(;numeric_cover=merge(rest,(;extension=(;order=("y","x"))))))
+        # Old tuple equality checks exact layout even when == identifies
+        # a value written with abstract field types.
+        wide=NamedTuple{(:code,:ports,:guard),Tuple{AbstractString,Tuple,Tuple}}((code,ports,guard))
+        @test wide==expression && wide!==expression
+        for expr in (wide,(;ports,code,guard),(;code,ports,guard,future=true),(;code,ports),
+                     (;code="017",ports,guard),(;code,ports=(ports...,"q"),guard),
+                     (;code,ports,guard=(guard...,("extra",3))),nothing)
+            broken=merge(claim,(;numeric_cover=(;expression=expr,rest...)))
+            @test !matches(broken)
+            @test isnothing(T.scalar_claim_suffix(broken,key,code))
+        end
+        late=merge(claim,(;numeric_cover=(;rest...,expression)))
+        @test !matches(late)
+        @test isnothing(T.scalar_claim_suffix(late,key,code))
+        push!(evidence,2)
+        @test matches(claim) && extra.numeric_cover.evidence==[1,2]
+    end
 end
 
 @testset "私有答案遇到外部别名时恢复可变身份" begin
@@ -967,6 +1074,54 @@ end
         answers["before"]=:counterexample
         @test_throws ErrorException attach(code)
         @test f.claims[key]===original
+    end
+end
+
+@testset "逐项覆盖不跳过缺测补读、撤回重建与仅供证明的接管" begin
+    T=TddESCat
+    for ports in ((),("x",),ntuple(string,35)), incomplete in (false,true),
+        mode in (:ordinary,:withdrawn,:cover_only,:metadata)
+        source=T.ScalarFrontier()
+        append!(source.order,["p","n"])
+        source.rows["n"]=(;state=(;features=Dict("a"=>1),slots=Dict{String,Int}()),before=0,after=1)
+        term=T.ScalarProgram(big(2)^65+1,ports)
+        atom=("a",0)
+        guard=(atom,)
+        key=(term,guard)
+        answers=T.NumericHistory()
+        answers["p"]=:positive
+        incomplete || (answers["n"]=:outside)
+        metadata=mode==:withdrawn ? (;numeric_cover=nothing) : mode==:cover_only ?
+            (;cover_only=true) : mode==:metadata ? (;reason=["prior"]) : NamedTuple()
+        source.claims[key]=initial=(;answers,metadata...)
+        push!(source.work,key)
+        negatives=T.FrozenProofColumn{String}(("n",))
+        proof=(;path="proof",literals=T.FrozenProofColumn{T.NumericAtom}(guard),
+                cover=(;selected=[1]),evidence=["receipt"])
+        alternative=(;guard,proof,mask_order=guard)
+        partition=(;negatives,alternatives=[alternative])
+        plan=(;anchors=[("p",partition)],visits=[(1,1),(1,1)])
+        f=T.advanced_numeric_frontier(source,0)
+        T.apply_numeric_plan!(f,term,plan,source,nothing)
+        claim=f.claims[key]
+        @test claim.answers["n"]==:outside
+        @test (claim.answers===answers)==!incomplete
+        @test claim.numeric_cover==(;expression=(;code=string(term.code),ports,guard),
+                                     anchor="p",negatives,proof...)
+        @test claim.numeric_cover.evidence===proof.evidence
+        @test get(claim,:cover_only,false)==(mode==:cover_only)
+        @test mode!=:metadata || claim.reason===initial.reason
+        seeds=T.NumericSeedBatch()
+        @test T.issued_singleton!(f,term,atom,source,seeds)===claim.answers
+        @test seeds.completed==Int(mode!=:cover_only) && iszero(seeds.projected)
+        @test !get(f.claims[key],:cover_only,false)
+        @test f.claims[key].numeric_cover===claim.numeric_cover
+        direct=T.advanced_numeric_frontier(source,0)
+        seeds=T.NumericSeedBatch()
+        @test T.issued_singleton!(direct,term,atom,source,seeds)["n"]==:outside
+        @test seeds.completed==Int(!incomplete && mode!=:cover_only)
+        @test direct.work==f.work==source.work==[key]
+        @test source.claims[key]===initial && haskey(answers,"n")!=incomplete
     end
 end
 

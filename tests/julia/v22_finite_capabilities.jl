@@ -108,3 +108,69 @@ restore(x)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(x))))
     end
 end
 end
+
+module EarlyWithdrawal
+using Test,TddESCat
+const T=TddESCat
+const N=T.NativeActionCategory
+source(id,at,rows)=[(;at,before="b"*id,event=id,rows)]
+ask(k,id,at)=T.apply_finite!(k,id,"typed","student",at,"b3",(1,-1,-1),[1],[1])
+@testset "见到已付反例立即撤销授权，不等待下一页搜索" begin
+    N.with_backend(N.contract()) do
+        sig=T.finite_signature([2],[1],[1],[[2,1,0,1,1,0]])
+        k=T.OnlineKnowledge()
+        ok=source("A",1,[[0,0],[1,1]])
+        id=T.construct_finite!(k,sig,"typed",ok).definition
+        paid=ask(k,id,2)
+        @test paid.status==:read && paid.value==[1]
+        gap=source("B",2,[[1,0]])
+        unrelated=T.construct_finite!(k,sig,"other",ok)
+        other()=T.apply_finite!(k,unrelated.definition,"other","independent",3,"b4",(1,-1,-1),[1],[1])
+        outside=other()
+        @test outside.status==:read
+        @test_throws ArgumentError T.construct_finite!(k,sig,"typed",gap;work=0)
+        @test_throws ErrorException T.construct_finite!(k,sig,"typed",[gap;source("A",2,[[0,1]])])
+        @test_throws ErrorException T.construct_finite!(k,sig,"typed",[gap;source("B",2,[[1,1]])])
+        request=k.constructions.demands[k.constructions.capabilities[id].question]
+        @test collect(keys(request.evidence))==["A"]
+        @test ask(k,id,2)==paid
+        changed=deepcopy(k)
+        empty!(changed.constructions.capabilities[id].program.observed)
+        @test_throws ErrorException T.construct_finite!(changed,sig,"typed",gap;work=1)
+        pending=T.construct_finite!(k,sig,"typed",gap;work=1)
+        @test pending.status==:pending
+        @test T.live_finite(k,id,"typed",3)==:withdrawn
+        @test ask(k,id,3).status==:withdrawn
+        @test paid.receipt.id in k.dependencies.invalid
+        @test paid.receipt.id in pending.removed && outside.receipt.id ∉ pending.removed
+        @test other()==outside
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        @test ask(restored,id,3).status==:withdrawn
+        @test paid.receipt.id in restored.dependencies.invalid
+        conflict=T.construct_finite!(k,sig,"typed",gap;work=30)
+        @test conflict.status==:conflict && conflict.sources==["A","B"]
+        @test isempty(conflict.removed) && ask(k,id,4).status==:withdrawn
+        @test other()==outside
+        # The conflict is outside the first, still partial release. A
+        # mismatched shape at the end of the batch is still quarantined.
+        k=T.OnlineKnowledge()
+        a=source("a",1,[[0,0]])
+        b=source("b",2,[[1,1]])
+        x=T.construct_finite!(k,sig,"typed",a)
+        @test x.status==:partial
+        y=T.construct_finite!(k,sig,"typed",b)
+        @test y.status==:complete
+        oldpaid=T.apply_finite!(k,x.definition,"typed","old",3,"b3",(1,-1,-1),[0],[1])
+        newpaid=ask(k,y.definition,3)
+        gap=source("c",3,[[0,0],[1,0]])
+        p=T.construct_finite!(k,sig,"typed",gap;work=1)
+        @test p.status==:pending && newpaid.receipt.id in p.removed
+        @test oldpaid.receipt.id ∉ k.dependencies.invalid
+        @test T.live_finite(k,x.definition,"typed",4)==:live
+        @test ask(k,x.definition,4).status==:uncovered
+        @test ask(k,y.definition,4).status==:withdrawn
+        @test T.construct_finite!(k,sig,"typed",gap;work=20).status==:conflict
+        @test T.live_finite(k,x.definition,"typed",4)==:live
+    end
+end
+end

@@ -278,6 +278,63 @@ class RevisionTerms(TestCase):
             with self.assertRaises(ValueError):
                 revision_witnesses([entry])
 
+    def test_witness_rechecks_both_meanings_on_every_first_middle_and_last_row(self):
+        with TemporaryDirectory() as path:
+            public = Path(path)
+            (public/"events").mkdir()
+            (public/"checks").mkdir()
+            (public/"events/e.json").write_text(json.dumps(dict(event_id="e", command_ref="cmd")))
+            source = public/"checks/cmd.json"
+            for check in self.column_check():
+                for chosen in (0, 4, 9):
+                    for i, row in enumerate(check["revisions"]):
+                        row.update(domain_continuous=True, withdrawn="old", replacement="new",
+                                   refuted_queries=["q"] if i == chosen else [])
+                    raw = json.dumps(check).encode()
+                    source.write_bytes(raw)
+                    rows = expand_revision_terms(check)["revisions"]
+                    old = dict(version="old", semantics=rows[chosen]["parent_semantics"], port=1,
+                               status="supported", ref="prior", adopted=True, template=[], support=[[0, 0]])
+                    new = dict(old, version="new", semantics=rows[chosen]["replacement_semantics"],
+                               reads=["e"], ref="next")
+                    first = dict(event="a", action=1, level=1, revisions=[], verified_ports=[old])
+                    last = dict(event="z", before="e", action=3, level=2, revisions=[],
+                                selected_experiment_queries=[], selected_question=None, verified_ports=[new])
+                    ports = [dict(old, status="refuted", ref="q", reads=["a"])]
+                    entry = dict(event="e", before="a", action=2, level=2, selected_experiment_queries=[],
+                                 command="cmd", verified_ports=ports,
+                                 **revision_ledger(rows, sha256(raw).hexdigest()))
+                    literal = dict(entry, revisions=rows)
+                    del literal["revision_source"]
+                    expected = revision_witnesses([first, literal, last])
+                    self.assertEqual([1, 1, 1, 1], list(map(len, expected)))
+                    self.assertEqual(materialized_revisions(public, entry), rows)
+                    partial = materialized_revisions(public, entry, revision_headers=True)
+                    self.assertEqual(partial[chosen], rows[chosen])
+                    self.assertEqual([i for i, r in enumerate(partial) if not isinstance(r, VerifiedRevisionHeader)],
+                                     [chosen])
+                    with patch("scripts.v14_public_validation.read_public_check", wraps=read_public_check) as opened:
+                        with review_revision_headers(public):
+                            for _ in range(2):
+                                self.assertEqual(revision_witnesses([first, entry, last], public=public), expected)
+                        self.assertEqual(opened.call_count, 2)
+                        self.assertTrue(all(c.kwargs["revision_headers"] for c in opened.call_args_list))
+                    for i in (0, 4, 9):
+                        for side in ("parent", "replacement"):
+                            damaged = json.loads(raw)
+                            damaged["revisions"][i][side+"_meaning"]["effect"] = "other"
+                            blob = json.dumps(damaged).encode()
+                            source.write_bytes(blob)
+                            with self.assertRaisesRegex(ValueError, "source changed"):
+                                revision_witnesses([entry], public=public)
+                            # Also invalidate the actual meaning after the
+                            # physical checksum of this variant has passed.
+                            altered = deepcopy(entry)
+                            altered["revision_source"]["check_sha256"] = sha256(blob).hexdigest()
+                            with self.subTest(index=i, chosen=chosen, side=side), self.assertRaisesRegex(
+                                    ValueError, "meaning changed"):
+                                revision_witnesses([altered], public=public)
+
     def test_shared_syntax_preserves_positions_across_ports_and_lineages(self):
         terms = [dict(code=str(i), ports=["v"], guard=[["test", i]]) for i in range(2)]
         meaning = dict(effect="a", numeric=[terms * 1025, [], terms[:1]])
