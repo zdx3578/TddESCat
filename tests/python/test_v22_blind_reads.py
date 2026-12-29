@@ -14,7 +14,9 @@ class BlindExperiments(unittest.TestCase):
     def test_manual_reference_is_not_imported_by_learning(self):
         root = Path(__file__).resolve().parents[2]
         for path in list((root/"julia/TddESCat/src").glob("Generated*.jl")) + [
-            root/"scripts/v22_generated_reads.py", root/"scripts/v22_reader_branches.py"
+            root/"scripts/v22_generated_reads.py", root/"scripts/v22_reader_branches.py",
+            root/"scripts/v22_transfer_scope.py", root/"scripts/v22_transfer_plan.py",
+            *list((root/"tests/bench").glob("v22_transfer_*.jl"))
         ]:
             source = path.read_text()
             for forbidden in ("六十三个维度", "v22_blind_reads", "依赖图的可执行复算", "前提边"):
