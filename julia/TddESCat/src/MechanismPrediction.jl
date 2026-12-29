@@ -1530,9 +1530,39 @@ function public_proof_demand(sources,licensed,id,composing,diagrams=nothing)
     public_demand_codes(rows,id,composing,diagrams)
 end
 
-# Marshal equality classes only inside the union of offered channels.
-# Preserve every offer and every forecast occurrence on this domain,
-# including known negatives and unresolved total observations.
+# Only the section code is read back from GAP. Within one forecast, an
+# identical allowed set repeated at another position has the same meet;
+# two identical missing positions still make one gap. Keep the source
+# ordinal, channel, value, polarity and missing-total flag in the key.
+# No identity, alias, evidence or occurrence in the forecast is changed.
+function public_support_relations(forecasts,channels,code)
+    rows=NTuple{5,Int}[]
+    seen=Set{NTuple{5,Int}}()
+    logical=bodies=admitted=0
+    for (i,group) in pairs(forecasts)
+        logical+=length(group.claims)
+        comparisons=comparison_bodies(group.claims)
+        bodies+=length(comparisons)
+        for claim in comparisons
+            j=get(channels,claim.channel,0)
+            iszero(j) && continue
+            admitted+=1
+            known=!isnothing(claim.holds)
+            value=known && !isnothing(claim.value) ? code(claim.value) : 0
+            row=(i,j,value,known ? Int(claim.holds) : -1,Int(!known && claim.semantics==:total))
+            in!(row,seen) || push!(rows,row)
+        end
+    end
+    if !isnothing(ACTIVE_EXECUTION[])
+        count_work!("public_support_declarations",logical)
+        count_work!("public_support_bodies",bodies)
+        count_work!("public_support_channel_rows",admitted)
+        count_work!("public_support_relations",length(rows))
+    end
+    rows
+end
+
+# Preserve every offer and every forecast occurrence on the offered domain.
 function public_support!(supports,forecasts,version,composing,id)
     isempty(supports) && return (;chosen=nothing,sections=Dict{String,Int}(),covers=false)
     worker=NativeActionCategory.CHANNEL[]
@@ -1553,14 +1583,7 @@ function public_support!(supports,forecasts,version,composing,id)
         j=get!(channels,channel,length(channels)+1)
         push!(positive,(i,j,code(value)))
     end
-    claims=NTuple{5,Int}[]
-    for (i,group) in pairs(forecasts), claim in comparison_bodies(group.claims)
-        j=get(channels,claim.channel,0)
-        iszero(j) && continue
-        known=!isnothing(claim.holds)
-        value=known && !isnothing(claim.value) ? code(claim.value) : 0
-        push!(claims,(i,j,value,known ? Int(claim.holds) : -1,Int(!known && claim.semantics==:total)))
-    end
+    claims=public_support_relations(forecasts,channels,code)
     request=IOBuffer()
     println(request,1)
     println(request,"-3 ",length(supports),' ',length(channels),' ',length(forecasts),' ',
