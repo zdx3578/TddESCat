@@ -9,7 +9,7 @@ from hashlib import sha256
 import json
 from struct import iter_unpack
 
-from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
+from scripts.v14_public_prefix import _copy_json_tree, committed_action_verdicts, inspect_ledger_work, public_blob
 from scripts.v18_numeric_cover import require, required_singletons, singleton_guard_columns, term_proofs
 from scripts.v19_cognitive_pages import IndexedPage, decoded_page
 from tests.bench.v14_numeric_process import digest
@@ -372,6 +372,11 @@ class DispatchGraph:
                 "Scalar guards came from another dispatch ticket")
         return self.vector(item["forecasts"])
 
+    def scalar_expression(self, term, guard, *, identify=True):
+        code, ports = self.struct(term, "ScalarProgram", 2)
+        owner = dict(code=str(self.value(code)), ports=self.value(ports), guard=self.value(guard))
+        return owner, digest(owner) if identify else None
+
 
 def term_key(expression):
     return expression["code"], tuple(expression["ports"])
@@ -422,11 +427,11 @@ def frontier_proofs(view, frontier, rows, expressions):
     for term, guard, claim in view.scalar_claims(frontier[9]):
         if claim.get("numeric_cover") is not None:
             proof = view.named(claim["numeric_cover"])
-            code, ports = view.struct(term, "ScalarProgram", 2)
-            owner = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
+            owner, identity = view.scalar_expression(term, guard, identify=factored)
             require(("expression" in proof) != factored, "Unexpected expression layout")
             expr = owner if factored else view.value(proof["expression"])
-            identity = digest(expr)
+            if not factored:
+                identity = digest(expr)
             if identity in wanted:
                 require(identity not in attached and expr == owner,
                         "Repeated or misassigned scalar cover in the dispatch frontier")
@@ -547,9 +552,7 @@ def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
     require(recorded and set().union(*recorded.values()) == portfolio, "Count portfolio lost an input")
     checked = {}
     for term, guard, claim in view.scalar_claims(frontier[9]):
-        code, ports = view.struct(term, "ScalarProgram", 2)
-        expr = dict(code=str(view.value(code)), ports=view.value(ports), guard=view.value(guard))
-        key = digest(expr)
+        expr, key = view.scalar_expression(term, guard)
         if key not in recorded:
             continue
         answers = view.value(claim["answers"])
@@ -658,6 +661,50 @@ def check_frontier(view, effect, fragment, claims, scope):
     return rows, reason
 
 
+class _DispatchValues(DispatchGraph):
+    """Read a single sealed graph. Only its internal scalar checks can see shared subtrees."""
+
+    def __init__(self, graph, blob):
+        super().__init__(graph, blob, indexed=True)
+        self._scalars = {}
+        self._terms = {}
+        self._identities = {}
+
+    def scalar_expression(self, term, guard, *, identify=True):
+        # A factored claim and a count portfolio can reference the same
+        # program through different records. Reuse precisely the same JSON
+        # inputs, including the order of ports and the authenticated guard.
+        if not (identify and type(term) is list and len(term) == 2 and term[0] == "ref"
+                and type(term[1]) is int and type(guard) is list and len(guard) == 2
+                and guard[0] == "ref" and type(guard[1]) is int):
+            return super().scalar_expression(term, guard, identify=identify)
+        if term[1] not in self._terms:
+            code, ports = self.struct(term, "ScalarProgram", 2)
+            code, ports = str(self.value(code)), self.value(ports)
+            if type(ports) is not list or not all(type(p) is str for p in ports):
+                return super().scalar_expression(term, guard)
+            self._terms[term[1]] = code, ports, (code, tuple(ports))
+        code, ports, program = self._terms[term[1]]
+        owner = dict(code=code, ports=ports, guard=self.value(guard))
+        key = program, guard[1]
+        if key not in self._identities:
+            self._identities[key] = digest(owner)
+        return owner, self._identities[key]
+
+    def value(self, atom, depth=0):
+        # Only the exact type accepted by node() can address the table. In
+        # particular True must never hit node 1. A deep path must still fail
+        # at the original depth limit even if a shorter path was valid.
+        if type(atom) is list and len(atom) == 2 and atom[0] == "ref" and type(atom[1]) is int:
+            key = atom[1], depth
+            if key not in self._scalars:
+                # Publish only fully decoded nodes. A cycle cannot see a
+                # partial value, and all column and field checks still run.
+                self._scalars[key] = super().value(atom, depth)
+            return self._scalars[key]
+        return super().value(atom, depth)
+
+
 class NumericDispatchAudit:
     """Resolve actual dispatches from the committed head, never a superseded journal filename."""
     def __init__(self, public, head, remaining, window_snapshot=None):
@@ -683,7 +730,7 @@ class NumericDispatchAudit:
                 event["dispatch"]["decision_sha256"] == seal["decision_sha256"] and
                 manifest["response"] == event["dispatch"]["before_response"],
                 "Scalar evidence did not precede its original receipt")
-        view = DispatchGraph(manifest["graph"], lambda key: public_blob(self.public, key))
+        view = _DispatchValues(manifest["graph"], lambda key: public_blob(self.public, key))
         forecasts = view.forecasts(event, seal["decision_sha256"])
         declarations = iter(decision.get("effect_declarations") or ())
         relevance = decision.get("numeric_relevance_version") == 1
@@ -770,7 +817,9 @@ class NumericDispatchAudit:
                     if demand and scopes[scope]["family"] == "count":
                         self.counts.update(verify_role_demand(evidence, language, view.role_answers[frontier[9][1]]))
                     self.counts["relevance_scopes"] += 1
-                domains[scope] = rows
+                # Each row handed to another verifier must own every mutable
+                # collection, including two occurrences of one frozen value.
+                domains[scope] = _copy_json_tree(rows)
                 if bases is not None:
                     self.direct_source_scopes.add(scope)
                 self.counts["scalar_declarations"] += len(claims)

@@ -321,6 +321,26 @@ def checked_consumers(queries, proof, scope, operand, state, event, frozen, read
     return dict(question=refs[0], queries=refs, method=definitions[0], definitions=list(dict.fromkeys(definitions)))
 
 
+def _component_reader(receipt):
+    """Preserve receipt access while reusing the exact four-connected partition of equal frames."""
+    @lru_cache(maxsize=64)
+    def partition(frame):
+        return tuple(components(frame))
+
+    @lru_cache(maxsize=16)
+    def groups(ref):
+        frame = receipt(ref)[1]["frame"][-1]
+        # Preserve row lengths, order and pixel types. Malformed or legacy
+        # data takes the original path, so True and 1 cannot collide.
+        if type(frame) is list and all(type(row) is list and all(type(n) is int for n in row) for row in frame):
+            # Shape indices consume a mutable pending table. Only the
+            # immutable cells can be shared across two different events.
+            return ComponentIndex(partition(tuple(map(tuple, frame))))
+        return ComponentIndex(components(frame))
+
+    return groups
+
+
 def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, version=0, dispatch=None,
                            numeric_history=0, evidence_at=None):
     """Return one row per proved expression and all the declarations using it."""
@@ -341,9 +361,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
             claims[q["numeric_scope"]].append(q)
     require(scopes.keys() == claims.keys(), "Frozen numerical scopes differ from the declared ports")
 
-    @lru_cache(maxsize=16)
-    def groups(ref):
-        return ComponentIndex(components(receipt(ref)[1]["frame"][-1]))
+    groups = _component_reader(receipt)
 
     results, calibrated, roles = [], {}, {}
     for key, scope in scopes.items():
