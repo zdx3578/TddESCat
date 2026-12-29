@@ -194,4 +194,47 @@ end
     @test result.counts["revision_numeric_columns"]==2length(changed)+1
 end
 
+@testset "同宽守卫须逐字核实条件，保留各自的版本和含义原件" begin
+    work=T.RevisionReadings()
+    syntax=T.RevisionSyntax()
+    conditions=Dict{String,T.RevisionConditionBytes}()
+    model=mechanism("ordered",2)
+    model.condition.atoms[1]=T.CompetingGuards([
+        T.MotionPredicate[T.HistorySuffix([4,6]),T.RecentAction(6)],
+        T.MotionPredicate[T.ComponentColor((2,3),[(0,0),(1,0),(2,1)],0x04)],
+        T.MotionPredicate[T.TransientColor(0x02),T.DestinationColor(0x05)]])
+    function publish(m)
+        side=T.revision_side!(work,m)
+        evidence=T.revision_side_evidence!(syntax,side,conditions,work)
+        @test side.version==T.active_id(m)
+        @test evidence.digest==T.mechanism_digest(m)
+        @test T.JSON.json(evidence.meaning)==T.JSON.json(T.mechanism_meaning(m))
+        (;side,evidence)
+    end
+    base=publish(model)
+    peer=publish(deepcopy(model))
+    @test !isnothing(base.side.guard)
+    @test peer.side.guard===base.side.guard && work.guard_reuses==1
+    @test peer.evidence.meaning.conditions!==base.evidence.meaning.conditions
+    @test peer.evidence.meaning.numeric[1].slots!==base.evidence.meaning.numeric[1].slots
+    @test base.side.guard.atoms!==model.condition.atoms
+    for change in (g->reverse!(g[2][1].offsets),g->reverse!(g[1][1].actions),
+                   g->(g[2][1]=T.ComponentColor((3,3),g[2][1].offsets,0x04)),
+                   g->(g[2][1]=T.ComponentColor((3,3),g[2][1].offsets,0x03)),
+                   g->(g[3][2]=T.DestinationColor(0x01)),
+                   g->(g[3][1]=T.TransientColor(0x07)),
+                   g->(g[1][2]=T.RecentAction(5)),g->reverse!(g[1]),g->reverse!(g))
+        old=publish(model)
+        change(only(model.condition.atoms).alternatives)
+        next=publish(model)
+        @test old.side.guard!==next.side.guard
+        @test old.side.version!=next.side.version
+        @test old.evidence.digest!=next.evidence.digest
+    end
+    only(model.condition.atoms).alternatives[2][1]=T.RelativeComponentColor((0,0),[(1,2)],0x01)
+    @test isnothing(publish(model).side.guard)
+    @test isnothing(publish(mechanism("other",3)).side.guard)
+    @test isempty(T.RevisionReadings().guards)
+end
+
 end

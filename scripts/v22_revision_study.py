@@ -71,8 +71,15 @@ def independent_ablation(ledger, plan, result, minimum=2, *, inputs=None):
             and result["after"] != result["before"], "incomplete revision ablation")
     if inputs is not None:
         alt = shadow.forecast(plan["sequence"], plan["before"], plan["command"], *inputs)
-        require(alt["seal"] == result["after"] and alt["calls"] == remaining,
-                "wrong ancestor deletion seal or surviving obligations")
+        require(alt["seal"] == result["after"], "wrong ancestor deletion seal")
+        if plan["version"] >= 4:
+            def members(calls):
+                return {(c["id"], n, tuple(c["inputs"]), c["expected"]) for c in calls for n in c["members"]}
+            old, now = members(remaining), members(alt["calls"])
+            require(old <= now and result["replacements"] == len(now - old),
+                    "incorrect surviving obligations or alternate programs")
+        else:
+            require(alt["calls"] == remaining, "wrong surviving obligations")
     return shadow
 
 
@@ -112,7 +119,7 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
 
 
 def replay_game(game, source, transact, trace):
-    ledger, renamed = MethodReview(3), MethodReview(3)
+    ledger, renamed = MethodReview(4), MethodReview(4)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
     reads, finite = GeneratedReadAudit(), FiniteAudit()
     readings = []
@@ -145,7 +152,8 @@ def replay_game(game, source, transact, trace):
             else:
                 require(answer["withdrawal"] is None, "repeated descendant ablation")
             if shadow is None:
-                shadow = independent_ablation(ledger, plan, answer["initial"], minimum=1)
+                shadow = independent_ablation(ledger, plan, answer["initial"], minimum=1,
+                                              inputs=(prior["frame"][-1], *issue))
                 if shadow:
                     disabled.update(answer["initial"]["disabled"])
                     withdrawal["initial"] = dict(answer["initial"], sequence=i, prefix=before)
@@ -172,7 +180,7 @@ def replay_game(game, source, transact, trace):
             inputs = (i, before, event, event, cmd, prior["frame"][-1], response["frame"], continuous)
             report = ledger.verify(*inputs, plan, reply["receipt"], decision, reply["check"])
             links.note(ledger, plan, reply["receipt"])
-            refs = {e for item in ledger.active.values() if item["method"] or item.get("sensors") for e in item["events"]}
+            refs = {e for item in ledger.active.values() if ledger.version >= 4 or item["method"] or item.get("sensors") for e in item["events"]}
             waiting = ledger.library.delayed.gaps
             refs.update(e for question in waiting.values() for e in question["events"])
             retained = dict(snapshots=len(refs), pixels=sum(len(ledger.library.delayed.history[e][1]) for e in refs),
@@ -226,7 +234,7 @@ def revision_trials(ctx, pop):
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
-    registration = dict(command=command, method_protocol=3, captures=cases, source=pop["archive"], scope="paid_receipts_only",
+    registration = dict(command=command, method_protocol=4, captures=cases, source=pop["archive"], scope="paid_receipts_only",
                         answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
                         reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
                         ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")
@@ -265,7 +273,7 @@ def revision_trials(ctx, pop):
             and costs["schedules"] == 9*costs["schedule_programs"] > 0,
             "missing observed generational link")
     save(root/"lineages.json", lineages)
-    report = dict(scope=registration["scope"], method_protocol=3, seal=seal, trace=file_digest(book),
+    report = dict(scope=registration["scope"], method_protocol=4, seal=seal, trace=file_digest(book),
                   lineages=file_digest(root/"lineages.json"),
                   peak={k: max(r["peak"][k] for r in lineages.values()) for k in ("snapshots", "pixels", "pending")},
                   metrics=metrics, costs=detail, total_cost=costs,

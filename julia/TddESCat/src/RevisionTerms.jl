@@ -31,6 +31,15 @@ function canonical_write(io,column::RevisionColumn)
     print(io,']')
 end
 
+# An owned copy of the actual predicate vector, never a decision or proof.
+# The version uses predicate_records, while semantic evidence has different
+# lowering rules. Keep both byte sequences separate and local to one receipt.
+mutable struct RevisionGuardText
+    atoms::Vector{MotionPredicate}
+    version::JSON.JSONText
+    meaning::Union{Nothing,String}
+end
+
 # Local to one call of mechanism_revisions!. Compare the complete set of
 # qualified (program, guard) pairs *after* checking every frontier separately.
 # Numbering for this grouping is private. Public slots still follow the first
@@ -55,8 +64,14 @@ mutable struct RevisionReadings
     separate_rows::Int
     columns::Int
     claims::Int
+    guards::Dict{Int,RevisionGuardText}
+    publication::Union{Nothing,RevisionSyntax}
+    public_ids::Vector{Int}
+    guard_reuses::Int
+    slot_reuses::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),
+    IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0,Dict(),nothing,Int[],0,0)
 
 # A single private workspace for the two encodings. Every preimage is
 # written from offset zero. Only the digest escapes, never a slice of the
@@ -299,21 +314,86 @@ end
 
 revision_readings!(work,model)=[revision_reading!(work,m.numeric) for m in model.rule.effects if !isnothing(m.numeric)]
 
+# Branch count only selects a candidate. Check every ordered predicate and
+# every offset against a private image. Unsupported predicates retain their
+# ordinary encoding, even if another reader uses a branch of the same size.
+function revision_guard_text!(work,atoms)
+    length(atoms)==1 && only(atoms) isa CompetingGuards || return nothing
+    branches=only(atoms).alternatives
+    width=length(branches)
+    previous=get(work.guards,width,nothing)
+    if !isnothing(previous) && same_revision_atoms(previous.atoms,atoms)
+        work.guard_reuses+=1
+        return previous
+    end
+    all(p isa Union{ComponentColor,HistorySuffix,DestinationColor,TransientColor,RecentAction}
+        for branch in branches for p in branch) || return nothing
+    version=JSON.JSONText(JSON.json(predicate_records(atoms)))
+    work.guards[width]=RevisionGuardText(deepcopy(atoms),version,nothing)
+end
+
+function revision_side!(work,model)
+    numeric=revision_readings!(work,model)
+    atoms=model.condition.atoms
+    guard=revision_guard_text!(work,atoms)
+    records=isnothing(guard) ? predicate_records(atoms) : guard.version
+    fields=mechanism_version_prefix(model,records)
+    version=finish_mechanism_version!(fields,model,numeric,work)
+    (;version,model,numeric,guard)
+end
+
+function revision_term_slot!(syntax,term)
+    get!(syntax.indices,term) do
+        push!(syntax.terms,term)
+        push!(syntax.canonical,canonical_bytes(term))
+        length(syntax.terms)
+    end
+end
+
+# Private expression numbers do not prescribe public order. Assign the
+# public number on first use by a published side, even if earlier unchanged
+# versions ranked the expression. Keep one independent vector per port.
+function publish_revision_slots!(syntax,work,ordered)
+    while length(work.public_ids)<length(work.expressions)
+        push!(work.public_ids,0)
+    end
+    slots=Vector{Int}(undef,length(ordered))
+    reused=0
+    for (i,id) in pairs(ordered)
+        slot=work.public_ids[id]
+        if iszero(slot)
+            slot=revision_term_slot!(syntax,work.expressions[id])
+            work.public_ids[id]=slot
+        else
+            reused+=1
+        end
+        slots[i]=slot
+    end
+    work.slot_reuses+=reused
+    slots
+end
+
 function revision_columns!(syntax,meaning,work=nothing)
     numeric=RevisionColumn[]
+    if !isnothing(work) && work.publication!==syntax
+        work.publication=syntax
+        empty!(work.projections)
+        empty!(work.public_ids)
+    end
     for group in meaning.numeric
         if !isnothing(work) && haskey(work.projections,group)
             push!(numeric,RevisionColumn(syntax,copy(work.projections[group])))
             continue
         end
-        slots=Vector{Int}(undef,length(group))
-        for (i,term) in enumerate(group)
-            term isa ScalarEffectExpression || return meaning
-            slots[i]=get!(syntax.indices,term) do
-                push!(syntax.terms,term)
-                push!(syntax.canonical,canonical_bytes(term))
-                length(syntax.terms)
+        ordered=isnothing(work) ? nothing : get(work.ordered_ids,group,nothing)
+        if isnothing(ordered)
+            slots=Vector{Int}(undef,length(group))
+            for (i,term) in enumerate(group)
+                term isa ScalarEffectExpression || return meaning
+                slots[i]=revision_term_slot!(syntax,term)
             end
+        else
+            slots=publish_revision_slots!(syntax,work,ordered)
         end
         isnothing(work) || (work.projections[group]=slots)
         push!(numeric,RevisionColumn(syntax,slots))
@@ -329,14 +409,28 @@ struct RevisionConditionBytes
 end
 canonical_write(io,conditions::RevisionConditionBytes)=write(io,conditions.canonical)
 
-function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
+revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)=
+    publish_revision_evidence!(syntax,meaning,conditions,work,nothing)
+
+function revision_side_evidence!(syntax,side,conditions,work)
+    meaning=mechanism_meaning(side.model,side.numeric)
+    publish_revision_evidence!(syntax,meaning,conditions,work,side.guard)
+end
+
+function publish_revision_evidence!(syntax,meaning,conditions,work,guard)
     projected=revision_columns!(syntax,meaning,work)
     # Keep the same JSON lowering as mechanism_digest, including symbols.
     if isnothing(conditions)
         normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,))))
     else
         normalized=JSON.parse(JSON.json(merge(meaning,(numeric=nothing,conditions=nothing))))
-        key=JSON.json(meaning.conditions)
+        key=if isnothing(guard)
+            JSON.json(meaning.conditions)
+        elseif isnothing(guard.meaning)
+            guard.meaning=JSON.json(meaning.conditions)
+        else
+            guard.meaning
+        end
         normalized["conditions"]=get!(conditions,key) do
             RevisionConditionBytes(canonical_bytes(JSON.parse(key)))
         end

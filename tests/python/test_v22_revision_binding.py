@@ -1,6 +1,7 @@
 """An induced rule must choose its own arguments before literal search."""
 from pathlib import Path
 from collections import Counter
+from copy import deepcopy
 import sys
 import unittest
 
@@ -11,7 +12,7 @@ if __name__ == "__main__":
 from scripts.v22_revision_binding import bind, learn, problem
 from scripts.v22_generated_methods import MethodReview
 from tests.python.test_v22_generated_methods import episode
-from scripts.v22_revision_study import withdrawn_copy
+from scripts.v22_revision_study import withdrawn_copy, independent_ablation
 from tests.bench.v22_binding_controls import scan_cost
 from tests.bench.v22_method_chains import History
 
@@ -99,6 +100,48 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(audit.controls.concrete.library.methods, {})
         self.assertGreater(report["binding_controls"]["live_work"]["attempts"], 0)
         self.assertGreater(report["binding_controls"]["counts"]["concrete_obligations"], 0)
+
+    def test_unknown_keys_leave_a_real_obligation_open(self):
+        old, current = MethodReview(3), MethodReview(4)
+        frame = [[0, 0, 0]]
+        sample = [(1, [0, 0, 0]), (2, [1, 0, 0]), (1, [0, 0, 0]), (3, [0, 0, 0]),
+                  (4, [1, 0, 0]), (1, [0, 1, 0]), (2, [0, 1, 0])]
+        for i, (cmd, values) in enumerate(sample, 1):
+            args = (i, str(i-1), str(i), str(i), [cmd, -1, -1], frame, [[values]], True)
+            _, before = old.simulate(*args)
+            plan, now = current.simulate(*args)
+            if i == 5:
+                self.assertEqual(len(before["conflicts"]), 0)
+                self.assertEqual(len(now["conflicts"]), 1)
+            if i == 7:
+                self.assertEqual(len(plan["calls"]), 1)
+                self.assertEqual(now["uses"][0]["status"], "refuted")
+                correction = now["repairs"][0]
+                self.assertEqual(correction["ports"], [1, 5])
+                self.assertIsNone(correction["failure"]["parent"])
+                self.assertEqual(correction["failure"]["event"], str(i))
+            frame = [values]
+
+    def test_replacement_is_one_vote_and_must_have_independent_ancestry(self):
+        study = MethodReview(4)
+        for n, c in ((1, 1), (2, 2)):
+            study.simulate(n, str(n-1), str(n), str(n), [c, -1, -1], [[0]], [[[n-1]]], True)
+        key = next(iter(study.active))
+        original = study.active[key]
+        study.active["later"] = dict(deepcopy(original), id="later", method=None, generation=0)
+        original.update(method="first", generation=1)
+        study.library.methods["first"] = dict(definition="definition", parent=None, arity=1)
+        args = (3, "2", [2, -1, -1], [[0]])
+        plan = study.forecast(*args)
+        self.assertEqual((len(plan["calls"]), plan["skipped"]), (1, 1))
+        shadow, removed = withdrawn_copy(study, "first")
+        after = shadow.forecast(*args)
+        self.assertEqual([x["id"] for x in after["calls"]], ["later"])
+        record = dict(reader=key, child="first", disabled=removed, removed=1, retained=0, replacements=1,
+                      before=plan["seal"], after=after["seal"])
+        self.assertIsNotNone(independent_ablation(study, plan, record, 1, inputs=(args[-1],)))
+        self.assertRaises(ValueError, independent_ablation, study, plan, dict(record, replacements=0),
+                          1, inputs=(args[-1],))
 
     def test_real_invocation_rejects_changed_search(self):
         run = MethodReview(3)

@@ -161,6 +161,20 @@ end
     @test result.meaning.numeric[2].slots!==result.meaning.numeric[3].slots
     @test result.meaning.numeric[2].slots==result.meaning.numeric[3].slots
     @test collect.(result.meaning.numeric)==[b,c,a]
+    @test work.slot_reuses==length(b)
+    @test length(work.public_ids)==length(work.expressions)
+    # Private ranking belongs to the comparison. A new public table can
+    # begin from a different column and supply its own numbering.
+    other_syntax=T.RevisionSyntax()
+    published=T.revision_evidence!(other_syntax,changed,nothing,work)
+    @test other_syntax.terms==a
+    @test published.meaning.numeric[1].slots==collect(eachindex(a))
+    @test collect.(published.meaning.numeric)==[a,c,b]
+    @test published.digest==swapped.digest
+    @test syntax.terms[1:length(b)]==b && collect.(result.meaning.numeric)==[b,c,a]
+    again=T.revision_evidence!(syntax,meaning,nothing,work)
+    @test T.JSON.json(again.meaning)==T.JSON.json(result.meaning)
+    @test again.digest==result.digest
     empty!(first.claims)
     @test isempty(T.revision_reading!(work,first))
     @test T.revision_reading!(work,rebound)===c

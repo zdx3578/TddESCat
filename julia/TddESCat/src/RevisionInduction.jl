@@ -115,12 +115,27 @@ function revision_material(body)
 end
 revision_definition(body)=response_digest(revision_material(body))
 
+# A literal reader can fail, too. Its concrete key and the paid counterexample
+# survive its retirement; they confer no rights on the withdrawn reader.
+function valid_repair(r)
+    f=r.failure
+    j=length(r.rows)
+    f.row==j>1 && r.events[j]==f.event && f.issued<f.settled<=r.at || return false
+    key=revision_term(Slot(0),f.ports)
+    f.program==term_shape(key) && f.expected!=r.target[j] &&
+        revision_prediction(key,r.rows[1:j-1],r.target[1:j-1],r.rows[j])==f.expected
+end
+
 function discover_revision_method(a,b;visible=typemax(Int),parent=nothing)
     roots=[revision_roots_for(x) for x in (a,b)]
     isdisjoint(roots...) || return (;status=:overlap)
     for r in (a,b)
         status=revision_verdict(r)
         status===:observed || return (;status)
+    end
+    if isnothing(parent) && (get(a,:learn_bindings,false) || get(b,:learn_bindings,false))
+        all(r->isnothing(get(r,:failure,nothing)) || (isnothing(r.failure.parent) && valid_repair(r)),(a,b)) ||
+            return (;status=:not_a_correction)
     end
     if !isnothing(parent)
         isdisjoint(parent.roots,union(roots...)) && parent.through<min(a.at,b.at) ||

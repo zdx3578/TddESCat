@@ -589,6 +589,10 @@ end
 # for its semantic evidence. Ordinary version checks still stream one effect.
 function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
     fields = mechanism_version_prefix(model,predicate_records(model.condition.atoms))
+    finish_mechanism_version!(fields,model,numeric,readings)
+end
+
+function finish_mechanism_version!(fields,model,numeric,readings)
     index=0
     for effect in model.rule.effects
         if !isnothing(effect.numeric)

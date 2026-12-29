@@ -32,7 +32,7 @@ def meter(work, row, fields):
 
 def lifetimes(review):
     delayed = review.library.delayed
-    refs = {e for t in review.active.values() if t["method"] or t.get("sensors") for e in t["events"]}
+    refs = {e for t in review.active.values() if review.version >= 4 or t["method"] or t.get("sensors") for e in t["events"]}
     refs.update(e for t in delayed.gaps.values() for e in t["events"])
     return dict(snapshots=len(refs), pixels=sum(len(delayed.history[e][1]) for e in refs), pending=len(delayed.gaps))
 
@@ -138,7 +138,7 @@ def review_revisions(directory, pop, build):
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") == 3,
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"

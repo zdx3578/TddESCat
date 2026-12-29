@@ -10,14 +10,21 @@ from scripts.v22_generated_methods import project, table
 from tests.bench.v21_common_online import binding, classify
 
 
-def dropped_input(original, repaired, failure, site):
+def dropped_input(original, repaired, failure, site, *, version=3):
     """Exhibit the two different answers that collide on the old projection."""
     old, new = original["ports"], repaired["ports"]
-    require(new[:len(old)] == old and len(old) < len(new) == len(set(new)) and
+    proof = repaired.get("failure")
+    # A refuted literal has no published definition. From v4 it can
+    # contribute a demonstration, but can never impersonate a method.
+    literal = (version == 4 and original["method"] is None and original["definition"] is None
+               and proof and proof["parent"] is None and proof["ports"] == old
+               and proof["program"] == original["program"])
+    require(type(version) is int and version in (1, 2, 3, 4) and
+            new[:len(old)] == old and len(old) < len(new) == len(set(new)) and
             original["binding"] == repaired["binding"] and original["purpose"] == repaired["purpose"] and
             site in original["members"] and site in repaired["members"] and
             failure["member"] == site and original["id"] == failure["id"] and
-            original["method"] and original["method"] == repaired["parent"] and
+            (original["method"] or literal) and original["method"] == repaired["parent"] and
             failure["status"] == "refuted" and failure["event"] == repaired["events"][-1] and
             failure["group"] == repaired["groups"][-1] and original["sequence"] < failure["sequence"] <= repaired["sequence"],
             "different target, role or ancestral failure")
@@ -139,7 +146,8 @@ class Revisions:
                         (item["id"], site) not in self.pending and
                         (paid["event"] == failure["event"] or item["id"] in reopened),
                         "reader had no actual withdrawal")
-                self.pending[item["id"], site] = dropped_input(original, repaired, failure, site)
+                self.pending[item["id"], site] = dropped_input(
+                    original, repaired, failure, site, version=self.history.ledger.version)
                 self.counts["repairs"] += 1
 
     def report(self):

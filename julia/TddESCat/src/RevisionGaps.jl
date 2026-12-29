@@ -1,7 +1,7 @@
 # A failed finite factorization can request a later search on its original
 # preimages. Only a live caller starts the search. The next response never
 # supplies a feature to it, and cannot pay the resulting program.
-revision_version(history)=haskey(history,:learn_bindings) ? 3 : haskey(history,:gaps) ? 2 : 1
+revision_version(history)=haskey(history,:repair_all) ? 4 : haskey(history,:learn_bindings) ? 3 : haskey(history,:gaps) ? 2 : 1
 
 function revision_views!(history,events,frame)
     prev=history.previous
@@ -138,7 +138,7 @@ end
 function revision_source_ids(history)
     refs=Set{String}()
     for item in values(history.active)
-        if !isnothing(item.method) || haskey(item,:sensors)
+        if revision_version(history)>=4 || !isnothing(item.method) || haskey(item,:sensors)
             union!(refs,item.events)
         end
     end
