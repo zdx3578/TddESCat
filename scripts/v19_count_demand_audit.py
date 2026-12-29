@@ -532,6 +532,57 @@ def verify_predictions(scope, part, images, frame, groups, action, previous):
     return state
 
 
+def _motion_residual(evidence, before, frames, displays):
+    """Recover exactly which endpoint changes are outside uniquely paired whole components."""
+    effects = evidence["effects"]
+    if not effects or any(e["family"] != "translation" for e in effects):
+        return None
+    changed = {(x, y) for y, (left, right) in enumerate(zip(before, frames[-1], strict=True))
+               for x, (a, b) in enumerate(zip(left, right, strict=True)) if a != b}
+    phases = [set(components(f)) for f in frames]
+
+    def index(groups):
+        by_shape = defaultdict(set)
+        for color, cells in groups:
+            if not any(cells <= display for display in displays):
+                by_shape[shape(color, cells)].add(cells)
+        return by_shape
+
+    old, new = index(components(before)), index(phases[-1])
+    covered, expected, outputs = set(), [], {}
+    for key in old.keys() & new.keys():
+        if old[key] == new[key] or len(old[key]) != len(new[key]):
+            continue
+        if len(old[key] - new[key]) != 1:
+            return None
+        left, = old[key] - new[key]
+        right, = new[key] - old[key]
+        color = key[0][2]
+        source = [[x, y, color] for x, y in sorted(left)]
+        target = [[x, y, color] for x, y in sorted(right)]
+        offset = [b-a for a, b in zip(min(left), min(right), strict=True)]
+        # A support may split from, or merge into, a larger same-color region.
+        # Only pixels which actually changed can cover the observed difference.
+        touched = changed & (left | right)
+        covered.update(touched)
+        expected.append(dict(family="translation", before=source, after=target, values=offset,
+                             changed=sorted(map(list, touched)),
+                             context=dict(unmatched_before=1, stationary=len(old[key])-1)))
+        ref = digest(["translation", None, source, target, offset])
+        values = []
+        for groups in phases:
+            at_source, at_target = (color, left) in groups, (color, right) in groups
+            values.append(None if at_source == at_target else offset if at_target else [0, 0])
+        outputs[ref] = values
+    reported = evidence["public_delta"].get("phase_outputs", [])
+    residual = sorted(map(list, changed - covered))
+    require(len(outputs) == len(reported) == len(expected)
+            and sorted(map(digest, effects)) == sorted(map(digest, expected))
+            and digest({r["query"]: r["values"] for r in reported}) == digest(outputs)
+            and digest(evidence["residual"]) == digest(residual), "Unproved count residual or motion history")
+    return dict(residual=residual, translations=len(expected))
+
+
 def count_frame_gap(scope, event, evidence, before, frames):
     """Prove a multi-transition count abstention from all original frames.
 
@@ -541,7 +592,7 @@ def count_frame_gap(scope, event, evidence, before, frames):
     source = scope["source"]
     if (source["include_displays"] is not False or not source["exclusions"]
             or not evidence or len(frames) < 2 or evidence["complete"] is not False
-            or evidence["residual"] or any(r["family"] == "count" for r in evidence["effects"])):
+            or any(r["family"] == "count" for r in evidence["effects"])):
         return None
     require(evidence["action"] == event["action"] and evidence["event_ref"] == event["event_id"]
             and evidence["before_ref"] == event["before_ref"]
@@ -562,12 +613,17 @@ def count_frame_gap(scope, event, evidence, before, frames):
     live = scope["meters"]
     require(sorted(map(digest, live)) == sorted(map(digest, evidence["live_meters"]))
             and all(b in live for b in source["exclusions"]), "Changed count exclusion binding")
-    gaps, known = {}, set()
+    gaps, known, displays = {}, set(), []
     for binding in live:
-        key, _, initial = binding_read(binding, before)
+        key, display, initial = binding_read(binding, before)
         require(initial is not None and key not in known, "Missing or repeated count meter before the action")
         known.add(key)
-        hidden = [i for i, frame in enumerate(frames) if binding_read(binding, frame)[2] is None]
+        readings = [binding_read(binding, frame)[2] for frame in frames]
+        hidden = [i for i, value in enumerate(readings) if value is None]
+        if not hidden and readings[-1] == initial:
+            displays.append(display)
+        elif evidence["residual"]:
+            return None
         if hidden:
             box = binding["face"]["box"]
             gaps[key] = ([box[k] for k in ("x", "y", "width", "height")], hidden)
@@ -578,7 +634,15 @@ def count_frame_gap(scope, event, evidence, before, frames):
             and sorted(evidence["uncertain_meters"]) == sorted(gaps)
             and sorted(delta.get("unresolved_meter_windows", ())) == sorted(v[0] for v in gaps.values()),
             "Unproven local count visibility gap")
-    return dict(changed=[r["changed_pixels"] for r in changes], unreadable={k: v[1] for k, v in gaps.items()})
+    proof = dict(changed=[r["changed_pixels"] for r in changes], unreadable={k: v[1] for k, v in gaps.items()})
+    if evidence["residual"] or (len(displays) == len(live) and evidence["effects"]
+                                and all(e["family"] == "translation" for e in evidence["effects"])):
+        motion = _motion_residual(evidence, before, frames, displays)
+        if motion is None:
+            return None
+        if motion["residual"]:
+            proof.update(motion)
+    return proof
 
 
 def verify_receipt(q, verdict, event, raw, continuous, *, gap=None, scope=None):
@@ -589,7 +653,10 @@ def verify_receipt(q, verdict, event, raw, continuous, *, gap=None, scope=None):
     if continuous and raw is not None and gap is not None:
         from scripts.v21_question_readings import missing_count
 
-        require(type(raw) is int and raw >= 0 and verdict.get("independent") is True
+        # A translation residue cannot hide a positive terminal counterexample
+        # to the retained zero forecast. Keep the separate occlusion path intact.
+        require(type(raw) is int and raw >= 0 and ("residual" not in gap or raw == 0)
+                and verdict.get("independent") is True
                 and q["window"] == "final" and q["phase"] == -1
                 and verdict["window"] == "final" and verdict["phase"] == -1 and missing_count(q, verdict, scope),
                 "A partial count acquired a vote or lost its own missing-evidence reason")
