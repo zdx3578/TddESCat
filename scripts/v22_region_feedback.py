@@ -117,14 +117,27 @@ def assess(frame, original, regenerated, claims, observations):
     return dict(counts=dict(counts), uses=uses)
 
 
+def verify_ancestor(contexts, ancestor, header):
+    # The prior summary uses "later" for the settlement. Prefix hashes
+    # are frozen before either receipt in the original intent and decision.
+    intent = load(contexts, "intent")
+    bound = load(contexts, "decisions")
+    require(all(intent[k] == v for k, v in header.items()) and
+            all(ancestor[k] == v for k, v in header.items() if k != "later") and
+            bound["contexts"] == [header["prefix"], header["later"]] and
+            bound["intent"] == file_digest(contexts/"intent.json") and
+            ancestor["decisions"] == file_digest(contexts/"decisions.json") and
+            bound["files"] == ancestor["files"] and
+            all(ancestor["files"][k] == file_digest(contexts/(k+".json")) for k in ("issued", "request", "training")),
+            "different ancestral issuance")
+
+
 def collect(source, previous, certificate, cases, contexts, out, compiler, sdk):
     fresh = compiler is not None
     require(fresh == (sdk is not None), "incomplete run")
     header, prefix, later, _, _, _, _ = source_material(source, previous, certificate, cases)
     ancestor, earlier = load(contexts, "summary"), load(contexts, "issued")
-    require(all(ancestor[k] == v for k, v in header.items()) and
-            all(ancestor["files"][k] == file_digest(contexts/(k+".json")) for k in ("issued", "request", "training")),
-            "different ancestral issuance")
+    verify_ancestor(contexts, ancestor, header)
     received = actuals(contexts/"prior", header["game"], prefix)
     req = load(contexts, "request")
     arms = [dict(command=list(c), frames=frames) for c, frames in received.items() if frames]
@@ -142,7 +155,8 @@ def collect(source, previous, certificate, cases, contexts, out, compiler, sdk):
     require(commands and previously.isdisjoint(map(tuple, commands)), "no unseen corrected command")
     bound = seal(out/"decisions.json", dict(intent=stamp, files=files, commands=commands), fresh)
     closed = ancestor["later"]["paid"]["end"]
-    result = dict(**intent, decisions=bound, files=files, proof=plan["proof"], withdrawals=plan["challenges"])
+    result = dict(**intent, contexts=[header["prefix"], header["later"]], decisions=bound,
+                  files=files, proof=plan["proof"], withdrawals=plan["challenges"])
     for name, opening, frame, prior, proposal in (
             ("prior", prefix, req["frame"], earlier["current"]["classes"], plan["current"]),
             ("later", later, req["following"], earlier["advanced"], plan["advanced"])):

@@ -28,3 +28,21 @@ class RegionFeedbackTests(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "scope", repair_region, "elsewhere", questions, receipts)
         self.assertRaises(ValueError, repair_region, "s", questions, receipts+receipts)
         self.assertRaises(ValueError, repair_region, "s", questions+questions, receipts)
+
+    def test_prior_intent_binds_the_later_prefix_as_well_as_the_result(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v22_region_feedback import verify_ancestor, seal
+        with TemporaryDirectory() as target:
+            base = Path(target)
+            header = dict(prefix="p", later="q", event="a")
+            intent = seal(base/"intent.json", header, True)
+            files = {k: seal(base/(k+".json"), [k], True) for k in ("request", "training", "issued")}
+            decision = seal(base/"decisions.json", dict(intent=intent, contexts=["p", "q"], files=files), True)
+            summary = dict(header, decisions=decision, files=files)
+            summary["later"] = dict(paid=dict(end=32))
+            verify_ancestor(base, summary, header)
+            self.assertRaises(ValueError, verify_ancestor, base, summary, dict(header, later="r"))
+            self.assertRaises(ValueError, verify_ancestor, base, dict(summary, decisions="missing"), header)
+            (base/"request.json").write_text("[]")
+            self.assertRaises(ValueError, verify_ancestor, base, summary, header)
