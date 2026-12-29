@@ -108,8 +108,11 @@ function revision_sharing(pattern,left_args,right_args)
     occurrences
 end
 
-revision_material(body)=(;version=1,pattern=term_shape(body.pattern),body.sorts,body.bindings,
-                         body.occurrences,body.phase,body.effect)
+function revision_material(body)
+    material=(;version=1,pattern=term_shape(body.pattern),body.sorts,body.bindings,
+              body.occurrences,body.phase,body.effect)
+    haskey(body,:discovery) ? merge(material,(;version=2,body.discovery)) : material
+end
 revision_definition(body)=response_digest(revision_material(body))
 
 function discover_revision_method(a,b;visible=typemax(Int),parent=nothing)
@@ -145,6 +148,12 @@ function discover_revision_method(a,b;visible=typemax(Int),parent=nothing)
     isempty(missing) || return (;status=:unbound,missing)
     occurrences=revision_sharing(pattern,left_args,right_args)
     body=(;pattern,sorts,bindings,occurrences,phase=:before,effect=:pure)
+    if get(a,:learn_bindings,false) || get(b,:learn_bindings,false)
+        get(a,:learn_bindings,false) && get(b,:learn_bindings,false) || return (;status=:incompatible)
+        discovery=induce_port_search(a,b)
+        isnothing(discovery) && return (;status=:unrestorable)
+        body=merge(body,(;discovery))
+    end
     definition=revision_definition(body)
     ancestor=isnothing(parent) ? nothing : parent.definition
     definition==ancestor && return (;status=:same_method,definition)

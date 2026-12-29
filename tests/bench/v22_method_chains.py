@@ -13,8 +13,9 @@ from scripts.v21_capture_identity import file_digest
 from scripts.v22_generated_methods import MethodReview, Publications
 from scripts.v22_method_clients import clients
 from scripts.v22_operational import digest, require
-from scripts.v22_revision_study import independent_ablation
+from scripts.v22_revision_study import independent_ablation, withdrawn_copy
 from tests.bench.v22_gain_tasks import population
+from tests.bench.v22_binding_controls import BindingControls, delayed_cost
 from tests.bench.v22_method_ancestry import Ancestry, answered, demand
 from tests.bench.v22_method_review import check as check_methods
 from tests.bench.v22_revision_review import review_revisions
@@ -23,7 +24,7 @@ from tests.bench.v22_task_cut import archive
 
 class Direct(Publications):
     """Keep concrete projection search, with no publication of any learned rule."""
-    def admit(self, current, event, group, before, settled, site):
+    def admit(self, current, event, group, before, settled, site, inputs=None, verdict=None):
         current["checked"] = True
 
 
@@ -34,6 +35,7 @@ class History:
         self.direct = MethodReview(version)
         self.direct.library = Direct(version)
         self.other = None
+        self.controls = BindingControls(self.ledger) if version >= 3 else None
         self.deletions = {}
         self.metrics = Counter()
         self.disabled = set()
@@ -50,15 +52,22 @@ class History:
         # That gap still depended on the failed ancestor and retires with it.
         disabled = set(self.ledger.library.methods)-set(branch.library.methods)
         invalid = {k for k, v in self.gap_parents.items() if v in disabled}
-        old_count = len(branch.active)
-        branch.active = {k: v for k, v in branch.active.items() if invalid.isdisjoint(v["dependencies"])}
+        left = [r for r in self.ledger.active.values() if r["method"] not in disabled]
+        require(all(invalid.isdisjoint(t["dependencies"]) for t in branch.active.values()),
+                "ancestor survives through a previously closed gap")
+        old_count = len(left)
         alt = branch.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
         require(label not in self.deletions and record["retained"] == len(alt["calls"])
                 and record["after"] == alt["seal"], "changed ticket after deletion")
         kept = {demand(branch.active[c["id"]], n) for c in alt["calls"] for n in c["members"]}
         gone = [c for c in plan["calls"] if c["id"] not in branch.active]
         keys = [demand(self.ledger.active[c["id"]], n) for c in gone for n in c["members"]]
+        whole, same_shape = withdrawn_copy(self.ledger, record["child"], shape=True)
+        reduced = whole.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
+        require(set(record["disabled"]).issubset(same_shape)
+                and all(c["id"] in branch.active for c in reduced["calls"]), "erasure restored an answer")
         self.deletions[label] = dict(record, sequence=seq, members=len(keys), unknown=alt["unknown"],
+            excluded_shape=same_shape, shape_remaining=len(reduced["calls"]), shape_seal=reduced["seal"],
             retired_gap_readers=old_count-len(branch.active),
             without_alternative=sum(k not in kept for k in keys), retained_members=len(kept))
         self.metrics[label+"_cases"] += 1
@@ -80,6 +89,8 @@ class History:
                 else:
                     require(issue[name] is None, "duplicate erasure")
         seq, before, event, group, command, frame, frames, continuous, decision, check = args
+        if self.controls:
+            delayed_cost(self.ledger.library, plan, self.controls.delayed["live"])
         self.ledger.verify(*args[:8], plan, paid, decision, check)
         old = dict(self.direct.active)
         _, direct = self.direct.simulate(*args)
@@ -90,6 +101,8 @@ class History:
         self.metrics["direct_supported"] += sum(a == {b} for a, b in independent.values())
         self.metrics["direct_repairs"] += len(direct["repairs"])
         live = answered(paid["uses"], self.proofs.readers)
+        if self.controls:
+            self.controls.record(args, live, paid, self.proofs.readers)
         self.metrics["live_payments"] += len(live)
         self.metrics["live_supported"] += sum(a == {b} for a, b in live.values())
         self.metrics["live_competing"] += sum(len(a) > 1 for a, b in live.values())
@@ -136,6 +149,8 @@ class History:
 
     def report(self):
         row = self.proofs.report()
+        if self.controls:
+            row["binding_controls"] = self.controls.report()
         row["deletions"] = self.deletions
         row["comparisons"] = dict(+self.metrics)
         row["first_divergences"] = self.divergence
@@ -144,7 +159,10 @@ class History:
 
 def aggregate(rows, omit=None):
     def summarize(selected):
-        return dict(games=len(selected), shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
+        control = Counter()
+        for k in selected:
+            control.update(rows[k].get("binding_controls", {}).get("counts", {}))
+        return dict(games=len(selected), binding_controls=dict(control), shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
                     **{name: dict(sum((Counter(rows[k][name]) for k in selected), Counter()))
                        for name in ("counts", "comparisons")})
     require(omit is None or omit in rows, "unknown omitted game")
@@ -173,7 +191,7 @@ def recover_history(game, source, stream, version):
 def replay(directory, omit):
     frozen = json.loads((directory/"frozen.json").read_bytes())
     report = json.loads((directory/"report.json").read_bytes())
-    version = 2 if "peak" in report else 1
+    version = report.get("method_protocol", 2 if "peak" in report else 1)
     rows = {}
     with gzip.open(directory/"review.jsonl.gz") as stream:
         for game, source in sorted(frozen["captures"].items()):

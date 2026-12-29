@@ -9,6 +9,7 @@ from functools import lru_cache
 
 from scripts.v22_operational import require
 from scripts import v22_method_clients as client
+from scripts import v22_revision_binding as binding_search
 from scripts.v22_revision_gaps import Delayed
 from scripts.v22_revision_evidence import representatives
 from tests.bench.v14_computation_process import digest
@@ -23,11 +24,18 @@ def syntax(ports, kind="slot"):
 
 @lru_cache
 def definition(n):
+    return method_definition(n)
+
+
+def method_definition(n, search=None):
     slots = range(1, n+1)
     shape = ["call", "edit", [["parameter", 0], syntax(slots, "parameter")]]
-    return digest(dict(version=1, pattern=shape, sorts=["Key"]+["Visible"]*n,
+    material = dict(version=1, pattern=shape, sorts=["Key"]+["Visible"]*n,
                        bindings=[["old"]]+[["port", j] for j in slots],
-                       occurrences=[1, 1, *(i+1 for i in slots)], phase="before", effect="pure"))
+                       occurrences=[1, 1, *(i+1 for i in slots)], phase="before", effect="pure")
+    if search is not None:
+        material.update(version=2, discovery=search)
+    return digest(material)
 
 
 def encode(command):
@@ -84,8 +92,8 @@ def article(claim, parent, depth, at, desc):
     return "knowledge-source/"+digest(body)
 
 
-def invocation(method, depth, at, reader, ports, width, result, roots):
-    question = dict(old=["slot", 0], ports=ports, width=width)
+def invocation(method, depth, at, reader, ports, width, result, roots, question=None):
+    question = question or dict(old=["slot", 0], ports=ports, width=width)
     body = dict(source=method, version=depth, reader=reader, at=at, purpose="computation",
                 argument=digest(question), answer=digest(result), reads=sorted({method, *roots}))
     return "knowledge-use/"+digest(body)
@@ -93,9 +101,14 @@ def invocation(method, depth, at, reader, ports, width, result, roots):
 
 class Publications:
     def __init__(self, version=2):
-        self.delayed = Delayed() if version == 2 else None
+        self.version = version
+        self.delayed = Delayed() if version >= 2 else None
         self.methods = {}
         self.pending = defaultdict(list)
+        self.probe_meter = None
+
+    def bind(self, rule, question, raw, sensors):
+        return binding_search.bind(rule, question, images=raw, skip=sensors, meter=self.probe_meter)
 
     def proof(self, key, roots, at):
         if key not in self.methods:
@@ -111,13 +124,15 @@ class Publications:
                 return dict(p, roots=p["roots"] | upstream["roots"])
         return None
 
-    def admit(self, current, event, group, before, settled, site):
+    def admit(self, current, event, group, before, settled, site, inputs=None, verdict=None):
         if current["checked"]:
             return
         current["checked"] = True
         if current["origin"] == "generated":
             return
         current = dict(current, scope=digest(dict(reader=current["scope"], site=site)))
+        if self.version >= 3:
+            current.update(query=inputs, actual=verdict)
         source = set(current["roots"]) | {event, group, before}
         parent = current["parent"]
         n = len(current["ports"])
@@ -143,7 +158,12 @@ class Publications:
                     require(ancestor == f["parent"] and f["expected"] != a["target"][j] and
                             ref[project(a["rows"][j], f["ports"])] == f["expected"],
                             "unverified parent counterexample")
-            desc = definition(n)
+            discovery = None
+            if self.version >= 3:
+                discovery = binding_search.learn(other, current)
+                if discovery is None:
+                    continue
+            desc = method_definition(n, discovery)
             require(desc != ancestor, "unchanged method")
             fact = dict(definition=desc, roots=sorted(support | ancestry), through=settled,
                         parent=ancestor, generation=depth)
@@ -153,15 +173,18 @@ class Publications:
             status = "reproved"
             if mid is None:
                 mid = article(claim, parent, depth, settled, desc)
-                self.methods[mid] = dict(definition=desc, parent=parent, generation=depth, arity=n, proofs=[])
+                self.methods[mid] = dict(definition=desc, parent=parent, generation=depth, arity=n, proofs=[], discovery=discovery)
                 status = "published"
             proofs = self.methods[mid]["proofs"]
             if any(p["roots"] == support for p in proofs):
                 continue
             proofs.append(dict(roots=support, at=settled, examples=(other, current)))
             waiting.clear()
-            return dict(status=status, id=mid, definition=desc, parent=parent, generation=depth,
+            publication = dict(status=status, id=mid, definition=desc, parent=parent, generation=depth,
                         support=sorted(support), claim=claim, demonstrations=[other["scope"], current["scope"]])
+            if discovery is not None:
+                publication["discovery"] = discovery
+            return publication
         if all(paid != event for _, _, paid in waiting):
             waiting.append((current, source, event))
 
@@ -177,6 +200,30 @@ class Publications:
             basis["binding"] = binding
         if sensors:
             basis["sensors"] = sensors
+        roots = {*events, *groups, *dependencies}
+        search = question = chosen = None
+        if self.version >= 3:
+            # Attempt the inferred search before concrete repair. The latter
+            # stays available even when the method is absent or unhelpful.
+            for mid, m in self.methods.items():
+                if m["parent"] != parent or m["discovery"]["keep"] != len(known):
+                    continue
+                if not self.proof(mid, roots, when):
+                    continue
+                question = binding_search.problem(rows, target, known)
+                raw = ([self.delayed.history[e][1] for e in events] if selected is None else None)
+                search = self.bind(m["discovery"], question, raw, sensors)
+                if search is not None:
+                    selected = search["ports"]
+                    chosen = mid
+                    if search["site"]:
+                        site = search["site"]
+                        question["images"] = [self.delayed.source(e) for e in events]
+                        sensors = [*sensors, site]
+                        rows = [(*r, values[site-1]) for r, values in zip(rows, raw, strict=True)]
+                        basis.update(sensors=sensors, rows=rows)
+                    search["question"] = digest(question)
+                    break
         if selected is not None:
             ports = selected
             reference = table(rows, target, ports)
@@ -195,7 +242,6 @@ class Publications:
                 return
         basis["ports"] = ports
         scope = digest(basis)
-        roots = {*events, *groups, *dependencies}
         program = syntax(ports)
         method = inv = desc = None
         generation = 0
@@ -203,6 +249,8 @@ class Publications:
         unseen = new_role = cross_purpose = False
         teaching = set()
         for mid, m in self.methods.items():
+            if self.version >= 3 and mid != chosen:
+                continue
             if m["arity"] != len(ports) or m["parent"] != parent:
                 continue
             proof = self.proof(mid, roots, when)
@@ -211,7 +259,7 @@ class Publications:
                 desc = m["definition"]
                 generation = m["generation"]
                 origin = "generated"
-                inv = invocation(method, generation, when, scope, ports, len(rows[0]), program, roots)
+                inv = invocation(method, generation, when, scope, ports, len(rows[0]), program, roots, question)
                 unseen = all(x["ports"] != ports for x in proof["examples"])
                 new_role = all(x["purpose"] != purpose for x in proof["examples"])
                 cross_purpose = new_role and len({x["purpose"] for x in proof["examples"]}) == 2
@@ -222,6 +270,8 @@ class Publications:
         item = dict(id=key, scope=scope, method=method, definition=desc, invocation=inv, generation=generation,
                     purpose=purpose, origin=origin, events=events, groups=groups, members=members, ports=ports,
                     program=program, parent=parent, failure=failure, unseen=unseen, new_role=new_role)
+        if search:
+            item["search"] = search
         if sensors:
             item["sensors"] = sensors
         state[key] = dict(item, at=when, rows=rows, target=target, checked=False, dependencies=dependencies,
@@ -231,7 +281,7 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3), "unsupported method protocol")
         self.version = version
         self.evidence = None
         self.checked_readers = set()
@@ -275,6 +325,9 @@ class MethodReview:
             body["clients"] = client.client_seal(requests, profile)
         return dict(body, seal=digest(body))
 
+    def can_correct(self, item):
+        return bool(item["method"])
+
     def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous, decision=None, check=None):
         require(self.sequence < sequence, "duplicate method settlement")
         requests, profile = client.clients(decision, before, cmd, frame)
@@ -316,12 +369,14 @@ class MethodReview:
                 if status != "unknown" and item["new_role"]:
                     paid["uses"][-1]["cross_purpose"] = item["cross_purpose"]
                 if status == "supported":
-                    publication = self.library.admit(item, event, group, before, settled, sites[0])
+                    query_row = (observed_row(frame, sites[0], cmd, p["command"], item, profile)
+                              if self.version >= 3 and not item["method"] and not item["checked"] else None)
+                    publication = self.library.admit(item, event, group, before, settled, sites[0], query_row, actual)
                     if publication:
                         paid["publications"].append(publication)
                 elif status == "refuted":
                     lost[key].update(sites)
-                    if item["method"]:
+                    if self.can_correct(item):
                         evidence = dict(parent=item["definition"], issued=issued, settled=settled,
                                         row=len(item["rows"])+1, event=event, expected=c["expected"],
                                         ports=item["ports"], program=item["program"])

@@ -27,7 +27,7 @@ def public_fields(observation):
     return {k: observation[k] for k in fields if k in observation}
 
 
-def withdrawn_copy(ledger, child):
+def withdrawn_copy(ledger, child, *, shape=False):
     """Remove a root and every descendant, including equivalent live names."""
     copy = deepcopy(ledger)
     methods = copy.library.methods
@@ -39,7 +39,8 @@ def withdrawn_copy(ledger, child):
         if parent is None:
             break
         ancestor = parent
-    blocked = {k for k, m in methods.items() if m["definition"] == methods[ancestor]["definition"]}
+    criterion = "arity" if shape else "definition"
+    blocked = {k for k, m in methods.items() if m[criterion] == methods[ancestor][criterion]}
     disabled = sorted(blocked)
     while True:
         descendants = {k for k, m in methods.items() if m["parent"] in blocked} - blocked
@@ -50,11 +51,14 @@ def withdrawn_copy(ledger, child):
     copy.active = {key: u for key, u in copy.active.items() if u["method"] not in blocked}
     if copy.library.delayed:
         pending = copy.library.delayed
+        withdrawn = {k for k, owner in pending.parents.items() if owner in blocked}
+        if withdrawn:
+            copy.active = {k: r for k, r in copy.active.items() if withdrawn.isdisjoint(r["dependencies"])}
         pending.gaps = {k: r for k, r in pending.gaps.items() if r["parent"] not in blocked}
     return copy, disabled
 
 
-def independent_ablation(ledger, plan, result, minimum=2):
+def independent_ablation(ledger, plan, result, minimum=2, *, inputs=None):
     chosen = next((c for c in plan["calls"] if c["generation"] >= minimum), None)
     if chosen is None:
         require(result is None, "withdrawal without a descendant")
@@ -65,6 +69,10 @@ def independent_ablation(ledger, plan, result, minimum=2):
             and result["disabled"] == disabled and result["removed"] == len(plan["calls"])-len(remaining) > 0
             and result["retained"] == len(remaining) and result["before"] == plan["seal"]
             and result["after"] != result["before"], "incomplete revision ablation")
+    if inputs is not None:
+        alt = shadow.forecast(plan["sequence"], plan["before"], plan["command"], *inputs)
+        require(alt["seal"] == result["after"] and alt["calls"] == remaining,
+                "wrong ancestor deletion seal or surviving obligations")
     return shadow
 
 
@@ -104,7 +112,7 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
 
 
 def replay_game(game, source, transact, trace):
-    ledger, renamed = MethodReview(), MethodReview()
+    ledger, renamed = MethodReview(3), MethodReview(3)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
     reads, finite = GeneratedReadAudit(), FiniteAudit()
     readings = []
@@ -130,7 +138,8 @@ def replay_game(game, source, transact, trace):
             require(expected == plan, "method changed the pre-action domain")
             costs.update(review_schedules(seen, ledger, plan, answer["schedules"]))
             if not checked:
-                checked = independent_ablation(ledger, plan, answer["withdrawal"]) is not None
+                checked = independent_ablation(ledger, plan, answer["withdrawal"],
+                                               inputs=(prior["frame"][-1], *issue)) is not None
                 if checked:
                     withdrawal["descendant"] = dict(answer["withdrawal"], sequence=i, prefix=before)
             else:
@@ -217,7 +226,7 @@ def revision_trials(ctx, pop):
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
-    registration = dict(command=command, captures=cases, source=pop["archive"], scope="paid_receipts_only",
+    registration = dict(command=command, method_protocol=3, captures=cases, source=pop["archive"], scope="paid_receipts_only",
                         answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
                         reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
                         ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")
@@ -256,7 +265,7 @@ def revision_trials(ctx, pop):
             and costs["schedules"] == 9*costs["schedule_programs"] > 0,
             "missing observed generational link")
     save(root/"lineages.json", lineages)
-    report = dict(scope=registration["scope"], seal=seal, trace=file_digest(book),
+    report = dict(scope=registration["scope"], method_protocol=3, seal=seal, trace=file_digest(book),
                   lineages=file_digest(root/"lineages.json"),
                   peak={k: max(r["peak"][k] for r in lineages.values()) for k in ("snapshots", "pixels", "pending")},
                   metrics=metrics, costs=detail, total_cost=costs,

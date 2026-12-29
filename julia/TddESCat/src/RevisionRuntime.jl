@@ -11,6 +11,7 @@ function witness_revision!(knowledge,history,receipt,item,plan,event,group,query
     r=(;item.at,scope,item.events,test=event,issued=2plan.sequence,settled=2plan.sequence+1,
         item.old,item.new,item.rows,item.target,query,actual,item.ports,phase=:before,effect=:pure,
         dependencies=deps,item.purpose,item.failure)
+    plan.version>=3 && (r=merge(r,(;learn_bindings=true)))
     revision_verdict(r)===:observed || error("Invalid independent witness")
     key=response_digest((;item.parent,arity=length(item.ports)))
     pending=get!(Vector{NamedTuple},history.waiting,key)
@@ -146,7 +147,7 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         history.sequence+1==plan.sequence && prev.event ∉ invalid
     receipt=(;plan.version,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
-    if plan.version==2
+    if plan.version>=2
         receipt=merge(receipt,(;obstructions=NamedTuple[],reopened=NamedTuple[]))
         expected=continuous ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
         live=isempty(invalid) ? plan.wakes : filter(w->w.id ∉ invalid,plan.wakes)
@@ -155,7 +156,7 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
     answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route,profile,capability) :
         Dict{Tuple,Int}()
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
-    if plan.version==2
+    if plan.version>=2
         reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
     end
     for id in sort!(collect(keys(history.active)))
@@ -180,7 +181,7 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         earlier=continuous ? prev.command : nothing
         previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers,profile)
     end
-    if plan.version==2
+    if plan.version>=2
         kept=revision_source_ids(history)
         filter!(entry->first(entry) in kept,history.snapshots)
         receipt=merge(receipt,(;pending=length(history.gaps)))
@@ -192,7 +193,7 @@ end
 function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
-    revision_version(history)==2 && verify_revision_gaps(k,history)
+    revision_version(history)>=2 && verify_revision_gaps(k,history)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active
@@ -211,7 +212,11 @@ function verify_revision_history(k,history)
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)
             call=get(index.owners,t.invocation,nothing)
-            query=(;old=term_shape(t.old),t.ports,width=length(first(t.rows)))
+            isnothing(method) && error("Missing revision method")
+            rule=first(method.proofs).rule
+            haskey(t,:search)==haskey(rule.body,:discovery) || error("Lost binding program")
+            query=haskey(t,:search) ? restored_port_question(history,t,rule) :
+                (;old=term_shape(t.old),t.ports,width=length(first(t.rows)))
             !isnothing(method) && !isnothing(call) && method.definition==t.definition &&
                 method.article.body.version==t.generation==call.origin.body.version &&
                 method.parent==t.parent && call.origin.kind===:knowledge_use &&

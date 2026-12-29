@@ -44,6 +44,7 @@ class Delayed:
     def __init__(self):
         self.history = {}
         self.gaps = {}
+        self.parents = {}
         self.opened = []
         self.released = set()
 
@@ -61,6 +62,7 @@ class Delayed:
         key = "revision-gap/" + digest(dict(scope=digest(request), images=images))
         require(key not in self.gaps, "reopened the same unresolved request")
         self.gaps[key] = request
+        self.parents[key] = request["parent"]
         self.opened.append(dict(id=key, status="waiting",
                                 **{k: request[k] for k in ("events", "purpose", "members", "ports", "parent")}))
 
@@ -112,3 +114,8 @@ class Delayed:
         for question in self.gaps.values():
             keep.update(question["events"])
         self.history = {k: v for k, v in self.history.items() if k in keep}
+        live = set(self.gaps)
+        for item in active.values():
+            if item.get("sensors"):
+                live.update(item["dependencies"])
+        self.parents = {k: v for k, v in self.parents.items() if k in live}

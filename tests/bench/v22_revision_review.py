@@ -67,7 +67,7 @@ def audit_case(game, source, trace, version):
             if label in withdrawal:
                 require(issue[key] is None, "repeated ablation")
                 continue
-            branch = independent_ablation(review, plan, issue[key], minimum=level)
+            branch = independent_ablation(review, plan, issue[key], minimum=level, inputs=(frame, *operands))
             if branch:
                 withdrawal[label] = dict(issue[key], sequence=i, prefix=before)
                 if level == 1:
@@ -92,7 +92,7 @@ def audit_case(game, source, trace, version):
         rows.append(actual)
         links.note(review, plan, paid)
         check_renamed(renamed, i, cmd, prior, data, continuous, ticket, check, plan, paid)
-        if version == 2:
+        if version >= 2:
             live = lifetimes(review)
             require(live == answer["retained"], "unbound or unaccounted retained evidence")
             peak = {k: max(peak[k], v) for k, v in live.items()}
@@ -124,7 +124,7 @@ def audit_case(game, source, trace, version):
     work.update(initial_ablations=int("initial" in withdrawal), ablations=int("descendant" in withdrawal),
                 rebuilt=len(fresh), after_cross_purpose=witnesses["after_cross_purpose"])
     chain = dict(witnesses, withdrawal=withdrawal)
-    if version == 2:
+    if version >= 2:
         chain["peak"] = peak
     return rows, work, chain
 
@@ -133,10 +133,13 @@ def review_revisions(directory, pop, build):
     frozen, ledger, links = (directory/name for name in ("frozen.json", "review.jsonl.gz", "lineages.json"))
     path = directory/"report.json"
     report = json.loads(path.read_bytes())
-    version = 2 if "peak" in report else 1
+    version = report.get("method_protocol", 2 if "peak" in report else 1)
     require(file_digest(frozen) == report["seal"] and file_digest(ledger) == report["trace"]
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
+    if "method_protocol" in report:
+        require(type(version) is int and version == registration.pop("method_protocol") == 3,
+                "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"
             and cmd[1:] == ["--startup-file=no", "--project="+str(build/"julia/TddESCat"),
@@ -162,7 +165,7 @@ def review_revisions(directory, pop, build):
             results[game] = rows
             expenses.update(charges)
         require(next(trace, None) is None, "additional method trial")
-    if version == 2:
+    if version >= 2:
         require(report["peak"] == {k: max(v["peak"][k] for v in proof.values())
                                     for k in ("snapshots", "pixels", "pending")}, "wrong evidence peak")
     metrics = method_totals(results)

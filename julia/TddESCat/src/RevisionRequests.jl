@@ -36,8 +36,10 @@ function revision_history(knowledge,version=nothing)
     history=(;kind=:revision_history,previous=nothing,active=Dict{String,NamedTuple}(),
         waiting=Dict{String,Vector{NamedTuple}}(),sequence=0)
     version===1 && return history
-    version===2 || isnothing(version) || error("Unsupported revision protocol")
-    (;history...,gaps=Dict{String,NamedTuple}(),snapshots=Dict{String,NamedTuple}())
+    v2=(;history...,gaps=Dict{String,NamedTuple}(),snapshots=Dict{String,NamedTuple}())
+    version===2 && return v2
+    version===3 || isnothing(version) || error("Unsupported revision protocol")
+    (;v2...,learn_bindings=true)
 end
 
 # No answer field in a request. Only assigned slots are evaluated. An
@@ -119,7 +121,7 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
     frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests,profile) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version,before,command,sequence,frozen...)
-    if version==2
+    if version>=2
         wakes=continuous && prev.event ∉ invalid ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
         for w in wakes
             append!(base.reads,w.events)
@@ -132,11 +134,11 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
 end
 
 function check_method_permission(index,plan,before,command)
-    (plan.version===1 && !haskey(plan,:wakes) || plan.version===2 && haskey(plan,:wakes)) &&
+    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3) && haskey(plan,:wakes)) &&
         plan.before==before && plan.command==command &&
         response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Revision request changed after issue")
-    if plan.version===2
+    if plan.version>=2
         all(w->w.id ∉ index.invalid && haskey(index.owners,w.id) &&
             index.owners[w.id].origin.kind===:revision_gap && isdisjoint(w.events,index.invalid),plan.wakes) ||
             error("Withdrawn revision gap")
@@ -181,15 +183,33 @@ function revision_attempt!(knowledge,history,receipt,request,frame;selected=noth
     roots=sort!(unique(String[events;groups;dependencies]))
     index=knowledge.dependencies
     isdisjoint(roots,index.invalid) && allunique(groups) || return
+    ids=revision_publications(knowledge)
+    binding=nothing
+    if receipt.version>=3
+        for id in ids
+            t=knowledge.constructions.method_tasks[id]
+            t.parent==parent || continue
+            discovery=get(first(t.proofs).rule.body,:discovery,nothing)
+            !isnothing(discovery) && discovery.keep==length(ports) || continue
+            candidate=use_revision!(knowledge,id,Slot(0),nothing,nothing,nothing,at,roots;
+                                    request,frame,expand=isnothing(selected))
+            candidate.status===:generated || continue
+            binding=(;id,call=candidate)
+            request=candidate.binding.request
+            rows=request.rows
+            selected=candidate.binding.search.ports
+            break
+        end
+    end
     if isnothing(selected)
         port=revision_extension(rows,target,ports)
         if isnothing(port)
-            receipt.version==2 && deferred_revision!(knowledge,history,receipt,request,frame)
+            receipt.version>=2 && deferred_revision!(knowledge,history,receipt,request,frame)
             return
         end
         selected=[ports;port]
     end
-    scope=revision_scope(request,members,selected)
+    scope=isnothing(binding) ? revision_scope(request,members,selected) : binding.call.binding.scope
     old=Slot(0)
     tasks=knowledge.constructions.method_tasks
     generation=0
@@ -199,11 +219,13 @@ function revision_attempt!(knowledge,history,receipt,request,frame;selected=noth
     teaching=String[]
     width=length(first(rows))
     generated=nothing
-    for id in revision_publications(knowledge)
+    for id in ids
+        !isnothing(binding) && binding.id!=id && continue
         t=tasks[id]
+        isnothing(binding) && haskey(first(t.proofs).rule.body,:discovery) && continue
         t.parent==parent || continue
         length(first(t.proofs).a.ports)==length(selected) || continue
-        call=use_revision!(knowledge,id,old,selected,width,scope,at,roots)
+        call=isnothing(binding) ? use_revision!(knowledge,id,old,selected,width,scope,at,roots) : binding.call
         call.status===:generated || continue
         proof=revision_proof(tasks,t,index.invalid,roots,at).proof
         teaching=proof.rule.roots
@@ -236,13 +258,15 @@ function revision_attempt!(knowledge,history,receipt,request,frame;selected=noth
     register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation,order);reads)
     program=(;request...,id,scope,order,initial=members,ports=selected,origin,method,definition,invocation,
         generation,unseen,new_role,cross_purpose,teaching,old,new=term,functor,checked=false)
+    isnothing(binding) || (program=merge(program,(;binding.call.binding.search)))
     history.active[id]=program
-    if receipt.version==2 && (!isnothing(method) || haskey(request,:sensors))
+    if receipt.version>=2 && (!isnothing(method) || haskey(request,:sensors))
         revision_views!(history,events,frame)
     end
     issued=(;id,scope,method,definition,invocation,generation,purpose,origin,
         events,groups,members,ports=selected,program=term_shape(term),parent,failure,unseen,new_role)
     haskey(request,:sensors) && (issued=merge(issued,(;request.sensors)))
+    isnothing(binding) || (issued=merge(issued,(;binding.call.binding.search)))
     push!(receipt.repairs,issued)
     id
 end

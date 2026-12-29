@@ -89,10 +89,11 @@ function publish_revision!(knowledge,a,b;parent=nothing)
     register_consumer!(index,id,origin;reads=article.body.parents)
     id ∉ index.invalid || error("Circular revision publication")
     tasks[id]=(;kind=:revision_method,parent,article,definition,proofs)
-    (;status,id,definition,parent,rule.generation,support,rule.claim)
+    issued=(;status,id,definition,parent,rule.generation,support,rule.claim)
+    haskey(rule.body,:discovery) ? merge(issued,(;rule.body.discovery)) : issued
 end
 
-function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pure)
+function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pure,request=nothing,frame=nothing,expand=false)
     tasks=knowledge.constructions.method_tasks
     index=knowledge.dependencies
     effect===:pure || return (;status=:unsafe)
@@ -105,12 +106,32 @@ function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pur
     basis=revision_proof(tasks,t,index.invalid,events,at)
     basis.status===:live || return (;status=basis.status)
     r=basis.proof.rule
+    binding=nothing
+    if haskey(r.body,:discovery)
+        isnothing(ports) && isnothing(reader) && isnothing(width) && !isnothing(request) &&
+            old===Slot(0) && request.ports==retained_ports(request) && request.parent==t.parent &&
+            request.at==at || return (;status=:unbound)
+        roots=sort!(unique(String[request.events;request.groups;request.dependencies]))
+        events==roots && allunique(request.groups) &&
+            length(request.events)==length(request.rows)==length(request.groups) || return (;status=:missing_source)
+        if isnothing(t.parent)
+            isnothing(request.failure) || return (;status=:unbound)
+        else
+            !isnothing(request.failure) && request.failure.parent==tasks[t.parent].definition &&
+                request.failure.program==term_shape(revision_term(old,request.ports)) || return (;status=:unbound)
+        end
+        binding=discover_arguments(revision_history(knowledge),r.body.discovery,request,frame;expand)
+        isnothing(binding) && return (;status=:underdetermined)
+        ports=binding.search.ports
+        width=length(first(binding.request.rows))
+        reader=binding.scope
+    end
     generated=materialize_revision(r,old,ports,width;events,withdrawn=index.invalid,at)
     generated.status===:generated || return (;status=generated.status)
     book=KnowledgeAdmissions(index)
     article=t.article
     book.latest[(:program,article.body.locator)]=article
-    query=(;old=term_shape(old),ports,width)
+    query=isnothing(binding) ? (;old=term_shape(old),ports,width) : binding.query
     verify(q)=(;visible=body_before(r.body),separate=isdisjoint(r.roots,events),
                 replayed=t.definition==revision_definition(r.body) && verify_method_functor(generated.functor))
     call=read_knowledge!(book,article,revision_material(r.body),query;purpose=:computation,reader,at,
@@ -118,7 +139,7 @@ function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pur
         term_shape(generated.term)
     end
     call.status===:read || return (;status=call.status)
-    (;generated...,call.receipt,claim=r.claim,definition=r.definition,generation=r.generation)
+    (;generated...,call.receipt,claim=r.claim,definition=r.definition,generation=r.generation,binding)
 end
 
 body_before(body)=body.phase===:before && body.effect===:pure
