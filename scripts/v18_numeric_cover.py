@@ -9,8 +9,8 @@ from functools import lru_cache
 
 from tests.bench import measurement_audit as meter
 from tests.bench.v14_numeric_process import (
-    ComponentIndex, checked_quantity_calibration, components, digest, integer_program, matching_components, read_state,
-    scoped_read,
+    ComponentIndex, RoleTemplateDigests, checked_quantity_calibration, components, digest, integer_program,
+    matching_components, read_state, scoped_read,
 )
 
 
@@ -176,9 +176,9 @@ def confirm_meters(scope, evidence, row, packet, prior, event, receipt, checked)
     return meter_reads(all_bindings)
 
 
-def checked_state(scope, frame, groups, action, previous):
+def checked_state(scope, frame, groups, action, previous, *, role_digests=None):
     require(scope["component_palette"] == list(range(16)), "Scalar training changed its component vocabulary")
-    x, state = read_state(scope, frame, groups, action, previous)
+    x, state = read_state(scope, frame, groups, action, previous, role_digests=role_digests)
     require(type(x) is int and type(scope["before"]) is int and digest(state) == digest(scope["state"]),
             "Scalar training used a missing observation or changed a feature type")
     return x, state
@@ -193,7 +193,7 @@ def source_evidence_reader(check_at, *, maxsize=None):
     return evidence_at
 
 
-def checked_rows(rows, scope, event, receipt, evidence_at, groups, checked):
+def checked_rows(rows, scope, event, receipt, evidence_at, groups, checked, *, role_digests=None):
     from scripts.v14_public_validation import aligned_frontier_receipt
 
     seen, reads = set(), set()
@@ -225,7 +225,8 @@ def checked_rows(rows, scope, event, receipt, evidence_at, groups, checked):
             require(scope["family"] == "count" and origin["sequence"] < packet["sequence"] and
                     origin["action"]["id"] == packet["action"]["id"], "Unrelated scalar training dependency")
         at = dict(scope, state=row["state"], before=row["before"], meters=row["meters"])
-        checked_state(at, prior["frame"][-1], groups(before), packet["action"], parent["action"]["id"])
+        checked_state(at, prior["frame"][-1], groups(before), packet["action"], parent["action"]["id"],
+                      role_digests=role_digests)
         y, _ = scoped_read(at, after["frame"][-1], groups(ref))
         require(type(row["after"]) is int and y == row["after"], "Scalar cover changed the final observed value")
         reads.update(actual | calibration)
@@ -362,6 +363,7 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
     require(scopes.keys() == claims.keys(), "Frozen numerical scopes differ from the declared ports")
 
     groups = _component_reader(receipt)
+    role_digests = RoleTemplateDigests()
 
     results, calibrated, roles = [], {}, {}
     for key, scope in scopes.items():
@@ -396,12 +398,13 @@ def checked_numeric_covers(decision, prediction, event, receipt, check_at, *, ve
         check_numeric_history(scope, event, receipt, rows=rows)
         if not rows:
             continue
-        root = checked_rows(rows, scope, event, receipt, evidence_at, groups, calibrated)
+        root = checked_rows(rows, scope, event, receipt, evidence_at, groups, calibrated, role_digests=role_digests)
         checked_expressions(rows, proofs)
         previous, prior = receipt(event["before_ref"])
         frame = prior["frame"][-1]
         before_groups = groups(event["before_ref"])
-        _, state = checked_state(scope, frame, before_groups, event["action"], previous["action"]["id"])
+        _, state = checked_state(scope, frame, before_groups, event["action"], previous["action"]["id"],
+                                 role_digests=role_digests)
         operand, _ = quantity_operand(scope, frame, before_groups)
         checked_quantity_calibration(None, scope, event, prior, calibrated, receipt=receipt)
         consumers = defaultdict(list)

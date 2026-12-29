@@ -3,11 +3,13 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import unittest
+from unittest.mock import patch
 import zlib
 
 from scripts.v18_numeric_cover import term_proofs
-from scripts.v18_numeric_dispatch import (DispatchGraph, _DispatchValues, check_envelope, check_frontier, count_image_reads,
-                                         decoded_page, expected_proofs, frontier_proofs)
+from scripts.v18_numeric_dispatch import (DispatchGraph, _DispatchValues, _checked_frontier, check_count_sources,
+                                         check_envelope, check_frontier, count_image_reads, decoded_page,
+                                         expected_proofs, frontier_proofs)
 from tests.bench.v14_numeric_process import digest
 
 
@@ -186,6 +188,57 @@ class ContrastEligibility(unittest.TestCase):
                         altered = self.case(factored=factored, reason=reason, reader=_DispatchValues)
                         with self.assertRaisesRegex(ValueError, "contrast-only"):
                             check(*altered[:limit])
+
+    def counted(self, **options):
+        args = self.case(reader=_DispatchValues, **options)
+        args[3][0].update(predicate="predicate", reads=["p", "x"], relation_reads=[])
+        sources = dict(training="p", bases=[dict(predicate="predicate", reads=["p"])])
+        return args, sources
+
+    def test_count_and_cover_observe_every_claim_in_one_expansion(self):
+        for factored in (True, False):
+            for reason in (None, "incomplete_training", "shifted_visibility"):
+                for direct in (False, True):
+                    with self.subTest(factored=factored, reason=reason, direct=direct):
+                        args, source = self.counted(factored=factored, reason=reason, marked=False)
+                        isolated = {} if direct else None
+                        portfolio, images = count_image_reads(*args[:3], singletons=isolated)
+                        count = check_count_sources("p", source["bases"], args[3], portfolio, images,
+                                                    singletons=isolated)
+                        expected = (*check_frontier(*args), count)
+                        fresh, _ = self.counted(factored=factored, reason=reason, marked=False)
+                        view = fresh[0]
+                        with patch.object(view, "scalar_claims", wraps=view.scalar_claims) as walk:
+                            result = _checked_frontier(*fresh, source_version=direct, **source)
+                        self.assertEqual(result, expected)
+                        self.assertEqual(walk.call_count, 1)
+
+    def test_combined_reader_cannot_omit_sources_late_columns_or_an_unvoted_parent(self):
+        for factored in (True, False):
+            args, source = self.counted(factored=factored, marked=False)
+            args[3][0]["reads"].pop()
+            with self.assertRaisesRegex(ValueError, "frozen predicate"):
+                _checked_frontier(*args, **source)
+            args, source = self.counted(factored=factored)
+            with self.assertRaisesRegex(ValueError, "contrast-only"):
+                _checked_frontier(*args, **source)
+            args, source = self.counted(factored=factored, marked=False)
+            args[4]["guard_covers"]["proofs"].clear()
+            with self.assertRaisesRegex(ValueError, "envelope"):
+                _checked_frontier(*args, **source)
+        args, source = self.counted(marked=False)
+        view = args[0]
+        table = view.node(view.root)
+        table[2].append(table[2][-1])
+        with self.assertRaisesRegex(ValueError, "Unused scalar claim"):
+            _checked_frontier(*args, **source)
+        self.assertFalse(view.contrasts)
+        args, source = self.counted(marked=False)
+        view = args[0]
+        table = view.node(view.root)
+        table[5][-1] = table[5][0]
+        with self.assertRaisesRegex(ValueError, "classification"):
+            _checked_frontier(*args, **source)
 
     def test_guard_does_not_bypass_parent_contrast(self):
         for factored in (True, False):

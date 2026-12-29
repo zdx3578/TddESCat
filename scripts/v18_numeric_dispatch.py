@@ -418,33 +418,49 @@ def expected_proofs(rows, requested, literals, answers, attached):
                                                  p["expression"]["ports"], p["expression"]["guard"]))
 
 
-def frontier_proofs(view, frontier, rows, expressions):
-    """Find the attached candidates and the corresponding unconditional term assessments."""
-    wanted = {digest(expr) for expr in expressions}
-    terms = {term_key(expr) for expr in expressions if expr["guard"]}
-    answers, attached = {}, {}
-    factored = view.node(frontier[9])[0] == "scalar_claims"
-    for term, guard, claim in view.scalar_claims(frontier[9]):
+class _GuardCovers:
+    """Account for all voted proofs while iterating one authenticated frontier."""
+
+    def __init__(self, view, frontier, expressions):
+        self.view, self.frontier = view, frontier
+        self.expressions = tuple(expressions)
+        self.wanted = {digest(expr) for expr in self.expressions}
+        self.terms = {term_key(expr) for expr in self.expressions if expr["guard"]}
+        self.answers, self.attached = {}, {}
+        self.factored = view.node(frontier[9])[0] == "scalar_claims"
+
+    def observe(self, term, guard, claim, owner=None, identity=None):
+        view = self.view
         if claim.get("numeric_cover") is not None:
             proof = view.named(claim["numeric_cover"])
-            owner, identity = view.scalar_expression(term, guard, identify=factored)
-            require(("expression" in proof) != factored, "Unexpected expression layout")
-            expr = owner if factored else view.value(proof["expression"])
-            if not factored:
+            if owner is None:
+                owner, identity = view.scalar_expression(term, guard, identify=self.factored)
+            require(("expression" in proof) != self.factored, "Unexpected expression layout")
+            expr = owner if self.factored else view.value(proof["expression"])
+            if not self.factored:
                 identity = digest(expr)
-            if identity in wanted:
-                require(identity not in attached and expr == owner,
+            if identity in self.wanted:
+                require(identity not in self.attached and expr == owner,
                         "Repeated or misassigned scalar cover in the dispatch frontier")
-                attached[identity] = dict(view.value(claim["numeric_cover"]), expression=owner)
-        if not terms or view.node(guard, "tuple")[1]:
-            continue
+                self.attached[identity] = dict(view.value(claim["numeric_cover"]), expression=owner)
+        if not self.terms or view.node(guard, "tuple")[1]:
+            return
         code, ports = view.struct(term, "ScalarProgram", 2)
         syntax = str(view.value(code)), tuple(view.value(ports))
-        if syntax in terms:
-            require(syntax not in answers, "Repeated unconditional scalar term")
-            answers[syntax] = view.value(claim["answers"])
-    require(terms <= answers.keys(), "A voted guard has no unconditional term")
-    return expected_proofs(rows, expressions, view.value(frontier[7]), answers, attached)
+        if syntax in self.terms:
+            require(syntax not in self.answers, "Repeated unconditional scalar term")
+            self.answers[syntax] = view.value(claim["answers"])
+
+    def verify(self, rows):
+        require(self.terms <= self.answers.keys(), "A voted guard has no unconditional term")
+        return expected_proofs(rows, self.expressions, self.view.value(self.frontier[7]), self.answers, self.attached)
+
+
+def frontier_proofs(view, frontier, rows, expressions):
+    covers = _GuardCovers(view, frontier, expressions)
+    for term, guard, claim in view.scalar_claims(frontier[9]):
+        covers.observe(term, guard, claim)
+    return covers.verify(rows)
 
 
 def historical_rows(view, frontier, instance, capacity, language):
@@ -532,7 +548,7 @@ def verify_role_demand(rows, language, answers):
                 role_programs_without_current_support=len(answers.keys() - positive - zeros))
 
 
-def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
+def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None, _covers=None):
     """Rebuild each formula's inputs from its assessed rows, guard and role definitions."""
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
     language = view.value(frontier[14])
@@ -553,6 +569,10 @@ def count_image_reads(view, effect, fragment, *, lineage=None, singletons=None):
     checked = {}
     for term, guard, claim in view.scalar_claims(frontier[9]):
         expr, key = view.scalar_expression(term, guard)
+        # An unconditional assessment or malformed proof can occur on an
+        # expression that never entered the portfolio. Visit it as well.
+        if _covers is not None:
+            _covers.observe(term, guard, claim, expr, key)
         if key not in recorded:
             continue
         answers = view.value(claim["answers"])
@@ -620,6 +640,10 @@ def check_count_sources(training, bases, claims, portfolio, images, *, singleton
 
 
 def check_frontier(view, effect, fragment, claims, scope):
+    return _checked_frontier(view, effect, fragment, claims, scope)[:2]
+
+
+def _checked_frontier(view, effect, fragment, claims, scope, *, training=None, bases=None, source_version=False):
     frontier = view.struct(effect[9], "ScalarFrontier", 15)
     language = view.value(frontier[14])
     require(scope["family"] == view.value(effect[0]) == view.value(fragment["family"]) and
@@ -653,12 +677,23 @@ def check_frontier(view, effect, fragment, claims, scope):
         requested[key] = expr
     rows, reason = ([], "shifted_visibility") if shifted else historical_rows(
         view, frontier, scope["instance"], scope["capacity"], language)
-    proofs = frontier_proofs(view, frontier, rows, requested.values()) if rows else []
+    separated = None
+    if bases is None:
+        proofs = frontier_proofs(view, frontier, rows, requested.values()) if rows else []
+    else:
+        # The count reader and cover reader expand the same claim columns
+        # in the same order. Run both on every row and publish neither
+        # result until the shared iterator has validated its final slots.
+        covers = _GuardCovers(view, frontier, requested.values()) if rows else None
+        isolated = {} if source_version else None
+        portfolio, sources = count_image_reads(view, effect, fragment, singletons=isolated, _covers=covers)
+        separated = check_count_sources(training, bases, claims, portfolio, sources, singletons=isolated)
+        proofs = covers.verify(rows) if covers is not None else []
     view.check_contrasts(frontier[9], fragment["basis"], programs)
     check_envelope(scope["guard_covers"], rows, proofs)
     if not proofs and reason is None:
         reason = "no_applicable_cover" if any(e["guard"] for e in requested.values()) else "no_voted_guard"
-    return rows, reason
+    return rows, reason, separated
 
 
 class _DispatchValues(DispatchGraph):
@@ -786,11 +821,7 @@ class NumericDispatchAudit:
                                                                    "competing_joint_outputs"))
                     require(eligible == (bases is not None), "Count predicate source envelope missing or misapplied")
                     if eligible:
-                        isolated = {} if source_version else None
-                        portfolio, images = count_image_reads(view, effect, view.named(part), singletons=isolated)
-                        self.counts["separated_count_reads"] += check_count_sources(
-                            rule[4], bases, claims, portfolio, images, singletons=isolated)
-                        self.counts["audited_count_reads"] += len(claims)
+                        require(effect[9] is not None, "Count sources lost their scalar frontier")
                 if part is None or effect[9] is None or effect[10] is not None:
                     continue
                 fragment = view.named(part)
@@ -803,7 +834,12 @@ class NumericDispatchAudit:
                         all(q["numeric_scope"] == scope and q["channel"] == channel and
                             q["definition_version"] == first["definition_version"] for q in claims),
                         "Scalar forecasts do not identify a unique declared scope")
-                rows, reason = check_frontier(view, effect, fragment, claims, scopes[scope])
+                rows, reason, separated = _checked_frontier(
+                    view, effect, fragment, claims, scopes[scope],
+                    training=rule[4], bases=bases, source_version=source_version)
+                if separated is not None:
+                    self.counts["separated_count_reads"] += separated
+                    self.counts["audited_count_reads"] += len(claims)
                 if relevance:
                     frontier = view.struct(effect[9], "ScalarFrontier", 15)
                     language = scopes[scope]["language"]
