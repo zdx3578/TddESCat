@@ -32,6 +32,38 @@ def goal():
 
 
 class Forks(unittest.TestCase):
+    def test_latest_generation_count_is_recomputed_before_opening_any_physical_arm(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.v22_forks import select
+        with TemporaryDirectory() as root:
+            folder, game = Path(root), "hidden"
+            target = folder/"captures"/game/game/"public"
+            target.mkdir(parents=True)
+            receipts = folder/"checks"/game/"receipts"
+            receipts.mkdir(parents=True)
+            for file, data in (("plans", []), ("generated-plans", ["link"])):
+                (receipts/f"{file}.json").write_text(json.dumps(data))
+            report = dict(paired=1, reviewed=5, changed=1)
+            case = dict(selected="original")
+            row = dict(game=game, public=str(target), original=case,
+                       receipts=dict(commitments="u", actions=5, last_prefix="p", generated_route=report))
+            ledger = SimpleNamespace(pairs=[], prefix="p", rows=[],
+                                     route_review=SimpleNamespace(issued=True, scheduled=["link"]))
+            verified = dict(game=game, commitment_sha256="u", totals=dict(actions=5))
+            with (patch("scripts.v21_capture_identity.original_case", return_value=case),
+                  patch("scripts.v21_capture_identity.require_original"), patch("scripts.v22_window_archive.verify"),
+                  patch("scripts.v22_receipts.Receipts", return_value=ledger),
+                  patch("scripts.v22_receipts.audit", return_value=verified),
+                  patch("scripts.v22_generated_routes.summary", return_value=report)):
+                for version in (2, 3, 4):
+                    ledger.route_review.version = version
+                    self.assertEqual(select(folder, {"budget": 5}, row), (target, ledger))
+                    corrupt = deepcopy(row)
+                    corrupt["receipts"]["generated_route"]["changed"] = 0
+                    with self.subTest(version=version), self.assertRaisesRegex(ValueError, "experiment counts"):
+                        select(folder, {"budget": 5}, corrupt)
+
     def test_arm_from_wire(self):
         packet = [request("scorecard/open"), exchange({"card_id": "c"}),
                   request("cmd/RESET", game_id="example", card_id="c"), exchange(data()),
