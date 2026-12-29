@@ -1,5 +1,6 @@
 """Recompute fixed-scope predictions and withdrawals for pre-enrolled, fresh menu trials."""
 import argparse
+from collections import Counter
 import gzip
 from hashlib import sha256
 import json
@@ -63,19 +64,28 @@ def verify_payment(expected, actual):
 
 
 def example(plan, step, event, frames, active, examples):
+    """Count actual colour changes, distinct from members of a changed tuple."""
+    changes = Counter()
     for row in plan["rows"]:
-        if not active or row["phase"] > len(frames):
-            continue
-        frame = frames[row["phase"]-1]
+        frame = frames[row["phase"]-1] if active and row["phase"] <= len(frames) else None
         for i, (x, y) in enumerate(row["members"]):
-            prior, next_value, actual = row["old"][i], row["candidate"][i], frame[y][x]
-            status = ("missing" if row["raw"] is None else "fixed" if prior != actual == next_value
-                      else "added" if prior == actual != next_value else None)
-            if status and status not in examples:
+            prior, next_value = row["old"][i], row["candidate"][i]
+            actual = frame[y][x] if frame is not None else None
+            if prior != next_value:
+                status = ("boundary" if not active else "unknown" if frame is None else
+                          "fixed" if actual == next_value else "added" if prior == actual else "both_wrong")
+                changes[status] += 1
+            elif row["raw"] is None and actual is not None:
+                status = "missing"
+            else:
+                continue
+            if status not in examples:
                 examples[status] = dict(step=step, **event, command=plan["command"], phase=row["phase"],
                                         x=x, y=y, prior=prior, proposed=None if status == "missing" else next_value,
                                         actual=actual, program=row["program"], status=row["status"],
-                                        coherent=row["coherent"], support=row["support"])
+                                        coherent=row["coherent"], support=row["support"],
+                                        active=row["projection"]["active"], original=row["sources"])
+    return changes
 
 
 def verify(protocol, case, directory):
@@ -84,9 +94,15 @@ def verify(protocol, case, directory):
     experiment = Projection()
     ref = prior = None
     samples = {}
+    pairs, lengths, colours = Counter(), Counter(), Counter()
+    changes = []
     with gzip.open(trace, "rb") as stream:
         for raw in stream:
             row = json.loads(raw)
+            if row["kind"] == "menu":
+                question = row["value"]["proposal"]
+                if question and question["previous"] is not None:
+                    pairs[question["previous"][0], question["command"][0]] += 1
             if row["kind"] != "issued":
                 continue
             n = row["step"]
@@ -106,7 +122,11 @@ def verify(protocol, case, directory):
                 active = settled["value"]["boundary"] == "continuous"
                 experiment.settle(plan, event, prior, data, continuous=active)
                 verify_payment(experiment.rows[-1], settled["value"]["check"]["generated_reads"].get("phase_projection"))
-                example(plan, n, event, data["frame"], active, samples)
+                lengths[len(data["frame"])] += 1
+                delta = example(plan, n, event, data["frame"], active, samples)
+                if delta:
+                    colours.update(delta)
+                    changes.append(dict(step=n, command=plan["command"], changes=delta))
             prior, ref = data, following
     # The production verifier independently binds the menu, actual boundary,
     # SDK command echo, pre-issued contract, per-step summary, and full chain.
@@ -116,10 +136,17 @@ def verify(protocol, case, directory):
     blobs = snapshot(study["producer"], protocol["sources"])
     require({k: sha256(v).hexdigest() for k, v in blobs.items()} == protocol["sources"], "changed execution source")
     stats = experiment.result(case["game"])
+    native = study["phase_projection"]
+    paid = native["cells"].get("candidate", {})
+    require(colours["fixed"] == paid.get("wrong_right", 0) and colours["added"] == paid.get("right_wrong", 0)
+            and colours.total()-colours["boundary"] <= native["counts"].get("differs", 0),
+            "inconsistent member difference")
+    observations = dict(pairs=[[a, b, count] for (a, b), count in sorted(pairs.items())],
+                        frame_counts=sorted(lengths.items()), different_colours=colours, by_step=changes)
     return dict(**case, producer=study["producer"], intent=study["intent"], trace=stamp, chain=study["chain"],
                 menu=study["menu"], receipts=study["totals"], projection=study["phase_projection"],
                 withdrawn=stats["withdrawn"], with_deletion=stats["with_deletion"],
-                frozen=stats["prefix_hash"], examples=samples)
+                frozen=stats["prefix_hash"], examples=samples, observations=observations)
 
 
 def run(root):
