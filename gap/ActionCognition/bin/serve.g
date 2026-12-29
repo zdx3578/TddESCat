@@ -380,6 +380,12 @@ ACRequest := function(stream,op,n,state,initial)
         return ACExtraConstructions(state,n=2);
     elif op="squares" then
         a:=ACRead(stream,initial)[1];
+        if a=4 then
+            parameters:=ACRead(stream,2);
+            if Minimum(parameters)<1 then Error("empty finite relation"); fi;
+            return ACDecisionRelation(parameters[2],ACRead(stream,n),ACRead(stream,n),
+                ACRead(stream,parameters[1]),ACRead(stream,parameters[1]));
+        fi;
         rows:=[];
         for m in [1..n] do
             parameters:=ACRead(stream,4);
@@ -387,6 +393,7 @@ ACRequest := function(stream,op,n,state,initial)
             Add(rows,[parameters,ACRead(stream,parameters[1]),ACRead(stream,parameters[1]),
                       ACRead(stream,parameters[2]),ACRead(stream,parameters[3])]);
         od;
+        if a=3 then return ACDecisionSquares(rows); fi;
         return ValueGlobal("ACSquareBatch")(state.constructions,rows,a);
     elif op="glue" then
         if not IsBound(state.constructions) then Error("undeclared gluing"); fi;
