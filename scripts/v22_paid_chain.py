@@ -298,7 +298,7 @@ def reread(public, rows, prior, *, on_payment=None, on_verified=None):
             reconstructed += 1
             row["paid_chain"] = piece
         if on_verified is not None:
-            on_verified(prior["game"], row, decision, check, data)
+            on_verified(prior["game"], row, event, decision, check, previous, data)
         if on_payment is not None:
             on_payment(event, decision, check, row)
 

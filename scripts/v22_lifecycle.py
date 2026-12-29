@@ -9,6 +9,11 @@ from collections import Counter, defaultdict
 from itertools import islice
 import json
 from pathlib import Path
+import sys
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(root/"python/src"), str(root/"scripts"), str(root)]
 
 from scripts import v22_blind_reads as blind, v22_paid_chain as chain
 from scripts.v22_capabilities import require, stage, evidence_file
@@ -17,6 +22,7 @@ from scripts.v22_finite_capabilities import finite_window
 from scripts.v22_generated_methods import checked_counts, method_totals
 from scripts.v22_generated_routes import summary as route_summary, by_action
 from scripts.v22_timing import measure
+from scripts.v22_paid_revisions import Revisions, summarize
 
 
 def counts(rows):
@@ -332,10 +338,26 @@ def review(checks, captures, papers, *, build=None, preview=False, challenge=Fal
                 "unsealed or incomplete receipt population")
     measurements = defaultdict(Counter)
 
-    def collect(game, row, decision, check, data):
+    snapshots = {}
+    active = None
+
+    def retire():
+        nonlocal active
+        if active is not None:
+            snapshots[active.game] = active.report()
+            active = None
+
+    def collect(game, row, event, decision, check, previous, data):
+        nonlocal active
+        if active is None or active.game != game:
+            retire()
+            require(game not in snapshots, "non-contiguous method population")
+            active = Revisions(game, decision["generated_methods"]["version"])
+        active.consume(row, event, decision, check, previous, data)
         measurements[game].update(member_review(row, decision, check, data))
 
     paid = chain.review(checks, captures=captures, preview=preview, on_verified=collect, challenge=challenge)
+    retire()
     games = {}
     for entry in inputs:
         directory = (checks/entry["path"]).parent
@@ -355,18 +377,24 @@ def review(checks, captures, papers, *, build=None, preview=False, challenge=Fal
                     json.loads((directory/"summary.json").read_bytes()), "unbound per-game result")
         require(entry["steps"] == chain.file_digest(directory/"steps.json") and
                 entry["summary"] == chain.file_digest(directory/"summary.json"), "changing timeline")
+        if name in snapshots:
+            method_counts = Counter(snapshots[name]["counts"])
+            require(method_counts["events"] == link["reread"]["checked"] and all(
+                    game["m4"][k] == method_counts[k] for k in ("used", "supported", "refuted")),
+                    "lost reader or substituted method result")
         observed = measurements[name]
         require(observed["representatives"] == sum(n for k, n in game["m2"]["witness_counts"].items()
                                                   if k != "unavailable"), "unverified member payment")
         game["m2"]["representative_coverage"] = observed
         games[name] = game
     require(games.keys() == paid["games"].keys(), "unmatched program evidence")
+    revised = summarize(snapshots, ledger)
     dimensions, layers = reference(papers, 11), reference(papers, 13)
     table = blind.parse_table(dimensions.read_text(encoding="utf-8"))
     levels, schemes = blind.parse_layers(layers.read_text(encoding="utf-8"))
     coverage = blind.report(ledger, table, levels, schemes)
     return dict(stage=status, preview=preview, games=games, evidence=inputs, counts=population(games),
-                linked=paid, blind=coverage, reference={p.name: chain.file_digest(p) for p in (dimensions, layers)},
+                linked=paid, revised=revised, blind=coverage, reference={p.name: chain.file_digest(p) for p in (dimensions, layers)},
                 independent_control_gain=None, independent_method_gain=None,
                 cost_scope="observed solver intervals on issued ordinary commands, excludes independent review")
 
