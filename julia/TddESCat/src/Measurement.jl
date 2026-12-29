@@ -564,7 +564,18 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     return nothing
 end
 
-function apply_numeric_plan!(f,term,plan,source,batch)
+# A completed refit commonly leaves many one-literal claims with the
+# same history layout. A plain or withdrawn claim has no cover to retire
+# and no deferred contrast to discharge. All other layouts still pass
+# through the original metadata checks, including legacy dictionaries.
+const SingleNumericKey=Tuple{ScalarProgram,Tuple{NumericAtom}}
+const SingleNumericAnswer=Union{@NamedTuple{answers::NumericHistory},
+                                @NamedTuple{answers::NumericHistory,numeric_cover::Nothing}}
+
+# Bind the concrete port tuple once per term. A complete plain history
+# still goes through the same anchor, conflict and proof checks as every
+# other claim. Do not re-read its abstract port layout for each guard.
+function apply_numeric_plan!(f,term,plan,source,batch,ports=term.ports)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
@@ -573,20 +584,24 @@ function apply_numeric_plan!(f,term,plan,source,batch)
         if partition isa FrozenGuardPartition
             alternative=partition.alternatives[j]
             if alternative isa FrozenSingleGuard
-                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code)
+                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code,ports)
                 continue
             end
         end
-        code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
+        code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code,ports)
     end
 end
 
 # Specialize on a single frozen alternative, retaining the selected
 # anchor, the ordered conflicts and the original proof columns.
-function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,code)
+function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,code,ports=term.ports)
     (;proof,guard,mask_order)=alternative
     key=(term,guard)
     claim=get(f.claims,key,nothing)
+    if claim isa SingleNumericAnswer && length(claim.answers)>=length(f.order)
+        retiring=batch isa NumericPartitionBatch && batch.retiring
+        return complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring)
+    end
     if isnothing(claim)
         length(guard)==1 && member_alias(f,only(guard)...,batch) && return code
         mask_order!=guard && haskey(f.claims,(term,mask_order)) && return code
@@ -598,7 +613,7 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         claim=f.claims[key]
     end
     retiring=batch isa NumericPartitionBatch && batch.retiring
-    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code,retiring)
+    return complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring)
 end
 
 # A claim can come from a legacy dictionary or a shared private history,
@@ -708,7 +723,10 @@ end
 function issued_singleton!(f,term,atom,source,seeds,initial=nothing)
     guard=(atom,)
     current=get(f.claims,(term,guard),nothing)
-    if isnothing(current)
+    if current isa SingleNumericAnswer && length(current.answers)>=length(f.order)
+        seeds.completed+=1
+        return current.answers
+    elseif isnothing(current)
         isnothing(initial) || (seeds.projected+=1)
     elseif !get(current,:cover_only,false) && length(current.answers)>=length(f.order)
         seeds.completed+=1
@@ -922,14 +940,6 @@ function observe_numeric_claim!(key,claim,event,row,results,extensions)
         get!(() -> numeric_verdict(term,(),row),results,term)
     record_numeric_verdict!(extensions,claim.answers,event,answer)
 end
-
-# A completed refit commonly leaves many one-literal claims with the
-# same history layout. A plain or withdrawn claim has no cover to retire
-# and no deferred contrast to discharge. All other layouts still pass
-# through the original metadata checks, including legacy dictionaries.
-const SingleNumericKey=Tuple{ScalarProgram,Tuple{NumericAtom}}
-const SingleNumericAnswer=Union{@NamedTuple{answers::NumericHistory},
-                                @NamedTuple{answers::NumericHistory,numeric_cover::Nothing}}
 
 function recheck_numeric_claims!(f,corrected,x,event,row)
     results=Dict{ScalarProgram,Symbol}()

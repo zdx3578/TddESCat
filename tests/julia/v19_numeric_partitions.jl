@@ -1077,6 +1077,54 @@ end
     end
 end
 
+@testset "逐项覆盖不跳过缺测补读、撤回重建与仅供证明的接管" begin
+    T=TddESCat
+    for ports in ((),("x",),ntuple(string,35)), incomplete in (false,true),
+        mode in (:ordinary,:withdrawn,:cover_only,:metadata)
+        source=T.ScalarFrontier()
+        append!(source.order,["p","n"])
+        source.rows["n"]=(;state=(;features=Dict("a"=>1),slots=Dict{String,Int}()),before=0,after=1)
+        term=T.ScalarProgram(big(2)^65+1,ports)
+        atom=("a",0)
+        guard=(atom,)
+        key=(term,guard)
+        answers=T.NumericHistory()
+        answers["p"]=:positive
+        incomplete || (answers["n"]=:outside)
+        metadata=mode==:withdrawn ? (;numeric_cover=nothing) : mode==:cover_only ?
+            (;cover_only=true) : mode==:metadata ? (;reason=["prior"]) : NamedTuple()
+        source.claims[key]=initial=(;answers,metadata...)
+        push!(source.work,key)
+        negatives=T.FrozenProofColumn{String}(("n",))
+        proof=(;path="proof",literals=T.FrozenProofColumn{T.NumericAtom}(guard),
+                cover=(;selected=[1]),evidence=["receipt"])
+        alternative=(;guard,proof,mask_order=guard)
+        partition=(;negatives,alternatives=[alternative])
+        plan=(;anchors=[("p",partition)],visits=[(1,1),(1,1)])
+        f=T.advanced_numeric_frontier(source,0)
+        T.apply_numeric_plan!(f,term,plan,source,nothing)
+        claim=f.claims[key]
+        @test claim.answers["n"]==:outside
+        @test (claim.answers===answers)==!incomplete
+        @test claim.numeric_cover==(;expression=(;code=string(term.code),ports,guard),
+                                     anchor="p",negatives,proof...)
+        @test claim.numeric_cover.evidence===proof.evidence
+        @test get(claim,:cover_only,false)==(mode==:cover_only)
+        @test mode!=:metadata || claim.reason===initial.reason
+        seeds=T.NumericSeedBatch()
+        @test T.issued_singleton!(f,term,atom,source,seeds)===claim.answers
+        @test seeds.completed==Int(mode!=:cover_only) && iszero(seeds.projected)
+        @test !get(f.claims[key],:cover_only,false)
+        @test f.claims[key].numeric_cover===claim.numeric_cover
+        direct=T.advanced_numeric_frontier(source,0)
+        seeds=T.NumericSeedBatch()
+        @test T.issued_singleton!(direct,term,atom,source,seeds)["n"]==:outside
+        @test seeds.completed==Int(!incomplete && mode!=:cover_only)
+        @test direct.work==f.work==source.work==[key]
+        @test source.claims[key]===initial && haskey(answers,"n")!=incomplete
+    end
+end
+
 @testset "完整数值分区共用有序单条件，未完队列与覆盖接管各自处理" begin
     T=TddESCat
     function prepared(mask,mode)
