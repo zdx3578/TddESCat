@@ -522,6 +522,50 @@ PYTHON_PROBES = {
 }
 
 
+def python_successes(stream, commit, names):
+    """Match unittest's two verbose layouts against the pinned test methods."""
+    successes = Counter()
+    current = description = None
+    documentation = {}
+    for line in stream.decode().splitlines():
+        match = re.fullmatch(r"(test_\w+) \(([\w.]+)\)(?: \.\.\. (.*))?", line)
+        if match:
+            label, name, line = match.groups()
+            current = name if name in names and name.endswith("."+label) else None
+            description = None
+            if line is None and current:
+                module, cls, method = current.rsplit(".", 2)
+                if module not in documentation:
+                    path = "tests/python/"+module.replace(".", "/")+".py"
+                    source = snapshot(commit, [path]).get(path)
+                    require(source, "Missing source for verbose test description")
+                    documentation[module] = {
+                        (c.name, f.name): doc.splitlines()[0].strip()
+                        for c in ast.parse(source).body if isinstance(c, ast.ClassDef)
+                        for f in c.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        if (doc := ast.get_docstring(f, clean=False)) and doc.strip()}
+                description = documentation[module].get((cls, method))
+                if not description:
+                    current = None
+                continue
+            if current is None:
+                continue
+        elif description is not None:
+            prefix = description+" ... "
+            description = None
+            if not line.startswith(prefix):
+                current = None
+                continue
+            line = line[len(prefix):]
+        # A notebook case may print progress before its final standalone ok.
+        if current and line == "ok":
+            successes[current] += 1
+            current = None
+        elif line.startswith(("skipped ", "ERROR", "FAIL")):
+            current = None
+    return successes
+
+
 def python_probes(root, status, record):
     totals = status["summary"].get("python")
     if totals is None:
@@ -553,20 +597,7 @@ def python_probes(root, status, record):
             and re.search(rb"^Ran "+str(len(names)).encode()+rb" tests in [0-9.]+s$", stream, re.M)
             and stream.rstrip().splitlines()[-1] ==
             (f"OK (skipped={len(skipped)})" if skipped else "OK").encode(), "Changed Python test inventory")
-    successes = Counter()
-    current = None
-    for line in stream.decode().splitlines():
-        match = re.match(r"^(test_\w+) \(([\w.]+)\) \.\.\. (.*)$", line)
-        if match:
-            label, name, line = match.groups()
-            current = name if name.endswith("."+label) else None
-        # Some notebook checks print their own multi-line progress between
-        # the runner's case label and the final status.
-        if current and line == "ok":
-            successes[current] += 1
-            current = None
-        elif line.startswith(("skipped ", "ERROR", "FAIL")):
-            current = None
+    successes = python_successes(stream, commit, set(names))
     for group, tasks in PYTHON_PROBES.items():
         if group not in totals["required"]:
             continue

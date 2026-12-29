@@ -175,6 +175,23 @@ class CapabilityEvidence(unittest.TestCase):
             self.save(next(iter(files)), ["foreign"])
             self.assertRaises(ValueError, C.paired_receipts, self.root, name, item, raw)
 
+    def test_verbose_status_is_bound_to_its_own_source_docstring(self):
+        from unittest.mock import patch
+        test = "test_bound.Reader.test_request"
+        source = b'class Reader:\n    def test_request(self):\n        """The original purpose.\nExtra details."""\n'
+        label = "test_request ("+test+")"
+        def successes(text):
+            with patch.object(C, "snapshot", return_value={"tests/python/test_bound.py": source}):
+                return C.python_successes(text.encode(), self.older, {test})[test]
+        valid = label+"\nThe original purpose. ... ok"
+        self.assertEqual(successes(valid), 1)
+        self.assertEqual(successes(label+" ... ok\n"+valid), 2)
+        self.assertEqual(successes(valid.replace("original", "forged")), 0)
+        self.assertEqual(successes(valid.replace("ok", "skipped 'reason'")+"\nok"), 0)
+        self.assertEqual(successes(label+"\nok"), 0)
+        self.assertEqual(successes(label+"\nwrong ... ok\nok"), 0)
+        self.assertEqual(successes(label+" ... logs\ntest_bad (other.B.test_bad) ... ok"), 0)
+
     def test_only_present_required_python_groups_are_evidence(self):
         from unittest.mock import patch
         group = "test_v21_review_delivery."
