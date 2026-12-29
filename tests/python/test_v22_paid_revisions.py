@@ -37,6 +37,27 @@ class CorrectedPayments(TestCase):
         with self.assertRaises(ValueError):
             dropped_input(old, current, dict(failure, expected=3), 2)
 
+    def test_concrete_ancestors_are_repairable_only_from_version_four(self):
+        old, current, failure = source()
+        old.update(method=None, definition=None, program=[[1, 2]])
+        current.update(parent=None, failure=dict(parent=None, program=old["program"], ports=old["ports"]))
+        for version in (1, 2, 3):
+            with self.assertRaises(ValueError):
+                dropped_input(old, current, failure, 2, version=version)
+        result = dropped_input(old, current, failure, 2, version=4)
+        self.assertIsNone(result["method"])
+        self.assertEqual(result["answers"], [0, 4])
+        self.assertEqual(dropped_input(old, dict(current, method="new"), failure, 2, version=4)[
+            "replacement_method"], "new")
+        for change in (dict(parent="real"), dict(failure=None), dict(failure=dict(current["failure"], parent="x")),
+                       dict(failure=dict(current["failure"], program=[])),
+                       dict(failure=dict(current["failure"], ports=[2]))):
+            with self.assertRaises(ValueError):
+                dropped_input(old, dict(current, **change), failure, 2, version=4)
+        for change in (dict(definition="named"), dict(method="")):
+            with self.assertRaises(ValueError):
+                dropped_input(dict(old, **change), current, failure, 2, version=4)
+
     def test_later_feedback_and_changed_context(self):
         witness = dropped_input(*source(), 2)
         plan, paid, call, use = later()

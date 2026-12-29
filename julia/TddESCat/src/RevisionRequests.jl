@@ -38,8 +38,10 @@ function revision_history(knowledge,version=nothing)
     version===1 && return history
     v2=(;history...,gaps=Dict{String,NamedTuple}(),snapshots=Dict{String,NamedTuple}())
     version===2 && return v2
-    version===3 || isnothing(version) || error("Unsupported revision protocol")
-    (;v2...,learn_bindings=true)
+    v3=(;v2...,learn_bindings=true)
+    version===3 && return v3
+    version===4 || isnothing(version) || error("Unsupported revision protocol")
+    (;v3...,repair_all=true)
 end
 
 # No answer field in a request. Only assigned slots are evaluated. An
@@ -49,6 +51,9 @@ function revision_calls(history,frame,command,invalid,requests,profile)
     unknown=0
     reads=String[]
     token=revision_command(command)
+    unique_answers=revision_version(history)>=4
+    occupied=Set{Tuple{Symbol,Int,Int}}()
+    skipped=0
     # Evidence names never break ties. Several members can validate an
     # edit together, and chronology decides which one first witnesses it.
     for id in sort!(collect(keys(history.active));by=id->history.active[id].order)
@@ -66,8 +71,19 @@ function revision_calls(history,frame,command,invalid,requests,profile)
         end
         if 1 in item.ports && !any(r->r[2]==token,item.rows) &&
                 any(t->t.name===:input && t.slot==1,f.nodes)
-            unknown+=terminal ? length(item.members) :
-                count(n->client_available(requests,item,n,profile),item.members)
+            if unique_answers
+                for n in item.members
+                    terminal || client_available(requests,item,n,profile) || continue
+                    if (item.purpose,head,n) in occupied
+                        skipped+=1
+                    else
+                        unknown+=1
+                    end
+                end
+            else
+                unknown+=terminal ? length(item.members) :
+                    count(n->client_available(requests,item,n,profile),item.members)
+            end
             continue
         end
         guard=terminal && all(r->r[1]==head,item.rows) && any(t->t.name===:input && t.slot==0,f.nodes)
@@ -75,6 +91,10 @@ function revision_calls(history,frame,command,invalid,requests,profile)
         groups=Dict{Tuple,Vector{Int}}()
         for n in item.members
             terminal || client_available(requests,item,n,profile) || continue
+            if unique_answers && (item.purpose,head,n) in occupied
+                skipped+=1
+                continue
+            end
             observed=guard ? revision_at(frame,n) : nothing
             if guard && observed!=head
                 unknown+=1
@@ -104,10 +124,12 @@ function revision_calls(history,frame,command,invalid,requests,profile)
                 continue
             end
             push!(calls,(;id,item.method,item.generation,item.purpose,inputs=collect(key),expected,members))
+            unique_answers && foreach(n->push!(occupied,(item.purpose,head,n)),members)
             append!(reads,item.events)
         end
     end
-    (;calls,unknown,reads=sort!(unique!(reads)))
+    result=(;calls,unknown,reads=sort!(unique!(reads)))
+    unique_answers ? merge(result,(;skipped)) : result
 end
 
 function freeze_generated_methods(knowledge,frame,before,command,sequence;decision_record=nothing,version=nothing)
@@ -121,6 +143,7 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
     frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests,profile) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version,before,command,sequence,frozen...)
+    version>=4 && !haskey(base,:skipped) && (base=merge(base,(;skipped=0)))
     if version>=2
         wakes=continuous && prev.event ∉ invalid ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
         for w in wakes
@@ -134,7 +157,7 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
 end
 
 function check_method_permission(index,plan,before,command)
-    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3) && haskey(plan,:wakes)) &&
+    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3,4) && haskey(plan,:wakes)) &&
         plan.before==before && plan.command==command &&
         response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Revision request changed after issue")
@@ -260,7 +283,7 @@ function revision_attempt!(knowledge,history,receipt,request,frame;selected=noth
         generation,unseen,new_role,cross_purpose,teaching,old,new=term,functor,checked=false)
     isnothing(binding) || (program=merge(program,(;binding.call.binding.search)))
     history.active[id]=program
-    if receipt.version>=2 && (!isnothing(method) || haskey(request,:sensors))
+    if receipt.version>=4 || (receipt.version>=2 && (!isnothing(method) || haskey(request,:sensors)))
         revision_views!(history,events,frame)
     end
     issued=(;id,scope,method,definition,invocation,generation,purpose,origin,

@@ -44,10 +44,11 @@ class History:
         self.gap_parents = {}
 
     def delete(self, label, record, plan, args, minimum):
-        branch = independent_ablation(self.ledger, plan, record, minimum=minimum)
+        seq, before, _, _, command, frame, _, _, decision, _ = args
+        inputs = (frame, *clients(decision, before, command, frame))
+        branch = independent_ablation(self.ledger, plan, record, minimum=minimum, inputs=inputs)
         if branch is None:
             return
-        seq, before, _, _, command, frame, _, _, decision, _ = args
         # Active concrete corrections can outlive their resolved gap.
         # That gap still depended on the failed ancestor and retires with it.
         disabled = set(self.ledger.library.methods)-set(branch.library.methods)
@@ -57,8 +58,7 @@ class History:
                 "ancestor survives through a previously closed gap")
         old_count = len(left)
         alt = branch.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
-        require(label not in self.deletions and record["retained"] == len(alt["calls"])
-                and record["after"] == alt["seal"], "changed ticket after deletion")
+        require(label not in self.deletions and record["after"] == alt["seal"], "changed ticket after deletion")
         kept = {demand(branch.active[c["id"]], n) for c in alt["calls"] for n in c["members"]}
         gone = [c for c in plan["calls"] if c["id"] not in branch.active]
         keys = [demand(self.ledger.active[c["id"]], n) for c in gone for n in c["members"]]
@@ -70,6 +70,10 @@ class History:
             excluded_shape=same_shape, shape_remaining=len(reduced["calls"]), shape_seal=reduced["seal"],
             retired_gap_readers=old_count-len(branch.active),
             without_alternative=sum(k not in kept for k in keys), retained_members=len(kept))
+        if self.ledger.version >= 4:
+            replaced = sum(k in kept for k in keys)
+            require(replaced == record["replacements"], "unbound replacement after erasure")
+            self.metrics[label+"_replacements"] += replaced
         self.metrics[label+"_cases"] += 1
         self.metrics[label+"_removed_calls"] += len(gone)
         self.metrics[label+"_removed_outputs"] += len(keys)
@@ -91,8 +95,16 @@ class History:
         seq, before, event, group, command, frame, frames, continuous, decision, check = args
         if self.controls:
             delayed_cost(self.ledger.library, plan, self.controls.delayed["live"])
+        if self.ledger.version >= 4:
+            obligations = [demand(self.ledger.active[c["id"]], n) for c in plan["calls"] for n in c["members"]]
+            require(len(obligations) == len(set(obligations)), "duplicate issued vote")
+            self.metrics["shadowed"] += plan["skipped"]
+            self.metrics["unavailable"] += plan["unknown"]
         self.ledger.verify(*args[:8], plan, paid, decision, check)
         old = dict(self.direct.active)
+        direct_plan = self.direct.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
+        if self.controls:
+            delayed_cost(self.direct.library, direct_plan, self.controls.delayed["direct"])
         _, direct = self.direct.simulate(*args)
         require(not self.direct.library.methods and all(x["origin"] == "literal" for x in direct["repairs"]),
                 "forbidden generator appeared in direct control")
@@ -145,7 +157,8 @@ class History:
                     self.rebuilt.add(p["id"])
         for gap in paid.get("obstructions", ()):
             self.gap_parents[gap["id"]] = gap["parent"]
-        self.proofs.note(self.ledger, plan, paid, independent, restored)
+        neutral = self.controls.match if self.ledger.version >= 4 else None
+        self.proofs.note(self.ledger, plan, paid, independent, restored, neutral=neutral)
 
     def report(self):
         row = self.proofs.report()

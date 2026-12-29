@@ -96,9 +96,10 @@ def compatible(item, profile):
     return item["purpose"] != "aggregate" or (profile is not None and profile["binding"] == item["binding"])
 
 
-def conflicts(library, active, old, measured, observe, profile, event, group, settled, paid):
+def conflicts(library, active, old, measured, observe, profile, event, group, settled, paid, issued=None):
     occupied = {(r["purpose"], r["rows"][0][0], n) for r in active.values()
-                if r["purpose"] != "terminal" and compatible(r, profile) for n in r["members"]}
+                if r["purpose"] != "terminal" and compatible(r, profile) for n in r["members"]
+                if issued is None or r["at"] == settled or (r["id"], n) in issued}
     demands = defaultdict(list)
     for role, value in measured.items():
         if role in occupied or old["answers"].get(role, value) == value:

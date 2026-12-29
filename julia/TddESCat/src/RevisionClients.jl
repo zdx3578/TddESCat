@@ -131,7 +131,7 @@ function client_measurements(requests,frames,event,command,readings,route,profil
     retained
 end
 
-function client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile)
+function client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile,issued=nothing)
     isempty(answers) && return
     prev=history.previous
     earlier=prev.answers
@@ -141,7 +141,8 @@ function client_requests!(knowledge,history,receipt,plan,frame,event,group,answe
     clashes=Dict{Tuple,Vector{Int}}()
     blocked=Set((item.purpose,item.rows[1][1],n) for item in values(history.active)
         if item.purpose!==:terminal && (item.purpose!==:aggregate ||
-            (!isnothing(profile) && item.binding==profile.binding)) for n in item.members)
+            (!isnothing(profile) && item.binding==profile.binding)) for n in item.members
+        if isnothing(issued) || item.at==2plan.sequence+1 || (item.id,n) in issued)
     for (k,y) in answers
         haskey(earlier,k) && earlier[k]!=y && k ∉ blocked || continue
         (purpose,value,n)=k

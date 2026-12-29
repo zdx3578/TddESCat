@@ -86,3 +86,27 @@ end
     @test T.bind_revision_ports(rule,hidden;views=images,skip=[2]).site==3
     @test isnothing(T.bind_revision_ports(rule,hidden;views=images,skip=[2,3]))
 end
+
+@testset "缺答不阻止新冲突，直接程序和派生程序都能修订" begin
+    function collect_trial(version)
+        k=T.OnlineKnowledge()
+        frame=fill(UInt8(0),1,3)
+        rows=[]
+        for (i,(command,values)) in enumerate([(1,[0,0,0]),(2,[1,0,0]),(1,[0,0,0]),
+                (3,[0,0,0]),(4,[1,0,0]),(1,[0,1,0]),(2,[0,1,0])])
+            plan=T.freeze_generated_methods(k,frame,"e$(i-1)",(command,-1,-1),i;version)
+            after=permutedims(UInt8.(values))
+            paid=T.settle_generated_methods!(k,plan,frame,after,"e$i","g$i")
+            push!(rows,(;plan,paid))
+            frame=after
+        end
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        @test T.verify_revision_tasks(restored)
+        rows
+    end
+    prior=collect_trial(3)
+    all=collect_trial(4)
+    @test length(all[5].paid.conflicts)>length(prior[5].paid.conflicts)
+    @test any(r->!isnothing(r.failure) && isnothing(r.failure.parent),all[7].paid.repairs)
+    @test only(c for c in all[7].plan.calls if 1 in c.members).expected==1
+end

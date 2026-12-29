@@ -41,7 +41,8 @@ def discriminate(raw, request):
 
 
 class Delayed:
-    def __init__(self):
+    def __init__(self, *, repair_all=False):
+        self.repair_all = repair_all
         self.history = {}
         self.gaps = {}
         self.parents = {}
@@ -109,7 +110,7 @@ class Delayed:
     def close(self, active, event, eligible):
         keep = {event} if eligible else set()
         for action in active.values():
-            if action["method"] or action.get("sensors"):
+            if self.repair_all or action["method"] or action.get("sensors"):
                 keep.update(action["events"])
         for question in self.gaps.values():
             keep.update(question["events"])
