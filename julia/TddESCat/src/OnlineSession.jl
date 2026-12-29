@@ -1640,6 +1640,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["generated_methods"]=settle_generated_methods!(knowledge,methods,last(obs.frames),
             last(resulting.observation.frames),event["event_id"],confirmation_group(confirmations.seen,event["event_id"]);
             boundary=boundary.history,frames=resulting.observation.frames,decision_record,
+            capability=get(check_record,"capability",nothing),
             generated_reads=get(check_record,"generated_reads",nothing),
             generated_route=get(check_record,"generated_route",nothing))
     end

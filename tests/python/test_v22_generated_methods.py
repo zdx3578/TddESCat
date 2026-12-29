@@ -149,3 +149,34 @@ class DifferentClients(unittest.TestCase):
         self.assertFalse(any(x["purpose"] == "protection" for x in cases[12][0]["calls"]))
         with self.assertRaises(ValueError):
             replay(True)
+
+    def test_arbitrary_count_outputs_are_not_pixel_addresses(self):
+        def stream(alter=None):
+            ledger = MethodReview()
+            for i in range(20, 25):
+                before, event = f"p{i-1}", f"p{i}"
+                cmd = [i % 2 + 1, -1, -1]
+                visible = [[1]]
+                proof = dict(question="anonymous" if i < 24 else "other", definition="code",
+                             program=dict(roots=[5, 6, 7, 8]))
+                issue = dict(before=before, command=cmd, proof=proof, edits=[[[1, 2]], [[1, 3]]],
+                             plan=dict(needed=[1, 1]), seal="frozen")
+                payment = dict(before=before, event=event, definition="code", seal="frozen", status="settled",
+                               values=dict(totals=[0, 0, 0, i % 2]))
+                if i == 23:
+                    payment.update(status="partial", values=None)
+                if alter and i == 22:
+                    alter(payment)
+                yield ledger.simulate(i, before, event, event, cmd, visible, [visible], True,
+                                      dict(capability=issue), dict(capability=payment))
+        runs = list(stream())
+        self.assertEqual(runs[1][1]["repairs"][0]["purpose"], "aggregate")
+        self.assertEqual(runs[1][1]["repairs"][0]["members"], [4])
+        self.assertEqual(runs[2][1]["uses"][0]["status"], "supported")
+        self.assertEqual(runs[3][1]["uses"][0]["status"], "unknown")
+        self.assertEqual(runs[4][1]["uses"], [])
+        for edit in (lambda r: r.update(seal="fake"), lambda r: r.update(definition="fake"),
+                     lambda r: r.update(event="earlier"), lambda r: r["values"]["totals"].pop(),
+                     lambda r: r["values"]["totals"].append(0), lambda r: r["values"]["totals"].__setitem__(3, 2)):
+            with self.assertRaises(ValueError):
+                list(stream(edit))

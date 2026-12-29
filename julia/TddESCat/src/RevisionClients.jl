@@ -3,7 +3,7 @@
 # different falsifiers. Neither client can issue a second command.
 function revision_clients(record,before,command,frame)
     requests=Dict{Tuple,Vector{Int}}()
-    isnothing(record) && return requests
+    isnothing(record) && return requests,nothing
     cache=get(record,"generated_reads",nothing)
     if !isnothing(cache)
         cache.before==before && cache.command==command || error("Foreign read obligations")
@@ -26,20 +26,39 @@ function revision_clients(record,before,command,frame)
         end
     end
     foreach(s->sort!(unique!(s)),values(requests))
-    requests
+    # A reduction in the finite program exposes one billable total per
+    # emitted output. Its current values do not yet exist. The learner sees
+    # only the size and shape of the issued computation, never a root name.
+    issued=get(record,"capability",nothing)
+    profile=nothing
+    if !isnothing(issued) && !isnothing(issued.proof.definition)
+        issued.before==before && issued.command==command || error("Foreign computation")
+        arity=length(issued.proof.program.roots)
+        requested=Int[length.(issued.edits);issued.plan.needed]
+        binding=(issued.proof.question,arity,length(requested))
+        profile=(;before,issued.seal,issued.proof.definition,binding,requested)
+        requests[(:aggregate,length(frame))]=collect(1:arity)
+    end
+    requests,profile
 end
 
-function client_signature(requests)
-    response_digest([(k...,requests[k]) for k in sort!(collect(keys(requests)))])
+function client_signature(requests,profile)
+    body=[(k...,requests[k]) for k in sort!(collect(keys(requests)))]
+    response_digest(isnothing(profile) ? body : (;body,profile))
 end
 
-function client_available(requests,item,n)
+function client_available(requests,item,n,profile)
     item.purpose===:terminal && return true
+    item.purpose===:aggregate && (isnothing(profile) || item.binding!=profile.binding) && return false
     group=(item.purpose,item.rows[1][1])
     haskey(requests,group) && insorted(n,requests[group])
 end
 
-function client_input(frame,n,command,earlier,purpose,required;delta=nothing,ports=nothing)
+function client_input(frame,n,command,earlier,purpose,required;delta=nothing,ports=nothing,profile=nothing)
+    if purpose===:aggregate
+        prior=isnothing(earlier) ? -1 : revision_command(earlier)
+        return Int[required;revision_command(command);profile.requested;prior]
+    end
     raw=isnothing(ports) ? revision_observation(frame,n,command,earlier;delta) :
         revision_observation(frame,n,command,earlier;delta,ports)
     purpose===:terminal && return raw
@@ -49,7 +68,7 @@ function client_input(frame,n,command,earlier,purpose,required;delta=nothing,por
     raw
 end
 
-function client_measurements(requests,frames,event,command,readings,route)
+function client_measurements(requests,frames,event,command,readings,route,profile,capability)
     answered=Dict{Tuple,Int}()
     isempty(requests) && return answered
     lastframe=last(frames)
@@ -89,16 +108,30 @@ function client_measurements(requests,frames,event,command,readings,route)
         end
         damage==Set(route.damage) || error("Changed protection violation")
     end
+    if !isnothing(profile)
+        !isnothing(capability) && capability.event==event && capability.seal==profile.seal &&
+            capability.before==profile.before && capability.definition==profile.definition ||
+            error("Foreign count settlement")
+        if capability.status=="settled"
+            totals=capability.values.totals
+            length(totals)==profile.binding[2] && all(x->x isa Int && 0<=x<=length(lastframe),totals) ||
+                error("Mismatched count outputs")
+            for (i,value) in pairs(totals)
+                answered[(:aggregate,length(lastframe),i)]=value
+            end
+        end
+    end
     retained=Dict{Tuple,Int}()
     for (role,sites) in requests, n in sites
         k=(role...,n)
+        first(role)===:aggregate && !haskey(answered,k) && continue
         haskey(answered,k) || error("Missing requested outcome")
         retained[k]=answered[k]
     end
     retained
 end
 
-function client_requests!(knowledge,history,receipt,plan,frame,event,group,answers)
+function client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile)
     isempty(answers) && return
     prev=history.previous
     earlier=prev.answers
@@ -107,12 +140,14 @@ function client_requests!(knowledge,history,receipt,plan,frame,event,group,answe
     # topics, role names or expected failure cases is never a search input.
     clashes=Dict{Tuple,Vector{Int}}()
     blocked=Set((item.purpose,item.rows[1][1],n) for item in values(history.active)
-        if item.purpose!==:terminal for n in item.members)
+        if item.purpose!==:terminal && (item.purpose!==:aggregate ||
+            (!isnothing(profile) && item.binding==profile.binding)) for n in item.members)
     for (k,y) in answers
         haskey(earlier,k) && earlier[k]!=y && k ∉ blocked || continue
         (purpose,value,n)=k
-        a=client_input(frame,n,prev.command,prev.earlier,purpose,value;delta=prev.delta)
-        b=client_input(frame,n,plan.command,prev.command,purpose,value)
+        purpose===:aggregate && (isnothing(prev.profile) || prev.profile.binding!=profile.binding) && continue
+        a=client_input(frame,n,prev.command,prev.earlier,purpose,value;delta=prev.delta,profile=prev.profile)
+        b=client_input(frame,n,plan.command,prev.command,purpose,value;profile)
         push!(get!(Vector{Int},clashes,(purpose,Tuple(a),Tuple(b),earlier[k],y)),n)
     end
     for key in sort!(collect(keys(clashes)))
@@ -121,6 +156,7 @@ function client_requests!(knowledge,history,receipt,plan,frame,event,group,answe
         request=(;events=[prev.event,event],groups=[prev.group,group],dependencies=[prev.before],
             at=2plan.sequence+1,rows=[collect(a),collect(b)],target=[old,new],members,
             purpose,ports=Int[],parent=nothing,failure=nothing)
+        purpose===:aggregate && (request=merge(request,(;profile.binding)))
         push!(receipt.conflicts,(;members,request.events,purpose))
         revision_attempt!(knowledge,history,receipt,request)
     end

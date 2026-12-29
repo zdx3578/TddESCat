@@ -35,7 +35,7 @@ end
 
 # No answer field in a request. Only assigned slots are evaluated. An
 # unmatched key is an explicit gap, never a prediction of the old colour.
-function revision_calls(history,frame,command,invalid,requests)
+function revision_calls(history,frame,command,invalid,requests,profile)
     calls=NamedTuple[]
     unknown=0
     reads=String[]
@@ -52,8 +52,8 @@ function revision_calls(history,frame,command,invalid,requests)
         end
         groups=Dict{Tuple,Vector{Int}}()
         for n in item.members
-            client_available(requests,item,n) || continue
-            values=client_input(frame,n,command,history.previous.command,item.purpose,item.rows[1][1];ports=item.ports)
+            client_available(requests,item,n,profile) || continue
+            values=client_input(frame,n,command,history.previous.command,item.purpose,item.rows[1][1];ports=item.ports,profile)
             inputs=values[vcat(1,item.ports .+ 1)]
             if -1 in inputs
                 unknown+=1
@@ -78,16 +78,16 @@ function revision_calls(history,frame,command,invalid,requests)
 end
 
 function freeze_generated_methods(knowledge,frame,before,command,sequence;decision_record=nothing)
-    requests=revision_clients(decision_record,before,command,frame)
+    requests,profile=revision_clients(decision_record,before,command,frame)
     history=revision_history(knowledge)
     prev=history.previous
     continuous=!isnothing(prev) && before==prev.event && size(frame)==prev.size &&
         sequence==history.sequence+1 && first(command) ∉ (0,7)
     invalid=knowledge.dependencies.invalid
-    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests) :
+    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests,profile) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version=1,before,command,sequence,frozen...)
-    isempty(requests) || (base=merge(base,(;clients=client_signature(requests))))
+    isempty(requests) || (base=merge(base,(;clients=client_signature(requests,profile))))
     (;base...,seal=response_digest(base))
 end
 
@@ -121,7 +121,8 @@ function revision_extension(rows,target,ports)
 end
 
 function revision_scope(r,members,ports)
-    response_digest((;r.at,r.events,r.groups,r.dependencies,r.purpose,members,ports,r.rows,r.target,r.failure,r.parent))
+    basis=(;r.at,r.events,r.groups,r.dependencies,r.purpose,members,ports,r.rows,r.target,r.failure,r.parent)
+    response_digest(r.purpose===:aggregate ? merge(basis,(;r.binding)) : basis)
 end
 
 # Publish an invocation only if it actually regenerated the requested

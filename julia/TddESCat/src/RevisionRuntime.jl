@@ -37,13 +37,14 @@ function revision_refutation!(knowledge,history,receipt,item,plan,event,group,qu
     repair=(;events=[item.events;event],groups=[item.groups;group],dependencies=deps,
         at=2plan.sequence+1,rows=[item.rows;[query]],target=[item.target;actual],members,
         item.purpose,ports=prior,parent=item.method,failure)
+    item.purpose===:aggregate && (repair=merge(repair,(;item.binding)))
     revision_attempt!(knowledge,history,receipt,repair)
 end
 
 # Members with the same demonstration stay grouped. If their outputs
 # diverge, withdraw just the affected projection and use each distinct
 # counterexample once. The held-out result is never silently re-labelled.
-function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible,answers)
+function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible,answers,profile)
     lost=Dict{String,Vector{Int}}()
     for call in plan.calls
         id=call.id
@@ -55,12 +56,12 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             status=:unknown
             actual=nothing
             query=()
-            if valid
+            if valid && (item.purpose!==:aggregate || haskey(answers,(:aggregate,item.rows[1][1],n)))
                 actual=item.purpose===:terminal ? revision_at(after,n) :
                     answers[(item.purpose,item.rows[1][1],n)]
                 status=call.expected==actual ? :supported : :refuted
                 if status===:refuted
-                    query=Tuple(client_input(frame,n,plan.command,history.previous.command,item.purpose,item.rows[1][1]))
+                    query=Tuple(client_input(frame,n,plan.command,history.previous.command,item.purpose,item.rows[1][1];profile))
                 end
             end
             push!(get!(Vector{Int},outcomes,(status,actual,query)),n)
@@ -69,13 +70,13 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             (status,actual,query)=key
             members=outcomes[key]
             proposed=!isnothing(call.method)
-            unseen=proposed && valid && item.unseen
-            new_role=proposed && valid && item.new_role
+            unseen=proposed && status!==:unknown && item.unseen
+            new_role=proposed && status!==:unknown && item.new_role
             use=(;id,call.method,call.generation,call.purpose,call.expected,actual,status,unseen,new_role,members)
             new_role && (use=merge(use,(;item.cross_purpose)))
             push!(receipt.uses,use)
             if status===:supported
-                row=client_input(frame,first(members),plan.command,history.previous.command,item.purpose,item.rows[1][1])
+                row=client_input(frame,first(members),plan.command,history.previous.command,item.purpose,item.rows[1][1];profile)
                 witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
             elseif status===:refuted
                 append!(get!(Vector{Int},lost,id),members)
@@ -126,13 +127,13 @@ function discover_revision_requests!(knowledge,history,receipt,plan,frame,after,
 end
 
 function settle_generated_methods!(knowledge,plan,frame,after,event,group;
-        boundary=:continuous,generated_reads=nothing,generated_route=nothing,frames=(after,),decision_record=nothing)
+        boundary=:continuous,generated_reads=nothing,generated_route=nothing,frames=(after,),decision_record=nothing,capability=nothing)
     history=revision_history(knowledge)
     history.sequence<plan.sequence || error("Duplicate revision settlement")
     response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Changed revision request")
-    requests=revision_clients(decision_record,plan.before,plan.command,frame)
-    (isempty(requests) ? !haskey(plan,:clients) : plan.clients==client_signature(requests)) &&
+    requests,profile=revision_clients(decision_record,plan.before,plan.command,frame)
+    (isempty(requests) ? !haskey(plan,:clients) : plan.clients==client_signature(requests,profile)) &&
         last(frames)==after || error("Changed method callers")
     mark_cognitive_write!(:knowledge)
     prev=history.previous
@@ -144,9 +145,9 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         history.sequence+1==plan.sequence && prev.event ∉ invalid
     receipt=(;version=1,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
-    answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route) :
+    answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route,profile,capability) :
         Dict{Tuple,Int}()
-    settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers)
+    settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
     for id in sort!(collect(keys(history.active)))
         if !continuous || id in invalid
             item=pop!(history.active,id)
@@ -164,10 +165,10 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         end
         if continuous && independent && !isnothing(prev.group)
             discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta)
-            prev.group==group || client_requests!(knowledge,history,receipt,plan,frame,event,group,answers)
+            prev.group==group || client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile)
         end
         earlier=continuous ? prev.command : nothing
-        previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers)
+        previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers,profile)
     end
     knowledge.constructions.method_tasks[REVISION_HISTORY]=merge(history,(;previous,plan.sequence))
     receipt
@@ -185,7 +186,7 @@ function verify_revision_history(k,history)
         entry=get(index.owners,id,nothing)
         !isnothing(entry) && id==expected==t.id && !isempty(t.members) &&
             issorted(t.members) && allunique(t.members) && issubset(t.members,t.initial) &&
-            all(i->1<=i<=prod(h.size),t.initial) && t.scope==scope &&
+            all(i->1<=i<=(t.purpose===:aggregate ? t.binding[2] : prod(h.size)),t.initial) && t.scope==scope &&
             entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
             0<t.at==first(t.order)<=2history.sequence+1 && last(t.order)>0 && t.functor==method_functor(t.new,length(first(t.rows))) ||
             error("Corrupt revision reader")

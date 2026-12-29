@@ -58,6 +58,7 @@ function clients()
     later=tick(2;hold=true,pulse=true)
     @test any(x->x.status===:supported && x.purpose===:protection && x.actual==0 &&
         x.expected==0 && x.new_role && x.cross_purpose,later.uses)
+    @test T.verify_revision_tasks(T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k)))))
     missed=tick(2)
     @test all(x->x.purpose!==:protection,missed.uses)
     @test T.verify_revision_tasks(T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k)))))
