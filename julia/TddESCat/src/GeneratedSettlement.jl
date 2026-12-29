@@ -20,7 +20,7 @@ end
 function revision(knowledge,entry,record;include_valid=false)
     p=get(record,"generated_route",nothing)
     isnothing(p) && return nothing
-    p.version==2 && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
+    p.version in (2,3) && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
         p.scope==semantic_hash(p.reads) && issorted(p.reads) && allunique(p.reads) ||
         error("Mismatched source scope on generated route")
     isempty(p.reads) && return nothing
@@ -83,7 +83,7 @@ end
 function clear!(book)
     book.anchor=""
     book.live=nothing
-    for table in (book.pending,book.stats,book.failed,book.returned,book.attempted,book.paid)
+    for table in (book.pending,book.stats,book.opportunities,book.failed,book.returned,book.attempted,book.paid)
         empty!(table)
     end
 end
@@ -175,6 +175,7 @@ function settle!(book,order,before,resulting)
     end
     withdrawn=!isnothing(p) && status in ("violated","refuted") ? p.proof : nothing
     isnothing(withdrawn) || (book.failed[withdrawn]=event)
+    boundary || get(order,:version,2)<3 || account!(book,order,checks,event)
     uses=feedback(book,order,checks,event,boundary,actual.available_actions)
     handoff=(;status,opened)
     book.last=event

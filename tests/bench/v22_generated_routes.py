@@ -67,6 +67,9 @@ def verify(sequence):
         reject(i, lambda t: t["decision"]["generated_route"]["rebind"].update(status="refused"))
         if issue["rebind"]["status"] == "natural":
             reject(i, lambda t: t["decision"]["generated_route"]["rebind"].update(failures=[[4, 1, 1, 2]]))
+        if "rested" in issue:
+            reject(i, lambda t: t["decision"]["generated_route"].pop("rested"))
+            reject(i, lambda t: t["decision"]["generated_route"]["rested"].append({"event": "future"}))
         if issue.get("companion"):
             reject(i, lambda t: t["decision"]["generated_route"].update(companion=False))
             reject(i, lambda t: t["decision"]["generated_route"].pop("companion"))
