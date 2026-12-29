@@ -1,0 +1,27 @@
+{
+  "registered": "2026-12-30T07:29:58+08:00",
+  "kind": "historical independent audit only",
+  "archive": "29-phase-holdout-intent.json",
+  "archive_sha256": "5fa317bcac1f7bca27037ac494571179e6837ae425d843e267a43d0e79e13a9e",
+  "archive_cohort": "legacy",
+  "archive_cases": 25,
+  "archive_commands": 7500,
+  "ordinary": "29-guard-sources.json",
+  "ordinary_sha256": "b4418f8d4787ae970545b1f851aa5175f298b3864568742c2d18334483fc394e",
+  "ordinary_cases": 3,
+  "ordinary_commands": 150,
+  "known": "All old records are historical. One legacy ar25 development pass of 300 steps and replay verified chronology before locking this observer. Do not claim a blinded outcome. Reference comparison follows independent measurement.",
+  "rule_sha256": {
+    "scripts/v22_object_recurrence.py": "7e5896492b56f872a686e2d488b6e7ecdcf5e156c69eebc0231d15a599d17718",
+    "tests/bench/v22_object_recurrence.py": "f8d672a6360f992101e3e771c5519220ba356bac92fa3bde33c91b9dd0548079"
+  },
+  "unit": "one original paid occurrence and its exact multi-site ordered operation, regardless of later outcome",
+  "return": "first later issued full command match with the complete original group at the same pre-colour but a different outside picture, before history loss; first occasion is consumed even on a refusal or boundary",
+  "grade": "Keep terminal and ordered outcomes distinct. Mark a full source binding only with signed equal output and the source occurrence in every member's support. A shorter window is unresolved for the old process. Separate current signed member errors, deduplicated positions and complete groups.",
+  "interventions": "Remove the unique failed member, exchange two different correctly answered roles on the same prior, test necessary original external ports and retain legal alternatives.",
+  "unknown": "Trace each original unobserved phase to first matching full command and pre-colour. Missing phase never serves as a positive or negative label and a later paid use does not retroactively settle it.",
+  "identity": false,
+  "causality": false,
+  "control": false,
+  "new_sdk": false
+}
