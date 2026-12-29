@@ -71,6 +71,8 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_rebind_archive.", "test_v22_rebind_trials.", "test_v22_branch_dependency.",
           "test_v22_dispatch_continuations.", "test_v22_dispatch_meeting.", "test_v22_dispatch_paths.",
           "test_v22_dispatch_schedule.", "test_v22_public_control_protocol.",
+          "test_v22_public_control_forks.", "test_v22_public_control_measure.", "test_v22_public_control_prior.",
+          "test_v22_public_control_sources.", "test_v22_public_control_study.",
           "test_v22_domain_reads.", "test_v22_domain_trials.", "test_v22_domain_evidence.",
           "test_v22_dispatch_readers.", "test_v22_purpose_followers.", "test_v22_purpose_influence.",
           "test_v22_purpose_readers.",

@@ -1,13 +1,29 @@
 """Rebuild diagnostic consumption from the worker protocol and its actual readers."""
 
 from collections import Counter, defaultdict, deque
+from hashlib import sha256
 import json
 from math import isfinite
+
+
+CONSUMER_READS_VERSION = 1
+# The one combined producer that validated physical calls but overwrote the
+# consumer_reads column while constructing its window summary.
+LEGACY_COMBINED = "c29594c65600408ab04b87001bdd32e858b4666e2ac2fce457fc2fc2aed425bc"
 
 
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+def published_delivery(computed, producer):
+    """Project an independently verified dual-protocol result to its pinned historical wire format."""
+    require("followups" in computed and "consumer_reads" in computed, "Missing physical consumer replay")
+    if sha256(producer).hexdigest() == LEGACY_COMBINED:
+        return {key: value for key, value in computed.items() if key != "consumer_reads"}
+    require(b"\nCONSUMER_READS_VERSION = 1\n" in producer, "Unknown combined review protocol")
+    return dict(computed, consumer_reads_version=CONSUMER_READS_VERSION)
 
 
 def audit_delivery(rows, enabled, *, outcomes=False, followups=False, public=None):
@@ -226,7 +242,7 @@ def audit_delivery(rows, enabled, *, outcomes=False, followups=False, public=Non
         for manifest, choice in outcomes_by_window.items():
             if tasks.get(choice["window"], {}).get("manifest") != manifest and choice["status"] != "rechecked":
                 choice["status"] = "window_superseded"
-        extra = dict(followups=list(outcomes_by_window.values()),
+        extra.update(followups=list(outcomes_by_window.values()),
                      outcome_counts=dict(Counter(x["status"] for x in outcomes_by_window.values())),
                      advanced_rechecks=sum(x["reason"] == "advanced" and x["status"] == "rechecked"
                                            for x in outcomes_by_window.values()))

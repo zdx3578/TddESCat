@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-from scripts.v21_review_delivery import audit_delivery
+from scripts import v19_reflection_audit as reflection, v21_review_delivery as reports
+from scripts.v21_review_delivery import audit_delivery, published_delivery
 from tddesc_tools.deep_review import inspect
 from tddesc_tools.review_service import ReviewService
 from tests.python import test_v21_review_delivery as delivery
@@ -63,6 +64,65 @@ class ReviewConsumers(TestCase):
             next(r for r in changed if r["kind"] == "owner_followup")["evidence"].update(attrs)
             with self.assertRaises(ValueError):
                 self.audit(changed)
+
+    def test_window_outcomes_preserve_the_independent_owner_consumer(self):
+        rows = self.owner(True)
+        rows[0].update(review_outcomes_version=1)
+        value = audit_delivery(rows, True, followups=True, outcomes=True, public=self.review.public)
+        self.assertEqual(value["followups"], [])
+        self.assertEqual(value["consumer_reads"][0]["reader"], "owner_followup")
+        self.assertEqual(value["consumer_reads"][0]["evidence"]["owners"], [3, 4])
+        self.assertEqual(value["readers"], {"owner_followup": 1})
+        rows = [r for r in rows if r["kind"] not in ("owner_followup", "review_read")]
+        with self.assertRaises(ValueError):
+            audit_delivery(rows, True, followups=True, outcomes=True, public=self.review.public)
+
+    def test_original_and_new_combined_producers_have_one_unambiguous_format(self):
+        rows = self.pair(True)
+        rows[0].update(review_outcomes_version=1)
+        computed = audit_delivery(rows, True, outcomes=True, followups=True, public=self.review.public)
+        self.assertEqual(computed["consumer_reads"][0]["inputs"], [2, 1])
+        self.assertEqual(computed["first_reads"], 2)
+        legacy = "d1d9957ca2f364f93cb8be3c58db905b927479be"
+        old = reflection.delivery_format(legacy, computed)
+        self.assertNotIn("consumer_reads", old)
+        self.assertNotIn("consumer_reads_version", old)
+        writer = Path(reports.__file__).read_bytes()
+        new = published_delivery(computed, writer)
+        self.assertEqual(new["consumer_reads_version"], 1)
+        self.assertEqual(new["consumer_reads"], computed["consumer_reads"])
+        self.assertEqual({k: new[k] for k in old}, old)
+        self.assertRaises(ValueError, published_delivery, old, writer)
+        self.assertRaises(ValueError, published_delivery, computed, b"unversioned")
+
+    def test_reopen_legacy_without_backfill_and_reject_downgrade_or_forged_first_read(self):
+        rows = self.pair()
+        rows[0].update(review_outcomes_version=1, implementation="c"*40, checker="checker",
+                       config="cfg", build="source")
+        origin = dict(implementation_commit="c"*40, config_sha256="cfg", solver_source_sha256="source",
+                      introspection_log="ledger")
+        self.enterContext(patch.object(reflection, "original_run_status", return_value=origin))
+        self.enterContext(patch.object(reflection, "ledger", return_value=(rows, "seal")))
+        events = [dict(event="reset", action=[0, -1, -1]), dict(event="after", action=[2, -1, -1])]
+        actual = audit_delivery(rows, True, outcomes=True, followups=True, public=self.review.public)
+        legacy = reflection.delivery_format("d1d9957ca2f364f93cb8be3c58db905b927479be", actual)
+        new = published_delivery(actual, Path(reports.__file__).read_bytes())
+        audit = dict(implementation="c"*40, source_sha256="source", checker="checker", config="cfg",
+                     ledger_sha256="seal", ordinary=1, resets=1)
+        for expected in (legacy, new):
+            with patch.object(reflection, "delivery_format", return_value=expected.copy()):
+                for original in (legacy, new):
+                    submitted = dict(audit, review_delivery=dict(original, unread_reset_dispatches=[]))
+                    if original is not expected:
+                        self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, submitted, events)
+                        continue
+                    saved = deepcopy(submitted)
+                    reopened = reflection.reopen_consumers(self.review.public, submitted, events)
+                    self.assertIs(reopened["published"], expected is new)
+                    self.assertEqual(reopened["reads"][0]["reader"], "reset_boundary")
+                    self.assertEqual(saved, submitted)
+                    submitted["review_delivery"]["first_reads"] += 1
+                    self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, submitted, events)
 
     def test_shared_tuple_requires_two_distinct_mutable_maps(self):
         rows = self.owner(True)
