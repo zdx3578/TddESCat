@@ -1658,7 +1658,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             methods.sequence==event["sequence"] || error("Mismatched revision receipt")
         check_record["generated_methods"]=settle_generated_methods!(knowledge,methods,last(obs.frames),
             last(resulting.observation.frames),event["event_id"],confirmation_group(confirmations.seen,event["event_id"]);
-            boundary=boundary.history,generated_reads=get(check_record,"generated_reads",nothing),
+            boundary=boundary.history,frames=resulting.observation.frames,decision_record,
+            generated_reads=get(check_record,"generated_reads",nothing),
             generated_route=get(check_record,"generated_route",nothing))
     end
     execution_stage!("persist_check")
@@ -2218,7 +2219,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         check_method_permission(index,methods,before,action_key(action))
         if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
             methods==freeze_generated_methods(context.knowledge,last(obs.frames),before,methods.command,
-                methods.sequence) || error("Revision reads no longer authorized")
+                methods.sequence;decision_record=record) || error("Revision reads no longer authorized")
         end
     end
     check_member_permissions(index,record,action,before;obs,known)

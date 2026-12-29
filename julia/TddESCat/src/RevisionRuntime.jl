@@ -1,11 +1,14 @@
 # Each confirmation group votes at most once for an independent method.
 # Multiple consumers of the same demonstration can never prove each other.
-function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual)
+function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site)
     item.checked && return
     history.active[item.id]=merge(item,(;checked=true))
     item.origin===:generated && return
     deps=sort!(unique(String[item.dependencies;item.groups;group;plan.before]))
-    r=(;item.at,item.scope,item.events,test=event,issued=2plan.sequence,settled=2plan.sequence+1,
+    # The result at this one member is the witness. Other members, even
+    # those with the same pre-action read, retain their separate verdicts.
+    scope=response_digest((;reader=item.scope,site))
+    r=(;item.at,scope,item.events,test=event,issued=2plan.sequence,settled=2plan.sequence+1,
         item.old,item.new,item.rows,item.target,query,actual,item.ports,phase=:before,effect=:pure,
         dependencies=deps,item.purpose,item.failure)
     revision_verdict(r)===:observed || error("Invalid independent witness")
@@ -40,7 +43,7 @@ end
 # Members with the same demonstration stay grouped. If their outputs
 # diverge, withdraw just the affected projection and use each distinct
 # counterexample once. The held-out result is never silently re-labelled.
-function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible)
+function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible,answers)
     lost=Dict{String,Vector{Int}}()
     for call in plan.calls
         id=call.id
@@ -53,10 +56,11 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             actual=nothing
             query=()
             if valid
-                actual=revision_at(after,n)
+                actual=item.purpose===:terminal ? revision_at(after,n) :
+                    answers[(item.purpose,item.rows[1][1],n)]
                 status=call.expected==actual ? :supported : :refuted
                 if status===:refuted
-                    query=Tuple(revision_observation(frame,n,plan.command,history.previous.command))
+                    query=Tuple(client_input(frame,n,plan.command,history.previous.command,item.purpose,item.rows[1][1]))
                 end
             end
             push!(get!(Vector{Int},outcomes,(status,actual,query)),n)
@@ -67,11 +71,12 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             proposed=!isnothing(call.method)
             unseen=proposed && valid && item.unseen
             new_role=proposed && valid && item.new_role
-            push!(receipt.uses,(;id,call.method,call.generation,call.purpose,call.expected,actual,
-                status,unseen,new_role,members))
+            use=(;id,call.method,call.generation,call.purpose,call.expected,actual,status,unseen,new_role,members)
+            new_role && (use=merge(use,(;item.cross_purpose)))
+            push!(receipt.uses,use)
             if status===:supported
-                row=revision_observation(frame,first(members),plan.command,history.previous.command)
-                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual)
+                row=client_input(frame,first(members),plan.command,history.previous.command,item.purpose,item.rows[1][1])
+                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
             elseif status===:refuted
                 append!(get!(Vector{Int},lost,id),members)
                 revision_refutation!(knowledge,history,receipt,item,plan,event,group,collect(query),
@@ -121,11 +126,14 @@ function discover_revision_requests!(knowledge,history,receipt,plan,frame,after,
 end
 
 function settle_generated_methods!(knowledge,plan,frame,after,event,group;
-        boundary=:continuous,generated_reads=nothing,generated_route=nothing)
+        boundary=:continuous,generated_reads=nothing,generated_route=nothing,frames=(after,),decision_record=nothing)
     history=revision_history(knowledge)
     history.sequence<plan.sequence || error("Duplicate revision settlement")
     response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Changed revision request")
+    requests=revision_clients(decision_record,plan.before,plan.command,frame)
+    (isempty(requests) ? !haskey(plan,:clients) : plan.clients==client_signature(requests)) &&
+        last(frames)==after || error("Changed method callers")
     mark_cognitive_write!(:knowledge)
     prev=history.previous
     invalid=knowledge.dependencies.invalid
@@ -136,7 +144,9 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         history.sequence+1==plan.sequence && prev.event ∉ invalid
     receipt=(;version=1,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
-    settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent)
+    answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route) :
+        Dict{Tuple,Int}()
+    settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers)
     for id in sort!(collect(keys(history.active)))
         if !continuous || id in invalid
             item=pop!(history.active,id)
@@ -154,9 +164,10 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         end
         if continuous && independent && !isnothing(prev.group)
             discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta)
+            prev.group==group || client_requests!(knowledge,history,receipt,plan,frame,event,group,answers)
         end
         earlier=continuous ? prev.command : nothing
-        previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier)
+        previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers)
     end
     knowledge.constructions.method_tasks[REVISION_HISTORY]=merge(history,(;previous,plan.sequence))
     receipt
@@ -166,6 +177,7 @@ function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
+    allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active
         scope=revision_scope(t,t.initial,t.ports)
         program=term_shape(t.new)
@@ -174,8 +186,8 @@ function verify_revision_history(k,history)
         !isnothing(entry) && id==expected==t.id && !isempty(t.members) &&
             issorted(t.members) && allunique(t.members) && issubset(t.members,t.initial) &&
             all(i->1<=i<=prod(h.size),t.initial) && t.scope==scope &&
-            entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation) &&
-            0<t.at<=2history.sequence+1 && t.functor==method_functor(t.new,length(first(t.rows))) ||
+            entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
+            0<t.at==first(t.order)<=2history.sequence+1 && last(t.order)>0 && t.functor==method_functor(t.new,length(first(t.rows))) ||
             error("Corrupt revision reader")
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)

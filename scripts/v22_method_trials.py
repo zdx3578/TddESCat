@@ -162,5 +162,8 @@ def execute(ctx):
     require(pop == population(), "source changed")
     removed = withdrawal(lineage)
     save(ctx.output/"withdrawals.json", removed)
+    from scripts.v22_revision_study import revision_trials
+    revisions = revision_trials(ctx, pop)
     return dict(scope=PURPOSE, started=start, archive=pop["archive"], lineage=lineage, graph=graph,
+                observed_revisions=revisions,
                 committed_generations=len(lineage), withdrawal_checks=len(removed), control=False)

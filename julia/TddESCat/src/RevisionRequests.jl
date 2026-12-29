@@ -19,7 +19,7 @@ function revision_observation(frame,n,command,earlier;delta=nothing,ports=1:REVI
             values[2]=revision_command(command)
         elseif i==REVISION_WIDTH-1
             isnothing(earlier) || (values[i+1]=revision_command(earlier))
-        else
+        elseif i<REVISION_WIDTH
             dr,dc=REVISION_OFFSETS[i-1]
             1<=row+dr<=h && 1<=col+dc<=w && (values[i+1]=at(n+dr*w+dc))
         end
@@ -35,11 +35,13 @@ end
 
 # No answer field in a request. Only assigned slots are evaluated. An
 # unmatched key is an explicit gap, never a prediction of the old colour.
-function revision_calls(history,frame,command,invalid)
+function revision_calls(history,frame,command,invalid,requests)
     calls=NamedTuple[]
     unknown=0
     reads=String[]
-    for id in sort!(collect(keys(history.active)))
+    # Evidence names never break ties. Several members can validate an
+    # edit together, and chronology decides which one first witnesses it.
+    for id in sort!(collect(keys(history.active));by=id->history.active[id].order)
         item=history.active[id]
         id in invalid && continue
         f=item.functor
@@ -50,7 +52,8 @@ function revision_calls(history,frame,command,invalid)
         end
         groups=Dict{Tuple,Vector{Int}}()
         for n in item.members
-            values=revision_observation(frame,n,command,history.previous.command;ports=item.ports)
+            client_available(requests,item,n) || continue
+            values=client_input(frame,n,command,history.previous.command,item.purpose,item.rows[1][1];ports=item.ports)
             inputs=values[vcat(1,item.ports .+ 1)]
             if -1 in inputs
                 unknown+=1
@@ -60,7 +63,7 @@ function revision_calls(history,frame,command,invalid)
         end
         for key in sort!(collect(keys(groups)))
             members=groups[key]
-            values=fill(-1,REVISION_WIDTH)
+            values=fill(-1,f.width)
             values[vcat(1,item.ports .+ 1)].=key
             expected=get(keys_seen,revision_key(f,values),nothing)
             if isnothing(expected)
@@ -74,15 +77,17 @@ function revision_calls(history,frame,command,invalid)
     (;calls,unknown,reads=sort!(unique!(reads)))
 end
 
-function freeze_generated_methods(knowledge,frame,before,command,sequence)
+function freeze_generated_methods(knowledge,frame,before,command,sequence;decision_record=nothing)
+    requests=revision_clients(decision_record,before,command,frame)
     history=revision_history(knowledge)
     prev=history.previous
     continuous=!isnothing(prev) && before==prev.event && size(frame)==prev.size &&
         sequence==history.sequence+1 && first(command) ∉ (0,7)
     invalid=knowledge.dependencies.invalid
-    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid) :
+    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version=1,before,command,sequence,frozen...)
+    isempty(requests) || (base=merge(base,(;clients=client_signature(requests))))
     (;base...,seal=response_digest(base))
 end
 
@@ -136,7 +141,7 @@ function revision_attempt!(knowledge,history,receipt,request)
     generation=0
     method=definition=invocation=nothing
     origin=isnothing(parent) ? :literal : :correction
-    unseen=new_role=false
+    unseen=new_role=cross_purpose=false
     teaching=String[]
     width=length(first(rows))
     generated=nothing
@@ -150,6 +155,7 @@ function revision_attempt!(knowledge,history,receipt,request)
         teaching=proof.rule.roots
         unseen=all(x->x.ports!=selected,(proof.a,proof.b))
         new_role=all(x->get(x,:purpose,nothing)!=purpose,(proof.a,proof.b))
+        cross_purpose=new_role && get(proof.a,:purpose,nothing)!=get(proof.b,:purpose,nothing)
         generation=call.generation
         method=id
         definition=call.definition
@@ -172,9 +178,10 @@ function revision_attempt!(knowledge,history,receipt,request)
     id="revision-reader/"*response_digest((;scope,method,events,invocation,program=term_shape(term)))
     id in index.invalid && return
     reads=isnothing(invocation) ? roots : [roots;invocation]
-    register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation);reads)
-    program=(;request...,id,scope,initial=members,ports=selected,origin,method,definition,invocation,
-        generation,unseen,new_role,teaching,old,new=term,functor,checked=false)
+    order=(at,1+length(receipt.repairs))
+    register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation,order);reads)
+    program=(;request...,id,scope,order,initial=members,ports=selected,origin,method,definition,invocation,
+        generation,unseen,new_role,cross_purpose,teaching,old,new=term,functor,checked=false)
     history.active[id]=program
     push!(receipt.repairs,(;id,scope,method,definition,invocation,generation,purpose,origin,
         events,groups,members,ports=selected,program=term_shape(term),parent,failure,unseen,new_role))

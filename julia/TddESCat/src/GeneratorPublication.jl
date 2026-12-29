@@ -100,6 +100,7 @@ end
 include("GeneratorLineage.jl")
 include("RevisionPublication.jl")
 include("RevisionRequests.jl")
+include("RevisionClients.jl")
 include("RevisionRuntime.jl")
 include("CoverReaderRevisions.jl")
 include("ReceiptGuardReaders.jl")

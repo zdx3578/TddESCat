@@ -41,7 +41,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
-          "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_finite_capabilities.",
+          "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
           "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.",
           "test_v22_special_effects.",
           "test_v22_response_calibration.",
