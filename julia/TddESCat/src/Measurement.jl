@@ -527,7 +527,7 @@ function numeric_guard_schedule(f,negatives,batch=nothing)
     NumericGuardSchedule(anchors,visits,opportunities)
 end
 
-function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
+function numeric_cover_plan(f,answers,batch)
     length(answers)==length(f.order) && numeric_cover_domain(f,batch) || return
     negatives=String[]
     for event in f.order
@@ -547,6 +547,16 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     end
     count_work!("numeric_cover_proof_opportunities",plan.opportunities)
     count_work!("numeric_cover_guard_visits",length(plan.visits))
+    return plan
+end
+
+function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
+    plan=numeric_cover_plan(f,answers,batch)
+    isnothing(plan) || apply_numeric_plan!(f,term,plan,source,batch)
+    return nothing
+end
+
+function apply_numeric_plan!(f,term,plan,source,batch)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
@@ -632,12 +642,20 @@ mutable struct NumericSeedBatch
     patterns::Dict{Vector{Pair{String,Symbol}},Vector{NumericSeed}}
     reuses::Int
     projected::Int
+    completed::Int
+    partitions::Int
     same_cardinality::Union{Nothing,Bool}
     vocabulary::Union{Nothing,Set{NumericAtom}}
     eligible::Dict{String,Vector{NumericAtom}}
     images::Union{Nothing,GuardImages}
 end
-NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing,nothing,Dict(),nothing)
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,0,0,nothing,nothing,Dict(),nothing)
+
+function report_singleton_work!(seeds)
+    seeds isa NumericSeedBatch || return
+    seeds.completed>0 && count_work!("numeric_completed_singletons",seeds.completed)
+    seeds.partitions>0 && count_work!("numeric_partition_singletons",seeds.partitions)
+end
 
 # The batch lives only while the observation prefix and language are
 # fixed. Terms can disagree about positives and negatives, while sharing
@@ -659,7 +677,23 @@ function eligible_numeric_atoms(f,event,seeds)
     return atoms
 end
 
-function seed_singletons!(f,term,claim,source,seeds)
+# A completed ordinary seed is already scheduled. A cover-only claim
+# still needs its ordinary promotion, and an unfinished claim must read
+# its missing rows even if another term has an identical partition.
+function issued_singleton!(f,term,atom,source,seeds,initial=nothing)
+    guard=(atom,)
+    current=get(f.claims,(term,guard),nothing)
+    if isnothing(current)
+        isnothing(initial) || (seeds.projected+=1)
+    elseif !get(current,:cover_only,false) && length(current.answers)>=length(f.order)
+        seeds.completed+=1
+        return current.answers
+    end
+    key=schedule_numeric!(f,term,guard;immediate=true,source,projection=seeds,initial_answers=initial)
+    return f.claims[key].answers
+end
+
+function seed_singletons!(f,term,claim,source,seeds,plan=nothing)
     keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
         # The ordered observation prefix owns witness priority. Reopening a
         # checkpoint can move a colliding answer to a different bucket.
@@ -670,13 +704,28 @@ function seed_singletons!(f,term,claim,source,seeds)
         if !isnothing(cached)
             seeds.reuses+=1
             for (atom,answers) in cached
-                !haskey(f.claims,(term,(atom,))) && (seeds.projected+=1)
-                schedule_numeric!(f,term,(atom,);immediate=true,source,initial_answers=answers)
+                issued_singleton!(f,term,atom,source,seeds,answers)
             end
             return
         end
     end
     planned=isnothing(keyset) ? nothing : NumericSeed[]
+    # A complete positive/negative partition already visited every
+    # sufficient singleton in first-witness order. Keep joint proofs and
+    # alias handling separate from the ordinary grammar.
+    if !isnothing(plan) && !isnothing(planned)
+        seeds.partitions+=1
+        for (i,j) in plan.visits
+            guard=plan.anchors[i][2].alternatives[j].guard
+            guard isa Tuple{NumericAtom} || continue
+            atom=only(guard)
+            member_alias(f,atom...,seeds) && continue
+            answers=issued_singleton!(f,term,atom,source,seeds)
+            push!(planned,(atom,answers))
+        end
+        seeds.patterns[keyset]=planned
+        return
+    end
     negatives = [f.rows[e].state.features for e in f.order if get(claim.answers,e,nothing)==:counterexample]
     seen=Set{NumericAtom}()
     for event in f.order
@@ -805,6 +854,12 @@ end
 function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
     claim = f.claims[(term,())]
     any(==(:counterexample),values(claim.answers)) || return
+    if NUMERIC_GUARD_COVER[] && !isnothing(batch) && seeds isa NumericSeedBatch
+        plan=numeric_cover_plan(f,claim.answers,batch)
+        seed_singletons!(f,term,claim,source,seeds,isnothing(batch.index) ? nothing : plan)
+        isnothing(plan) || apply_numeric_plan!(f,term,plan,source,batch)
+        return
+    end
     seed_singletons!(f,term,claim,source,seeds)
     NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source,batch)
 end
@@ -893,6 +948,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     for term in f.terms
         seed_numeric_guards!(f,term;batch,seeds)
     end
+    report_singleton_work!(seeds)
     return true
 end
 
@@ -1046,6 +1102,7 @@ function advance_numeric!(f,work;source=nothing)
         length(claim.answers) < length(f.order) && push!(f.work,key)
         length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source,batch,seeds)
     end
+    report_singleton_work!(seeds)
     return f
 end
 

@@ -969,3 +969,61 @@ end
         @test f.claims[key]===original
     end
 end
+
+@testset "完整数值分区共用有序单条件，未完队列与覆盖接管各自处理" begin
+    T=TddESCat
+    function prepared(mask,mode)
+        f=T.ScalarFrontier()
+        for (i,features) in enumerate((Dict("a"=>0,"b"=>0,"latent"=>1),Dict("b"=>1,"a"=>0),
+                Dict("a"=>1,"b"=>0),Dict("a"=>1,"b"=>1),Dict("a"=>1)))
+            e="e$i"
+            push!(f.order,e)
+            state=(;features,slots=Dict{String,Int}())
+            guard_input=mode==:missing && i==3 ? nothing : (instance="unit",meters=())
+            f.rows[e]=(;state,before=0,after=Int(!iszero(mask & (1<<(i-1)))),phase=:final,guard_input)
+        end
+        append!(f.literals,[("b",0),("a",1),("b",1),("a",0)])
+        for code in (0,1,2)
+            T.remember_term!(f,T.ScalarProgram(code);immediate=true)
+        end
+        T.schedule_numeric!(f,f.terms[1],(("b",0),);immediate=true)
+        T.schedule_numeric!(f,f.terms[2],(("a",1),))
+        T.schedule_numeric!(f,f.terms[3],(("a",0),);immediate=true,cover_only=true)
+        if mode==:partial
+            delete!(f.claims[(first(f.terms),())].answers,"e3")
+        end
+        f
+    end
+    Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>true) do
+        skipped=0
+        for mode in (:direct,:fork,:missing,:partial), mask in 1:30
+            ref=prepared(mask,mode)
+            original=deepcopy(ref)
+            source=mode==:fork ? prepared(mask,mode) : nothing
+            trial=isnothing(source) ? prepared(mask,mode) : T.advanced_numeric_frontier(source,0)
+            seeds=T.NumericSeedBatch()
+            batch=T.numeric_partition_batch()
+            for term in trial.terms
+                T.seed_numeric_guards!(ref,term)
+                T.seed_numeric_guards!(trial,term;source,batch,seeds)
+            end
+            @test ref.work==trial.work
+            @test isequal(ref.claims,trial.claims)
+            @test all(collect(c.answers)==collect(ref.claims[k].answers) for (k,c) in trial.claims)
+            @test collect(keys(ref.claims))==collect(keys(trial.claims))
+            if mode in (:direct,:fork)
+                @test seeds.partitions==1 && seeds.reuses==2
+                @test isempty(seeds.eligible)
+            elseif mode==:missing
+                @test seeds.partitions==0 && !isempty(seeds.eligible)
+            else
+                @test seeds.reuses==1
+            end
+            if !isnothing(source)
+                @test original.work==source.work && isequal(original.claims,source.claims)
+            end
+            skipped+=seeds.completed
+        end
+        @test skipped>0
+    end
+end
