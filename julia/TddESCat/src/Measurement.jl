@@ -1739,18 +1739,18 @@ mutable struct RelationNumericInputs
 end
 RelationNumericInputs()=RelationNumericInputs(IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),nothing,Dict{Tuple,String}())
 
-function relation_numeric_scene!(inputs,frame,groups,meters)
+function relation_numeric_scene!(inputs,frame,groups,meters;trial=false)
     previous=inputs.scene
     bindings=Tuple(meters)
     if !isnothing(previous) && previous.source===frame && previous.pixels==frame &&
             previous.bindings==bindings && length(groups)==length(previous.members) &&
             all(previous.members[i]===groups[i] && previous.cells[i]==groups[i] for i in eachindex(groups))
-        count_work!("relation_numeric_scene_reuses")
+        count_work!(trial ? "trial_numeric_scene_reuses" : "relation_numeric_scene_reuses")
         return previous.readings
     end
     readings=meter_role_projection(frame,groups,meters)
     inputs.scene=(;source=frame,pixels=copy(frame),bindings,members=copy(groups),cells=copy.(groups),readings)
-    count_work!("relation_numeric_scene_builds")
+    count_work!(trial ? "trial_numeric_scene_builds" : "relation_numeric_scene_builds")
     return readings
 end
 
