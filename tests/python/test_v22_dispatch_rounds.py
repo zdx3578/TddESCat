@@ -44,3 +44,14 @@ class RoundTests(TestCase):
             self.assertRaises(ValueError, expose, wrong, arb["choice"]["action"])
         arb["source_replay"]["contrasts"].append(arb["source_replay"]["contrasts"][0])
         self.assertRaises(ValueError, expose, arb, arb["choice"]["action"])
+
+    def test_transport_retry_has_the_same_game_and_source_diagnostic(self):
+        from pathlib import Path
+        from tests.bench.v22_dispatch_rounds import diagnostic_basis
+
+        main = Path("captures/game-code/game-code/public")
+        retry = main.parent/"transport-retry"/"public"
+        self.assertEqual(diagnostic_basis(main), main)
+        self.assertEqual(diagnostic_basis(retry), main)
+        self.assertEqual(diagnostic_basis(retry).parent.name, "game-code")
+        self.assertEqual(diagnostic_basis(retry).parents[1], Path("captures/game-code"))
