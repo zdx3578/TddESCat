@@ -8,7 +8,7 @@ from tests.bench.v22_branch_transfer import (
 )
 from tests.bench.v22_branch_search import attach, evaluate
 from tests.bench.v22_branch_sdk import census,run
-from tests.bench.v22_branch_study import account,select
+from tests.bench.v22_branch_study import account,select,unseen_input
 
 
 def request():
@@ -95,3 +95,16 @@ class BranchTransfer(unittest.TestCase):
             run("review",None,None,None,None,bundle="offline",seal="irrelevant")
         with self.assertRaises(ValueError):
             run("collect",None,None,None,None,bundle=None,seal="irrelevant")
+
+    def test_equal_local_row_can_have_a_different_required_screen_input(self):
+        same = (10,8450,10,10,10,10,12675,10)
+        other = (10,4225,*same[2:])
+        old = bytes([9]*19+[4])
+        current = bytes([9]*19+[0])
+        b = attach((same,other,other),(1,0,1),(1,),(old,old,current))
+        self.assertEqual(b.fields,(1,-20))
+        self.assertFalse(unseen_input(b,same,old))
+        self.assertFalse(unseen_input(b,same,bytes([1]*19+[4])))
+        self.assertTrue(unseen_input(b,same,current))
+        self.assertIsNone(proposal(b,same,current,(2,1))["joined"])
+        self.assertEqual(proposal(b,same,current,(2,1))["new"],1)

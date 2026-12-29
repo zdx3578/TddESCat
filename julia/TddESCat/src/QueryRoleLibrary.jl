@@ -4,7 +4,7 @@
 const QUERY_ROLE_VERSION=1
 
 function query_role_library()
-    return (;roles=Dict{String,Any}(),languages=Dict{String,Dict{String,String}}(),
+    return (;branches=Dict{Any,Vector{NamedTuple}}(),roles=Dict{String,Any}(),languages=Dict{String,Dict{String,String}}(),
         states=Dict{String,Any}(),role_ids=IdDict{Any,String}(),
         language_ids=IdDict{Any,String}(),state_ids=IdDict{Any,String}())
 end
@@ -36,4 +36,16 @@ end
 
 function frozen_query_roles(library)
     return (;version=QUERY_ROLE_VERSION,library.roles,library.languages,library.states)
+end
+
+# scalar_branch_material depends on all the images, including their ordered
+# witnesses. Missing results additionally need the actual operands to tell
+# a failed read from a value outside the codomain. The query library dies
+# before the next dispatch. These vectors are immutable during arbitration.
+function query_scalar_branches!(library,part)
+    images=part.images
+    build()=NamedTuple[scalar_branch_material(image,part) for image in images]
+    (isnothing(library) || length(images)<4) && return build()
+    operands=any(i->isnothing(i.value),images) ? (part.basis,part.numeric_state.slots) : nothing
+    return get!(build,library.branches,(part.instance,images,operands))
 end

@@ -1,0 +1,143 @@
+{
+  "host": "zdx-2070",
+  "session": "pilot02/tn36-ab4f63cc/decisions/c000000036.json",
+  "origin": "6e3a2dd3ce",
+  "source_hashes": {
+    "v22_query_storage.jl": "594f47f5cc912e32f91d29922cf4cd131a88d33b42dc936ddd8a29afb8de4b4c",
+    "v22_query_storage.py": "6c91ae5835692c3f15e144fabc2a68e4b9e0aa3e708062874e58e67b1c4442f9",
+    "QueryBranchStorage.jl": "93e800d4bc0a458d441bc51db375bb3155824b0d3ee6fe690bdc13d95827968d",
+    "v14_public_prefix.py": "eb9caa14eb6caf7fd62b7b0685769c252c88d1ef2c277df01cc29e2262ba883a"
+  },
+  "julia": [
+    {
+      "source": "a5aef0e423bf2d006d480b36b2458db503c5b53c11bdf620c94869a7f3312466",
+      "calls": 1246,
+      "branches": 72395
+    },
+    {
+      "shared": false,
+      "materialized": 1246,
+      "bytes": 119685403,
+      "raw_sha256": "cfd16262f72119942ecab0f6d1e406331c06f6a39bab5e91cd9f2b11380a030c",
+      "write": 3.135604843,
+      "write_gc": 0.190580386,
+      "write_allocated": 903500336,
+      "read": 2.482915578,
+      "read_gc": 0.581435351,
+      "read_allocated": 643597992
+    },
+    {
+      "shared": true,
+      "materialized": 138,
+      "bytes": 22983532,
+      "raw_sha256": "c58b102c906e19e3352a2066860b313a48dac8d74b238ecd9f65f768891a894e",
+      "write": 1.434359291,
+      "write_gc": 0.0,
+      "write_allocated": 277676664,
+      "read": 2.201240556,
+      "read_gc": 0.0,
+      "read_allocated": 683888712
+    },
+    {
+      "shared": true,
+      "materialized": 138,
+      "bytes": 22983532,
+      "raw_sha256": "c58b102c906e19e3352a2066860b313a48dac8d74b238ecd9f65f768891a894e",
+      "write": 0.580301295,
+      "write_gc": 0.0,
+      "write_allocated": 185592112,
+      "read": 2.140651321,
+      "read_gc": 0.180041441,
+      "read_allocated": 672274464
+    },
+    {
+      "shared": false,
+      "materialized": 1246,
+      "bytes": 119685403,
+      "raw_sha256": "cfd16262f72119942ecab0f6d1e406331c06f6a39bab5e91cd9f2b11380a030c",
+      "write": 1.55345653,
+      "write_gc": 0.072548444,
+      "write_allocated": 610124152,
+      "read": 2.169663007,
+      "read_gc": 0.260624564,
+      "read_allocated": 643597960
+    },
+    {
+      "shared": false,
+      "materialized": 1246,
+      "bytes": 119685403,
+      "raw_sha256": "cfd16262f72119942ecab0f6d1e406331c06f6a39bab5e91cd9f2b11380a030c",
+      "write": 1.526183313,
+      "write_gc": 0.073293425,
+      "write_allocated": 610124152,
+      "read": 2.045112736,
+      "read_gc": 0.206119221,
+      "read_allocated": 643597960
+    },
+    {
+      "shared": true,
+      "materialized": 138,
+      "bytes": 22983532,
+      "raw_sha256": "c58b102c906e19e3352a2066860b313a48dac8d74b238ecd9f65f768891a894e",
+      "write": 0.508873407,
+      "write_gc": 0.0,
+      "write_allocated": 185596248,
+      "read": 2.04290994,
+      "read_gc": 0.158885428,
+      "read_allocated": 672274416
+    }
+  ],
+  "python": {
+    "after": 22983532,
+    "attempts": 34,
+    "before": 119685404,
+    "blocks": 100,
+    "branches": 72395,
+    "candidate": "c58b102c906e19e3352a2066860b313a48dac8d74b238ecd9f65f768891a894e",
+    "requests": 1246,
+    "semantic": "50c04946fb4974ad36d185bf2723e0f547a9c03c6247a704b6bc238f3b7e9cad",
+    "source": "a5aef0e423bf2d006d480b36b2458db503c5b53c11bdf620c94869a7f3312466",
+    "timings": [
+      {
+        "cpu_ns": 895521893,
+        "peak_kib": 636112,
+        "shared": false,
+        "wall_ns": 895592721
+      },
+      {
+        "cpu_ns": 1035073290,
+        "peak_kib": 636112,
+        "shared": true,
+        "wall_ns": 1035116661
+      },
+      {
+        "cpu_ns": 1069555515,
+        "peak_kib": 636112,
+        "shared": true,
+        "wall_ns": 1069694756
+      },
+      {
+        "cpu_ns": 1031831079,
+        "peak_kib": 658528,
+        "shared": false,
+        "wall_ns": 1032030320
+      },
+      {
+        "cpu_ns": 888210921,
+        "peak_kib": 658560,
+        "shared": false,
+        "wall_ns": 888315031
+      },
+      {
+        "cpu_ns": 995918648,
+        "peak_kib": 658560,
+        "shared": true,
+        "wall_ns": 995969615
+      }
+    ]
+  },
+  "max_rss_kib": {
+    "julia": 2234816,
+    "python": 1251232
+  }
+}
