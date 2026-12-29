@@ -12,6 +12,7 @@ import numpy as np
 
 from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
+from scripts.v22_generated_comparisons import by_prefix, control, inverse
 from scripts.v22_operational import digest, legal, require
 
 
@@ -70,11 +71,17 @@ def compare_case(game, plan, initial, arms, replies, reproduced):
     require(a["guid"] and b["guid"] and a["guid"] != b["guid"] and a["card"] and b["card"]
             and a["card"] != b["card"], "non-independent generated comparison")
     comparable = all(arms[k]["status"] == "aligned" for k in labels)
+    eligible = sum(1 <= a <= 5 for a in initial["available_actions"])
+    if 6 in initial["available_actions"]:
+        eligible += int(np.size(initial["frame"][-1]))
+    measured = len({tuple(plan[k]) for k in labels if arms[k]["status"] == "aligned"})
     scores = dict(id=plan["id"], game=game, step=plan["step"], prefix=plan["prefix"], kind=plan["kind"],
                   family=plan["family"], selected=plan["selected"], alternative=plan["alternative"],
                   comparable=comparable, reproduced=reproduced, separates=plan["separates"],
                   mode=plan["mode"], generated_arm=plan["generated_arm"], served=plan["served"],
                   signature=digest([plan["goals"], plan["holds"]]), replicated=None,
+                  arm_status=[arms[k]["status"] for k in labels], inverse=None,
+                  eligible=eligible, measured=measured, untested=eligible-measured,
                   members=len(plan["goals"]), protected=len(plan["holds"]), guard_visits=None,
                   proposal_matches=plan["proposal_matches"],
                   progress=[None if replies[k] is None else
@@ -106,7 +113,7 @@ def compare_case(game, plan, initial, arms, replies, reproduced):
         for x, y, colour in plan["predicted"][k]:
             predicted[y, x] = colour
         errors.append(int(np.count_nonzero(predicted != image)))
-    scores.update(observed=observed, joint=observed == expected,
+    scores.update(observed=observed, joint=observed == expected, inverse=inverse(plan, observed, damage),
                   guard_visits=[len(replies[k]["frame"])*len(plan["holds"]) for k in labels],
                   reversed=plan["separates"] and observed == expected[::-1],
                   safe=not any(damage), damage=damage, outside=outside, pure=not any(outside),
@@ -155,6 +162,7 @@ def run(bundle, root, game, history, plans):
             report["cases"].append(compare_case(game, plan, history[i-1]["response"], evidence, replies, reproduced))
             report["receipts"].append(dict(index=n, reuse=slot, arms=evidence))
             save(target/"progress.json", report)
+    save(target/"control-evidence.json", by_prefix(report))
     save(target/"summary.json", report)
     return report
 
@@ -187,6 +195,7 @@ def review(root, game, history, plans, legacy, identities):
         reproduced = replies["selected"] == history[i]["response"]
         expected["cases"].append(compare_case(game, plan, history[i-1]["response"], evidence, replies, reproduced))
         expected["receipts"].append(dict(index=n, reuse=slot, arms=evidence))
+    require(by_prefix(expected) == read(target/"control-evidence.json"), "inconsistent paired inverse or coverage")
     require(expected == read(target/"summary.json") and (not tasks or expected == read(target/"progress.json")),
             "unverified control claim")
     return expected
@@ -195,7 +204,8 @@ def review(root, game, history, plans, legacy, identities):
 def _metrics(samples):
     counts = Counter(planned=len(samples))
     for row in samples:
-        counts.update(served=int(row["served"]), reproduced=int(row["reproduced"] is True),
+        counts.update(eligible=row["eligible"], measured=row["measured"], untested=row["untested"],
+                      served=int(row["served"]), reproduced=int(row["reproduced"] is True),
                       members=row["members"], protected=row["protected"],
                       proposal_matches=int(row["proposal_matches"]))
         for name, progress in zip(("selected", "alternative"), row["progress"], strict=True):
@@ -204,6 +214,13 @@ def _metrics(samples):
                 counts[name+"_levels"] += progress
         if not row["comparable"]:
             continue
+        if row["inverse"] is not None:
+            for role in ("target", "protected"):
+                entry = row["inverse"][row["generated_arm"]][role]
+                if entry is not None:
+                    counts[role+"_reachable"] += int(bool(entry["preimage"]))
+                    counts[role+"_unreachable"] += int(entry["unreachable"] > 0)
+                    counts[role+"_conflict"] += int(bool(entry["conflict"]))
         for field in ("comparable", "joint", "separates", "reversed"):
             counts[field] += int(row[field])
         counts.update(directional=int(row["separates"] and row["joint"]),
@@ -259,6 +276,7 @@ def statistics(reports, options):
                 by_mode={k: _metrics([x for x in cases if x["mode"] == k])
                          for k in ("changed", "retained", "replicated", "indirect")},
                 coordinates=[dict(command=list(c), counts=_metrics(group)) for c, group in sorted(coordinates.items())],
+                control=control(cases, options),
                 repeated_scopes=len(repeats), stable_scopes=sum(all(x["joint"] for x in r) for r in repeats),
                 paired_games=len(clusters), seed=seed, replicates=len(intervals), unit="game",
                 direction_interval95=[intervals[ceil(q*len(intervals))-1] for q in (.025, .975)] if intervals else None,
