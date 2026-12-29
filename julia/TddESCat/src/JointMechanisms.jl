@@ -494,14 +494,18 @@ end
 
 # Only an absent event with a readable trial is certain to add a new row.
 # A re-observation can be identical and a guard backfill need not run at all.
+function appending_numeric_row(f,trial,backfill)
+    event=trial.sample.event_id
+    !isnothing(trial.effects) && !(event in backfill) && !haskey(f.rows,event)
+end
+
 # Duplicates make the boundary arrive earlier, which remains conservative.
 function frozen_numeric_refit(f,pending,backfill)
     length(pending)>1 || return nothing
     run=RefitSingletons(f)
     for trial in Iterators.reverse(pending)
-        event=trial.sample.event_id
-        (isnothing(trial.effects) || event in backfill || haskey(f.rows,event)) && continue
-        run.boundary=event
+        appending_numeric_row(f,trial,backfill) || continue
+        run.boundary=trial.sample.event_id
         break
     end
     run
@@ -542,7 +546,8 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
             return true
         end
         isempty(pending) && return model
-        f=refit_numeric_frontier(model.numeric)
+        withdraw=appending_numeric_row(model.numeric,first(pending),backfill)
+        f=refit_numeric_frontier(model.numeric;withdraw)
         expanded && merge!(f.role_language,extension)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
