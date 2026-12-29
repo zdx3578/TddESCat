@@ -500,16 +500,34 @@ class RouteReview:
                    unread=sum(c["matched"] is None for c in checks), damage=len(damage),
                    outside=outside, error=error, progress=progress, reused=len(reused),
                    avoided=sum(c["avoided"] for c in reused), closed=len(closed), pending=len(self.pending),
-                   pair=plan and plan["id"], withdrawn=withdrawn, menu=prior["available_actions"])
+                   pair=plan and plan["id"], mode=plan and plan["mode"],
+                   offered=issue["offer"] and issue["offer"]["command"], boundary=boundary,
+                   pending_by_action=Counter(r["command"][0] for r in self.pending.values()),
+                   withdrawn=withdrawn, menu=prior["available_actions"])
         self.issued.append(row)
         return row
 
 
 def paired_request(event, issue, frame, projections, step, prefix):
-    """One frozen request per paid change. An unchanged pixel is an explicit baseline."""
-    if not issue["served"] or not issue["changed"] or issue["without"][0] == 7:
+    """Freeze both arms on the same opportunity, including an unchanged choice.
+
+    For a declined proposal the learner's command belongs to the alternative
+    arm only. Matching commands can check reproducibility but never direction.
+    """
+    offer, selected, without = issue["offer"], issue["selected"], issue["without"]
+    if not offer or not without or without[0] == 7:
         return None
-    offer, selected, other = issue["offer"], issue["selected"], issue["without"]
+    offered = offer["command"]
+    require((selected != without) is issue["changed"] and (not issue["served"] or selected == offered),
+            "changed offer was not paid")
+    if selected != offered:
+        other = offered
+        arm = "alternative"
+        mode = "indirect" if issue["changed"] else "retained"
+    else:
+        other = without
+        arm = "selected"
+        mode = ("changed" if issue["served"] else "indirect") if issue["changed"] else "replicated"
     a, b = projections[tuple(selected)], projections[tuple(other)]
     focal = offer["effect"]
     # Output probes with a nonfinal time window cannot stand for endpoint control.
@@ -525,18 +543,21 @@ def paired_request(event, issue, frame, projections, step, prefix):
     protected = [list(q) for q in sorted({tuple(q) for q in guards if tuple(q[:2]) not in target})]
     left = render(frame, a.values())
     right = render(frame, b.values())
-    goals = [[x, y, int(frame[y, x]), expected, int(right[y, x])] for x, y, expected in targets]
+    goals = [[x, y, int(frame[y, x]), expected if selected == offered else int(left[y, x]),
+              expected if other == offered else int(right[y, x])] for x, y, expected in targets]
+    proposed = left if arm == "selected" else right
     require(goals and len(goals) == len(target), "lost joint target members")
 
     def compressed(f):
         return [[int(x), int(y), int(f[y, x])] for y, x in zip(*np.where(f != frame), strict=True)]
 
     task = dict(step=step, prefix=prefix, before=issue["before"], selected=selected, alternative=other,
+                mode=mode, served=issue["served"], generated_arm=arm, without=without,
                 goals=goals, holds=protected, kind=offer["kind"], family=offer["scope"], proof=offer["proof"],
                 command=event["command_ref"], decision_sha256=event["dispatch"]["decision_sha256"],
                 predicted=dict(selected=compressed(left), alternative=compressed(right)),
                 separates=any(a != b for x, y, old, a, b in goals),
-                proposal_matches=all(expected == left[y, x] for x, y, expected in targets))
+                proposal_matches=all(expected == proposed[y, x] for x, y, expected in targets))
     return dict(task, id=digest(task))
 
 
@@ -549,6 +570,8 @@ def summary(rows):
                       closed=r["closed"], reused=r["reused"], avoided=r["avoided"], progress=r["progress"],
                       withdrawn=int(bool(r["withdrawn"])), exact=int(r["error"] == 0),
                       outside=r["outside"] or 0, scoped=int(r["outside"] is not None))
+        if r["mode"]:
+            counts["paired_"+r["mode"]] += 1
         if r["kind"]:
             counts.update({"offered_"+r["kind"]: 1, "paid_"+r["kind"]: int(r["served"]),
                            "changed_"+r["kind"]: int(r["changed"])})
@@ -557,6 +580,37 @@ def summary(rows):
     if observations:
         counts["pending_at_end"] = observations[-1]["pending"]
     return counts
+
+
+def by_action(rows):
+    """Attribute a declined proposal to its own command, never to the winner."""
+    results = {}
+    for code in range(1, 8):
+        selected = [row for row in rows if row.get("generated_route")
+                    and row["generated_route"]["selected"][0] == code]
+        scores = summary(selected)
+        for key in list(scores):
+            if key.startswith("offered_"):
+                del scores[key]
+        scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
+                      no_answer=0, incomparable=0, declined=0, excluded=0)
+        results[code] = scores
+    for row in rows:
+        audit = row.get("generated_route")
+        if not audit:
+            continue
+        for code in audit["menu"]:
+            results[code].update(menus=1, excluded=int(code == 7))
+        if audit["offered"]:
+            results[audit["offered"][0]].update(offers=1, declined=int(not audit["served"]),
+                                                **{"offered_"+audit["kind"]: 1})
+        boundary = audit["boundary"] != "continuous"
+        results[audit["selected"][0]].update(incomparable=int(boundary),
+            no_answer=int(not boundary and audit["checks"] == audit["unread"]))
+    last = (rows[-1].get("generated_route") or {}) if rows else {}
+    for code, counts in results.items():
+        counts["pending_at_end"] = last.get("pending_by_action", {}).get(code, 0)
+    return results
 
 
 def totals(parts):

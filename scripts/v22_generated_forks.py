@@ -31,9 +31,27 @@ def requests(history, plans, legacy):
         image = np.asarray(initial["frame"][-1], dtype=np.uint8)
         require(p["before"] == history[i-1]["event"] and p["prefix"] == step["prefix"]
                 and p["step"] == step["step"] and p["decision_sha256"] == step["decision"]
-                and p["selected"] == list(step["action"]) != p["alternative"]
+                and p["selected"] == list(step["action"]) and type(p["served"]) is bool
                 and all(c[0] in range(1, 7) and legal(c, image, initial["available_actions"])
-                        for c in (p["selected"], p["alternative"])), "unbound intervention")
+                        for c in (p["selected"], p["alternative"], p["without"])), "unbound intervention")
+        same = p["selected"] == p["alternative"]
+        unchanged = p["selected"] == p["without"]
+        mode = ("replicated" if same else "retained") if unchanged else ("changed" if p["served"] else "indirect")
+        arm = p["generated_arm"]
+        require(p["mode"] == mode and arm in ("selected", "alternative") and
+                (not p["served"] or arm == "selected") and
+                (arm != "selected" or p["alternative"] == p["without"]) and
+                (not same or unchanged and arm == "selected" and not p["separates"] and
+                 p["predicted"]["selected"] == p["predicted"]["alternative"]),
+                "unreproducible retained comparison")
+        require(set(p["predicted"]) == {"selected", "alternative"}, "partial projected frame")
+        for changes in p["predicted"].values():
+            last = (-1, -1)
+            for x, y, value in changes:
+                require(all(type(q) is int for q in (x, y, value)) and (y, x) > last
+                        and 0 <= x < image.shape[1] and 0 <= y < image.shape[0]
+                        and 0 <= value <= 255 and value != image[y, x], "invalid frozen image edit")
+                last = y, x
         seen = set()
         for x, y, value, *_ in p["goals"] + p["holds"]:
             require(0 <= x < image.shape[1] and 0 <= y < image.shape[0] and image[y, x] == value
@@ -55,6 +73,10 @@ def compare_case(game, plan, initial, arms, replies, reproduced):
     scores = dict(id=plan["id"], game=game, step=plan["step"], prefix=plan["prefix"], kind=plan["kind"],
                   family=plan["family"], selected=plan["selected"], alternative=plan["alternative"],
                   comparable=comparable, reproduced=reproduced, separates=plan["separates"],
+                  mode=plan["mode"], generated_arm=plan["generated_arm"], served=plan["served"],
+                  signature=digest([plan["goals"], plan["holds"]]), replicated=None,
+                  members=len(plan["goals"]), protected=len(plan["holds"]), guard_visits=None,
+                  proposal_matches=plan["proposal_matches"],
                   progress=[None if replies[k] is None else
                             replies[k]["levels_completed"]-initial["levels_completed"] for k in labels],
                   states=[None if replies[k] is None else replies[k]["state"] for k in labels],
@@ -85,10 +107,13 @@ def compare_case(game, plan, initial, arms, replies, reproduced):
             predicted[y, x] = colour
         errors.append(int(np.count_nonzero(predicted != image)))
     scores.update(observed=observed, joint=observed == expected,
+                  guard_visits=[len(replies[k]["frame"])*len(plan["holds"]) for k in labels],
                   reversed=plan["separates"] and observed == expected[::-1],
                   safe=not any(damage), damage=damage, outside=outside, pure=not any(outside),
                   errors=errors, exact=not any(errors), bounded=changed <= writes,
-                  own_goal=[r == expected[0] for r in observed])
+                  replicated=(replies["selected"] == replies["alternative"]
+                              if plan["mode"] == "replicated" else None),
+                  own_goal=[r == expected[labels.index(plan["generated_arm"])] for r in observed])
     return scores
 
 
@@ -170,7 +195,9 @@ def review(root, game, history, plans, legacy, identities):
 def _metrics(samples):
     counts = Counter(planned=len(samples))
     for row in samples:
-        counts["reproduced"] += row["reproduced"]
+        counts.update(served=int(row["served"]), reproduced=int(row["reproduced"] is True),
+                      members=row["members"], protected=row["protected"],
+                      proposal_matches=int(row["proposal_matches"]))
         for name, progress in zip(("selected", "alternative"), row["progress"], strict=True):
             if progress is not None:
                 counts[name+"_level_reads"] += 1
@@ -180,11 +207,21 @@ def _metrics(samples):
         for field in ("comparable", "joint", "separates", "reversed"):
             counts[field] += int(row[field])
         counts.update(directional=int(row["separates"] and row["joint"]),
+                      replicated=int(row["replicated"] is True),
                       selected_only=int(row["own_goal"] == [True, False]),
                       alternative_only=int(row["own_goal"] == [False, True]),
                       damaged=int(not row["safe"]), damage=sum(map(len, row["damage"])),
                       outside=sum(row["outside"]), errors=sum(row["errors"]))
-        for field in ("safe", "bounded", "exact", "pure"):
+        counts.update(guard_visits=sum(row["guard_visits"]), guarded=int(bool(row["protected"])),
+                      joint_safe=int(bool(row["protected"]) and row["joint"] and row["safe"]),
+                      joint_no_guard=int(not row["protected"] and row["joint"]))
+        for i, arm in enumerate(("selected", "alternative")):
+            counts[arm+"_outside"] += row["outside"][i]
+            counts[arm+"_errors"] += row["errors"][i]
+            counts[arm+"_exact"] += int(not row["errors"][i])
+            counts[arm+"_goal"] += int(row["own_goal"][i])
+            counts[arm+"_damage"] += len(row["damage"][i])
+        for field in ("bounded", "exact", "pure"):
             counts["joint_"+field] += int(row["joint"] and row[field])
     return counts
 
@@ -202,7 +239,8 @@ def statistics(reports, options):
         if x["selected"][0] == 6:
             coordinates[tuple(x["selected"])].append(x)
         if x["comparable"] and x["separates"]:
-            by_role[x["game"], x["family"], tuple(x["alternative"])].append(x)
+            by_role[x["game"], x["family"], x["signature"], x["mode"],
+                    tuple(x["selected"]), tuple(x["alternative"])].append(x)
     repeats = [r for r in by_role.values() if len(r) > 1]
     game_scores = {r["game"]: _metrics(by_game[r["game"]]) for r in reports}
     clusters = [r for r in game_scores.values() if r["separates"]]
@@ -218,6 +256,8 @@ def statistics(reports, options):
     return dict(counts=_metrics(cases), reuse=sum(r["reuse"] is not None for r in receipts),
                 extra_arms=2*sum(r["reuse"] is None for r in receipts), by_game=game_scores,
                 by_action={i: _metrics([x for x in cases if x["selected"][0] == i]) for i in range(1, 8)},
+                by_mode={k: _metrics([x for x in cases if x["mode"] == k])
+                         for k in ("changed", "retained", "replicated", "indirect")},
                 coordinates=[dict(command=list(c), counts=_metrics(group)) for c, group in sorted(coordinates.items())],
                 repeated_scopes=len(repeats), stable_scopes=sum(all(x["joint"] for x in r) for r in repeats),
                 paired_games=len(clusters), seed=seed, replicates=len(intervals), unit="game",
