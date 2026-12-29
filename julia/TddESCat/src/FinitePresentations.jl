@@ -232,4 +232,5 @@ end
 
 include("FiniteQuotients.jl")
 include("OccurrenceRewriting.jl")
+include("FiniteBindings.jl")
 end
