@@ -157,8 +157,14 @@ def schedule(ctx, prefix, commands, *, extra=None):
     training, target, output = [root/k for k in ("panels.json", "binding.json", "branch-model.json")]
     save(training, [original_panel()] + ([] if extra is None else [extra]))
     save(target, binding(prefix, commands))
-    paths = [training, target, output]
-    argv = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"tests/bench/v22_reader_branches.jl"), *map(str, paths))
+    if extra is None:
+        paths = [training, target, output]
+        script = "v22_reader_branches.jl"
+    else:
+        from scripts.v22_transfer_plan import launch_files
+        paths = [root/name for name in launch_files()]
+        script = "v22_transfer_plan.jl"
+    argv = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"tests/bench"/script), *map(str, paths))
     with (root/"branch-model.log").open("xb") as log:
         subprocess.run(argv, cwd=ROOT, env=julia_environment(ctx.runtime), check=True, stdout=log, stderr=subprocess.STDOUT)
     ticket = {p.name: file_digest(p) for p in paths}

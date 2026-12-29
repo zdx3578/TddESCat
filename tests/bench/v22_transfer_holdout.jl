@@ -26,6 +26,18 @@ function train(panels,n)
     order,phases
 end
 
+function predict(order,phases,request,n)
+    answers=NamedTuple[]
+    for p in phases
+        fold=copy(request)
+        fold["commands"]=filter(c->bucket(order,command(c),n)==p.k,request["commands"])
+        claims=S.predict(p.models,p.rules,fold)
+        models=T.semantic_hash.(p.models)
+        push!(answers,(;p.k,p.active,p.training,models,p.rules,claims,commands=fold["commands"]))
+    end
+    answers
+end
+
 function run(training_path,request_path,output)
     ispath(output) && error("Refusing to overwrite previous results")
     training=T.content_hash_file(training_path)
@@ -37,14 +49,7 @@ function run(training_path,request_path,output)
     training==T.content_hash_file(training_path) || error("Historical observations changed")
     application=T.content_hash_file(request_path)
     request=T.parse_json(read(request_path,String))
-    answers=NamedTuple[]
-    for p in phases
-        fold=copy(request)
-        fold["commands"]=filter(c->bucket(order,command(c),n)==p.k,request["commands"])
-        claims=S.predict(p.models,p.rules,fold)
-        models=T.semantic_hash.(p.models)
-        push!(answers,(;p.k,p.active,p.training,models,p.rules,claims,commands=fold["commands"]))
-    end
+    answers=predict(order,phases,request,n)
     application==T.content_hash_file(request_path) || error("Request changed during binding")
     T.atomic_json(output,(;training,application,n,answers,backend))
 end
