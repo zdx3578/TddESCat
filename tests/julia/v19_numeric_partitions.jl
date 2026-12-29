@@ -767,3 +767,263 @@ end
     @test extended.numeric_cover.cover===proof.cover
     @test keys(extended.numeric_cover)==(:expression,:anchor,:negatives,keys(proof)...)
 end
+
+@testset "超过三十二个事件的私有历史保持旧字典判决和外部别名" begin
+    T=TddESCat
+    key(i)=(T.ScalarProgram(i),())
+    for n in (32,33,63,64,65,300)
+        source=Dict{String,Symbol}()
+        for j in 1:n
+            source["事件-$j"]=isodd(j) ? :outside : :positive
+        end
+        table=T.ScalarClaimTable(key(i)=>(;answers=copy(source)) for i in 1:60)
+        alias=table[key(1)].answers
+        epoch=T.CognitiveEpoch()
+        packed=T.pack_cognition((;table,alias);epoch)
+        raw=T.parse_json(T.JSON.json((;schema_version=1,packed.root,epoch.types,epoch.nodes)))
+        block=raw["nodes"][epoch.objects[table]]
+        @test block[1]=="scalar_claims" && length(block)==7
+        @test length(block[7])==1 && count(T.strict_integer,block[6])==59
+        image=raw["nodes"][only(block[7])[2]][2]
+        if n>32
+            @test first(image)==["symbol","ordered_numeric_answers_v1"]
+            @test length(image)==cld(n,32)+1
+            @test raw["nodes"][epoch.objects[alias]][1]=="dict"
+            wrong=deepcopy(raw)
+            firstpage=wrong["nodes"][image[2][2]][2]
+            lastpage=wrong["nodes"][last(image)[2]][2]
+            lastpage[1]=firstpage[1]
+            @test_throws ErrorException T.unpack_cognition(wrong)
+        end
+        out=T.unpack_cognition(raw)
+        @test out.table==table
+        @test out.table[key(1)].answers===out.alias
+        left,right=out.table[key(2)].answers,out.table[key(3)].answers
+        @test collect(left)==collect(out.alias)
+        @test left!==right && left.entries===right.entries
+        left["事件-1"]=:counterexample
+        @test right["事件-1"]===out.alias["事件-1"]===:outside
+        @test left.entries!==right.entries
+    end
+    full=Tuple([isodd(i) ? "e$i" : :positive for i=1:64])
+    for invalid in ((T.NUMERIC_ANSWER_PAGES,full), (T.NUMERIC_ANSWER_PAGES,full,()),
+                    (T.NUMERIC_ANSWER_PAGES,full,("e1",:positive)), (T.NUMERIC_ANSWER_PAGES,full,("e",)),
+                    (T.NUMERIC_ANSWER_PAGES,full,("e","not-a-symbol")),
+                    (T.NUMERIC_ANSWER_PAGES,("short",:positive),full), (full...,"e",:outside))
+        @test_throws ErrorException T.restore_private_answers(invalid,identity)
+    end
+end
+
+@testset "独立历史只在事件、判决和字典布局逐项相同时共享下一步" begin
+    T=TddESCat
+    choices=[:positive,:outside,:unresolved,:counterexample]
+    seed=Dict{String,Symbol}()
+    for i in 1:20
+        seed["e$i"]=choices[mod1(i,4)]
+    end
+    batch=T.NumericExtensions("new")
+    peers=T.NumericHistory[]
+    for result in choices
+        a,b=(T.NumericHistory(copy(seed),true) for _ in 1:2)
+        T.record_numeric_verdict!(batch,a,"new",result)
+        T.record_numeric_verdict!(batch,b,"new",result)
+        @test a.entries===b.entries
+        @test all(old->old.entries!==a.entries,peers)
+        expected=copy(seed)
+        expected["new"]=result
+        @test collect(a)==collect(expected)
+        push!(peers,a)
+        b["new"]=:revised
+        @test a["new"]===result
+        @test !haskey(seed,"new")
+    end
+    @test length(batch.images)==1
+    enlarged=copy(seed)
+    sizehint!(enlarged,1000)
+    separate=T.NumericHistory(enlarged,true)
+    T.record_numeric_verdict!(batch,separate,"new",:positive)
+    @test length(batch.images)==2
+    @test separate.entries!==first(peers).entries
+    left=T.NumericHistory(Dict("a"=>:positive),true)
+    right=T.NumericHistory(Dict("b"=>:positive),true)
+    @test hash(T.NumericSourceImage(left.entries))==hash(T.NumericSourceImage(right.entries))
+    for h in (left,right)
+        T.record_numeric_verdict!(batch,h,"new",:outside)
+    end
+    @test !haskey(left,"b") && !haskey(right,"a") && left.entries!==right.entries
+    @test length(batch.images)==4
+    own=T.NumericHistory(copy(seed),false)
+    original=own.entries
+    T.record_numeric_verdict!(batch,own,"new",:positive)
+    @test own.entries===original && length(batch.images)==4
+end
+
+@testset "数值反例索引与逐行证据相同，缺字段、未入词表和联合条件互不替代" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    # Cross a machine-word boundary and repeat positive and negative rows.
+    common=Dict("fixed-$i"=>i for i in 1:66)
+    for (i,changes) in enumerate((Dict("a"=>0,"b"=>0,"only-here"=>2),Dict("a"=>0,"b"=>0),
+            Dict("a"=>0,"b"=>1,"c"=>1),Dict("a"=>1,"b"=>0),Dict("a"=>1,"b"=>1,"c"=>2),
+            Dict("a"=>1,"c"=>3),Dict("a"=>1,"b"=>0)))
+        event="e$i"
+        push!(f.order,event)
+        f.rows[event]=(state=(features=merge(common,changes),),)
+    end
+    for vocabulary in ([("a",0),("a",1),("b",0),("b",1)], [("b",1),("c",2),("c",3)], T.NumericAtom[])
+        empty!(f.literals)
+        append!(f.literals,vocabulary)
+        batch=T.numeric_partition_batch()
+        for mask in 1:126
+            negative=[e for (i,e) in pairs(f.order) if !iszero(mask & (1<<(i-1)))]
+            expected=T.numeric_guard_schedule(f,negative)
+            actual=T.numeric_guard_schedule(f,negative,batch)
+            @test actual.opportunities==expected.opportunities
+            @test actual.visits==expected.visits
+            @test isequal(actual.anchors,expected.anchors)
+        end
+        @test !isnothing(batch.index)
+    end
+    append!(f.literals,[("a",0),("b",0)])
+    for negatives in (["e3","e4","e7"],["e6","e7"],["e4","e5"])
+        for indexed in (false,true)
+            traced=Dict{Symbol,NamedTuple}()
+            Base.ScopedValues.with(T.DISCOVERY_TRACES=>traced) do
+                T.numeric_guard_schedule(f,negatives,indexed ? T.numeric_partition_batch() : nothing)
+            end
+            if negatives==["e3","e4","e7"]
+                @test haskey(traced,:numeric_guard)
+                @test traced[:numeric_guard].reads==["e1","e3","e4","e7"]
+                @test traced[:numeric_guard].pairs==[[(0,0),(0,1)],[(0,1),(0,0)],[(0,1),(0,0)]]
+            end
+        end
+    end
+end
+
+@testset "检查点保留队列每次出现的边，换序或换身份后逐项重建" begin
+    T=TddESCat
+    programs=[T.ScalarProgram(i) for i in 1:4]
+    queue=Tuple[(p,(("n",i),)) for i in 1:9 for p in programs]
+    append!(queue,queue)
+    function snapshot(root,epoch)
+        x=T.pack_cognition(root;epoch)
+        T.parse_json(T.JSON.json((;schema_version=1,root=x.root,epoch.types,epoch.nodes)))
+    end
+    for first_queue in (true,false)
+        epoch=T.CognitiveEpoch()
+        owner=first_queue ? (;queue,programs) : (;programs,queue)
+        original=snapshot(owner,epoch)
+        slot=epoch.objects[queue]
+        @test copy(epoch.edges[slot])==[epoch.objects[item] for pair in queue for item in pair]
+        @test snapshot(owner,epoch)==original
+        expected=copy(queue)
+        queue[1],queue[2]=queue[2],queue[1]
+        changed=snapshot(owner,epoch)
+        @test changed!=original
+        @test T.unpack_cognition(original).queue==expected
+        @test T.unpack_cognition(changed).queue==queue
+        queue[1]=(deepcopy(queue[1][1]),queue[1][2])
+        renewed=snapshot(owner,epoch)
+        @test renewed!=changed && T.unpack_cognition(renewed).queue==queue
+        pop!(queue)
+        @test T.unpack_cognition(snapshot(owner,epoch)).queue==queue
+        push!(queue,expected[end])
+        queue[1],queue[2]=expected[1],expected[2]
+    end
+end
+
+@testset "数值证明按实际端口和回答布局组装，扩展见证不得丢失" begin
+    T=TddESCat
+    for ports in ((),("x",),("x","y"),ntuple(string,35)),
+        guard in ((("a",0),),(("b",0),("a",0))), shared in (false,true), extended in (false,true)
+        f=T.ScalarFrontier()
+        term=T.ScalarProgram(big(2)^65+1,ports)
+        key=(term,guard)
+        append!(f.order,["before","n2","n1"])
+        answers=shared ? T.NumericHistory() : Dict{String,Symbol}()
+        answers["before"]=:positive
+        answers["n1"]=answers["n2"]=:outside
+        original=shared ? (;answers,numeric_cover=nothing) : (;answers,cover_only=true)
+        f.claims[key]=original
+        negatives=T.FrozenProofColumn{String}(("n2","n1"))
+        columns=T.FrozenProofColumn{T.NumericAtom}(guard)
+        evidence=["raw"]
+        base=(;path="test",literals=columns,cover=(;selected=collect(eachindex(guard))))
+        proof=extended ? merge(base,(;evidence)) : base
+        alternative=(;proof,guard,mask_order=guard)
+        attach(code)=T.apply_numeric_cover!(f,term,"before",negatives,alternative,nothing,nothing,code)
+        code=attach(nothing)
+        expected=(;expression=(;code=string(term.code),ports,guard),anchor="before",negatives,proof...)
+        @test code==string(term.code)
+        @test f.claims[key]==merge(original,(;numeric_cover=expected))
+        @test f.claims[key].answers===answers && f.claims[key].numeric_cover.negatives===negatives
+        @test !extended || f.claims[key].numeric_cover.evidence===evidence
+        @test attach(code)===code && isempty(f.work)
+        f.claims[key]=original
+        answers["n1"]=:unresolved
+        @test_throws ErrorException attach(code)
+        @test f.claims[key]===original
+        answers["n1"]=:outside
+        answers["before"]=:counterexample
+        @test_throws ErrorException attach(code)
+        @test f.claims[key]===original
+    end
+end
+
+@testset "完整数值分区共用有序单条件，未完队列与覆盖接管各自处理" begin
+    T=TddESCat
+    function prepared(mask,mode)
+        f=T.ScalarFrontier()
+        for (i,features) in enumerate((Dict("a"=>0,"b"=>0,"latent"=>1),Dict("b"=>1,"a"=>0),
+                Dict("a"=>1,"b"=>0),Dict("a"=>1,"b"=>1),Dict("a"=>1)))
+            e="e$i"
+            push!(f.order,e)
+            state=(;features,slots=Dict{String,Int}())
+            guard_input=mode==:missing && i==3 ? nothing : (instance="unit",meters=())
+            f.rows[e]=(;state,before=0,after=Int(!iszero(mask & (1<<(i-1)))),phase=:final,guard_input)
+        end
+        append!(f.literals,[("b",0),("a",1),("b",1),("a",0)])
+        for code in (0,1,2)
+            T.remember_term!(f,T.ScalarProgram(code);immediate=true)
+        end
+        T.schedule_numeric!(f,f.terms[1],(("b",0),);immediate=true)
+        T.schedule_numeric!(f,f.terms[2],(("a",1),))
+        T.schedule_numeric!(f,f.terms[3],(("a",0),);immediate=true,cover_only=true)
+        if mode==:partial
+            delete!(f.claims[(first(f.terms),())].answers,"e3")
+        end
+        f
+    end
+    Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>true) do
+        skipped=0
+        for mode in (:direct,:fork,:missing,:partial), mask in 1:30
+            ref=prepared(mask,mode)
+            original=deepcopy(ref)
+            source=mode==:fork ? prepared(mask,mode) : nothing
+            trial=isnothing(source) ? prepared(mask,mode) : T.advanced_numeric_frontier(source,0)
+            seeds=T.NumericSeedBatch()
+            batch=T.numeric_partition_batch()
+            for term in trial.terms
+                T.seed_numeric_guards!(ref,term)
+                T.seed_numeric_guards!(trial,term;source,batch,seeds)
+            end
+            @test ref.work==trial.work
+            @test isequal(ref.claims,trial.claims)
+            @test all(collect(c.answers)==collect(ref.claims[k].answers) for (k,c) in trial.claims)
+            @test collect(keys(ref.claims))==collect(keys(trial.claims))
+            if mode in (:direct,:fork)
+                @test seeds.partitions==1 && seeds.reuses==2
+                @test isempty(seeds.eligible)
+            elseif mode==:missing
+                @test seeds.partitions==0 && !isempty(seeds.eligible)
+            else
+                @test seeds.reuses==1
+            end
+            if !isnothing(source)
+                @test original.work==source.work && isequal(original.claims,source.claims)
+            end
+            skipped+=seeds.completed
+        end
+        @test skipped>0
+    end
+end

@@ -349,7 +349,7 @@ def review_seeds(public, old, new, rounds):
                 work_by_round=work, medians=medians, measures=measures, online_prediction=None, online_control=None)
 
 
-def check_users(pairs, proof, observed, seen, *, exclusions=None):
+def check_users(pairs, proof, observed, seen, *, exclusions=None, deferred=frozenset()):
     require(proof["queries"], "unconsumed guard")
     result = Counter()
     rejected = set()
@@ -360,6 +360,16 @@ def check_users(pairs, proof, observed, seen, *, exclusions=None):
                 q["numeric_scope"] == proof["scope"] and q["expression"] == proof["expression"]
                 and v["event"] == proof["event"], "unrelated or duplicate guard use")
         seen.add(ref)
+        if ref in deferred:
+            require(type(observed) is type(q["value"]) is type(v["actual"]) is type(v["raw_value"]) is int
+                    and v["raw_value"] == v["actual"] == observed and v["observable"] is True
+                    and v["raw_effect"] is (observed == q["value"]) and v["independent"] is False
+                    and v["agreement"] == v["status"] == "unknown" and v["joint_status"] in ("unresolved", "refuted")
+                    and ((q["guard"] == "proven" and q["holds"] is True and v["applicability"] == "applicable")
+                         or (q["guard"] == "disproven" and q["holds"] is False and q["semantics"] == "total"
+                             and v["applicability"] == "inapplicable")), "invalid dependent scalar settlement")
+            result["dependent_unknown" if q["holds"] else "exclusion_unknown"] += 1
+            continue
         if not v["observable"] or observed is None:
             result["unobserved"] += 1
             continue
@@ -369,8 +379,6 @@ def check_users(pairs, proof, observed, seen, *, exclusions=None):
             # alias uses exactly the same scalar expression and public frame.
             same = q["value"] == observed
             expected = "refuted" if same else "supported"
-            if v.get("independent") is False and v["status"] == "unknown":
-                expected = "unknown"
             require(type(observed) is type(q["value"]) is type(v["raw_value"]) is type(v["actual"]) is int
                     and observed == v["raw_value"] and v["raw_effect"] is same
                     and v["agreement"] == v["status"] == expected and v["applicability"] == "inapplicable",
@@ -380,6 +388,8 @@ def check_users(pairs, proof, observed, seen, *, exclusions=None):
             result["exclusion_" + expected] += 1
         elif q["guard"] != "proven" or q["holds"] is not True or q["value"] is None:
             result["unqualified"] += 1
+        elif v.get("status") == "unknown":
+            raise ValueError("missing independent evidence of a dependent guard")
         elif q["value"] == observed:
             result["confirmed"] += 1
         else:
@@ -472,6 +482,10 @@ def review_signed(public, ref):
     checks = settlement["effect_query_checks"]
     pairs = {q["query_ref"]: (q, v) for q, v in zip(decision["effect_declarations"], checks, strict=True)}
     require(len(pairs) == len(checks), "duplicate question")
+    from scripts.v22_joint_settlement import pending_quantity_refs
+    deferred = pending_quantity_refs(public, event, decision["effect_declarations"], {k: v for k, (_, v) in pairs.items()},
+                                     receipt(event["before_ref"])[1], receipt(ref)[1],
+                                     {q for proof in proofs for q in proof["queries"]}, ticket=prediction)
     frame = receipt(ref)[1]["frame"][-1]
     groups = ComponentIndex(components(frame))
     observed = {}
@@ -482,7 +496,7 @@ def review_signed(public, ref):
         if proof["scope"] not in observed:
             observed[proof["scope"]] = scoped_read(scope, frame, groups)[0]
         actual = observed[proof["scope"]]
-        counts, first_error, errors = check_users(pairs, proof, actual, seen, exclusions=exclusions)
+        counts, first_error, errors = check_users(pairs, proof, actual, seen, exclusions=exclusions, deferred=deferred)
         rejected.update(errors)
         report.append(dict(scope=proof["scope"], instance=scope["instance"], actual=actual,
                            sources=proof["training"], anchor=proof["anchor"], negatives=proof["negatives"],

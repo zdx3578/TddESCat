@@ -3,12 +3,14 @@ from collections import Counter
 import json
 from time import monotonic_ns
 
+from scripts import v22_reader_branches as branches
 from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
 from scripts.v22_fresh_readers import candidate_rows, evidence, prepare
 from scripts.v22_operational import require, digest
-from scripts.v22_reader_receipts import verified
+from scripts.v22_reader_receipts import source_binding, verified
 from scripts.v22_sdk_branches import TrialEnvironments, read_arm
+from scripts.v22_transfer_plan import checked, settle
 from tests.bench.v22_partition_audit import kernel
 from tests.bench.v22_reader_audit import words
 from tests.bench.v22_scope_audit import train, apply, training
@@ -53,8 +55,10 @@ def compare(questions, old, revised, answers):
 
 def execute(ctx, source):
     out = ctx.output
-    data = verified(source)
-    inputs = {k: data[k] for k in ("source", "commit", "seal", "arms")}
+    data = verified(source, consumer=out, stage="refine")
+    inputs = {k: data[k] for k in ("source", "commit", "seal", "arms", "binding")}
+    panel = data["interventions"]
+    inputs["interventions"] = digest(panel)
     save(out/"source.json", inputs)
     cut = data["cut"]
     game = data["game"]
@@ -100,8 +104,10 @@ def execute(ctx, source):
             planned = apply(ask, rebound, result["frame"][-1], candidates)
         commands = setup["commands"]
         original = unrefined(defs, candidates)
-        plan = dict(seal=seal, admission=file_digest(out/"attempts.json"), prefix=digest(continuation),
-                    revised=planned, unrefined=original, **setup)
+        generated = branches.schedule(ctx, continuation, commands, extra=panel)
+        roles = checked(out, generated, components=True)
+        plan = dict(seal=seal, admission=file_digest(out/"attempts.json"), prefix=digest(continuation), generated=generated,
+                    scope=roles.commitment, revised=planned, unrefined=original, **setup)
         save(out/"plan.json", plan)
         schedule = file_digest(out/"plan.json")
         trials = []
@@ -129,9 +135,16 @@ def execute(ctx, source):
     answers = [evidence(q, images[tuple(q["click"])]) if images[tuple(q["click"])] is not None else None
                for q in candidates]
     counts = compare(candidates, original, planned["forecasts"], answers)
-    save(out/"outcomes.json", dict(answers=answers, counts=counts, trials=trials))
+    programs = branches.verified(out, continuation, commands, generated, extra=panel)
+    replies = {(6, *xy): frame for xy, frame in images.items()}
+    transfers = [branches.measure([rows], replies) for rows in programs]
+    require(all(file_digest(out/name) == claimed for name, claimed in generated.items()), "changed signed role file")
+    scope = settle(roles, plan["scope"], replies)
+    save(out/"outcomes.json", dict(answers=answers, counts=counts, trials=trials, generated=transfers, scope=scope))
+    require(source_binding(source, out, "refine") == data["binding"] and
+            json.loads((out/"source.json").read_bytes()) == inputs, "scope build changed after replay")
     summary = model["summary"]
-    return dict(source=inputs, reproduced=admission, changed=old["command"] != new["command"],
+    return dict(generated=transfers, scope=scope, source=inputs, reproduced=admission, changed=old["command"] != new["command"],
                 entry=seal, plan=schedule, levels=summary["depth"], aliases=summary["concrete_explanations"],
                 solutions=summary["work"]["solutions"], verified_prefix=sum(t["verified"] for t in trials),
                 confirmed=sum(t["status"] == "aligned" for t in trials), branches=len(commands), counts=counts,

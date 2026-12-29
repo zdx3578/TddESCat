@@ -148,12 +148,22 @@ function scoped_applications(decision)
             end
         end
     end
+    if get(decision,"scoped_use_version",0)==6
+        haskey(decision,"capability")==haskey(decision,"generated_reads") || error("Incomplete finite portfolio")
+    elseif haskey(decision,"capability")
+        error("Unversioned capability")
+    end
+    if haskey(decision,"capability")
+        for c in portfolio_dispatch(decision["capability"],before,cmd)
+            bind(c.reader,c.role,c.question,c.definition,c.material,c.slot)
+        end
+    end
     allunique(r.id for r in rows) || error("Repeated program use")
     rows
 end
 
 function finalize_scoped_uses!(decision,index;memory=nothing)
-    get(decision,"scoped_use_version",0)==5 || return decision
+    get(decision,"scoped_use_version",0) in (5,6) || return decision
     frozen=decision["scoped_uses"]
     history=scoped_prior_reads(index,frozen)
     if !isnothing(memory) && haskey(decision,"adjacent_effect")
@@ -169,12 +179,12 @@ function finalize_scoped_uses!(decision,index;memory=nothing)
 end
 
 function verify_program_dispatch(record)
-    get(record,"scoped_use_version",0)==5 || return
+    get(record,"scoped_use_version",0) in (5,6) || return
     rows=program_field(record["scoped_uses"],:applications)
     program_digest(rows)==program_digest(scoped_applications(record)) || error("Changed frozen program use")
 end
 
-function scoped_program_receipts(decision,event,adjacent,invention,before,after)
+function scoped_program_receipts(decision,event,adjacent,invention,before,after;capability=nothing)
     decision["before_ref"]==event["before_ref"] && action_key(decision["action"])==action_key(event["action"]) ||
         error("Unpaid program prefix")
     verify_program_dispatch(decision)
@@ -198,10 +208,25 @@ function scoped_program_receipts(decision,event,adjacent,invention,before,after)
         error("Unsolicited phase settlement")
     end
     haskey(decision,"adjacent_effect")==!isnothing(adjacent) || error("Missing adjacent settlement")
+    haskey(decision,"capability")==!isnothing(capability) || error("Missing finite payment")
+    if !isnothing(capability)
+        program_field(capability,:seal)==program_field(decision["capability"],:seal) &&
+            program_field(capability,:event)==event["event_id"] &&
+            program_field(capability,:before)==event["before_ref"] &&
+            length(program_field(capability,:uses))==count(r->program_field(r,:role)=="settlement",uses) ||
+            error("Substituted capability settlement")
+    end
     assessed=Dict{Int,String}()
     for row in uses
         slot=program_field(row,:slot)
-        status=if program_field(row,:reader)=="phase"
+        status=if program_field(row,:role)=="settlement"
+            use=program_field(capability,:uses)[slot]
+            answer=program_field(use,:answer)
+            status=!isnothing(answer) && program_field(answer,:missing)==0 ? "supported" : "unreadable"
+            program_field(row,:reader)==program_field(use,:reader) && program_field(row,:id)==program_field(use,:id) &&
+                program_field(use,:status)==status || error("Changed finite audience")
+            status
+        elseif program_field(row,:reader)=="phase"
             proof=actual[slot]
             program_field(proof,:definition)==program_field(row,:definition) || error("Wrong phase consumer")
             String(program_field(proof,:status))

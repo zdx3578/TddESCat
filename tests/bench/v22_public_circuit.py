@@ -23,27 +23,45 @@ def read(path, content_addressed=False):
     return digest, json.loads(data)
 
 
-def replay(decision, model, checkpoint, isolated):
+def replay(decision, model, checkpoint, isolated, circuit_model=None):
     source, raw = read(decision)
     artifact_id, fitted = read(model, True)
     checkpoint_id, chains = read(checkpoint, True)
     artifact = fitted["artifact"]
     prediction = raw["circuit_prediction"]
     members = [m for m in prediction["members"] if m["parameter_checkpoint"] == checkpoint_id]
+    n = len(prediction["conditions"])
+    before = list(range(n))
+    if circuit_model is None:
+        if n != 3:
+            raise ValueError("Supply --circuit-model for multi-variable action conditions")
+        targets = chains["contract"]["receipt"]
+    else:
+        model_id, bound = read(circuit_model, True)
+        if model_id != prediction["model_ref"] or len(members) != 1:
+            raise ValueError("Unbound circuit or checkpoint")
+        member = bound["members"][members[0]["id"]]
+        if (member["artifact"] != artifact_id or member["posterior"] != checkpoint_id
+                or member["parameters"] != members[0]["parameters"]
+                or bound["job"]["dimensions"] != artifact["dimensions"]):
+            raise ValueError("Changed circuit member")
+        targets = [t-1 for t in bound["job"]["targets"]]
     if (len(members) != 1 or not (members[0]["parameters"] == posterior.digest(artifact)
                                   == chains["artifact_sha256"] == fitted["parameter_sha256"])
             or prediction["random"] or prediction["outside"] or chains["status"] != "qualified"
-            or artifact["dimensions"][:3] != [7, 64, 64] or chains["contract"]["before"] != [0, 1, 2]):
+            or artifact["dimensions"][:3] != [7, 64, 64] or chains["contract"]["before"] != before
+            or n < 3 or any(v is not None for v in prediction["conditions"][3:])
+            or chains["contract"]["receipt"] != list(range(n, len(artifact["dimensions"])))):
         raise ValueError("Not a bound action/x/y posterior")
     expected = members[0]["forecast"]
     suffix = [None]*len(chains["contract"]["receipt"])
-    inputs = [[a["id"]-1, a["x"], a["y"], *suffix] for item in raw["candidates"]
+    inputs = [[a["id"]-1, a["x"], a["y"], *prediction["conditions"][3:], *suffix] for item in raw["candidates"]
               if (a := item["action"])["id"] == 6]
     if len(inputs) != len(set(map(tuple, inputs))):
         raise ValueError("Duplicate input command")
     anchor = inputs.index(prediction["conditions"]+suffix)
     inputs.insert(0, inputs.pop(anchor))
-    request = dict(artifact=artifact, evidence=inputs, target=chains["contract"]["receipt"],
+    request = dict(artifact=artifact, evidence=inputs, target=targets,
                    posterior=chains, contract=prediction["posterior_contract"],
                    schema_sha256=prediction["schema_digest"], projections=[r["quotient"] for r in expected["projections"]])
     torch.set_num_threads(chains["threads"])
@@ -71,9 +89,10 @@ if __name__ == "__main__":
     for key in ("decision", "model", "checkpoint", "output"):
         parser.add_argument(key, type=Path)
     parser.add_argument("--isolated", action="store_true")
+    parser.add_argument("--circuit-model", type=Path)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
-    answer, report = replay(args.decision, args.model, args.checkpoint, args.isolated)
+    answer, report = replay(args.decision, args.model, args.checkpoint, args.isolated, args.circuit_model)
     raw = posterior.stable_bytes(answer)
     if args.reference and raw != args.reference.read_bytes():
         raise ValueError("Posterior designs changed")

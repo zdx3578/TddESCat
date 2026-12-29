@@ -2517,6 +2517,36 @@ def explicit_literal_rows(order, formula):
     return rows
 
 
+def small_boolean_rows(order, formula):
+    """Bound a conjunction by one required set of complete points, then test the original formula."""
+    active = set(order)
+
+    def well_scoped(node):
+        # Do not let a sparse condition hide a malformed branch the original
+        # evaluation would visit on an assignment outside that condition.
+        op = node["op"]
+        if op == "constant":
+            return type(node["value"]) is bool
+        if op == "cube":
+            return all(type(i) is int and i in active and type(v) is bool for i, v in node["literals"])
+        if op == "not":
+            return well_scoped(node["arg"])
+        return op in ("and", "or") and all(well_scoped(child) for child in node["args"])
+
+    points = None
+    if len(active) == len(order) and well_scoped(formula):
+        clauses = formula["args"] if formula["op"] == "and" else (formula,)
+        for clause in clauses:
+            rows = explicit_literal_rows(order, clause)
+            if rows is not None and (points is None or len(rows) < len(points)):
+                points = rows
+                if not points:
+                    break
+    if points is None:
+        points = product((False, True), repeat=len(order))
+    return {row for row in points if bool_formula(formula, dict(zip(order, row)))}
+
+
 def exact_literal_counts(order, rows, target, bits, semiring, weights):
     """Sum each satisfying assignment once, including all active variable weights."""
     def wire(x):
@@ -2626,8 +2656,7 @@ def compute_transactions(rows,state,sequence):
                     state.record("P17","no_dense_expansion",measured)
                 state.record("P17","peak_bytes",measured); state.record("P17","cost",measured)
             if len(order)<=16:
-                table = {row for row in product((False,True),repeat=len(order))
-                         if bool_formula(inp["formula"], dict(zip(order,row)))}
+                table = small_boolean_rows(order, inp["formula"])
                 handles[key(value)]=(order,table)
             else:
                 large_formulas[key(value)] = order, inp["formula"]

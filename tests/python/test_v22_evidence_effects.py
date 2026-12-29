@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from scripts.v22_evidence_effects import (
     Confirmations, EvidenceEffects, attempt_identity, authority_index, checkpoint, evidence_batch, forecast_obligations,
-    identity, populations, port_obligations, question_obligations, raw_journal, recovered_questions,
+    identity, original_check, pending_delivery, populations, port_obligations, question_obligations, raw_journal,
+    recovered_questions,
     retry_receipts, revision_evidence, summarize, timing_obligations, verified_build, verify_batch_charges, verify_collection,
     verify_source_tree, withdrawals,
 )
@@ -52,11 +53,62 @@ def confirmation(origin, receipts=()):
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_compact_receipts_reopen_every_ordinal_and_keep_all_refutations(self):
+        from scripts.v14_public_prefix import VerifiedRevisionHeader, read_public_check
+        from scripts.v22_growth_readers import checked_replacement
+
+        terms = [dict(code=str(n), ports=["", "量"], guard=[]) for n in (0, 1)]
+        columns = [[1, 2] * 401, [2, 1], []]
+        meaning = dict(tag="same", numeric=dict(slots=columns))
+        semantic = identity(dict(meaning, numeric=[[terms[i-1] for i in col] for col in columns]))
+        row = dict(event_ref="a", parent_meaning=meaning, parent_semantics=semantic, replacement_meaning=meaning,
+                   replacement_semantics=semantic, refuted_queries=[])
+        check = dict(revisions=[row, dict(row, refuted_queries=["x"]), dict(row, replacement="other")],
+                     revision_terms=dict(format="mechanism-numeric-terms/v1", count=804*6, terms=terms))
+        raw = json.dumps(check).encode()
+        full = read_public_check(None, "unused", raw=raw)
+        compact = read_public_check(None, "unused", raw=raw, revision_headers=True)
+        for projected in (full, compact):
+            self.assertTrue(original_check(None, "unused", raw, projected))
+            for r in projected["revisions"]:
+                checked_replacement(r, "a", semantic)
+            with self.assertRaises(ValueError):
+                checked_replacement(projected["revisions"][0], "foreign", semantic)
+        header, refutation, last = compact["revisions"]
+        self.assertIsInstance(header, VerifiedRevisionHeader)
+        self.assertEqual(refutation, full["revisions"][1])
+        self.assertNotIn("parent_meaning", header)
+        for altered in ([header, refutation, dict(last)], [header, refutation], [last, refutation, header]):
+            self.assertFalse(original_check(None, "unused", raw, dict(compact, revisions=altered)))
+        for key, value in (("refuted_queries", ["added"]), ("parent_meaning", {}), ("parent_semantics", "0"*64)):
+            forged = deepcopy(header)
+            forged[key] = value
+            with self.assertRaises(ValueError):
+                checked_replacement(forged, "a", semantic)
+            self.assertFalse(original_check(None, "unused", raw, dict(compact, revisions=[forged, refutation, last])))
+        refutation["parent_meaning"]["numeric"][0][0]["code"] = "2"
+        self.assertFalse(original_check(None, "unused", raw, compact))
+        with self.assertRaises(ValueError):
+            checked_replacement(refutation, "a", semantic)
+        # The header still has the original hash. Tampering with a slot in the
+        # archived receipt must fail before comparing that header to the reader.
+        slots = check["revisions"][0]["replacement_meaning"]["numeric"]["slots"]
+        slots[0][-1] = 1
+        with self.assertRaisesRegex(ValueError, "meaning changed"):
+            original_check(None, "unused", json.dumps(check).encode(), compact)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.public = Path(directory.name)
         self.groups = Confirmations(dict(confirmation_source_version=2, action_object_stability_version=1))
+
+    def test_pending_queue_preserves_exact_membership_and_multiplicity(self):
+        queue = pending_delivery(set(), dict(before=[], after=["a", "b"]))
+        self.assertEqual(pending_delivery(queue, dict(before=["b", "a"], after=["b"])), {"b"})
+        for before, after in (([], []), (["b", "c"], []), (["a", "a", "b"], []), (["b", "a"], ["b", "b"])):
+            with self.assertRaisesRegex(ValueError, "pending"):
+                pending_delivery(queue, dict(before=before, after=after))
 
     def test_legacy_does_not_acquire_native_credit(self):
         write(self.public/"learning/session.json", {})
@@ -422,7 +474,39 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             self.assertEqual(result["rates"]["reread_equal"]["hits"], 25)
             self.assertEqual(result, verify_collection(self.public, rows, launch=seal))
+            # Repeat the same checks against the four byte-exact documents
+            # produced by the native public collector.
+            from scripts.v22_collection_io import save_large
+            seal.update(scope="bounded_diagnostics", step_health_version=1, window_storage="json-gzip-v2")
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                save_large(self.public/f"checks/{row['game']}/status.json", row)
+            save_large(self.public/"checks/collection.json", rows)
+            save_large(self.public/"captures/collection-end.json", dict(ending=seal, rows=rows))
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
             self.assertEqual(rows[0]["health"]["evidence"]["tasks"]["75"]["state"], "awaiting_batch")
+            from scripts.v22_collection_io import publish_rows, save_health
+            seal.update(health_reference_version=1, effect_review_version=1)
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                game = row["game"]
+                prefix = sha256(game.encode()).hexdigest()
+                row["receipts"].update(game=game, last_prefix=prefix)
+                row["health"].update(version=1, game=game, actions=1, chain=identity(row))
+                row["health"]["evidence"]["last_prefix"] = prefix
+                row["health_reference"] = save_health(self.public/f"checks/{game}/health.json", row, seal)
+                del row["health"]
+                save_large(self.public/f"checks/{game}/status.json", row)
+            publish_rows(self.public, rows)
+            publish_rows(self.public, rows, ending=seal)
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
+            self.assertFalse(any("health" in row for row in rows))
             # A discarded RESET is never a second completed attempt. Its missing
             # receipt must still invalidate the entire batch, even with no action charge.
             retry = dict(service=[26, 1], charged_actions=0, traced_actions=0, proof=None,

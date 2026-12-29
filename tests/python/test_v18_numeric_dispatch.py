@@ -82,6 +82,22 @@ class GuardDisclosure(unittest.TestCase):
             self.assertEqual([], expected_proofs(self.rows, requested, self.vocabulary, self.answers, {}))
         check_envelope(dict(rows=[], proofs=[]), self.rows, [])
 
+    def test_requested_literal_never_substitutes_for_an_original_value_or_negative(self):
+        for row in self.rows:
+            row["state"]["features"].update(extra=0 if row["event"] == "p" else 1)
+        candidate, = term_proofs(self.rows, "0", []).values()
+        chosen = candidate["expression"]
+        vocabulary = self.vocabulary + [["extra", 0]]
+        attached = {digest(chosen): candidate}
+        for requested in ([chosen], [chosen, self.expr], [self.expr, chosen]):
+            self.assertEqual(expected_proofs(self.rows, iter(requested), vocabulary, self.answers, attached), [candidate])
+        for changed in (dict(chosen, guard=[["extra", 1]]), dict(chosen, guard=[["extra", False]])):
+            with self.assertRaises(ValueError):
+                expected_proofs(self.rows, [changed], vocabulary, self.answers, attached)
+        del self.rows[-1]["state"]["features"]["extra"]
+        with self.assertRaises(ValueError):
+            expected_proofs(self.rows, [chosen], vocabulary, self.answers, attached)
+
     def test_still_running_is_not_a_completed_distinction(self):
         partial = deepcopy(self.answers)
         partial["0", ()].pop("y")
@@ -215,6 +231,24 @@ class DispatchPageMath(unittest.TestCase):
         self.assertEqual(private, [graph.value(ref(4))] * 32)
         private[1]["x"] = "outside"
         self.assertEqual(private[2]["x"], "positive")
+        paged = deepcopy(owned)
+        first = [v for i in range(32) for v in ("e"+str(i), ["symbol", "positive"])]
+        paged.extend([["tuple", first], ["tuple", ["new", ["symbol", "outside"]]]])
+        tag = ["symbol", "ordered_numeric_answers_v1"]
+        paged.append(["tuple", [tag, ref(38), ref(39)]])
+        paged[0][6][0] = ref(40)
+        reader = view(paged)
+        expanded = [reader.value(c["answers"]) for _, _, c in reader.scalar_claims(ref(1))]
+        self.assertEqual(expanded[0], dict(x="positive", y="counterexample"))
+        self.assertEqual(list(expanded[1]), ["e"+str(i) for i in range(32)]+["new"])
+        self.assertEqual(expanded[-1]["new"], "outside")
+        for number, bad in ((38, first[2:]), (39, []), (39, ["e3", ["symbol", "positive"]]),
+                            (39, ["new", "outside"]), (39, ["new"]), (40, [tag, ref(38)]),
+                            (40, [tag, ref(38), ref(38)]), (40, first+["new", ["symbol", "positive"]])):
+            broken = deepcopy(paged)
+            broken[number-1][1] = bad
+            with self.assertRaises(ValueError):
+                list(view(broken).scalar_claims(ref(1)))
         for bad in (0, True, 1.0, 2, ref(0)):
             broken = deepcopy(owned)
             broken[0][5][1] = bad
@@ -273,7 +307,9 @@ class DispatchPageMath(unittest.TestCase):
 
     def test_shared_receipt_identity_and_layout(self):
         def recover(slots, refs, *, value=3):
-            ref = lambda i: ["ref", i]
+            def ref(i):
+                return ["ref", i]
+
             keys = ["definition", "qualification", "query_ref", "value", "operand_digest"]
             rows = [["struct", 1, list(map(ref, range(2, 7)))]]
             for column in ([ref(7)], slots, ["a", "b"], ["g1", "g2"], refs):

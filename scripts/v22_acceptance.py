@@ -157,6 +157,7 @@ class Context:
                 launch["effect_review_version"] = 1
                 launch["category_progress_version"] = 1
                 launch["read_health_version"] = 1
+                launch["health_reference_version"] = 1
                 launch["step_health_contract"] = load_catalog()["digest"]
             data["launch"] = launch
         return data
@@ -180,7 +181,7 @@ def admission_limit(policy, available, jobs):
     return min(jobs, max(1, (room - (peak - ordinary)) // ordinary))
 
 
-def dispatch_public(pool, work, jobs, policy, journal):
+def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
     """Recheck RAM before refilling the pool. A slow audit keeps its worker and its original budget."""
     results, pending = [None] * len(work), {}
     index, previous = 0, None
@@ -194,10 +195,11 @@ def dispatch_public(pool, work, jobs, policy, journal):
             if state != previous:
                 log["decisions"].append(dict(time_ns=time_ns(), available=available, limit=limit,
                                              active=len(pending), start=[w[0] for w in work[index:index+count]]))
-                save(journal, log)
+                if journal is not None:
+                    save(journal, log)
                 previous = state
             for i in range(index, index+count):
-                pending[pool.submit(run_game, work[i])] = i
+                pending[pool.submit(run_game if reviewer is None else reviewer, work[i])] = i
             index += count
         if not pending:
             # No worker can signal memory returning from another batch.
@@ -211,14 +213,19 @@ def dispatch_public(pool, work, jobs, policy, journal):
             require(row["game"] == work[i][0], "Misrouted collection result")
             results[i] = row
             log["completed"].append(row["game"])
-        if done:
+            if reviewer is not None:
+                log.setdefault("review_costs", {})[row["game"]] = row["cost"]
+        if done and journal is not None:
             save(journal, log)
     return results
 
 
 def run_game(work):
+    from scripts.v22_collection_io import referenced, save_health, save_large
+
     game, directory, report, bundle, seal, protocol = work
     row = collect_one(game, directory, report, bundle, seal=seal, agent=COMMON_AGENT)
+    reference = None
     if row.get("public"):
         try:
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
@@ -233,7 +240,7 @@ def run_game(work):
                         "Category progress did not cover this attempt")
             row["receipts"] = detail
             row["health"] = health.finish(detail)
-            save(report/game/"health.json", row["health"])
+            reference = save_health(report/game/"health.json", row, seal)
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)
@@ -249,7 +256,11 @@ def run_game(work):
         except Exception:
             row["reflection_error"] = traceback.format_exc()
             print(game, "reflection_error", row["reflection_error"], flush=True)
-    save(report/game/"status.json", row)
+    if referenced(seal):
+        row.pop("health", None)
+        if reference is not None:
+            row["health_reference"] = reference
+    save_large(report/game/"status.json", row)
     return row
 
 
@@ -261,7 +272,34 @@ def summarize_laws(report, audited):
     return dict(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
 
 
-def public(context, seal):
+def launch_schedule(work, history):
+    """只用独立启动器的起止时间排队。求解器接收原始任务，不接收旧时长或历史目录。"""
+    games = [task[0] for task in work]
+    require(len(games) == len(set(games)) and games, "Missing or repeated dispatch task")
+    if history is None:
+        return work, None
+    elapsed = {}
+    for game in games:
+        path = history/game/"diagnostic.command.json"
+        meta = json.loads(path.read_bytes())
+        start, end = meta["start_ns"], meta["end_ns"]
+        require(type(start) is type(end) is int and 0 < start < end, "Invalid prior dispatch interval")
+        elapsed[game] = end - start
+    ordered = sorted(work, key=lambda task: -elapsed[task[0]])
+    return ordered, dict(policy="longest_processing_time_first", source=str(history.resolve()),
+                         elapsed_ns=elapsed, order=[task[0] for task in ordered])
+
+
+def collection_order(games, responses):
+    by_game = {row["game"]: row for row in responses}
+    require(len(responses) == len(by_game) == len(games) and set(by_game) == set(games),
+            "Missing, foreign or repeated dispatch result")
+    return [by_game[game] for game in games]
+
+
+def public(context, seal, dispatch_history=None):
+    from scripts.v22_collection_io import CollectionPublication, publish_rows, read_health, referenced
+
     directory = context.output/"captures"
     report = context.output/"checks"
     directory.mkdir()
@@ -271,15 +309,20 @@ def public(context, seal):
 
     work = [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
             for game in context.games]
+    ordered, schedule = launch_schedule(work, dispatch_history)
+    if schedule is not None:
+        save(report/"schedule.json", schedule)
     with collectors(context.jobs) as pool:
-        rows = dispatch_public(pool, work, context.jobs, context.config["resources"], report/"dispatch.json")
-    save(report/"collection.json", rows)
+        completed = dispatch_public(pool, ordered, context.jobs, context.config["resources"], report/"dispatch.json")
+    rows = collection_order(context.games, completed)
+    publish_rows(context.output, rows)
     closing = context.identity()["launch"]
-    save(directory/"collection-end.json", dict(ending=closing, rows=rows))
+    publish_rows(context.output, rows, ending=closing)
     require(seal == closing, "Production build changed during collection")
-    passed = batch(directory, report/"batch")
+    publication = CollectionPublication(context.output, seal, rows)
+    passed = batch(directory, report/"batch", jobs=context.jobs, publication=publication)
     planned = len(rows)*seal["budget"]
-    original = json.loads((report/"batch/summary.json").read_bytes())
+    original = publication.read_batch()
     audited = [r["receipts"] for r in rows if "receipts" in r]
     totals = aggregate(audited) if audited else None
     if totals is not None:
@@ -292,13 +335,18 @@ def public(context, seal):
                                         games={r["game"]: r["reflection"] for r in rows if "reflection" in r}))
     if not passed or len(audited) != len(rows) or len(reviewed) != len(rows):
         raise ValueError("Not all selected attempts passed the original and independent checks")
-    require(all("health" in row and "review_latency" in row for row in rows), "Missing per-step health verification")
-    save(report/"review-latency.json", v22_review_timing.batch(report, rows))
+    field = "health_reference" if referenced(seal) else "health"
+    require(all(field in row and "review_latency" in row for row in rows), "Missing per-step health verification")
     from scripts.v22_evidence_effects import verify_collection
-    closing_evidence = verify_collection(context.output, rows, launch=seal)
+    closing_evidence = verify_collection(context.output, rows, launch=seal, jobs=context.jobs,
+                                         journal=report/"attempt-review.json")
     save(report/"collection-evidence.json", closing_evidence)
     require(closing_evidence["status"] == "verified", "Missing or incomplete official attempts")
-    health = v22_health_review.batch_health(rows, formal=True)
+    readings = ([dict(r, health=read_health(context.output, r, seal)) for r in rows]
+                if referenced(seal) else rows)
+    save(report/"review-latency.json", v22_review_timing.batch(report, readings))
+    health = v22_health_review.batch_health(readings, formal=True)
+    del readings
     save(report/"health.json", health)
     require(not overview["statuses"].get("violated") and not overview["counts"]["missing_windows"]
             and not overview["counts"]["terminal_pending"], "Unresolved review violations or missing checks")
@@ -310,13 +358,17 @@ def public(context, seal):
         for game, r in original["games"].items()})
     require(not lengths["incomplete"] and lengths["charged"] == original["charged_actions"]
             and lengths["selected"] == totals["actions"], "Inconsistent per-game horizons")
+    extra = {}
+    if context.jobs > 1:
+        extra["closed_reviews"] = dict(native=file_digest(report/"batch/native-review.json"),
+                                       attempts=file_digest(report/"attempt-review.json"))
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
                 comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"],
                 review_latency=file_digest(report/"review-latency.json"),
                 collection_evidence=file_digest(report/"collection-evidence.json"),
-                step_health=file_digest(report/"health.json"))
+                step_health=file_digest(report/"health.json"), **extra)
 
 
 def run(args):
@@ -328,7 +380,9 @@ def run(args):
         identity = context.identity(probe=True)
         save(output/"manifest.json", identity)
         if args.stage in PUBLIC:
-            result = public(context, identity["launch"])
+            result = public(context, identity["launch"], getattr(args, "dispatch_history", None))
+            if getattr(args, "dispatch_history", None) is not None:
+                result["schedule"] = file_digest(output/"checks"/"schedule.json")
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
             result = execute(context)
@@ -368,7 +422,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--source", type=Path, help="Sealed upstream evidence directory for the selected stage")
+    parser.add_argument("--dispatch-history", type=Path, help="Previous checks directory, launcher timings only")
     args = parser.parse_args()
+    if args.dispatch_history is not None and args.stage not in PUBLIC:
+        parser.error("--dispatch-history only applies to public50 and public300")
     if args.source is not None and args.stage not in ("intervention", "constructions", "refine", "transfer"):
         parser.error("This stage takes no upstream evidence")
     if args.source is None and args.stage in ("constructions", "refine"):

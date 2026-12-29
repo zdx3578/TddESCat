@@ -86,10 +86,11 @@ function check_role_permissions(index,contracts)
     end
 end
 
-function verify_role_record!(index,before,event,readers,data,group)
+function verify_role_record!(index,before,event,readers,data,group;services=Dict())
     space="observation/"*response_digest(observation_domain(before))
     for row in data["answers"]
-        p=get(readers,row["question"],nothing)
+        p=isnothing(row["question"]) && get(row,"mode",nothing)=="repeat" ? get(services,row["scope"],nothing) :
+            get(readers,row["question"],nothing)
         if isnothing(p) || p["spec"]["kind"]!="role_destination"
             !haskey(row,"role_sources") && !haskey(row,"role_rebinding") &&
                 (isnothing(p) || !haskey(p,"role_rebinding")) || error("Foreign role projection")

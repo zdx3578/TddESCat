@@ -47,6 +47,11 @@ function assess(input,store)
     Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
         T.report_trial_work!(reader)
     end
+    if hasproperty(reader,:scenes)
+        # Include referenced frame/group data in the upper bound. Exclude
+        # this instrumentation from the measured archive operation.
+        @show length(reader.scenes) Base.summarysize(reader.scenes)
+    end
     outcomes=[(;id=r.rule.id,version=T.active_id(r),r.condition.support,r.condition.excluded,r.condition.unresolved,
                r.condition.feasible,r.condition.complete,r.condition.visited,r.counterexamples,r.unknown,
                reads=T.guard_branch_reads(r.condition), ports=T.port_versions(r)) for r in k.active]

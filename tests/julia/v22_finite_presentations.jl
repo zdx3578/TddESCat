@@ -144,4 +144,40 @@ end
         @test worker.kernel.sequence>n
     end
 end
+
+@testset "成员实际位置重绑，按局部角色下降并保留发生身份" begin
+    expected=[(0,0,1),(0,1,1),(1,0,2)]
+    observed=[(0,1,1),(1,0,2),(0,0,1)]
+    proof=F.bind_roles(expected,observed)
+    @test proof.binding==[3,1,2]
+    @test proof.elements==4 && proof.role_arrows==3
+    @test proof.square && proof.retraction
+    @test length(proof.projection)==6
+    @test proof.identities==3
+    @test proof.distinguished
+    @test_throws ArgumentError F.bind_roles(expected,observed[1:2])
+    @test_throws ArgumentError F.bind_roles(expected,[observed[1],observed[1],observed[2]])
+    @test_throws ArgumentError F.bind_roles(expected,[(1,1,1),(1,0,2),(0,0,1)])
+    @test_throws ArgumentError F.bind_roles(expected,[(0,1,1),(1,0,1),(0,0,2)])
+    raw=F.measured_outputs([[(3,1),(4,1)],[(1,1),(3,2)]],["a","b","c","d"])
+    @test raw.answers==[1,2] && raw.support==[1,3,3,4] && isnothing(raw.stable)
+    @test F.measured_outputs([[(1,1)],[(2,1)]],["a","b"]).stable==1
+    @test_throws ArgumentError F.measured_outputs([[(1,1)],Tuple{Int,Int}[]],["a"])
+end
+
+@testset "真实异答约束导出守卫修订，去掉其他读数不改变旧域" begin
+    for native in (nothing,N.contract())
+        N.with_backend(native;frozen=isnothing(native)) do
+            first=F.restore_guard([1 2 1;1 2 5],[[1,1],[2,2]])
+            @test first.ports==[1,2,3] && first.failed==(1,2)
+            @test first.sources==[1,2] && first.inserted==3 && first.retained==[1,2]
+            single=F.restore_guard(reshape([4,6],2,1),[1,3])
+            @test single.retained==Int[] && single.inserted==1
+            @test_throws ArgumentError F.restore_guard([1 1;1 1],[1,2])
+            @test_throws ArgumentError F.restore_guard([1 1;2 2],[1,2])
+            @test_throws ArgumentError F.restore_guard([1 1;1 2],[2,2])
+            @test_throws ArgumentError F.restore_guard([1 1;-1 2],[1,2])
+        end
+    end
+end
 end

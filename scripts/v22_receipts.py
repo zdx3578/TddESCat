@@ -1,13 +1,18 @@
 """V22 action, population and prediction denominators recovered from signed decisions and public replies."""
 from collections import Counter, defaultdict
+import json
 from statistics import mean
 
 from scripts.v21_collect import save
+from scripts.v21_capture_identity import file_digest
+from scripts.v22_generated_methods import MethodReview, review_method_payment
+from scripts.v22_paid_chain import payment_evidence
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
+from scripts.v22_finite_capabilities import FiniteAudit, finite_window
 from scripts.v22_generated_routes import (RouteReview, by_action as route_actions, summary as route_summary,
                                           totals as route_totals)
 from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, scope_guards, sufficient_readings
@@ -333,8 +338,10 @@ class Receipts:
         self.history = {}
         self.position_events = {}
         self.generated_reads = GeneratedReadAudit()
+        self.finite = FiniteAudit()
         self.route_review = RouteReview()
         self.previous = None
+        self.generated_methods = MethodReview()
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -405,7 +412,15 @@ class Receipts:
         discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
         if discovery is not None:
             row["generated_reads"] = discovery
+        capability = self.finite.verify(event, decision, check, prior, data, boundary, self.generated_reads.predictions)
+        if capability is not None:
+            row["capability"] = capability
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
+        methods = review_method_payment(self.generated_methods, event, decision, check, prior, data, cmd, valid_history)
+        if methods is not None:
+            row["generated_methods"] = methods
+            row["method_evidence"] = self.generated_methods.evidence
+            row["paid_chain"] = payment_evidence(event, decision, check, row)
         feedback = None
         if recovered is not None:
             feedback = position_feedback(recovered, prior, previous, event["action"],
@@ -520,21 +535,39 @@ class Receipts:
             discoveries = Counter()
             for r in part:
                 discoveries.update(r.get("generated_reads", {}).get("counts", {}))
-            windows.append(dict(generated_reads=discoveries, generated_route=route_summary(part),
+            windows.append(dict(capability=finite_window(part), generated_reads=discoveries, generated_route=route_summary(part),
                                 generated_by_action=route_actions(part), first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
+                                generated_methods=sum((Counter(r.get("generated_methods", {})) for r in part), Counter()),
                                 biggest_stage=max(phases, key=phases.get) if phases else None,
                                 progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
         return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
+                    generated_methods=sum((Counter(r.get("generated_methods", {})) for r in self.rows), Counter()),
                     last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
                                for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),
                     generated_reads=sum((Counter(w["generated_reads"]) for w in windows), Counter()),
+                    capability=finite_window(self.rows),
                     generated_route=route_summary(self.rows),
                     generated_by_action=route_actions(self.rows),
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
+
+
+def save_read_evidence(path, value):
+    # 多进程各有哈希种子。固定映射顺序，保留数组顺序，分块写避免一次分配全部回执。
+    pending = path.with_suffix(".part")
+    with pending.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(value, stream, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        stream.write("\n")
+    pending.replace(path)
+
+
+def receipt_evidence(directory):
+    # 固定名称和顺序。逐文件以原始字节封存，避免在内存里重建全部窗口。
+    names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+    return digest([[name, file_digest(directory/name)] for name in names])
 
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
@@ -549,7 +582,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             health_review.check(event, decision, check, prior, data, ledger)
             if review_times is not None:
                 review_times.mark(event, health_review.observer.chain)
-    result = audit(public, partial=partial, on_receipt=reviewed)
+    result = audit(public, partial=partial, on_receipt=reviewed, revision_headers=True)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
@@ -561,13 +594,16 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             from scripts.v22_native_traffic import verified_traffic
             summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS, require_modes=require_modes)
     history = history_report(ledger.uses)
-    save(directory/"handoffs.json", handoffs(result["game"], ledger))
+    save_read_evidence(directory/"handoffs.json", handoffs(result["game"], ledger))
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))
     for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),
                        ("generated-plans", ledger.route_review.scheduled), ("steps", ledger.rows), ("resets", ledger.reset), ("deletions", ledger.deletions),
-                       ("law_history", history), ("summary", summary)):
-        save(directory/(name+".json"), item)
+                       ("law_history", history)):
+        emit = save_read_evidence if name in ("steps", "uses", "deletions", "law_history") else save
+        emit(directory/(name+".json"), item)
+    summary["receipt_evidence"] = receipt_evidence(directory)
+    save(directory/"summary.json", summary)
     return summary
 
 

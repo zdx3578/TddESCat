@@ -7,7 +7,7 @@ from scripts.v14_public_prefix import public_blob
 from scripts.v18_numeric_dispatch import DispatchGraph, decoded_page
 
 
-def answer_pressure(manifest, blob):
+def answer_pressure(manifest, blob, *, followup=False):
     """One sequential decode, then mark reachable nodes using flat adjacency lists.
 
     A reused page can contain entries outside the current root. A dictionary
@@ -91,11 +91,36 @@ def answer_pressure(manifest, blob):
         raise ValueError("Checkpoint omits or duplicates reachable nodes")
     maps = counts[kinds["answer_map"]]
     aliases = sum(t == kinds["answer_map"] and n == 2 for t, n in zip(tags, incoming))
-    return dict(reachable=total, kinds={k: counts[t] for k, t in kinds.items() if counts[t]},
+    report = dict(reachable=total, kinds={k: counts[t] for k, t in kinds.items() if counts[t]},
                 answer_maps=maps, multiple_incoming_maps=aliases, ordered_snapshot_slots=len(snapshots),
                 private_answer_rows=private_rows, private_palette_slots=private_slots,
                 repeated_snapshot_uses=maps - len(snapshots), largest_group=max(snapshots.values(), default=0),
                 dominant_repeated_answers=2 * (maps - len(snapshots)) > total)
+    if followup:
+        # Select only from reachable edges of this snapshot. The supervisor
+        # will independently reopen the selected owners and their actual child.
+        if report["dominant_repeated_answers"]:
+            target = min(t for t, n in snapshots.items() if n == report["largest_group"])
+            pair = []
+            for node in range(1, size+1):
+                if incoming[node] and tags[node] == kinds["answer_map"] and edges[offsets[node]] == target:
+                    pair.append(node)
+                    if len(pair) == 2:
+                        break
+            report["followup"] = dict(target=target, owners=pair)
+        else:
+            name = min(report["kinds"], key=lambda k: (-report["kinds"][k], k))
+            for node in range(1, size+1):
+                if not incoming[node]:
+                    continue
+                for j in range(offsets[node], offsets[node+1]):
+                    if tags[edges[j]] == kinds[name]:
+                        report["followup"] = dict(target=edges[j], owners=[node])
+                        return report
+            if tags[root[1]] != kinds[name]:
+                raise ValueError("No reachable owner of the dominant type")
+            report["followup"] = dict(target=root[1], owners=[])
+    return report
 
 
 def inspect_checkpoints(public, actions, steps):

@@ -175,6 +175,23 @@ class CapabilityEvidence(unittest.TestCase):
             self.save(next(iter(files)), ["foreign"])
             self.assertRaises(ValueError, C.paired_receipts, self.root, name, item, raw)
 
+    def test_verbose_status_is_bound_to_its_own_source_docstring(self):
+        from unittest.mock import patch
+        test = "test_bound.Reader.test_request"
+        source = b'class Reader:\n    def test_request(self):\n        """The original purpose.\nExtra details."""\n'
+        label = "test_request ("+test+")"
+        def successes(text):
+            with patch.object(C, "snapshot", return_value={"tests/python/test_bound.py": source}):
+                return C.python_successes(text.encode(), self.older, {test})[test]
+        valid = label+"\nThe original purpose. ... ok"
+        self.assertEqual(successes(valid), 1)
+        self.assertEqual(successes(label+" ... ok\n"+valid), 2)
+        self.assertEqual(successes(valid.replace("original", "forged")), 0)
+        self.assertEqual(successes(valid.replace("ok", "skipped 'reason'")+"\nok"), 0)
+        self.assertEqual(successes(label+"\nok"), 0)
+        self.assertEqual(successes(label+"\nwrong ... ok\nok"), 0)
+        self.assertEqual(successes(label+" ... logs\ntest_bad (other.B.test_bad) ... ok"), 0)
+
     def test_only_present_required_python_groups_are_evidence(self):
         from unittest.mock import patch
         group = "test_v21_review_delivery."
@@ -351,9 +368,37 @@ class CapabilityEvidence(unittest.TestCase):
         self.assertIn("无可比", rendered)
         self.assertIn("排除 1", rendered)
 
+    def test_queue_clock_cannot_substitute_another_order_or_incomplete_tail(self):
+        (self.root/"checks").mkdir()
+        games = ["short", "long", "same"]
+        order = ["long", "same", "short"]
+        stamp = self.save("checks/schedule.json", dict(policy="longest_processing_time_first",
+                          elapsed_ns={"short": 11, "same": 90, "long": 90}, order=order))
+
+        def check(plan, completed):
+            self.save("checks/dispatch.json", dict(decisions=[dict(start=plan[:2]), dict(start=plan[2:])],
+                                                  completed=completed))
+            C.verify_launch_schedule(self.root, games, stamp)
+
+        check(order, games)
+        self.assertRaises(ValueError, check, order, games[:-1])
+        self.assertRaises(ValueError, check, games, games)
+        self.assertRaises(ValueError, check, ["same", "long", "short"], games)
+        self.assertRaises(ValueError, C.verify_launch_schedule, self.root, games, "0"*64)
+
     def test_public_reader_requires_every_raw_ledger(self):
         from unittest.mock import patch
-        # Only test accounting and dispatch to the mandatory verifier.
+        from scripts.v22_receipts import receipt_evidence
+        sealed = b'def receipt_evidence(' in C.git("show", self.older+":scripts/v22_receipts.py")
+
+        def export(path):
+            path.mkdir(parents=True)
+            step = dict(action=[1, -1, -1], boundary="terminal", comparisons={}, refused=[])
+            (path/"steps.json").write_text(json.dumps([step]))
+            for name in ("uses", "handoffs", "deletions", "law_history"):
+                (path/(name+".json")).write_text("[]")
+            return receipt_evidence(path)
+
         games = [f"fixture{i}" for i in range(25)]
         launch = dict(commit=self.older, budget=50)
         accounting = patch("scripts.v22_capabilities.launch_accounting", return_value=(False, None, False))
@@ -369,6 +414,10 @@ class CapabilityEvidence(unittest.TestCase):
             public.mkdir(parents=True)
             summary = dict(game=game, authority=dict(actions=1, withdrawn=0), actions=1,
                            last_prefix="fixture", commitments="fixture")
+            if sealed:
+                directory = self.root/"checks"/game/"receipts"
+                summary.update(receipt_evidence=export(directory))
+                (directory/"summary.json").write_text(json.dumps(summary))
             rows.append(dict(game=game, public=str(public), receipts=summary))
         self.save("checks/collection.json", rows)
         self.save("captures/collection-end.json", dict(ending=launch, rows=rows))
@@ -377,12 +426,8 @@ class CapabilityEvidence(unittest.TestCase):
         def inspect(public, out, *, require_native, require_projections, require_modes):
             self.assertFalse(require_modes)
             self.assertTrue(require_native and require_projections)
-            out.mkdir(parents=True)
-            fixture = rows[games.index(public.parent.name)]["receipts"]
+            fixture = dict(rows[games.index(public.parent.name)]["receipts"], receipt_evidence=export(out))
             (out/"summary.json").write_text(json.dumps(fixture))
-            step = dict(action=[1, -1, -1], boundary="terminal", comparisons={}, refused=[])
-            (out/"steps.json").write_text(json.dumps([step]))
-            (out/"uses.json").write_text("[]")
             return fixture
 
         seen = []
@@ -393,6 +438,11 @@ class CapabilityEvidence(unittest.TestCase):
             self.assertEqual(seen.count(2), 25)
             self.assertNotIn(14, seen)
             self.assertNotIn(9, seen)
+            if sealed:
+                changed = self.root/"checks"/games[0]/"receipts"/"deletions.json"
+                changed.write_text("[] ")
+                with self.assertRaisesRegex(ValueError, "changed observation"):
+                    C.public_batch(self.root, "public50", status, None, self.root/"replaced")
             self.save("checks/collection.json", rows[:-1])
             with self.assertRaises(ValueError):
                 C.public_batch(self.root, "public50", status, None, self.root/"incomplete")

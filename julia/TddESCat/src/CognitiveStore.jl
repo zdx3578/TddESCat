@@ -226,10 +226,25 @@ end
 const ScalarWirePair=NTuple{2,ScalarWireRef}
 @inline cognitive_slot(slot::Int,compact::Bool)=compact ? ScalarWireRef(slot) : Any["ref",slot]
 
-function packed_scalar_work(work,pack)
+# A program and its guard may already have been traversed through the
+# claim table. Keep every ordered work edge, but do not redispatch the
+# recursive object writer for an edge to a slot seen in this very walk.
+@inline function scalar_work_reference(x,pack,epoch,seen,edges)
+    slot=get(epoch.objects,x,0)
+    if slot>0 && slot in seen
+        push!(edges,slot)
+        return ScalarWireRef(slot)
+    end
+    pack(x,0,true)::ScalarWireRef
+end
+
+function packed_scalar_work(work,pack,epoch,seen,parent)
     entries=Vector{ScalarWirePair}(undef,length(work))
+    edges=epoch.edges[parent]
+    sizehint!(edges,2length(work))
     for (i,item) in pairs(work)
-        entries[i]=(pack(item[1],0,true),pack(item[2],0,true))
+        entries[i]=(scalar_work_reference(item[1],pack,epoch,seen,edges),
+                    scalar_work_reference(item[2],pack,epoch,seen,edges))
     end
     Any["scalar_work",entries]
 end
@@ -273,6 +288,31 @@ function scalar_claim_suffix(claim,key,code)
     return derived_scalar_suffix(suffix,key,code)
 end
 
+# The enclosing table uses abstract key and value types. Enter each row
+# once with the actual tuple layouts so that extracting the axes and
+# comparing the remaining proof do not allocate a second boxed row.
+function same_scalar_claim(key::ScalarClaimKey,claim,slots,row,programs,guards,extras,codes)
+    i,j,k=slots[row]
+    key[1]===programs[i] && key[2]===guards[j] && scalar_claim_suffix(claim,key,codes[i])===extras[k]
+end
+same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes)=false
+
+function scalar_palette_index!(items,@nospecialize(key))
+    index=get(items,key,0)
+    index==0 || return index
+    return items[key]=length(items)+1
+end
+
+function index_scalar_claim!(key::ScalarClaimKey,claim,programs,guards,extras,codes,indices)
+    program=scalar_palette_index!(programs,key[1])
+    program>length(codes) && push!(codes,string(key[1].code))
+    suffix=scalar_claim_suffix(claim,key,codes[program])
+    isnothing(suffix) && return false
+    push!(indices,(program,scalar_palette_index!(guards,key[2]),scalar_palette_index!(extras,suffix)))
+    true
+end
+index_scalar_claim!(key,claim,programs,guards,extras,codes,indices)=false
+
 # The indices are immutable once published. They can outlive one particular
 # set of answer maps. Validate every row in the current dictionary order
 # before touching pack, so a mismatch can rebuild without extra edges.
@@ -284,9 +324,7 @@ function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
     programs,guards,extras=palette(old[2]),palette(old[3]),palette(old[4])
     codes=String[string(p.code) for p in programs]
     for (row,(key,claim)) in enumerate(table)
-        i,j,k=slots[row]
-        key isa ScalarClaimKey && key[1]===programs[i] && key[2]===guards[j] || return nothing
-        scalar_claim_suffix(claim,key,codes[i])===extras[k] || return nothing
+        same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes) || return nothing
     end
     # A proof can still contain a mutable witness. Traverse all palettes
     # normally and defer the answer column until external aliases are known.
@@ -308,13 +346,7 @@ function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
     sizehint!(indices,n)
     codes=String[]
     for (key,claim) in table
-        key isa ScalarClaimKey || return nothing
-        program=get!(programs,key[1],length(programs)+1)
-        program>length(codes) && push!(codes,string(key[1].code))
-        suffix=scalar_claim_suffix(claim,key,codes[program])
-        isnothing(suffix) && return nothing
-        row=(program,get!(guards,key[2],length(guards)+1),get!(extras,suffix,length(extras)+1))
-        push!(indices,row)
+        index_scalar_claim!(key,claim,programs,guards,extras,codes,indices) || return nothing
         # No benefit if the palettes would grow as fast as the two products.
         length(programs)+length(guards)+length(extras)<2n || return nothing
     end
@@ -335,6 +367,43 @@ function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
     return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,Any[]]
 end
 
+# Long private verdicts remain one logical ordered snapshot. Split only
+# its immutable encoding, so Julia never specializes on a 600-field tuple
+# for a 300-event prefix. A Symbol tag cannot be an event identifier.
+const NUMERIC_ANSWER_PAGES=:ordered_numeric_answers_v1
+function private_answer_snapshot(table::ScalarAnswerMap)
+    length(table)<=32 && return scalar_answer_snapshot(table)
+    pages=Any[NUMERIC_ANSWER_PAGES]
+    cells=Union{String,Symbol}[]
+    for (key,answer) in table
+        push!(cells,key,answer)
+        if length(cells)==64
+            push!(pages,Tuple(cells))
+            empty!(cells)
+        end
+    end
+    isempty(cells) || push!(pages,Tuple(cells))
+    Tuple(pages)
+end
+
+function restore_private_answers(snapshot,unpack)
+    values=unpack(snapshot)
+    values isa Tuple && !isempty(values) || error("Invalid private answer snapshot")
+    if first(values)!==NUMERIC_ANSWER_PAGES
+        4<=length(values)<=64 || error("Invalid private answer size")
+        return restore_scalar_answers(("answer_map",values),identity)
+    end
+    length(values)>=3 || error("Missing private answer page")
+    answers=Dict{String,Symbol}()
+    for i in 2:length(values)
+        cells=values[i]
+        cells isa Tuple && iseven(length(cells)) && 2<=length(cells)<=64 &&
+            (i==length(values) || length(cells)==64) || error("Invalid private answer page")
+        append_scalar_answers!(answers,cells)
+    end
+    answers
+end
+
 function restore_scalar_claims(entry,unpack,retain=false)
     length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
@@ -350,9 +419,7 @@ function restore_scalar_claims(entry,unpack,retain=false)
     if length(entry)==7
         isempty(entry[7]) && error("Empty private answer palette")
         for snapshot in entry[7]
-            answers=restore_scalar_answers(("answer_map",snapshot),unpack)
-            2<=length(answers)<=32 || error("Invalid private answer size")
-            push!(private,answers)
+            push!(private,restore_private_answers(snapshot,unpack))
         end
     end
     last_private=0
@@ -413,9 +480,11 @@ end
 # dictionary when reconstructing two different rows from the same slot.
 function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk=false)
     private=IdDict{ScalarAnswerMap,Bool}()
+    sizehint!(private,sum(t->length(t[2]),pending;init=0))
     for (_,table,_) in pending, claim in values(table)
-        m=claim.answers
-        if 2<=length(m)<=32 && !haskey(epoch.objects,m)
+        # scalar_claim_suffix validated this first field on every row.
+        m=getfield(claim,1)::ScalarAnswerMap
+        if length(m)>=2 && !haskey(epoch.objects,m)
             private[m]=!haskey(private,m)
         end
     end
@@ -430,7 +499,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
         column=kind[6]
         sizehint!(column,length(table))
         for claim in values(table)
-            m=claim.answers
+            m=getfield(claim,1)::ScalarAnswerMap
             if get(private,m,false)
                 index=if !full_walk && m isa NumericHistory && m.shared
                     get!(images,m.entries) do
@@ -439,7 +508,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
                 else
                     scalar_snapshot_slot!(indices,m,length(palette)+1)
                 end
-                index>length(palette) && push!(palette,pack(scalar_answer_snapshot(m)))
+                index>length(palette) && push!(palette,pack(private_answer_snapshot(m)))
                 push!(column,index)
             else
                 push!(column,pack(m))
@@ -476,12 +545,16 @@ function restore_scalar_answers(entry,unpack)
     length(entry)==2 || error("Invalid answer snapshot")
     cells=unpack(entry[2])
     cells isa Tuple && iseven(length(cells)) || error("Invalid answer columns")
-    answers=Dict{String,Symbol}()
+    append_scalar_answers!(Dict{String,Symbol}(),cells)
+end
+
+function append_scalar_answers!(answers,@nospecialize(cells))
+    original=length(answers)
     for j in 1:2:length(cells)
         cells[j] isa String && cells[j+1] isa Symbol || error("Invalid answer entry")
         answers[cells[j]]=cells[j+1]
     end
-    2length(answers)==length(cells) || error("Duplicate answer")
+    2(length(answers)-original)==length(cells) || error("Duplicate answer")
     return answers
 end
 
@@ -870,7 +943,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         elseif x isa Vector{Tuple} && !isnothing(epoch) && length(x)>=32 && all(k->k isa ScalarClaimKey,x)
             # Work shares both axes with the claim table but has its own order
             # and may revisit the same pair. Never deduplicate the work list.
-            packed_scalar_work(x,pack)
+            packed_scalar_work(x,pack,epoch,seen,slot)
         elseif x isa FrozenProofColumn
             Any["proof_column",typeid(eltype(x)),[pack(v) for v in x]]
         elseif x isa FrozenReadColumn
@@ -966,7 +1039,11 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         # A previously private answer in a sealed branch might now also be
         # reachable through a new table or a direct reader. Rebuild the
         # whole graph before publication so both paths name the same node.
-        if !isempty(reused)
+        # With no table candidate and no answer object in the visited
+        # graph the two possible alias paths are both empty. Do not rescan
+        # millions of closed declarations in unrelated intervention commits.
+        if !isempty(reused) && !isempty(epoch.private_tables) &&
+                (!isempty(private) || any(s->epoch.by_slot[s] isa ScalarAnswerMap,seen))
             for slot in epoch.private_tables
                 slot ∉ seen && slot in reachable || continue
                 x=epoch.by_slot[slot]::ScalarClaimTable
@@ -1137,7 +1214,11 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10)
+            elseif T===RelationConstructionBank && length(fields)==12
+                # The generator branch appended method_tasks directly after effect_failures.
+                RelationConstructionBank((unpack(v) for v in fields[1:11])...,
+                    (Dict() for _ in 1:4)...,unpack(fields[12]))
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -1844,6 +1925,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            haskey(record,"generated_methods")==haskey(ticket.decision_record,"generated_methods") &&
+                get(record,"generated_methods",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_methods",nothing))) ||
+                error("Changed frozen method applications")
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
@@ -1891,6 +1975,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Read opportunity changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
+            get(record,"observation_service_version",0)===get(ticket.decision_record,"observation_service_version",0) &&
+                get(record,"observation_forecast",nothing)==parse_json(JSON.json(get(ticket.decision_record,"observation_forecast",nothing))) ||
+                error("Observation audience changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
             get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
@@ -1958,7 +2045,7 @@ function cognitive_run_protocol(session,frozen)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
     paths=get(session,"quotient_path_version",0)
-    paths===0 || paths===1 && scoped==5 || error("Unknown quotient path protocol")
+    paths===0 || paths===1 && scoped in (5,6) || error("Unknown quotient path protocol")
     paths===1 && (fields=merge(fields,(quotient_path_version=paths,)))
     paid=get(session,"paid_check_version",0)
     paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
@@ -2002,7 +2089,7 @@ function cognitive_run_protocol(session,frozen)
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5))) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5,6))) ||
             error("Invalid scoped withdrawal protocol")
         application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end
@@ -2018,6 +2105,10 @@ function cognitive_run_protocol(session,frozen)
     observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
+    delivery=get(session,"observation_service_version",0)
+    delivery===0 || delivery===OBSERVATION_SERVICE_VERSION && observations>=4 && !frozen ||
+        error("Invalid service observation contract")
+    delivery==1 && (fields=merge(fields,(observation_service_version=delivery,)))
     regulation=get(session,"regulation_experiment_version",0)
     regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations in 3:UNCLAIMED_VERSION &&
         get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
@@ -2185,6 +2276,9 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    if hasproperty(run.state,:knowledge) && hasproperty(run.state.knowledge,:constructions)
+        verify_revision_tasks(run.state.knowledge)
+    end
     journal=get(run.state,:read_generation,nothing)
     get(run,:join_pair_version,0)===get(expected,:join_pair_version,0) ||
         error("Changed binary join checkpoint")
@@ -2359,6 +2453,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
                 error("Missing regulation research ticket")
+            get(record,"observation_service_version",0)===get(protocol,:observation_service_version,0) ||
+                error("Missing observation service ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
                 get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
                     error("Missing observation companion ticket")

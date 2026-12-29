@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from scripts.v14_public_prefix import ordered_event_paths, public_blob, read_public_file
+from scripts.v22_collection_io import check_reference_contract, read_health, referenced
 from scripts import v22_window_archive as windows
 from tests.bench.v22_transfer_audit import digest, require
 from tests.bench.v22_transfer_receipts import signed
@@ -13,6 +14,98 @@ def load(directory, relative, checksum=None):
     data, observed = signed(directory, relative)
     require(checksum is None or observed == checksum, "changed " + str(relative))
     return data
+
+
+def verify_receipt_files(checks, launch, receipt):
+    """Reopen the signed public300 or target files, preserving the writer's order."""
+    if "receipt_evidence" not in receipt:
+        if receipt["protocol"] < 57:
+            return
+        # V57 predated file seals. Only a pinned older writer may omit them.
+        import re
+        import subprocess
+        commit = launch.get("commit", "")
+        require(receipt["protocol"] == 57 and re.fullmatch("[0-9a-f]{40}", commit),
+                "missing receipt evidence")
+        writer = subprocess.check_output(["git", "show", commit+":scripts/v22_receipts.py"],
+                                         cwd=Path(__file__).resolve().parents[2])
+        require(sha256(writer).hexdigest() == launch["verifier"]["scripts"]["v22_receipts.py"]
+                and b"def receipt_evidence(" not in writer, "missing or unbound receipt evidence")
+        return
+    names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+    observed = [[name, read_public_file(checks, Path("receipts")/name, digest=True)[0]] for name in names]
+    require(digest(observed) == receipt["receipt_evidence"], "changed receipt files")
+
+
+def public_review_keys(config, stage, launch):
+    """Bounded public collectors alone issue completion and self-review proofs."""
+    if config["solver_protocol"] < 57:
+        return set()
+    from scripts import v22_health_review, v22_reflection
+    from scripts.v22_health_catalog import load_catalog
+    required = dict(review_verification=v22_reflection.VERSION, step_health_version=v22_health_review.VERSION,
+                    effect_review_version=1, category_progress_version=1, read_health_version=1,
+                    step_health_contract=load_catalog()["digest"])
+    if stage == "public300":
+        check_reference_contract(launch)
+        if referenced(launch):
+            required["health_reference_version"] = 1
+    else:
+        require("health_reference_version" not in launch, "Target cannot claim public health checks")
+    present = {k: launch[k] for k in required if k in launch}
+    require(stage in ("public300", "transfer") and digest(present) == digest(required if stage == "public300" else {}),
+            "missing, shifted or changed public review authority")
+    return set(present)
+
+
+def public_reviews(folder, rows, report, batch, seal):
+    """Reopen the selected horizon separately from all charged attempts."""
+    from scripts.v22_receipts import batch_horizon
+    from scripts.v22_reflection import aggregate
+    from scripts.v22_review_timing import checked
+
+    games = seal["games"]
+    horizon = batch_horizon(games, seal["budget"], {
+        g: dict(selected=r["actions"], earlier=r["diagnostic"]["earlier_charges"], win=r["win"])
+        for g, r in batch["games"].items()})
+    require(not horizon["incomplete"] and report["lengths"] == horizon and
+            report["full_horizon"] is horizon["full_horizon"] and
+            horizon["charged"] == report["actual"] and horizon["selected"] == report["selected"],
+            "unverified charges or crossing of target horizons")
+    audit = load(folder, "checks/collection-evidence.json", report["collection_evidence"])
+    health = load(folder, "checks/health.json", report["step_health"])
+    timings = load(folder, "checks/review-latency.json", report["review_latency"])
+    overview = aggregate([r["reflection"] for r in rows])
+    attempts = [(r, u) for r in rows for u in r["original"]["attempts"]]
+    require(len(attempts) == len(audit["attempts"]), "lost transport attempt")
+    proofs = {}
+    for row in rows:
+        game = row["game"]
+        dossier = folder/"checks"/game
+        evidence = read_health(folder, row, seal)
+        require(evidence["game"] == game and evidence["version"] == health["version"]
+                and health["games"][game]["chain"] == evidence["chain"]
+                and health["games"][game]["steps"] == evidence["actions"] == row["receipts"]["actions"],
+                "changed step-health record")
+        checked(dossier/"review-latency.json", row["review_latency"], evidence)
+        proofs[game] = digest(evidence["evidence"])
+    for item, (row, attempt) in zip(audit["attempts"], attempts, strict=True):
+        selected = attempt["selected"]
+        require(all(item[k] == v for k, v in attempt.items())
+                and item["traced_actions"] == attempt["charged_actions"] and not item["unconfirmed"]
+                and item["complete"] is selected and item["verifier"] == digest(seal["verifier"])
+                and item["proof"] == (proofs[row["game"]] if selected else None),
+                "changed billed or independently reviewed attempt")
+    require(audit["batch"] == digest(seal) and audit["status"] == "verified"
+            and len([u for u in audit["attempts"] if u["complete"]]) == len(games)
+            and sum(u["charged_actions"] for u in audit["attempts"]) == horizon["charged"]
+            and health["version"] == seal["step_health_version"] and set(health["games"]) == set(games)
+            and timings["games"] == {r["game"]: r["review_latency"] for r in rows}
+            and overview == report["reflection"] and not overview["statuses"].get("violated")
+            and not overview["counts"]["missing_windows"] and not overview["counts"]["terminal_pending"]
+            and overview["counts"]["actions"] == horizon["selected"]
+            and load(folder, "checks/reflection.json") == dict(summary=overview, missing=[],
+                 games={r["game"]: r["reflection"] for r in rows}), "changed public300 review")
 
 
 def build_identity(data, stage):
@@ -36,6 +129,7 @@ def build_identity(data, stage):
             and set(launch["official"]["games"]) == set(data["games"]), "inconsistent "+stage+" build")
     machine = {"stage", "machine", "uid", "build_root", "launch"}
     phase = {"budget", "budget_source", "bundle", "build_root", "launch_build"}
+    phase.update(public_review_keys(config, stage, launch))
     return digest([{k: v for k, v in data.items() if k not in machine},
                    {k: v for k, v in launch.items() if k not in phase},
                    dict(build, runtime_config={k: v for k, v in runtime.items() if k != "path"})])
@@ -51,6 +145,7 @@ def collection(folder, source, status, target):
     rows = load(folder, "checks/collection.json")
     checks = load(folder, "checks/receipts.json")
     report = status["summary"]
+    reviewed = source["config"]["solver_protocol"] >= 57
     original = {r["game"]: dict(original=r["original"], stages=r["stages"]) for r in rows}
     earlier = sum(r["original"]["origin"]["earlier_charges"] for r in rows)
     selected = sum(r["receipts"]["actions"] for r in rows)
@@ -71,8 +166,10 @@ def collection(folder, source, status, target):
             and checks["verified"]["actions"] == batch["actions"] == report["selected"] == selected
             and batch["earlier_charges"] == earlier
             and selected+earlier == batch["charged_actions"] == report["actual"] <= planned
-            and report["full_horizon"] is (report["actual"] == planned)
+            and report["full_horizon"] is ((selected if reviewed else report["actual"]) == planned)
             and wins == report["wins"] == batch["wins"], "broken long collection identity")
+    if reviewed:
+        public_reviews(folder, rows, report, batch, seal)
     if windows.report_name(seal) == windows.ARCHIVE:
         require(batch["window_archives"] == report["window_archives"] == windows.summary(rows),
                 "changed public300 window summary")

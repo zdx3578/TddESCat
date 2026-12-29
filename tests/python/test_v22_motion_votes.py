@@ -95,6 +95,49 @@ class MotionVotes(TestCase):
         check, base, result = scenario
         return local_motion_votes(set(self.declared), self.declared, check, self.prediction, self.event, base, result)
 
+    def residual(self):
+        check, _, _ = self.partial()
+        # Losing the last 3 merges the neighbouring 2 into a larger component.
+        # The unrelated expansion of the 4s leaves exactly one unexplained pixel.
+        base = dict(self.frame, frame=[[[1, 1, 0, 2, 3, 0, 4, 4, 0, 0]]])
+        result = dict(self.frame, frame=[[[1, 1, 0, 2, 2, 0, 4, 4, 4, 0]]])
+        context = dict(domain=dict(exclusions=[], include_displays=False), prototype=[[0, 0, 3]],
+                       before_count=1, after_count=0)
+        count = dict(family="count", context=context, values=[-1], changed=[[4, 0]],
+                     before=[[4, 0, 3]], after=[])
+        check["evidence"].update(complete=True, alternatives=[], public_delta={}, effects=[count],
+                                 residual=[[8, 0]], live_meters=[], uncertain_meters=[])
+        self.rows[0].update(actual=[0, 0], raw_value=[0, 0], raw_effect=True)
+        for row in self.rows:
+            row["joint_status"] = "unresolved"
+        return check, base, result
+
+    def test_complete_single_response_with_one_unexplained_pixel(self):
+        scenario = self.residual()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+        self.rows.reverse()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+
+    def test_single_response_requires_original_coverage_and_its_own_stationary_sibling(self):
+        for field, bad in (("residual", []), ("residual", [[4, 0]]), ("effects", []), ("complete", False),
+                           ("alternatives", ["unresolved"]), ("action", dict(id=1))):
+            scenario = self.residual()
+            scenario[0]["evidence"][field] = bad
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.partial_votes(scenario)
+        scenario = self.residual()
+        scenario[0]["evidence"]["effects"][0]["context"]["after_count"] = 1
+        with self.assertRaisesRegex(ValueError, "Count coverage"):
+            self.partial_votes(scenario)
+        scenario = self.residual()
+        self.rows[0].update(status="supported", agreement="supported")
+        with self.assertRaisesRegex(ValueError, "partial motion evidence"):
+            self.partial_votes(scenario)
+        scenario = self.residual()
+        self.rows[1].update(observable=True, actual=[0, 0], raw_value=[0, 0], raw_effect=True)
+        with self.assertRaisesRegex(ValueError, "partial motion evidence"):
+            self.partial_votes(scenario)
+
     def test_joint_counterexample_with_no_second_image(self):
         scenario = self.partial()
         self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})

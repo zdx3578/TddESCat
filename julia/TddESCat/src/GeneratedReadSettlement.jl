@@ -36,6 +36,8 @@ function refresh!(d,knowledge,obs,before)
         advance!(d,delta)
     end
     verify_prefix(d,obs,before)
+    empty!(d.retired)
+    union!(d.retired,(id for id in index.invalid if startswith(id,"generated-read/")))
     d
 end
 
@@ -84,6 +86,10 @@ function freeze(d,index,obs,before,action;isolated=false)
     first(c) in obs.available_actions || error("Unissued menu port")
     reads=source_ids(d)
     isdisjoint(reads,index.invalid) || error("Withdrawn discovery prefix")
+    cursor=get(index.owners,CURSOR,nothing)
+    if !isnothing(cursor) && cursor.origin.anchor==d.anchor
+        cursor.origin.event in reads || error("Future reader settlement")
+    end
     rows=NamedTuple[]
     repairs=NamedTuple[]
     phases=NamedTuple[]
@@ -94,8 +100,7 @@ function freeze(d,index,obs,before,action;isolated=false)
             untouched+=length(block.sites)
             continue
         end
-        q=query(d,c,block.answers)
-        created=nodes(d,c,block,q)
+        (;q,created,withdrawn)=rebound_query(d,c,block,index.invalid)
         append!(repairs,created.repairs)
         push!(paths,q.path)
         prior=ink(d.frame,first(block.sites))
@@ -117,8 +122,9 @@ function freeze(d,index,obs,before,action;isolated=false)
         conflict=isempty(missing) ? nothing : (last(q.steps).i,last(q.steps).j)
         projection=study(d,c,block)
         id=required_id(block.sites,0,prior,value)
-        push!(rows,(;id,sites=block.sites,status,prior,value,path=q.path,support=q.active,
-            causes=created.ids,conditions,conflict,projection))
+        row=(;id,sites=block.sites,status,prior,value,path=q.path,support=q.active,
+            causes=created.ids,conditions,conflict,projection)
+        push!(rows,isempty(withdrawn) ? row : merge(row,(;withdrawn,)))
     end
     for r in phase_rows(d,c)
         push!(phases,(;r.id,r.phase,r.members,r.prior,r.value,r.sources))
@@ -137,6 +143,7 @@ function permissions(index,obs,before,action,plan)
         plan.extent==size(last(obs.frames)) && plan.image==screen(last(obs.frames)) &&
         allunique(plan.reads) && first(plan.reads)==plan.anchor && last(plan.reads)==before &&
         isdisjoint(plan.reads,index.invalid) &&
+        all(r->isdisjoint(r.causes,index.invalid) && issubset(get(r,:withdrawn,()),index.invalid),plan.rows) &&
         all(p->p.id ∉ index.invalid,plan.trials) &&
         all(p->p.notice ∉ index.invalid,plan.feedback.process) &&
         all(p->isdisjoint((p.notice,p.revision),index.invalid),plan.feedback.use) &&

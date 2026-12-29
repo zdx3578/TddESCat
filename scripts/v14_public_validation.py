@@ -79,7 +79,10 @@ def publish_diagnostic(path, chunks):
     try:
         with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".diagnostic-", delete=False) as stream:
             temporary = Path(stream.name)
-            if path.suffix == ".gz":
+            if path.name == "windows.json.gz":
+                from scripts.v22_window_archive import write_gzip
+                write_gzip(stream, chunks)
+            elif path.suffix == ".gz":
                 with gzip.GzipFile(filename="", fileobj=stream, mode="wb", compresslevel=3, mtime=0) as zipped:
                     zipped.writelines(chunks)
             else:
@@ -13844,7 +13847,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     stability_version=stability_contract(closure_session)
     from scripts.v21_command_domains import CommandDomains
     command_domains = CommandDomains() if (stability_version and closure_session.get("control_routing_version") == 1
-        and closure_session.get("scoped_use_version", 0) in (3, 4, 5) and not closure_session["frozen"]) else None
+        and closure_session.get("scoped_use_version", 0) in (3, 4, 5, 6) and not closure_session["frozen"]) else None
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -14110,7 +14113,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"]:
             if inventory is not None:
                 inventory.reset(event)
-            if closure_session.get("scoped_use_version") in (4, 5) and not closure_session["frozen"]:
+            if closure_session.get("scoped_use_version") in (4, 5, 6) and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
@@ -15142,9 +15145,12 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 if category_only:
                     ranked = window_rows[ref]["arbitration"]
                     ranked["candidates"] = category_offers(ranked["candidates"])
-                if archive_windows and revision_source is not None:
-                    from scripts.v22_window_archive import RevisionPage
-                    window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
+                if archive_windows:
+                    from scripts.v22_window_archive import RevisionPage, candidate_page
+                    ranked = window_rows[ref]["arbitration"]
+                    ranked["candidates"] = candidate_page(ranked["candidates"], source=(public, command, decision_digest))
+                    if revision_source is not None:
+                        window_rows[ref]["revisions"] = RevisionPage(public, command, ref, revision_source)
                 if closure_session.get("self_diagnosis_version") == 3:
                     window_rows[ref]["role_withdrawals"] = role_control_withdrawals
                     window_rows[ref]["verified_grants"] = (ranked_control or {}).get("available", [])
@@ -15922,7 +15928,7 @@ def main():
         else:
             if args.seal_windows:
                 from scripts.v22_window_archive import archive_chunks, publish
-                publish(args.output, archive_chunks(output), publish_diagnostic)
+                publish(args.output, archive_chunks(output, pack=True), publish_diagnostic)
             else:
                 publish_diagnostic(args.output, diagnostic_chunks(output))
             print(public_window_summary(result))

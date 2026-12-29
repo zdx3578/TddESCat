@@ -1,0 +1,1486 @@
+{
+  "blind": {
+    "certified": {
+      "dependencies": [
+        [
+          "参照系",
+          "属性生成"
+        ],
+        [
+          "发生身份",
+          "证据来源"
+        ],
+        [
+          "实际结果",
+          "修订对象"
+        ],
+        [
+          "属性生成",
+          "抽象粗细"
+        ],
+        [
+          "抽象粗细",
+          "状态记忆"
+        ],
+        [
+          "抽象粗细",
+          "结构保持"
+        ],
+        [
+          "时序与相位",
+          "属性生成"
+        ],
+        [
+          "时序与相位",
+          "状态记忆"
+        ],
+        [
+          "时序与相位",
+          "组成尺度"
+        ],
+        [
+          "时序与相位",
+          "转移语义"
+        ],
+        [
+          "知识维护",
+          "反馈闭合"
+        ],
+        [
+          "适用范围",
+          "抽象粗细"
+        ]
+      ],
+      "dimensions": [
+        "组成尺度",
+        "关系结构",
+        "时序与相位",
+        "状态记忆",
+        "可观察性",
+        "结构保持",
+        "属性生成",
+        "抽象粗细",
+        "修订对象",
+        "反馈闭合"
+      ],
+      "feedback": [
+        [
+          "修订对象",
+          "学习规则"
+        ],
+        [
+          "学习规则",
+          "抽象粗细"
+        ],
+        [
+          "实际结果",
+          "转移语义"
+        ],
+        [
+          "抽象粗细",
+          "属性生成"
+        ],
+        [
+          "抽象粗细",
+          "知识维护"
+        ]
+      ]
+    },
+    "counts": {
+      "dependencies": {
+        "equivalent": 12,
+        "no_opportunity": 0,
+        "partial": 23,
+        "uncovered": 0
+      },
+      "dimensions": {
+        "equivalent": 10,
+        "no_opportunity": 0,
+        "partial": 28,
+        "uncovered": 0
+      },
+      "feedback": {
+        "equivalent": 5,
+        "no_opportunity": 0,
+        "partial": 2,
+        "uncovered": 0
+      },
+      "layers": {
+        "equivalent": 0,
+        "no_opportunity": 0,
+        "partial": 5,
+        "uncovered": 0
+      }
+    },
+    "measured": {
+      "equal_frames_with_loss": 371,
+      "observed_incomparable_orders": 23,
+      "observed_strict_orders": 13,
+      "reader_boundary": 78,
+      "reader_checked": 7032,
+      "reader_role_examples": 305,
+      "unique_revision_improved": 131,
+      "unique_revision_regressed": 0
+    },
+    "missing": {
+      "dependencies": 154,
+      "dimensions": 25,
+      "feedback": 133,
+      "layers": 2
+    }
+  },
+  "control_authority": false,
+  "evidence": {
+    "correction": {
+      "before": "event-1798111770817723715",
+      "event": "event-1798111770822221477",
+      "game": "cd82",
+      "processed": {
+        "guard": [
+          0,
+          0,
+          16900
+        ],
+        "loss": "event-1798111770794203351",
+        "notice": "generated-feedback/46c21ecaabd4c18ece8b79fea6300ecfa60c76b6e35c64d8f1399131e7bd3ff6",
+        "processed": "event-1798111770795282884",
+        "revision": "generated-correction/4fa894caa8d710a3dd58b04428d491883a9d72a9f7618c8cfbb046b624e5952c"
+      },
+      "received": {
+        "command": [
+          6,
+          3,
+          3
+        ],
+        "id": "generated-feedback/46c21ecaabd4c18ece8b79fea6300ecfa60c76b6e35c64d8f1399131e7bd3ff6",
+        "loss": "event-1798111770794203351",
+        "prior": 2,
+        "removed": [
+          [
+            0,
+            0,
+            16900
+          ]
+        ],
+        "scope": "generated-scope/98fe694ffdbf6cf25b4e98b1fc64595d63187b185e248343e1ff7cb70e8b459a",
+        "short": [
+          [
+            0,
+            1369,
+            2
+          ]
+        ],
+        "sites": [
+          1369,
+          1432,
+          1433,
+          1434,
+          1495,
+          1496,
+          1498,
+          1499,
+          1558,
+          1559,
+          1621,
+          1622,
+          1684,
+          1685,
+          1747,
+          1748,
+          1810,
+          1811,
+          1873,
+          1874,
+          1936,
+          1937,
+          1999,
+          2000,
+          2064,
+          2065,
+          2129
+        ],
+        "source": "event-1798111770783075125",
+        "value": 5
+      },
+      "reused": {
+        "actual": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "event": "event-1798111770822221477",
+        "improved": 27,
+        "loss": "event-1798111770794203351",
+        "notice": "generated-feedback/46c21ecaabd4c18ece8b79fea6300ecfa60c76b6e35c64d8f1399131e7bd3ff6",
+        "predicted": 2,
+        "processed": "event-1798111770795282884",
+        "regressed": 0,
+        "revision": "generated-correction/4fa894caa8d710a3dd58b04428d491883a9d72a9f7618c8cfbb046b624e5952c",
+        "sites": [
+          1369,
+          1432,
+          1433,
+          1434,
+          1495,
+          1496,
+          1498,
+          1499,
+          1558,
+          1559,
+          1621,
+          1622,
+          1684,
+          1685,
+          1747,
+          1748,
+          1810,
+          1811,
+          1873,
+          1874,
+          1936,
+          1937,
+          1999,
+          2000,
+          2064,
+          2065,
+          2129
+        ],
+        "without": 5
+      },
+      "step": 33,
+      "substituted": 0,
+      "unique": 27,
+      "unique_gain": 27,
+      "unique_loss": 0
+    },
+    "different_words": {
+      "before": "event-1798111769641963579",
+      "event": "event-1798111769644622908",
+      "game": "bp35",
+      "projection": {
+        "equal_frames": false,
+        "event": "event-1798111769644622908",
+        "hidden": {
+          "endpoint": 9,
+          "observed": 5,
+          "phase": 2,
+          "point": [
+            15,
+            37
+          ],
+          "prior": 10
+        },
+        "pair": {
+          "endpoint": 5,
+          "observed": [
+            10,
+            5
+          ],
+          "phase": 1,
+          "points": [
+            [
+              13,
+              37
+            ],
+            [
+              16,
+              37
+            ]
+          ],
+          "prior": 10
+        }
+      },
+      "source": "d90a9c385446a07949551fc7441701425c1b3dfc0cb6cdf76deae75653a896ba",
+      "step": 1
+    },
+    "equal_frames": {
+      "before": "event-1798111770785011374",
+      "event": "event-1798111770787338447",
+      "game": "cd82",
+      "projection": {
+        "equal_frames": true,
+        "event": "event-1798111770787338447",
+        "hidden": {
+          "endpoint": 2,
+          "observed": 5,
+          "phase": 2,
+          "point": [
+            25,
+            24
+          ],
+          "prior": 2
+        },
+        "pair": {
+          "endpoint": 2,
+          "observed": [
+            5,
+            2
+          ],
+          "phase": 2,
+          "points": [
+            [
+              25,
+              24
+            ],
+            [
+              25,
+              25
+            ]
+          ],
+          "prior": 2
+        }
+      },
+      "source": "4a0e16b51e3bacb6a3d55468874bb8a4418fed9b63887ac39641e0fc518fe690",
+      "step": 16
+    },
+    "incomparable_order": {
+      "before": "event-1798111768921188187",
+      "event": "event-1798111768922124930",
+      "forward": "conflict",
+      "game": "ar25",
+      "order": "incomparable",
+      "ports": [
+        [
+          0,
+          589
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "reverse": "conflict",
+      "seal": "01dff93f1d1d4e45049ea11865e589378a2ef97e264788bcc479dce5dabf904e",
+      "step": 46,
+      "support": 8,
+      "witnesses": [
+        {
+          "occurrences": [
+            "event-1798111768913181299",
+            "event-1798111768914063219"
+          ],
+          "values": [
+            [
+              9,
+              21125
+            ],
+            [
+              9,
+              12675
+            ]
+          ]
+        },
+        {
+          "occurrences": [
+            "event-1798111768915416981",
+            "event-1798111768921188187"
+          ],
+          "values": [
+            [
+              5,
+              8450
+            ],
+            [
+              9,
+              8450
+            ]
+          ]
+        }
+      ]
+    },
+    "opposite": [
+      {
+        "actual": 5,
+        "full": 5,
+        "game": "cd82",
+        "later": 18,
+        "position": 2073,
+        "reduced": 2,
+        "removed": [
+          [
+            0,
+            0,
+            16900
+          ]
+        ],
+        "source": 14
+      },
+      {
+        "actual": 2,
+        "full": 14,
+        "game": "dc22",
+        "later": 171,
+        "position": 2570,
+        "reduced": 2,
+        "removed": [
+          [
+            0,
+            0,
+            12675
+          ],
+          [
+            0,
+            2441,
+            2
+          ]
+        ],
+        "source": 166
+      }
+    ],
+    "program": [
+      {
+        "actual": 5,
+        "added": [
+          0,
+          589
+        ],
+        "answers": [
+          [
+            -1,
+            -1
+          ],
+          [
+            11,
+            5
+          ]
+        ],
+        "before": "event-1798111768921188187",
+        "conflict": [
+          "event-1798111768913181299",
+          "event-1798111768915416981"
+        ],
+        "event": "event-1798111768922124930",
+        "expected": 5,
+        "game": "ar25",
+        "issued": "event-1798111768922124930",
+        "member": [
+          63,
+          28
+        ],
+        "old": [],
+        "old_readings": [],
+        "program": "generated-read/69f17242ea929f28079073d92dd75978b5b0b86fb0d6b6fe7a48cc5d0a8ba10b",
+        "readings": [
+          9,
+          5
+        ],
+        "removed": 7,
+        "seal": "01dff93f1d1d4e45049ea11865e589378a2ef97e264788bcc479dce5dabf904e",
+        "status": "supported",
+        "step": 46,
+        "total": 7
+      },
+      {
+        "actual": 5,
+        "added": [
+          0,
+          589
+        ],
+        "answers": [
+          [
+            -1,
+            -1
+          ],
+          [
+            11,
+            5
+          ]
+        ],
+        "before": "event-1798111768922124930",
+        "conflict": [
+          "event-1798111768913181299",
+          "event-1798111768915416981"
+        ],
+        "event": "event-1798111769032233801",
+        "expected": 5,
+        "game": "ar25",
+        "issued": "event-1798111768922124930",
+        "member": [
+          63,
+          28
+        ],
+        "old": [],
+        "old_readings": [],
+        "program": "generated-read/69f17242ea929f28079073d92dd75978b5b0b86fb0d6b6fe7a48cc5d0a8ba10b",
+        "readings": [
+          9,
+          5
+        ],
+        "removed": 8,
+        "seal": "e7ace0670e9bce070fed58abdc844b1b2f761817b13de5ca857d85253bf9d34a",
+        "status": "supported",
+        "step": 47,
+        "total": 8
+      }
+    ],
+    "state": {
+      "before": "event-1798111771206277008",
+      "event": "event-1798111771211355875",
+      "game": "cd82",
+      "source": "3f232e5ddd227a66266ca9f0527a0e497fde1d4961ae837fee02b7409e307abc",
+      "step": 184,
+      "witness": {
+        "alias": null,
+        "alternative": null,
+        "complete": true,
+        "conflict": "event-1798111771203293312",
+        "count": 1,
+        "direct_collision": true,
+        "guard": 1,
+        "id": "695017e710b4c540f48a5d36b5a59d08b11d99bbbbada2a64d1e2644b6936710",
+        "kind": "command",
+        "lag": 1,
+        "lag_origin": [
+          "event-1798111771202046672",
+          "event-1798111771203293312"
+        ],
+        "loss": "output",
+        "lost_supports": 1,
+        "measured": [
+          21125,
+          12675
+        ],
+        "members": 1,
+        "outputs": [
+          4,
+          5
+        ],
+        "point": [
+          12,
+          63
+        ],
+        "priors": [
+          4,
+          4
+        ],
+        "replacement": null,
+        "row": 27,
+        "slot": 0,
+        "source": "event-1798111771202046672",
+        "value": 21125
+      }
+    },
+    "strict_order": {
+      "before": "event-1798111769583239077",
+      "event": "event-1798111769587549293",
+      "forward": "factor",
+      "game": "ar25",
+      "order": "strict",
+      "ports": [
+        [
+          0,
+          988
+        ],
+        [
+          0,
+          799
+        ]
+      ],
+      "reverse": "conflict",
+      "seal": "7cb072e9dee3ae8a5d510bce53339b9b578690279c7c5735f3a0a05080124e4e",
+      "step": 298,
+      "support": 8,
+      "witnesses": [
+        {
+          "occurrences": [
+            "event-1798111769573408132",
+            "event-1798111769575703838"
+          ],
+          "values": [
+            [
+              9,
+              5
+            ],
+            [
+              4,
+              5
+            ]
+          ]
+        }
+      ]
+    }
+  },
+  "games": [
+    {
+      "game": "ar25",
+      "measurements": {
+        "alternative_supports": 6,
+        "boundary": 46,
+        "checks": 1075,
+        "comparable": 254,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 36,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 6,
+        "last_errors": 17480,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 17480,
+        "reduced_errors": 36,
+        "refuted": 216,
+        "regressed": 0,
+        "repairs": 1318,
+        "revisits": 126,
+        "same_endpoint_hidden": 0,
+        "supported": 859
+      },
+      "sha256": "6b5420c1b6da32c243f6e461cfcecd22deed30b320c1a5f6fd2d17aa6d0153db",
+      "signed_steps": "47674749abd8032c0851164a14a3839fefe650bb6dd283801990ecc9465b2dae",
+      "source": "ar25-e3c63847.jsonl.gz",
+      "trace": "7f9c351bc44d9d0411c3bdcbb54483f1c856b3f66ddcd9bd73feda48a93d94f5"
+    },
+    {
+      "game": "bp35",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 79,
+        "checks": 7918,
+        "comparable": 221,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 19256,
+        "missing_read": 0,
+        "phase_reuse": 7700,
+        "plain_errors": 19279,
+        "refuted": 3701,
+        "repairs": 600,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 1272
+      },
+      "sha256": "53ddc5302fc67214c3f3f57a6cf02b96826e4db15a1a0d3c0bf6d7eb8d5392b9",
+      "signed_steps": "14cd9f4e92cb08c18567f908866a04ceac83f51add7bc897abebe8183bec1bab",
+      "source": "bp35-0a0ad940.jsonl.gz",
+      "trace": "d521a5ba5a8ef035095df14ee64cc80ef5687241716d975f0f8d198214fb30b6"
+    },
+    {
+      "game": "cd82",
+      "measurements": {
+        "alternative_supports": 272,
+        "boundary": 3,
+        "checks": 32705,
+        "comparable": 297,
+        "dispatches": 300,
+        "feedback_improved": 73,
+        "feedback_processed": 5,
+        "feedback_received": 5,
+        "feedback_regressed": 0,
+        "feedback_reused": 3,
+        "full_errors": 1601,
+        "history": 1,
+        "improved": 0,
+        "joint_conditions": 2489,
+        "last_errors": 15994,
+        "missing_read": 0,
+        "phase_reuse": 13502,
+        "plain_errors": 7214,
+        "reduced_errors": 1746,
+        "refuted": 757,
+        "regressed": 145,
+        "repairs": 1548,
+        "revisits": 14606,
+        "same_endpoint_hidden": 13,
+        "supported": 31776
+      },
+      "sha256": "33f1b2f4298df099cc14824e9f3bf7ac0908aa43601f1acc014ae9091f72e968",
+      "signed_steps": "00e60d0b931a6f9a3ebac0c229c4ae52ebfeb4cf1821acf671af65bd165121c5",
+      "source": "cd82-fb555c5d.jsonl.gz",
+      "trace": "dfd04e6c9cdb55eb1fe9232942e9f2cca3edd2a4c0d71c02bf1d5ded9b75d8e9"
+    },
+    {
+      "game": "cn04",
+      "measurements": {
+        "alternative_supports": 2816,
+        "boundary": 2,
+        "checks": 42237,
+        "comparable": 298,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 2601,
+        "history": 4,
+        "improved": 0,
+        "joint_conditions": 10408,
+        "last_errors": 41527,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 41212,
+        "reduced_errors": 2601,
+        "refuted": 4735,
+        "regressed": 0,
+        "repairs": 6743,
+        "revisits": 6660,
+        "same_endpoint_hidden": 0,
+        "supported": 37502
+      },
+      "sha256": "b8f31f636719dddbaa49c94dc6a4145161554aeb09f25e0416de315f108773a5",
+      "signed_steps": "4f6de9f10d218d3f019d0f3beb2bdc7e0d37d3bb6cc6df1ecca651ec94cccd22",
+      "source": "cn04-65d47d14.jsonl.gz",
+      "trace": "4065230253f6342c81a70e92ea13f5fc0626cc2b8193dda5bacc7c3b11591f46"
+    },
+    {
+      "game": "dc22",
+      "measurements": {
+        "alternative_supports": 76,
+        "boundary": 2,
+        "checks": 14110,
+        "comparable": 298,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 1,
+        "feedback_received": 1,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 484,
+        "history": 0,
+        "improved": 72,
+        "joint_conditions": 1325,
+        "last_errors": 2242,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 762,
+        "reduced_errors": 416,
+        "refuted": 145,
+        "regressed": 4,
+        "repairs": 922,
+        "revisits": 1344,
+        "same_endpoint_hidden": 0,
+        "supported": 13965
+      },
+      "sha256": "b8dec43fed4d951adedd0df5531fc7f68262af688794433aaa747e21c576f79e",
+      "signed_steps": "6cc589cdb598dd2fb59fe924282cc9b2019d5c18fa6be6ca7769c10128cfaaf6",
+      "source": "dc22-4c9bff3e.jsonl.gz",
+      "trace": "a0f0fc95b9a862606db23964b3cab8c0744d58cec69ab5555dea6f73b1d66f5a"
+    },
+    {
+      "game": "ft09",
+      "measurements": {
+        "alternative_supports": 0,
+        "checks": 47840,
+        "comparable": 300,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 0,
+        "missing_read": 0,
+        "phase_reuse": 47840,
+        "plain_errors": 0,
+        "refuted": 0,
+        "repairs": 0,
+        "revisits": 0,
+        "same_endpoint_hidden": 300,
+        "supported": 47840
+      },
+      "sha256": "e8e558e2111dccba3062c56fcffa131ffca407e7165c187ddcee3b4ccfe34020",
+      "signed_steps": "01c72a5efcf8e2c4ea71f4cca919a8d1e67e56998c24684f7b14d624010fc3a5",
+      "source": "ft09-0d8bbf25.jsonl.gz",
+      "trace": "f843cd13abe2a13b49eeca34cd096fb19e735d0c3482928eae47a038716f0726"
+    },
+    {
+      "game": "g50t",
+      "measurements": {
+        "alternative_supports": 47,
+        "boundary": 2,
+        "checks": 19616,
+        "comparable": 298,
+        "dispatches": 300,
+        "feedback_improved": 24,
+        "feedback_processed": 1,
+        "feedback_received": 1,
+        "feedback_regressed": 0,
+        "feedback_reused": 1,
+        "full_errors": 1965,
+        "history": 22,
+        "improved": 72,
+        "joint_conditions": 1192,
+        "last_errors": 8574,
+        "missing_read": 0,
+        "phase_reuse": 4575,
+        "plain_errors": 4017,
+        "reduced_errors": 1917,
+        "refuted": 1446,
+        "regressed": 24,
+        "repairs": 1097,
+        "revisits": 6715,
+        "same_endpoint_hidden": 0,
+        "supported": 17227
+      },
+      "sha256": "2742bcac9cd213fdba83ccf77a855ac9337083bb5ce3099c17a89a2eaa7b4adc",
+      "signed_steps": "1bec618ccaf3ae0f4ad7b28d60a5f1c0f18aa619aae67b178981ffd882e2a1fd",
+      "source": "g50t-5849a774.jsonl.gz",
+      "trace": "a05b470eaca0f2fc2580c1db0366dd7c49372ba81955429476511d11060f31e5"
+    },
+    {
+      "game": "ka59",
+      "measurements": {
+        "alternative_supports": 589,
+        "boundary": 3,
+        "checks": 19594,
+        "comparable": 297,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 245,
+        "history": 2,
+        "improved": 9,
+        "joint_conditions": 2696,
+        "last_errors": 2825,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 1770,
+        "reduced_errors": 236,
+        "refuted": 390,
+        "regressed": 0,
+        "repairs": 1561,
+        "revisits": 2001,
+        "same_endpoint_hidden": 0,
+        "supported": 19204
+      },
+      "sha256": "62b757bcf16408b0749d6aa7802c4a8e76ffb8ab28c1fcd753d8bd09dcc603c2",
+      "signed_steps": "506b06d75e576b1e0d1a7cda3024e160612fb0a81d20ad3b41dd23319ba1b1c9",
+      "source": "ka59-9f096b4a.jsonl.gz",
+      "trace": "396332f6d463061000b1ccf3b3b9166f6cb0d8705f259d57e9b34cb29423fd43"
+    },
+    {
+      "game": "lf52",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 53,
+        "checks": 607,
+        "comparable": 247,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 667,
+        "missing_read": 0,
+        "phase_reuse": 410,
+        "plain_errors": 667,
+        "refuted": 92,
+        "repairs": 241,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 197
+      },
+      "sha256": "d30b414b886f3ea8b3a5fe5af4e22d512a6e9a607a11a213d57f3fee2100e18d",
+      "signed_steps": "35b6a8ec5eae5ea97f3cad05d5ea0dae2373340d78d8b37848e28ad17516a6f3",
+      "source": "lf52-271a04aa.jsonl.gz",
+      "trace": "05d0d9985f103e44a2556696583d8266f8daf579bcbb58b4bc4425d9b1e11ac4"
+    },
+    {
+      "game": "lp85",
+      "measurements": {
+        "alternative_supports": 45,
+        "boundary": 1,
+        "checks": 3930,
+        "comparable": 299,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 66,
+        "last_errors": 1734,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 1734,
+        "refuted": 69,
+        "repairs": 284,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 3861
+      },
+      "sha256": "8c443f8dba7613002c19fbccb98a3e2182c96529296bf3e14ec5cc5c848f4866",
+      "signed_steps": "29c9e9102d5dd6cc6c2cb9bf7297634fa47423eb5ce75c2b0fcc654fb6568683",
+      "source": "lp85-305b61c3.jsonl.gz",
+      "trace": "51250450e1497ad58c54df234678ca171124a9d9101a9e61dfaddad8c50c1fc8"
+    },
+    {
+      "game": "ls20",
+      "measurements": {
+        "alternative_supports": 731,
+        "boundary": 2,
+        "checks": 36523,
+        "comparable": 298,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 2,
+        "feedback_received": 2,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 4752,
+        "history": 0,
+        "improved": 1977,
+        "joint_conditions": 6607,
+        "last_errors": 9792,
+        "missing_read": 0,
+        "phase_reuse": 9441,
+        "plain_errors": 7073,
+        "reduced_errors": 2800,
+        "refuted": 3763,
+        "regressed": 25,
+        "repairs": 2156,
+        "revisits": 9991,
+        "same_endpoint_hidden": 0,
+        "supported": 32760
+      },
+      "sha256": "2499167bb30f2dbda7942b0ece5249f54f56bdf4ca32e4c9a7ee63d18c5d3d78",
+      "signed_steps": "eea18626d7c35366769adbcf40c4af152245b1991b0bbf52b10ea85b57e33db1",
+      "source": "ls20-9607627b.jsonl.gz",
+      "trace": "cf8b76b498d08859430208bd3c5fc550f03d63de6384e808496633bb1da4954f"
+    },
+    {
+      "game": "m0r0",
+      "measurements": {
+        "alternative_supports": 228,
+        "boundary": 1,
+        "checks": 18191,
+        "comparable": 299,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 1325,
+        "history": 3,
+        "improved": 0,
+        "joint_conditions": 2319,
+        "last_errors": 19531,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 19381,
+        "reduced_errors": 1325,
+        "refuted": 401,
+        "regressed": 0,
+        "repairs": 1224,
+        "revisits": 5175,
+        "same_endpoint_hidden": 0,
+        "supported": 17790
+      },
+      "sha256": "fc4628adc9da474129c8e0b54617f2f23315e9951d43887cf41d247ecfb9bc4a",
+      "signed_steps": "86bd63f2dd379b40382f2b416d8c54c945b5325a0fe48dfeef3d9d03897a12ca",
+      "source": "m0r0-dadda488.jsonl.gz",
+      "trace": "79eda0eff2df2a6f52fb85810d3dafdaeab529c63d4557f7f45ce62b7d2e6fbc"
+    },
+    {
+      "game": "r11l",
+      "measurements": {
+        "alternative_supports": 940,
+        "boundary": 5,
+        "checks": 25620,
+        "comparable": 295,
+        "dispatches": 300,
+        "feedback_improved": 1,
+        "feedback_processed": 1,
+        "feedback_received": 1,
+        "feedback_regressed": 0,
+        "feedback_reused": 1,
+        "full_errors": 383,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 3749,
+        "last_errors": 7621,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 7360,
+        "reduced_errors": 384,
+        "refuted": 2302,
+        "regressed": 1,
+        "repairs": 4832,
+        "revisits": 1569,
+        "same_endpoint_hidden": 0,
+        "supported": 23318
+      },
+      "sha256": "3230202f3bad9c201961ded61f7d357cea834178bc6d914d499574829619cb8a",
+      "signed_steps": "770bf1bf2d99c18fa10e69ebf0ae0256f9d7185681e5bfa9c3f829c1d59853f9",
+      "source": "r11l-aa269680.jsonl.gz",
+      "trace": "d3b02997b7c09cb486f8a9704fa988185c14eab516f401531a4c68da50ff1442"
+    },
+    {
+      "game": "re86",
+      "measurements": {
+        "alternative_supports": 2195,
+        "boundary": 3,
+        "checks": 43443,
+        "comparable": 297,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 1235,
+        "history": 0,
+        "improved": 103,
+        "joint_conditions": 9329,
+        "last_errors": 12737,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 9176,
+        "reduced_errors": 1132,
+        "refuted": 2918,
+        "regressed": 0,
+        "repairs": 5313,
+        "revisits": 6235,
+        "same_endpoint_hidden": 0,
+        "supported": 40525
+      },
+      "sha256": "1d09d93986d36d8e9fdf7924506b07c7cd990835211e066311f67c790eb62b42",
+      "signed_steps": "a2af9fb55a71411f8ecd9394ce77c8fbd271f116aaaba7fa50cfda20384cf3d0",
+      "source": "re86-4e57566e.jsonl.gz",
+      "trace": "6723b0e76a82581a6478c4c771a8bf36140fd98e9e9fb180b8112eec1930653c"
+    },
+    {
+      "game": "s5i5",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 6,
+        "checks": 8971,
+        "comparable": 294,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 486,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 486,
+        "refuted": 0,
+        "repairs": 853,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 8971
+      },
+      "sha256": "2153f8905eb93185fc8aa65d307d2c331151b456e4f021d529059e000d79fd5f",
+      "signed_steps": "182ac6d0e446c8d8568b5ce237fe06a053a82600022bad7fcf6df76134434ee6",
+      "source": "s5i5-a48e4b1d.jsonl.gz",
+      "trace": "4eefd2dea5be9ae7b45424716940d70aa9335c73d03f9b7d720d0689fcb37647"
+    },
+    {
+      "game": "sb26",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 101,
+        "checks": 45006,
+        "comparable": 199,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 859,
+        "missing_read": 0,
+        "phase_reuse": 45000,
+        "plain_errors": 859,
+        "refuted": 1,
+        "repairs": 35,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 16445
+      },
+      "sha256": "f2a6d251759f2993583dfa678d5fe1ccee89124c57b54b34aeda5a0d6b669e25",
+      "signed_steps": "8fd1bb93dfa99e12402a258e3a864fc923ad7a1ee0dafd609c287dd0dd20b3fe",
+      "source": "sb26-7fbdac44.jsonl.gz",
+      "trace": "4258044d267d60e7ab6af06fb0723e83a42aaf03402939e4354ba97875483954"
+    },
+    {
+      "game": "sc25",
+      "measurements": {
+        "alternative_supports": 140,
+        "boundary": 4,
+        "checks": 11491,
+        "comparable": 296,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 2,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 392,
+        "history": 0,
+        "improved": 8,
+        "joint_conditions": 1444,
+        "last_errors": 3621,
+        "missing_read": 0,
+        "phase_reuse": 2961,
+        "plain_errors": 2933,
+        "reduced_errors": 392,
+        "refuted": 314,
+        "regressed": 8,
+        "repairs": 1289,
+        "revisits": 2136,
+        "same_endpoint_hidden": 58,
+        "supported": 10754
+      },
+      "sha256": "1523a82029a0daae63929360dc4519817b0d61bd6acf3d9e989b3c10c589580d",
+      "signed_steps": "94760979294df59eff2ef5df505c0602938023a884c13433a0136f6f81d74bb5",
+      "source": "sc25-f9b21a2f.jsonl.gz",
+      "trace": "c526d17e3917f8f37f340778adb8915d7ae2d06adccb7b0341a5361c2d2d2de6"
+    },
+    {
+      "game": "sk48",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 51,
+        "checks": 1630,
+        "comparable": 249,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 0,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 0,
+        "last_errors": 10696,
+        "missing_read": 0,
+        "phase_reuse": 816,
+        "plain_errors": 10756,
+        "reduced_errors": 0,
+        "refuted": 647,
+        "regressed": 0,
+        "repairs": 1008,
+        "revisits": 96,
+        "same_endpoint_hidden": 0,
+        "supported": 983
+      },
+      "sha256": "aa2a696cf34b7cd0bfcb7ffb1f3049a953447069402572728e9bd927a58926c0",
+      "signed_steps": "0cf80fdeea7e62440c2c2bb52427a3d5294e1d50c80920d7af7b357dbfb68ad5",
+      "source": "sk48-41055498.jsonl.gz",
+      "trace": "f216e52e6c53f0453670a5d59db9e3716765395beae366956218bcba6e25f6b7"
+    },
+    {
+      "game": "sp80",
+      "measurements": {
+        "alternative_supports": 117,
+        "boundary": 10,
+        "checks": 63973,
+        "comparable": 290,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 768,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 469,
+        "last_errors": 16347,
+        "missing_read": 0,
+        "phase_reuse": 58656,
+        "plain_errors": 16347,
+        "reduced_errors": 768,
+        "refuted": 3127,
+        "regressed": 0,
+        "repairs": 1499,
+        "revisits": 3712,
+        "same_endpoint_hidden": 0,
+        "supported": 55678
+      },
+      "sha256": "b81cc053a94d2a719fe50bb5927a22aba5406c760df6f4befcb2effa35ca3aaf",
+      "signed_steps": "7e3a01e4c08af15148347241fe09a25c600526e33ed11b8a14615c4e19647229",
+      "source": "sp80-0ee2d095.jsonl.gz",
+      "trace": "f6e9e8c69ae567ac8bd42a6c40c56b28e82b9ab3e42bf8430cb535dcd00c7561"
+    },
+    {
+      "game": "su15",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 153,
+        "checks": 441,
+        "comparable": 147,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 981,
+        "missing_read": 0,
+        "phase_reuse": 441,
+        "plain_errors": 981,
+        "refuted": 320,
+        "repairs": 0,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 35
+      },
+      "sha256": "d6461cdb601e4d53b38f8c1d7f0ec652b6438ac56925a162e282f032a14602b9",
+      "signed_steps": "aa3f1d03c844c8f4f25c66ceb08072eb7a975a88fc35db24f5c37691a69ede6f",
+      "source": "su15-4c352900.jsonl.gz",
+      "trace": "6efa41c79363af7992ad28c0915b9d7969f43e6b66d08e93b5dd8e703037d92f"
+    },
+    {
+      "game": "tn36",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 4,
+        "checks": 10156,
+        "comparable": 296,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 3,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 33,
+        "last_errors": 467,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 467,
+        "reduced_errors": 3,
+        "refuted": 0,
+        "regressed": 0,
+        "repairs": 1016,
+        "revisits": 24,
+        "same_endpoint_hidden": 0,
+        "supported": 10156
+      },
+      "sha256": "024b4db276ae5661e8da73e655705053ba237f7f2d42578ac7c14e18e3c9bb5a",
+      "signed_steps": "80bf8f9b36fbb67d1277c78da02bc6579423503dcad52c6656eb70cdcc442592",
+      "source": "tn36-ab4f63cc.jsonl.gz",
+      "trace": "bacc3368a6e9d86f845ce636771c1601e041b53e58cba487a3d02c91aeb003bb"
+    },
+    {
+      "game": "tr87",
+      "measurements": {
+        "alternative_supports": 865,
+        "boundary": 2,
+        "checks": 25620,
+        "comparable": 298,
+        "dispatches": 300,
+        "feedback_improved": 13,
+        "feedback_processed": 10,
+        "feedback_received": 10,
+        "feedback_regressed": 0,
+        "feedback_reused": 10,
+        "full_errors": 1251,
+        "history": 0,
+        "improved": 2,
+        "joint_conditions": 2367,
+        "last_errors": 5741,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 1368,
+        "reduced_errors": 1262,
+        "refuted": 616,
+        "regressed": 13,
+        "repairs": 2302,
+        "revisits": 4770,
+        "same_endpoint_hidden": 0,
+        "supported": 25004
+      },
+      "sha256": "c07f87416c990d501acfcaa4dd19b5efb9093de25e1476e4bff5763843426dd4",
+      "signed_steps": "de7d3cb197bbb7275252a33471824db7423954fa76087f8c40706fdbee45e541",
+      "source": "tr87-cd924810.jsonl.gz",
+      "trace": "c7a30253dee090f37d97712f65dfb418dec79105fb4bdb7f6b096146253d6d49"
+    },
+    {
+      "game": "tu93",
+      "measurements": {
+        "alternative_supports": 233,
+        "boundary": 6,
+        "checks": 15339,
+        "comparable": 294,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 1,
+        "feedback_received": 1,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "full_errors": 252,
+        "history": 0,
+        "improved": 0,
+        "joint_conditions": 1621,
+        "last_errors": 2677,
+        "missing_read": 0,
+        "phase_reuse": 1962,
+        "plain_errors": 1640,
+        "reduced_errors": 259,
+        "refuted": 745,
+        "regressed": 7,
+        "repairs": 1984,
+        "revisits": 1333,
+        "same_endpoint_hidden": 0,
+        "supported": 14287
+      },
+      "sha256": "69f17700ad9ae7e6d8bb2dd41643df1a27eae8cf83f2949b3cc0c093cb79adf8",
+      "signed_steps": "c14907561aaad17b1fc366619b9b6a4c92f0d8077cea6aa3d7df1d88cb6985bf",
+      "source": "tu93-2b534c15.jsonl.gz",
+      "trace": "d10fafcba97f0d79754e3aad3c9d1bafdf098c6c34ac9b0487b6e1929bdc3174"
+    },
+    {
+      "game": "vc33",
+      "measurements": {
+        "alternative_supports": 0,
+        "boundary": 6,
+        "checks": 11112,
+        "comparable": 294,
+        "dispatches": 300,
+        "feedback_improved": 0,
+        "feedback_processed": 0,
+        "feedback_received": 0,
+        "feedback_regressed": 0,
+        "feedback_reused": 0,
+        "history": 0,
+        "joint_conditions": 0,
+        "last_errors": 4786,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 4786,
+        "refuted": 13,
+        "repairs": 1014,
+        "revisits": 0,
+        "same_endpoint_hidden": 0,
+        "supported": 11099
+      },
+      "sha256": "eba7c28a13b293fbafb1e992258e01472d39c2ccd853cc8384934f0eb29b5906",
+      "signed_steps": "9ebbdd8988914a3555e7977bc1f941b4e1f18a4befd51c96569d8ee73d25f027",
+      "source": "vc33-9851e02b.jsonl.gz",
+      "trace": "2404046c520b3f9690d6f74dcbe2952c6484a0768cf63351b628a88a97cebf63"
+    },
+    {
+      "game": "wa30",
+      "measurements": {
+        "alternative_supports": 448,
+        "boundary": 1,
+        "checks": 29412,
+        "comparable": 299,
+        "dispatches": 300,
+        "feedback_improved": 20,
+        "feedback_processed": 4,
+        "feedback_received": 4,
+        "feedback_regressed": 0,
+        "feedback_reused": 4,
+        "full_errors": 1448,
+        "history": 26,
+        "improved": 32,
+        "joint_conditions": 6896,
+        "last_errors": 7178,
+        "missing_read": 0,
+        "phase_reuse": 0,
+        "plain_errors": 2354,
+        "reduced_errors": 1436,
+        "refuted": 431,
+        "regressed": 20,
+        "repairs": 1512,
+        "revisits": 5572,
+        "same_endpoint_hidden": 0,
+        "supported": 28981
+      },
+      "sha256": "8d7e9790183ce047b2986886461b3749df02c0a171f44768df7a063a5a4bcc8b",
+      "signed_steps": "85c66eb9b5bfe7719190cdf872592f71e599efce41a0b4c799091c411b9d4e42",
+      "source": "wa30-ee6fef47.jsonl.gz",
+      "trace": "a56c227ab339c37d8859023f2123b553b2f36a40d3bbe96dc8a501f88e9d3abc"
+    }
+  ],
+  "official_score": false,
+  "provenance": {
+    "independent": "2efdabb2152c97a1d5c131516b42672f91a59f2c",
+    "native": "590eab061e01505d169aa9bd96d38c8927b66ed0",
+    "original": "docs/changelog/2026-12-24-V21相邻动作差分与算子验证/evidence/third",
+    "reference": "8feaf9532505f71d498bd326e56950cc66e04844",
+    "tools": [
+      "4.16.1",
+      "2026.12-24",
+      "2026.12-05"
+    ]
+  },
+  "study": "archived_dispatch_only",
+  "summary": {
+    "alternative_supports": 9748,
+    "boundary": 546,
+    "checks": 536560,
+    "comparable": 6954,
+    "dispatches": 7500,
+    "feedback_improved": 131,
+    "feedback_processed": 25,
+    "feedback_received": 27,
+    "feedback_regressed": 0,
+    "feedback_reused": 19,
+    "full_errors": 18741,
+    "history": 58,
+    "improved": 2275,
+    "joint_conditions": 53016,
+    "last_errors": 213819,
+    "missing_read": 0,
+    "phase_reuse": 193304,
+    "plain_errors": 180102,
+    "reduced_errors": 16713,
+    "refuted": 27149,
+    "regressed": 247,
+    "repairs": 40351,
+    "revisits": 72065,
+    "same_endpoint_hidden": 371,
+    "supported": 470489
+  }
+}

@@ -1,0 +1,420 @@
+{
+  "causal_authority": false,
+  "counts": {
+    "aggregate_paid": 22,
+    "bound_aggregate": 83,
+    "changed": 13,
+    "checked": 90,
+    "direct_closure": 3,
+    "direct_closure_refuted": 1,
+    "direct_closure_supported": 2,
+    "method_closure": 1,
+    "method_closure_refuted": 1,
+    "repair": 3,
+    "settled": 83,
+    "shared_effect": 5,
+    "shared_settlement": 4,
+    "unsettled": 11
+  },
+  "games": {
+    "g50t-5849a774": {
+      "actions": 31,
+      "counts": {
+        "aggregate_paid": 14,
+        "bound_aggregate": 28,
+        "changed": 11,
+        "checked": 31,
+        "direct_closure": 3,
+        "direct_closure_refuted": 1,
+        "direct_closure_supported": 2,
+        "method_closure": 1,
+        "method_closure_refuted": 1,
+        "repair": 3,
+        "settled": 28,
+        "shared_effect": 4,
+        "shared_settlement": 4,
+        "unsettled": 2
+      },
+      "destructive": {
+        "clients": "rejected",
+        "command": "rejected",
+        "independent": "rejected",
+        "prediction": "rejected",
+        "program": "rejected",
+        "settlement": "rejected",
+        "teacher": "rejected"
+      },
+      "example": {
+        "groups": [
+          "e-8984fb83deec2548-c000000023",
+          "e-8984fb83deec2548-c000000024"
+        ],
+        "joined_at": "repair",
+        "later": {
+          "anchor": "739776a052387c813c661213c928d7e16f04bb13b66c4f9789f2df90baf1d52e",
+          "before": "e-8984fb83deec2548-c000000025",
+          "clients": "2c46b7a4e4cade36b54ee3edfb8f84c59c79ed8d00fad722e3067398c00db596",
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "event": "e-8984fb83deec2548-c000000026",
+          "group": "e-8984fb83deec2548-c000000026",
+          "method": "72665df5e94a234750580e40fcdb62a4df6449dcc86f748a3c9b20acbd993204",
+          "prediction": {
+            "cause": "generated-read/5b91569797bd5159fb8a09dd94166d8edaa791ed0ebc185f5bcfc22fa796ff61",
+            "effect": "3fc20b0d95b7651c9ce1f978ebb56594853fe9d5292a9143bd24fea8bac1248f",
+            "member": 527,
+            "outcomes": [
+              [
+                5,
+                24
+              ]
+            ],
+            "prediction": 5,
+            "prior": 9,
+            "size": 24
+          },
+          "publications": [],
+          "repairs": [
+            {
+              "events": [
+                "e-8984fb83deec2548-c000000023",
+                "e-8984fb83deec2548-c000000024",
+                "e-8984fb83deec2548-c000000026"
+              ],
+              "generation": 0,
+              "id": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+              "members": [
+                1
+              ],
+              "method": null,
+              "new_role": false,
+              "ports": [
+                1,
+                3
+              ],
+              "scope": "54ed72c2dedd0308acfb4dc95314d3cdd404b024492e5742d14d47006b988ddf"
+            }
+          ],
+          "route": {
+            "effect": "3fc20b0d95b7651c9ce1f978ebb56594853fe9d5292a9143bd24fea8bac1248f",
+            "kind": "continue",
+            "proof": "b6e53e868aa0f0a43415b1b6ad09ba3fcf2197c44318a628f5c433e968fec227",
+            "question": "2ad4b6af31acbac852e164791ced1811800e533e68cb7d876565bee6f4150b37",
+            "scope": "1a47ebb4eedb08a17562210f52607fe0b1e62ee32e913182495e71a02b179cf5",
+            "without": [
+              5,
+              -1,
+              -1
+            ]
+          },
+          "seal": "8657508210acd8be533058738a2e98618263dff2692410e64af75325eef6ee2d",
+          "settlement": {
+            "changed": false,
+            "consumers": [
+              "c9fded5232e9aeb65e15c88bb271f5d352295dbd30699df35e8ce7f76477d772",
+              "a90a275edd6f81ad45052b07a31ffd17a2cecca137a2bff72f388cadb4243cf2"
+            ],
+            "counts": [
+              0,
+              0,
+              1
+            ],
+            "definition": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+            "read": "ccc1e742b28629bad345399b21b5efa79146965b92f4c910b6bc276571feef93",
+            "seal": "aa19a4c359a50e161136f2074d6274ef82bfcfab560b4bebf0a6d2994cc3ca5a"
+          },
+          "step": 24,
+          "uses": [
+            {
+              "actual": 0,
+              "expected": 48,
+              "generation": 1,
+              "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+              "member": 1,
+              "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+              "status": "refuted"
+            }
+          ]
+        },
+        "repair": {
+          "events": [
+            "e-8984fb83deec2548-c000000023",
+            "e-8984fb83deec2548-c000000024"
+          ],
+          "generation": 1,
+          "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+          "members": [
+            1
+          ],
+          "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+          "new_role": false,
+          "ports": [
+            1
+          ],
+          "scope": "71abdb64e2a612eae1123dbfd80dd1323eb1ae176b54e03802876881f40900c2"
+        },
+        "repaired_at": 22,
+        "source": {
+          "anchor": "f45f41bdd41f483683505beab0cd29ee11ba180281a55ceb66acbf98651b4869",
+          "before": "e-8984fb83deec2548-c000000022",
+          "clients": "74dcb403c14be41665154532134ec475731fe78506c97830666309f5630054ed",
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "event": "e-8984fb83deec2548-c000000023",
+          "group": "e-8984fb83deec2548-c000000023",
+          "method": "4b3fb8069f61737997ee51379aa60f517791905ccafa2ef3f4d5344104db943d",
+          "prediction": {
+            "cause": "generated-read/5b91569797bd5159fb8a09dd94166d8edaa791ed0ebc185f5bcfc22fa796ff61",
+            "effect": "3fc20b0d95b7651c9ce1f978ebb56594853fe9d5292a9143bd24fea8bac1248f",
+            "member": 527,
+            "outcomes": [
+              [
+                5,
+                24
+              ]
+            ],
+            "prediction": 5,
+            "prior": 9,
+            "size": 24
+          },
+          "publications": [],
+          "repairs": [],
+          "route": {
+            "effect": "3fc20b0d95b7651c9ce1f978ebb56594853fe9d5292a9143bd24fea8bac1248f",
+            "kind": "continue",
+            "proof": "cd4a0e28baa4b6b730dac9d182ab8f12639f1d911e29c2302f2c74c0ed5ddc5f",
+            "question": "2ad4b6af31acbac852e164791ced1811800e533e68cb7d876565bee6f4150b37",
+            "scope": "1a47ebb4eedb08a17562210f52607fe0b1e62ee32e913182495e71a02b179cf5",
+            "without": [
+              5,
+              -1,
+              -1
+            ]
+          },
+          "seal": "fd719a1f9ff2265dd3a890082245fef422d889cd3cba6cb5d28e8def60ce8487",
+          "settlement": {
+            "changed": true,
+            "consumers": [
+              "17b3a3beecef81c3503158a3dda0d9c11f738f5f5a290811dba4bdaa925fad0d",
+              "2912ba7aab79faff310270e27cd8dfed9c01c6b07c893344298724d414333503"
+            ],
+            "counts": [
+              48,
+              0,
+              0
+            ],
+            "definition": "6566db59ea6d726c53bf324cb1d7c23f6bb1af38841539af5858dd8c7c6937e8",
+            "read": "f6c3c5b062c3d8db2be5519cfd5792335c3af56288edb8a2435450ebd40c76d3",
+            "seal": "380b950eefd37972e8a5922c2056ca95dfab244bf99ec39abd52c80c9c121c88"
+          },
+          "step": 21,
+          "uses": []
+        },
+        "teacher": {
+          "generation": 1,
+          "id": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+          "parent": null,
+          "step": 18,
+          "support": [
+            "e-8984fb83deec2548-c000000008",
+            "e-8984fb83deec2548-c000000009",
+            "e-8984fb83deec2548-c000000010",
+            "e-8984fb83deec2548-c000000015",
+            "e-8984fb83deec2548-c000000016",
+            "e-8984fb83deec2548-c000000017",
+            "e-8984fb83deec2548-c000000018",
+            "e-8984fb83deec2548-c000000019",
+            "e-8984fb83deec2548-c000000020"
+          ]
+        },
+        "use": {
+          "actual": 0,
+          "expected": 48,
+          "generation": 1,
+          "id": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+          "member": 1,
+          "method": "knowledge-source/ebbcecd31a94c975ee187055c373916ea584e710d0931be5ae4245ce866a23ec",
+          "status": "refuted"
+        }
+      },
+      "files": "5dcee9ffe7d30ad779d1450fe87b626da0aa71fd0151ce3a5bd998d1d8724b96",
+      "missing": 0,
+      "partial": true,
+      "raw_challenge": {
+        "alternatives": [
+          21,
+          24
+        ],
+        "authority": false,
+        "correction": {
+          "closed": true,
+          "event": "e-8984fb83deec2548-c000000026",
+          "generated_by": null,
+          "generation": 0,
+          "input": [
+            4096,
+            16900,
+            48
+          ],
+          "later": "e-8984fb83deec2548-c000000028",
+          "new": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+          "old_input_recovered": true,
+          "original_input": [
+            4096,
+            16900
+          ],
+          "payment": {
+            "actual": 0,
+            "expected": 0,
+            "generation": 0,
+            "id": "revision-reader/8f185137228273995b5bca310390d20548904c2cf9994e68fef890a9acd08a81",
+            "member": 1,
+            "method": null,
+            "status": "supported"
+          },
+          "ports": [
+            1,
+            3
+          ],
+          "prior_ports": [
+            1
+          ],
+          "reader": "revision-reader/a1e424fe1548a5a2a20cae9bdc204061139135f0269038bc1faa1fcb6afe3cf8",
+          "status": "used",
+          "step": 26,
+          "support": [
+            "e-8984fb83deec2548-c000000023",
+            "e-8984fb83deec2548-c000000024",
+            "e-8984fb83deec2548-c000000026"
+          ]
+        },
+        "decisions": {
+          "18": "66e54ee574559c738394a86ee862ed64963d302976cf1081018aedf3e6f6a97e",
+          "21": "fd53d023f514219fc85c3712c89f41eeffa11357b7f66035e9500a3b71edabb3",
+          "22": "b6b92ccd9a8c0dca9620199f15c3c09a14a6c9cc5677a89bb95fb3450dd71188",
+          "24": "a7baca46fcebc6b0591f7c80fc27c06e383ab1f3f6098dc89e1dd0b5683c1f21",
+          "26": "f11a0260af8bd81abdc2e136f643426cb7c945220a867b01d4170affebaa2f76"
+        },
+        "probes": {
+          "all_routes": {
+            "status": "lost"
+          },
+          "client_profile": {
+            "joined_at": "later",
+            "source": "e-8984fb83deec2548-c000000026",
+            "status": "substitute"
+          },
+          "counterfactual_command": {
+            "reason": "operational domain: unsettled control choice",
+            "status": "rejected"
+          },
+          "directed_member": {
+            "joined_at": "later",
+            "source": "e-8984fb83deec2548-c000000026",
+            "status": "substitute"
+          },
+          "joint": {
+            "reason": "operational domain: unpaid finite callers",
+            "status": "rejected"
+          },
+          "later_call": {
+            "reason": "operational domain: unbound aggregate use",
+            "status": "rejected"
+          },
+          "later_total": {
+            "reason": "operational domain: wrong independent aggregate result",
+            "status": "rejected"
+          },
+          "paid_role": {
+            "reason": "operational domain: unpaid generated role",
+            "status": "rejected"
+          },
+          "projection": {
+            "joined_at": "later",
+            "source": "e-8984fb83deec2548-c000000026",
+            "status": "substitute"
+          },
+          "publication": {
+            "status": "lost"
+          },
+          "relative": {
+            "reason": "operational domain: unpaid finite callers",
+            "status": "rejected"
+          },
+          "repair": {
+            "status": "lost"
+          },
+          "training_group": {
+            "reason": "operational domain: not an independent use",
+            "status": "rejected"
+          }
+        },
+        "scope": "3575d41827de59c9c3be2fd6777e7111528aa6ca909b50ca8b5435baa7002cd1",
+        "tested": [
+          18,
+          21,
+          22,
+          24,
+          26
+        ]
+      },
+      "reread": {
+        "checked": 31,
+        "reconstructed": 31
+      },
+      "sealed": false,
+      "status": "method_closure"
+    },
+    "su15-4c352900": {
+      "actions": 24,
+      "counts": {
+        "bound_aggregate": 23,
+        "checked": 24,
+        "settled": 23
+      },
+      "destructive": {},
+      "example": null,
+      "files": "93e5c720c5ecf94a117df9ff60918613882100ae9cd6050a32fbbb5941855bd2",
+      "missing": 0,
+      "partial": true,
+      "reread": {
+        "checked": 24,
+        "reconstructed": 24
+      },
+      "sealed": false,
+      "status": "no_command_change"
+    },
+    "wa30-ee6fef47": {
+      "actions": 35,
+      "counts": {
+        "aggregate_paid": 8,
+        "bound_aggregate": 32,
+        "changed": 2,
+        "checked": 35,
+        "settled": 32,
+        "shared_effect": 1,
+        "unsettled": 9
+      },
+      "destructive": {},
+      "example": null,
+      "files": "97ceef5494df1f8ff451ec57154462b8f0dff38a4d11964889bdc5d20fbbbbd5",
+      "missing": 0,
+      "partial": true,
+      "reread": {
+        "checked": 35,
+        "reconstructed": 35
+      },
+      "sealed": false,
+      "status": "no_common_paid_effect"
+    }
+  },
+  "interpretation": "read and use provenance only",
+  "method_closure": true,
+  "preview": true
+}

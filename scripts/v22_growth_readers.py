@@ -4,12 +4,15 @@ from hashlib import sha256
 import json
 import re
 
-from scripts.v14_public_prefix import effect_declaration_rows, public_blob, read_public_file, read_public_prediction
+from scripts.v14_public_prefix import (
+    VerifiedRevisionHeader, effect_declaration_rows, public_blob, read_public_file, read_public_prediction,
+)
 from scripts.v21_question_readings import count_owner, partial_motion_votes
 from scripts.v21_cover_revisions import checked_revision_window, revision_roots
 from scripts.v21_generator_lineage import parent_from_records
 from scripts.v22_growth_terms import job_report, pattern, registry
 from scripts.v22_health import identity, require
+from scripts.v22_joint_settlement import pending_quantity_refs
 from scripts.v22_proof_replay import Dependencies, active_consumers
 from tests.bench.v14_numeric_process import grounded_inputs, term_text, unpack_term
 
@@ -64,24 +67,40 @@ def programs(public, index):
                            key=submission["key"], assessment=result.get("result", "uncollected"))
 
 
+def checked_replacement(row, event, semantics):
+    """Read the same meanings checked by the raw receipt reader. A refutation always needs both trees."""
+    require(row["event_ref"] == event and row["parent_semantics"] == semantics, "changed mechanism replacement")
+    if type(row) is VerifiedRevisionHeader:
+        require(not row["refuted_queries"] and not {"parent_meaning", "replacement_meaning"}.intersection(row)
+                and all(re.fullmatch(r"[a-f0-9]{64}", row[side + "_semantics"]) for side in ("parent", "replacement")),
+                "unverified mechanism revision header")
+    else:
+        require(identity(row["parent_meaning"]) == semantics
+                and identity(row["replacement_meaning"]) == row["replacement_semantics"],
+                "changed mechanism replacement")
+
+
 def dependent_motions(public, event, check, queries, payments, active, prior, data):
     """Reconstruct dependent abstentions only for readers of an incomplete joint mechanism."""
+    wanted = {q["query_ref"] for q in queries if q["channel"].startswith("translation-")
+              and q["holds"] is not None and not active.isdisjoint(q.get("definition_reads", ()))}
+    numeric = pending_quantity_refs(public, event, queries, payments, prior, data, wanted)
     missing = {count_owner(row) for row in payments.values()
                if row.get("observation_reason") == "local_receipt_incomplete"
                and row.get("joint_status") in ("refuted", "unresolved")
                and row["channel"].startswith(("translation-", "pigment-"))}
     if not missing:
-        return frozenset()
+        return numeric
     owners = {count_owner(q) for q in queries if q["holds"] is not None and q["channel"].startswith("translation-")
               and count_owner(q) in missing and not active.isdisjoint(q.get("definition_reads", ()))}
     if not owners:
-        return frozenset()
+        return numeric
     declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith(("translation-", "pigment-"))
                     and q["window"] == "final" and q["phase"] == -1 and count_owner(q) in owners}
     prediction = read_public_prediction(public, event["command_ref"]+".json")
     votes = partial_motion_votes(declarations.keys(), declarations, check, prediction, event, prior, data,
                                  set(prediction["query_scope"]), set(prediction["event_reads"]))
-    return frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
+    return numeric | frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
 
 
 def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
@@ -245,10 +264,7 @@ class Patterns:
             for r in check.get("revisions", ()):
                 if r["withdrawn"] != version:
                     continue
-                require(r["event_ref"] == event["event_id"] and r["parent_semantics"] == semantics
-                        and identity(r["parent_meaning"]) == semantics
-                        and identity(r["replacement_meaning"]) == r["replacement_semantics"],
-                        "changed mechanism replacement")
+                checked_replacement(r, event["event_id"], semantics)
                 causes = sorted(negatives.intersection(r["refuted_queries"]))
                 revisions.append(dict(child=r["replacement"], semantics=r["replacement_semantics"], causes=causes,
                                       same_domain=r["domain_continuous"], restored=r["restored"]))

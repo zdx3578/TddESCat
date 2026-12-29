@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from threading import Lock
 from time import time_ns
 
 from scripts.v21_capture_identity import file_digest, ROOT
@@ -38,15 +39,22 @@ if not names or len(names)!=len(set(names)):
 result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "test_v22_prefix_review.",
-          "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
+          "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_case_review.", "test_v22_goal_effects.",
+          "test_v22_review_consumers.",
+          "test_v22_collection_io.",
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
-          "test_v22_construct_effects.",
-          "test_v22_numeric_effects.",
-          "test_v22_special_effects.",
+          "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
+          "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_blind_evidence.", "test_v22_paid_chain.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
+          "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
-          "test_v22_generated_control.", "test_v22_generated_routes.",
+          "test_v22_construction_review.", "test_v22_transfer_scope.", "test_v22_transfer_plan.", "test_v22_partial_roles.",
+          "test_v22_generated_experiments.", "test_v22_generated_follow.", "test_v22_choice_growth.", "test_v22_route_scope.",
+          "test_v22_generated_control.", "test_v22_generated_routes.", "test_v22_generated_utility.",
+          "test_v22_guarded_preparations.", "test_v22_generated_successors.", "test_v22_generated_delay.",
+          "test_v22_method_chains.", "test_v22_revision_binding.", "test_v22_lifecycle.",
+          "test_v22_paid_revisions.",
           "test_v22_growth_effects.",
           "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
@@ -55,7 +63,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
-          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
+          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.", "test_v22_transfer_methods.", "test_v22_method_review.",
           "test_v22_repair_interventions.", "test_v22_frame_transfer.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_circuit_audit.","test_v22_policy_question.","test_v22_motion_votes.","test_v22_producer_nodes.","test_v22_native_traffic.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
@@ -73,6 +81,7 @@ class Checks:
         self.gap = context.settings
         self.julia = Path(self.native["julia"]["executable"])
         self.jobs = context.jobs
+        self.tree_gate = Lock()
         self.results = {}
 
     def run(self, name, argv, *, env=None, stdout=None):
@@ -86,6 +95,7 @@ class Checks:
             item["paired"] = {str(src.relative_to(self.root)): file_digest(src) for src in map(Path, command[-2:])}
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
+                                                "TDDE_OBSERVATION_CASE", "TDDE_TRANSLATED_ROLE",
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
@@ -96,7 +106,7 @@ class Checks:
             out = stdout.open("xb") if stdout else stream
             try:
                 with subprocess.Popen(command, cwd=ROOT, env=env, stdout=out, stderr=stream) as proc:
-                    with watch_resources(self.root, proc.pid, name):
+                    with watch_resources(self.root, proc.pid, name, tree_gate=self.tree_gate):
                         code = proc.wait()
             finally:
                 if stdout:
@@ -127,6 +137,10 @@ class Checks:
         env = julia_environment(self.native)
         if name == "v21_process_conditions":
             env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
+        elif name == "v21_unclaimed":
+            env["TDDE_OBSERVATION_CASE"] = str(self.root/"observation-service.json")
+        elif name == "v21_role_rebinding":
+            env["TDDE_TRANSLATED_ROLE"] = str(self.root/"translated-role.json")
         elif name == "v21_repeated_coverage":
             env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
         elif name == "v21_order_context":
@@ -175,6 +189,7 @@ class Checks:
                 "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]),
             (self.run, "unittest", [*PY, "-c", IMPORTS+PYTHON, out/"tests.json"]),
             (self.bench, "v22_partition_audit", self.gap),
+            (self.bench, "v22_finite_terms", self.gap),
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
             (self.bench, "v22_role_audit", self.gap),
             (self.bench, "v22_task_cut", out/"cut"),
@@ -183,12 +198,20 @@ class Checks:
             (self.bench, "v22_scope_audit", self.gap),
             (self.bench, "v22_authority_trial", out/"authority"),
             (self.jl, "v22_kernel"),
+            (self.jl, "v22_finite_capabilities"),
+            (self.jl, "v22_portfolio", out/"portfolio.json"),
+            (self.jl, "v22_generated_reads"),
+            (self.jl, "v22_finite_presentations"),
         ])
+        if json.loads((out/"portfolio.json").read_bytes()) != json.loads(
+                Path("tests/fixtures/v22_portfolio.json").read_bytes()):
+            raise ValueError("Current Julia capability receipts differ from the independently checked packet")
         compute = (out/"compute.log").read_text()
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
         if not {"finite actions checked 4369", "finite startup requirements checked 16",
+                "finite term image and closure checked 5 shapes 32 predicates 3 roots",
                 "rooted sections checked 27 mixed 6 withdrawals 81",
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
@@ -208,7 +231,7 @@ class Checks:
             ("v22_response_calibration",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
-            ("v22_generated_control",), ("v22_generated_routes", out/"generated_routes.json"),
+            ("v22_transfer_scope",), ("v22_partial_roles",), ("v22_generated_control",), ("v22_generated_routes", out/"generated_routes.json"), ("v22_generated_methods",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap), ("v22_frame_repair", self.gap),
@@ -219,6 +242,7 @@ class Checks:
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_self_forecast", out/"self-forecast.json"),
+            ("v21_unclaimed",), ("v21_role_rebinding",),
             ("v22_support_image_inputs",), ("v22_unclaimed",), ("v22_anti_unify",), ("v21_process_terms",), ("v22_window_routing",), ("v14_window_diagnosis",), ("v22_producer_nodes",), ("v22_open_diagrams",), ("v21_open_programs",),
             ("v21_native_goal_fibers",), ("v21_capability_selection",), ("v13_exact",),
             ("v21_process_conditions",), ("v21_repeated_coverage",), ("v21_scoped_claims", out/"scoped_evidence.json"), ("v21_membership_learning",),
@@ -234,12 +258,21 @@ class Checks:
             ("v19_execution_trace",), ("v19_finite_route",), ("v22_comparison",),
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
+            ("v19_cognitive_pages",), ("v19_trial_programs",),
             ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
             ("competitive_role_binding",), ("role_boundary_contrasts",),
             ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])
+        self.run("observation-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_unclaimed",
+                                          "tests.python.test_v21_role_rebinding"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.",
+                          TDDE_OBSERVATION_CASE=str(out/"observation-service.json"),
+                          TDDE_TRANSLATED_ROLE=str(out/"translated-role.json")))
+        observation = (out/"observation-receipts.log").read_text()
+        if "skipped" in observation or not observation.rstrip().endswith("OK"):
+            raise ValueError("Missing native observation or role receipts")
         self.run("process-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_process_audit",
                                       "tests.python.test_v21_repeated_coverage"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_PROCESS_CASE=str(out/"process.json"),

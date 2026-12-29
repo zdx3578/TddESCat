@@ -39,6 +39,12 @@ struct Fiber
     answers::Vector{Int}
 end
 
+struct PortGroups
+    representatives::Vector{Port}
+    ports::Vector{Port}
+    labels::Vector{Int}
+end
+
 # Derived only. Durable input lives in the existing trial log, qualifications
 # and first-revisit requests live in its DependencyIndex. No parallel database.
 mutable struct History
@@ -53,9 +59,12 @@ mutable struct History
     columns::Dict{Port,Vector{Int}}
     pairs::Dict{Point,Vector{Port}}
     cuts::Dict{Vector{Vector{Int}},NamedTuple}
+    retired::Set{String}
+    port_groups::Dict{Point,PortGroups}
+    gains::Dict{Tuple{Vector{Int},Vector{Int}},NamedTuple}
 end
 History()=History("","",zeros(UInt8,0,0),Sample[],Fiber[],Fiber[],Word[],
-    Dict(),Dict(),Dict(),Dict())
+    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict())
 
 function begin!(d,anchor,frame)
     !isempty(anchor) && !isempty(frame) || error("Missing public predecessor")
@@ -64,7 +73,7 @@ function begin!(d,anchor,frame)
     initial=Fiber(collect(1:length(frame)),Int[])
     d.groups=[initial]
     d.paths=[initial]
-    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts)
+    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired,d.port_groups,d.gains)
         empty!(field)
     end
     d
@@ -161,6 +170,8 @@ function advance!(d,delta::A.ActionFrameDiff)
             length(d.words)
         end
     end
+    empty!(d.port_groups)
+    empty!(d.gains)
     d.groups=refine(d.groups,writes)
     d.paths=refine(d.paths,word_ids)
     push!(d.samples,Sample(delta.before,delta.event,delta.command,d.frame,writes,word_ids,length(delta.windows)))
@@ -266,39 +277,58 @@ function disagreements(answers,rows,col=nothing)
     pairs
 end
 
-function choose_port(d,c,answers,active,ports)
-    # Identical value columns on this support have the same cost and
-    # consequence. Keep their individual addresses for later re-evaluation.
+# Scoring depends only on the historical values. Live command values
+# can alter the next support but never the availability of a port here:
+# negative addresses can only read a settled phase at a positive lag.
+function port_groups(d,c,ports)
+    groups=PortGroups(Port[],Port[],Int[])
     seen=Dict{Vector{Int},Int}()
-    best=nothing
-    bestgain=-1
-    alternatives=Port[]
-    total=disagreements(answers,active)
     for p in ports
-        value=read_now(d,c,p)
-        value==OMIT && continue
-        col=column(d,p)
-        values=col[active]
-        if haskey(seen,values)
-            gain=seen[values]
-        else
-            available=OMIT in values ? filter(i->col[i]!=OMIT,active) : active
-            gain=(available===active ? total : disagreements(answers,available))-disagreements(answers,available,col)
-            seen[values]=gain
+        read_now(d,c,p)==OMIT && continue
+        j=get!(seen,column(d,p)) do
+            push!(groups.representatives,p)
+            length(groups.representatives)
         end
-        if gain>bestgain
-            bestgain=gain
-            best=p
-            empty!(alternatives)
-        end
-        gain==bestgain && push!(alternatives,p)
+        push!(groups.ports,p)
+        push!(groups.labels,j)
     end
-    (;port=best,total,removed=bestgain,alternatives)
+    groups
+end
+
+function score_ports(d,answers,active,groups)
+    total=disagreements(answers,active)
+    best=-1
+    gains=Int[]
+    for p in groups.representatives
+        col=column(d,p)
+        valid=OMIT in col ? filter(i->col[i]!=OMIT,active) : active
+        gain=(valid===active ? total : disagreements(answers,valid))-disagreements(answers,valid,col)
+        best=max(best,gain)
+        push!(gains,gain)
+    end
+    alternatives=Port[p for (p,j) in zip(groups.ports,groups.labels) if gains[j]==best]
+    port=isempty(alternatives) ? nothing : first(alternatives)
+    (;port,total,removed=best,alternatives)
+end
+
+function choose_port(d,c,answers,active,ports,pair,excluded)
+    # A withdrawal is scoped to an individual derivation. Do not read or
+    # populate the unrestricted table while looking for a substitute.
+    !isnothing(excluded) && return score_ports(d,answers,active,port_groups(d,c,ports))
+    key=(answers,active)
+    haskey(d.gains,key) && return d.gains[key]
+    groups=get!(d.port_groups,pair) do
+        port_groups(d,c,ports)
+    end
+    result=score_ports(d,answers,active,groups)
+    # query narrows active in place, so its evidence mask must be detached.
+    d.gains[(answers,copy(active))]=result
+    result
 end
 
 # Fixed order is an explicitly separate reconstruction control. It is never
 # used to decide that an input is inherently necessary.
-function query(d,c,answers;reference=false)
+function query(d,c,answers;reference=false,excluded=nothing)
     active=collect(eachindex(answers))
     path=Guard[]
     steps=NamedTuple[]
@@ -316,8 +346,16 @@ function query(d,c,answers;reference=false)
             status="inseparable"
             break
         end
+        if !isnothing(excluded)
+            ports=filter(p->(i,j,p) ∉ excluded,ports)
+            if isempty(ports)
+                push!(steps,(;i,j,port=nothing,total=disagreements(answers,active),removed=0,alternatives=Port[]))
+                status="withdrawn"
+                break
+            end
+        end
         result=reference ? (;port=first(ports),total=0,removed=0,alternatives=Port[]) :
-            choose_port(d,c,answers,active,ports)
+            choose_port(d,c,answers,active,ports,(i,j),excluded)
         push!(steps,(;i,j,result...))
         if isnothing(result.port)
             status="missing_read"
@@ -358,6 +396,7 @@ function prediction_pair(d,before,action)
 end
 
 include("GeneratedConditions.jl")
+include("GeneratedTransfers.jl")
 include("GeneratedFeedback.jl")
 include("GeneratedReadSettlement.jl")
 

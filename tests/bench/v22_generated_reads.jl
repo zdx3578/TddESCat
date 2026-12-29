@@ -20,7 +20,7 @@ function observation(packet,action)
         row["win_levels"],action,Int.(row["available_actions"]),row["full_reset"])
 end
 
-function replay(path;limit=typemax(Int))
+function replay(path,trace=nothing;limit=typemax(Int))
     digest=T.content_hash_file(path)
     d=G.History()
     index=T.DependencyIndex()
@@ -52,6 +52,7 @@ function replay(path;limit=typemax(Int))
                 pair=T.generated_prediction_pair(d,anchor,action)
                 frozen=T.freeze_generated_reads(d,index,prior,anchor,action)
                 add("freeze_ns",Int(time_ns()-paid))
+                isnothing(trace) || println(trace,T.JSON.json((;number=n,command=c,issue=frozen)))
             end
             # Reading the receipt is intentionally after both programs freeze.
             line=readline(stream)
@@ -70,6 +71,7 @@ function replay(path;limit=typemax(Int))
                 paid=time_ns()
                 result=isnothing(frozen) ? nothing : T.settle_generated_reads!(index,prior,after,event,frozen)
                 add("settlement_ns",Int(time_ns()-paid))
+                isnothing(trace) || println(trace,T.JSON.json((;number=n,event,result)))
                 if isnothing(result) || result.status!="settled"
                     add("boundary")
                     G.begin!(d,ref,last(after.frames))
@@ -122,7 +124,22 @@ function replay(path;limit=typemax(Int))
     (;source=basename(path),digest,counts,examples,elapsed_ns=Int(time_ns()-start))
 end
 
-function run(out,names)
+function traced_replay(path,out)
+    name=joinpath(dirname(out),"events-"*basename(path))
+    ispath(name) && error("Archive comparison trace already exists")
+    open(name,"w") do raw
+        trace=T.CodecZlib.GzipCompressorStream(raw;level=1)
+        try
+            replay(path,trace)
+        finally
+            close(trace)
+        end
+    end
+end
+
+function run(out,names;trace=false)
+    mkpath(dirname(out))
+    ispath(out) && error("Archive comparison output already exists")
     native=N.contract()
     results=NamedTuple[]
     paths=sort!(filter(f->endswith(f,".gz") && (isempty(names) || first(split(basename(f),'-')) in names),
@@ -130,7 +147,7 @@ function run(out,names)
     isempty(paths) && error("No original archive")
     N.with_backend(native) do
         for path in paths
-            info=replay(path)
+            info=trace ? traced_replay(path,out) : replay(path)
             push!(results,info)
             println(T.JSON.json((;info.source,info.counts,info.elapsed_ns)))
             flush(stdout)
@@ -158,5 +175,5 @@ function run(out,names)
         end
     end
 end
-run(abspath(first(ARGS)),ARGS[2:end])
+run(abspath(first(ARGS)),filter(!=("--trace"),ARGS[2:end]);trace="--trace" in ARGS)
 end

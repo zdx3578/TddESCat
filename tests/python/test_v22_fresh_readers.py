@@ -60,11 +60,15 @@ class FrozenBranches(unittest.TestCase):
         cut = recover()["source"]
         stream = archive(cut["game"], cut["prefix"])
         initial, trial = next(stream), next(stream)
+        effects = []
+
         class Source:
             def __init__(self, *_):
+                effects.append("open")
                 self.environment = object()
 
             def call(self, game, issue):
+                effects.append(issue.step)
                 return (initial, trial)[issue.step]["response"]
         with tempfile.TemporaryDirectory() as tmp, patch("scripts.v22_sdk_branches.PublicSDK", Source):
             root = Path(tmp)
@@ -74,6 +78,11 @@ class FrozenBranches(unittest.TestCase):
                 trials.capture(*args)
             r, response = read_arm(*args)
             self.assertEqual((r["status"], r["verified"], response), ("aligned", 1, trial["response"]))
+            original = path.read_bytes()
+            with TrialEnvironments(root, root) as repeated, self.assertRaises(FileExistsError):
+                repeated.capture(*args)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(effects, ["open", 0, 1])
             with self.assertRaises(ValueError):
                 read_arm(*args[:-1], "changed")
             altered = deepcopy(initial)

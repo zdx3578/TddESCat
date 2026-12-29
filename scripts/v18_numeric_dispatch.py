@@ -10,7 +10,7 @@ import json
 from struct import iter_unpack
 
 from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
-from scripts.v18_numeric_cover import require, singleton_guard_columns, term_proofs
+from scripts.v18_numeric_cover import require, required_singletons, singleton_guard_columns, term_proofs
 from scripts.v19_cognitive_pages import decoded_page
 from tests.bench.v14_numeric_process import digest
 
@@ -148,8 +148,19 @@ class DispatchGraph:
                 "Repeated or invalid scalar dictionary key")
         return dict(entries)
 
-    def answer_snapshot(self, ref):
+    def answer_snapshot(self, ref, *, private=False):
         items = self.node(ref, "tuple")[1]
+        if private and items and items[0] == ["symbol", "ordered_numeric_answers_v1"]:
+            require(len(items) >= 3, "Missing private answer pages")
+            cells = []
+            for i, pointer in enumerate(items[1:], 2):
+                part = self.node(pointer, "tuple")[1]
+                require(isinstance(part, list) and 2 <= len(part) <= 64 and len(part) % 2 == 0
+                        and (i == len(items) or len(part) == 64), "Invalid private answer page")
+                cells.extend(part)
+            items = cells
+        elif private:
+            require(4 <= len(items) <= 64, "Invalid private answers")
         require(len(items) % 2 == 0 and all(isinstance(v, list) and len(v) == 2 and v[0] == "symbol"
                                            and isinstance(v[1], str) for v in items[1::2]),
                 "Invalid scalar answers")
@@ -212,8 +223,7 @@ class DispatchGraph:
         if len(block) == 7:
             require(block[6], "Empty private answers")
             for snapshot in block[6]:
-                cells = self.answer_snapshot(snapshot)
-                require(2 <= len(cells) <= 32, "Invalid private answers")
+                cells = self.answer_snapshot(snapshot, private=True)
                 private.append(tuple((k, v[1]) for k, v in cells.items()))
         last = 0
         suffixes = [self.named(v) for v in extras]
@@ -376,6 +386,8 @@ def expected_proofs(rows, requested, literals, answers, attached):
 
     generated, found = {}, {}
     vocabulary = set(map(tuple, literals))
+    requested = tuple(requested)
+    needed = required_singletons(requested)
     for expr in requested:
         if not expr["guard"]:
             continue
@@ -390,7 +402,7 @@ def expected_proofs(rows, requested, literals, answers, attached):
                 value = integer_program(int(code), iter(ports), row["before"], row["state"]["slots"])
                 status = "unresolved" if value is None else "positive" if value == row["after"] else "counterexample"
                 require(known[row["event"]] == status, "Dispatch changed a scalar conflict classification")
-            generated[term] = term_proofs(rows, code, list(ports)) if len(known) == len(rows) else {}
+            generated[term] = term_proofs(rows, code, list(ports), singletons=needed[term]) if len(known) == len(rows) else {}
         key = digest(expr)
         candidate = generated[term].get(key)
         if candidate is not None and all(tuple(atom) in vocabulary for atom in expr["guard"]):
