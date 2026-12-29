@@ -289,3 +289,44 @@ class GeneratedPairs(unittest.TestCase):
             save(root/"generated"/"summary.json", expected)
             with self.assertRaisesRegex(ValueError, "claim"):
                 review(root, "g", self.history, [self.plan], legacy, ids)
+
+
+class PrefixBasis(unittest.TestCase):
+    def test_reference_uses_only_available_complete_commands(self):
+        from tests.bench.v22_generated_prefix import reference_command
+        history = [dict(action=(0, -1, -1)), dict(action=(1, -1, -1)),
+                   dict(action=(6, 17, 9), response=dict(available_actions=[1, 2, 6, 7]))]
+        self.assertEqual(reference_command(history), TWO)
+        history[-1]["response"]["available_actions"] = [6, 7]
+        self.assertEqual(reference_command(history), [6, 17, 9])
+        history[-1]["response"]["available_actions"] = [7]
+        with self.assertRaises(ValueError):
+            reference_command(history)
+
+    def test_raw_initial_screen_is_never_replaced_by_unmatched_history(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from tests.bench import v22_generated_prefix as bench
+        source = dict(full_reset=True, frame=[screen(1).tolist()], action_input=dict(id=0, data={}))
+        actual = dict(source, full_reset=False)
+        with patch.object(bench, "official", return_value=nullcontext("local")), \
+                patch.object(bench, "capture_arm"), patch.object(bench, "read_arm", return_value=({}, actual)):
+            with TemporaryDirectory() as base:
+                folder = Path(base)
+                (folder/"start.json").touch()
+                self.assertEqual(bench.calibrate(None, folder, "g", source), actual)
+                self.assertTrue(source["full_reset"])
+            with TemporaryDirectory() as base:
+                folder = Path(base)
+                (folder/"start.json").touch()
+                with self.assertRaises(ValueError):
+                    bench.calibrate(None, folder, "g", dict(source, frame=[screen(5).tolist()]))
+        clicked = dict(action_input=dict(id=6, data=dict(x=5, y=7)))
+        restored = bench.http_binding(clicked, "g")
+        self.assertEqual(bench.command(restored), (6, 5, 7))
+        self.assertNotIn("game_id", clicked["action_input"]["data"])
+        with self.assertRaises(ValueError):
+            bench.http_binding(restored, "g")
