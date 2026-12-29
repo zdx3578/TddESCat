@@ -13,6 +13,7 @@ from scripts.v21_native_report import summarize, totals
 from scripts.v21_capture_identity import SUITE, original_case, require_original, verifier_identity
 from scripts import v22_window_archive as windows
 from scripts.v22_case_review import review_cases
+from scripts.v22_collection_io import CollectionPublication, save_large
 
 
 REVIEW_ERRORS = (AssertionError, KeyError, IndexError, TypeError, ValueError, RuntimeError, OSError,
@@ -119,7 +120,7 @@ def _review_native(work):
     return dict(game=game, report=report)
 
 
-def batch(directory, output, *, jobs=1):
+def batch(directory, output, *, jobs=1, publication=None):
     games = tomllib.loads(SUITE.read_text())["game_ids"]
     require(len(games) == len(set(games)) == 25, "Invalid official Public25 suite")
     require(not output.resolve().is_relative_to(directory.resolve()), "Keep reports outside the captures")
@@ -127,9 +128,12 @@ def batch(directory, output, *, jobs=1):
     reviewer = verifier_identity()
     start, finish = directory / "collection-start.json", directory / "collection-end.json"
     sealed = start.exists() or finish.exists()
+    require(publication is None or sealed and isinstance(publication, CollectionPublication),
+            "Unbound live publication")
     if sealed:
         require(start.is_file() and finish.is_file(), "Incomplete collection seal")
-        seal, closing = load(start), load(finish)
+        seal = load(start)
+        closing = publication.closing(directory, seal) if publication is not None else load(finish)
         require(seal == closing["ending"] and seal["scope"] == "bounded_diagnostics" and seal["games"] == games
                 and [r["game"] for r in closing["rows"]] == games, "Different collection identities")
         status = {r["game"]: r for r in closing["rows"]}
@@ -173,7 +177,7 @@ def batch(directory, output, *, jobs=1):
         if result["complete"] and windows.report_name(seal) == windows.ARCHIVE:
             result["window_archives"] = windows.summary(closing["rows"])
     require(verifier_identity() == reviewer, "Verifier changed during audit")
-    (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+    save_large(output/"summary.json", result, ascii_only=True)
     return result["complete"]
 
 

@@ -494,6 +494,7 @@ PYTHON_PROBES = {
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
     "test_v22_case_review.": (75,),
     "test_v22_review_consumers.": (75, 77),
+    "test_v22_collection_io.": (75,),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),
@@ -1259,8 +1260,15 @@ def public_batch(root, kind, status, record, destination):
             summary["planned_actions"] == 25*budget, "incorrect public coverage")
     require(json.loads(evidence_file(root, "captures/collection-start.json")[1]) == launch,
             "missing launch identity")
-    end = json.loads(evidence_file(root, "captures/collection-end.json")[1])
-    checks = json.loads(evidence_file(root, "checks/collection.json")[1])
+    from scripts.v22_collection_io import CollectionPublication, streamed
+    publication = None
+    if streamed(launch):
+        checks = [json.loads(evidence_file(root, f"checks/{game}/status.json")[1]) for game in games]
+        publication = CollectionPublication(root, launch, checks)
+        end = publication.closing(root/"captures", launch)
+    else:
+        end = json.loads(evidence_file(root, "captures/collection-end.json")[1])
+        checks = json.loads(evidence_file(root, "checks/collection.json")[1])
     require(end["ending"] == launch and checks == end["rows"] and [r["game"] for r in checks] == games,
             "different public collection")
     total = 0
@@ -1315,7 +1323,8 @@ def public_batch(root, kind, status, record, destination):
                 "missing or different evidence collection")
         record((75,), ["independent"], seal=summary["collection_evidence"], readings=expected["rates"])
     if version is not None:
-        batch = json.loads(evidence_file(root, "checks/batch/summary.json")[1])
+        batch = (publication.read_batch() if publication is not None
+                 else json.loads(evidence_file(root, "checks/batch/summary.json")[1]))
         require(batch["complete"] is True and batch["launch_identity"] == launch and
                 batch["commit"] == launch["commit"] and batch["budget"] == budget
                 and set(batch["games"]) == set(games), "unbound public batch")
