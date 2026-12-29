@@ -258,6 +258,25 @@ def evaluation(case, prior, answer, command, samples):
     return data
 
 
+def tasks(assignment):
+    """A different unissued question can share one physical result, never a vote."""
+    cases = assignment["opportunities"]
+    if not assignment.get("probe_same_command"):
+        return [t for t in cases if t["vote_changed"]]
+    paired = []
+    for t in cases:
+        old, new = t["previous"], t["revised"]
+        if not t["changed"] or t["vote_changed"] or not old or not new:
+            continue
+        if old["command"] != new["command"] or old["command"] == t["original"]:
+            continue
+        require(old["kind"] == new["kind"] == "experiment" and new["scope"] != old["scope"]
+                and [r.get("redirect") for r in t["rested"] if r["scope"] == old["scope"]] == [new["scope"]],
+                "unproven experiment redirection")
+        paired.append(dict(t, commands=dict(probe=new["command"], issued=t["original"])))
+    return paired
+
+
 def physical(seed, assignment, folder, collect):
     game, history = seed["game"], seed["history"]
     if collect:
@@ -269,14 +288,14 @@ def physical(seed, assignment, folder, collect):
     require(assignment == read(folder/"commit.json"), "changed opportunity manifest")
     commit = file_digest(folder/"commit.json")
     used, results = set(), []
-    tasks = [t for t in assignment["opportunities"] if t["vote_changed"]]
-    source = official(bundle, folder) if collect and tasks else nullcontext(None)
+    probes = tasks(assignment)
+    source = official(bundle, folder) if collect and probes else nullcontext(None)
     samples = [original(dict(event_id=now["event"], before_ref=ref["event"]), list(now["action"]),
                         np.asarray(ref["response"]["frame"][-1], dtype=np.uint8).ravel(),
                         [np.asarray(frame, dtype=np.uint8).ravel() for frame in now["response"]["frame"]])
                for ref, now in zip(history, history[1:])]
     with source as endpoint:
-        for t in tasks:
+        for t in probes:
             index = t["step"]
             evidence, readings = {}, {}
             for label, cmd in t["commands"].items():
@@ -312,6 +331,8 @@ if __name__ == "__main__":
     parser.add_argument("native", type=Path)
     parser.add_argument("--julia", type=Path)
     parser.add_argument("--folder", type=Path)
+    parser.add_argument("--probe-same-command", action="store_true",
+                        help="test both unissued questions with a shared SDK result, separately from vote changes")
     args = parser.parse_args()
     seed, archive = inputs(args.source, args.decisions)
     if args.mode == "generate":
@@ -320,6 +341,8 @@ if __name__ == "__main__":
     manifest = dict(game=seed["game"], prefix=file_digest(args.source), decisions=file_digest(args.decisions),
                     native=file_digest(args.native), opportunities=recover(seed, archive, args.native,
                                                                         attack=args.mode == "attack"))
+    if args.probe_same_command:
+        manifest["probe_same_command"] = True
     if args.mode in ("collect", "review"):
         require(args.folder, "missing intervention directory")
         print(json.dumps(physical(seed, manifest, args.folder, args.mode == "collect"), sort_keys=True))
