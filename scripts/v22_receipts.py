@@ -7,6 +7,7 @@ from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
+from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, scope_guards, sufficient_readings
 from tests.bench.v22_object_closure import handoffs, payment_key, question_outcomes
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
@@ -329,6 +330,7 @@ class Receipts:
         self.uses = []
         self.history = {}
         self.position_events = {}
+        self.generated_reads = GeneratedReadAudit()
         self.previous = None
         self.deletions = {}
         self.open = defaultdict(list)
@@ -347,6 +349,7 @@ class Receipts:
         prefix = self.prefix
         self.prefix = digest([prefix, cmd, observation(data)])
         if not cmd[0]:
+            self.generated_reads.reset()
             self.reset.append(dict(event=event_id, step=self.step, prefix=prefix, state=data["state"]))
             self.segment += 1
             return
@@ -391,6 +394,9 @@ class Receipts:
                    trials=len(offers), admitted=sum(o["admitted"] for o in offers),
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
+        discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
+        if discovery is not None:
+            row["generated_reads"] = discovery
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
         feedback = None
         if recovered is not None:
@@ -503,7 +509,10 @@ class Receipts:
             projections = [r["projection"] for r in part if "projection" in r]
             forecasts = [q for p in projections for q in (*p.get("previous_trials", ()), p)]
             measured = sum((Counter(p["evidence"]["summary"]) for p in forecasts if p.get("evidence")), Counter())
-            windows.append(dict(first=first+1, last=first+len(part), tail=len(part)<5,
+            discoveries = Counter()
+            for r in part:
+                discoveries.update(r.get("generated_reads", {}).get("counts", {}))
+            windows.append(dict(generated_reads=discoveries, first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
@@ -513,6 +522,7 @@ class Receipts:
                     last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
                                for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),
+                    generated_reads=sum((Counter(w["generated_reads"]) for w in windows), Counter()),
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 

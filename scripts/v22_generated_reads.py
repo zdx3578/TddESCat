@@ -1,0 +1,539 @@
+"""Reconstruct generated pre-action readers from public pixels and issued commands.
+
+The only inputs are signed decisions, public receipts and their ordered prefix.
+This checker never calls Julia, CAP or the learner and never sees a reference
+list of expected discoveries. Internal sample indices are zero based.
+"""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from hashlib import sha256
+
+import numpy as np
+
+from scripts.v22_operational import action, digest, legal, require
+
+
+def read_factor(fine, coarse):
+    require(len(fine) == len(coarse), "misaligned support")
+    images, missing, seen = [], [], {}
+    for i, (left, right) in enumerate(zip(fine, coarse, strict=True), 1):
+        if -1 in (left, right):
+            missing.append(i)
+        elif left not in seen:
+            seen[left] = i, right
+            images.append([left, right])
+        elif seen[left][1] != right:
+            return dict(status="conflict", image=images, missing=missing, witness=[seen[left][0], i])
+    return dict(status="partial" if missing or not images else "factor", image=images, missing=missing, witness=None)
+
+
+def minimal_keys(edges):
+    """An independent incremental transversal computation, retaining the empty key."""
+    keys = {frozenset()}
+    for edge in edges:
+        grown = set()
+        for key in keys:
+            if key.intersection(edge):
+                grown.add(key)
+            else:
+                grown.update(key.union((port,)) for port in edge)
+        keys = set()
+        for key in sorted(grown, key=len):
+            if not any(smaller <= key for smaller in keys):
+                keys.add(key)
+    return keys
+
+
+def validate_conditions(proof, bad):
+    minimum = {}
+    for row, edge in bad.items():
+        if any(other <= edge for other in minimum.values()):
+            continue
+        minimum = {i: x for i, x in minimum.items() if not edge <= x}
+        minimum[row] = edge
+    require(proof["rows"] == list(minimum), "changed joint obstruction")
+    sets = {frozenset(key) for key in proof["keys"]}
+    require(len(sets) == len(proof["keys"]) == len(proof["witnesses"]), "repeated or missing joint proof")
+    if proof["status"] == "limited":
+        cursor = proof["cursor"]
+        require(cursor and cursor["seal"] == digest(cursor["body"]), "missing search continuation")
+    else:
+        require(proof["status"] in ("complete", "missing_read") and proof["cursor"] is None and
+                sets == minimal_keys(minimum.values()), "incomplete minimal covers")
+    for key, copied in zip(proof["keys"], proof["witnesses"], strict=True):
+        require(sorted(set(key)) == key and all(set(key) & edge for edge in bad.values()), "insufficient condition")
+        witnesses = [[k, next((i for i, edge in bad.items() if edge.intersection(key) == {k}), None)] for k in key]
+        require(copied == witnesses and all(i is not None for _, i in witnesses), "false deletion witness")
+
+
+def points(width, sites):
+    return [[(i-1) % width, (i-1)//width] for i in sites]
+
+
+def encoded(command):
+    a, x, y = command
+    return a*4225 + (x+1)*65 + y+1
+
+
+def ends(value):
+    return list(divmod(value, 256)) if value else [-1, -1]
+
+
+@dataclass
+class Sample:
+    event: str
+    before: str
+    command: list
+    prior: np.ndarray
+    windows: list
+    words: dict
+    edits: dict
+
+
+def original(event, command, prior, windows):
+    words = defaultdict(list)
+    old = prior
+    for phase, new in enumerate(windows, 1):
+        require(old.shape == new.shape, "phase changed extent")
+        for i in np.flatnonzero(new != old).tolist():
+            words[i+1].append((phase, int(old[i]), int(new[i])))
+        old = new
+    edits = {i+1: int(prior[i])*256 + int(old[i]) for i in np.flatnonzero(old != prior).tolist()}
+    return Sample(event["event_id"], event["before_ref"], command, prior, windows,
+                  {p: tuple(w) for p, w in words.items()}, edits)
+
+
+def resulting(sample, width):
+    pieces = defaultdict(list)
+    omitted = []
+    for i, word in sorted(sample.words.items()):
+        pieces[word].append(i)
+        a, b = word[0][1], word[-1][-1]
+        for phase, _, value in word:
+            if value not in (a, b):
+                omitted.append([*points(width, [i])[0], phase, value, b])
+    candidates = [dict(members=points(width, sites), word=list(map(list, word)), control=False, identity=False)
+                  for word, sites in pieces.items() if len(sites) > 1]
+    return omitted, candidates
+
+
+def disagreements(values, support, labels=None):
+    buckets = Counter()
+    total = 0
+    for i in support:
+        label = labels[i] if labels else 0
+        if label == -1:
+            continue
+        total += buckets[label] - buckets[label, values[i]]
+        buckets[label] += 1
+        buckets[label, values[i]] += 1
+    return total
+
+
+class Prefix:
+    def __init__(self, samples, prior, command):
+        self.samples = samples
+        self.width = prior.shape[1]
+        self.current = prior.ravel()
+        self.command = command
+        self.columns = {}
+        self.pairs = {}
+        self.plain = self.current.tolist()
+
+    def predictions(self):
+        latest = self.current.tolist()
+        for row in reversed(self.samples):
+            if row.command == self.command:
+                for i, changed in row.edits.items():
+                    old, new = ends(changed)
+                    if latest[i-1] == old:
+                        latest[i-1] = new
+                break
+        return self.plain, latest
+
+    def groups(self, phase=False):
+        touched = defaultdict(list)
+        for i, sample in enumerate(self.samples):
+            for site, val in (sample.words if phase else sample.edits).items():
+                touched[site].append((i, val))
+        coedits = defaultdict(list)
+        for site, history in sorted(touched.items()):
+            coedits[tuple(history)].append(site)
+        for history, members in coedits.items():
+            if phase and not any(len(v) > 1 for _, v in history):
+                continue
+            values = [0] * len(self.samples)
+            for i, v in history:
+                values[i] = v
+            yield members, values
+
+    def value(self, i, port):
+        lag, k = port
+        require(lag >= 0 and (lag or k >= 0), "future observation in a generated reader")
+        j = i-lag
+        if j < 0:
+            return -1
+        live = j == len(self.samples)
+        if not k:
+            return encoded(self.command if live else self.samples[j].command)
+        if k > 0:
+            return int((self.current if live else self.samples[j].prior)[k-1])
+        phase, site = divmod(-k-1, self.current.size)
+        windows = self.samples[j].windows
+        return int(windows[phase][site]) if phase < len(windows) else -1
+
+    def column(self, port):
+        if port not in self.columns:
+            self.columns[port] = [self.value(i, port) for i in range(len(self.samples)+1)]
+        return self.columns[port]
+
+    def ports(self, a, b):
+        if (a, b) in self.pairs:
+            return self.pairs[a, b]
+        candidates = []
+        for lag in range(min(a, b)+1):
+            x, y = self.samples[a-lag], self.samples[b-lag]
+            if x.command != y.command:
+                candidates.append((lag, 0))
+            candidates.extend((lag, k+1) for k in np.flatnonzero(x.prior != y.prior).tolist())
+            if lag and not candidates:
+                earliest = {}
+                for phase, (left, right) in enumerate(zip(x.windows, y.windows)):
+                    for k in np.flatnonzero(left != right).tolist():
+                        earliest.setdefault(k, -(phase*self.current.size+k+1))
+                candidates.extend((lag, earliest[k]) for k in sorted(earliest))
+            if candidates:
+                break
+        self.pairs[a, b] = candidates
+        return candidates
+
+    def query(self, values, *, control=False):
+        active = list(range(len(values)))
+        path, steps = [], []
+        while active:
+            i = active[0]
+            j = next((k for k in active if values[k] != values[i]), None)
+            if j is None:
+                return "known", path, active, steps, None
+            ports = self.ports(i, j)
+            if not ports or control and ports[0][0]:
+                return "inseparable", path, active, steps, [i+1, j+1]
+            if control:
+                p = ports[0]
+            else:
+                total = disagreements(values, active)
+                gains, cache = {}, {}
+                for p in ports:
+                    col = self.column(p)
+                    if col[-1] == -1:
+                        continue
+                    signature = tuple(col[k] for k in active)
+                    if signature not in cache:
+                        initial = total if -1 not in signature else disagreements(values, (k for k in active if col[k] != -1))
+                        cache[signature] = initial - disagreements(values, active, col)
+                    gains[p] = cache[signature]
+                if not gains:
+                    return "missing_read", path, active, steps, [i+1, j+1]
+                p = max(gains, key=gains.get)
+                steps.append((i, j, p, total, gains[p], [q for q, gain in gains.items() if gain == gains[p]]))
+            col = self.column(p)
+            path.append([*p, col[-1]])
+            active = [k for k in active if col[k] == col[-1]]
+        return "unseen", path, active, steps, None
+
+    def projection(self, values, prior):
+        status, path, active, _, _ = self.query(values, control=True)
+        if status != "known" or not values[active[0]]:
+            return None
+        old, value = ends(values[active[0]])
+        if old != prior:
+            return None
+        bad = {i+1: {j for j, (lag, slot, x) in enumerate(path) if self.column((lag, slot))[i] != x}
+               for i, v in enumerate(values) if v != values[active[0]]}
+
+        def delete(order):
+            left = set(range(len(path)))
+            for j in order:
+                if all(edge.intersection(left - {j}) for edge in bad.values()):
+                    left.remove(j)
+            return sorted(left)
+
+        kept = delete(reversed(range(len(path))))
+        other = delete(range(len(path)))
+        return dict(path=path, prior=old, value=value, short=[path[j] for j in kept], other=[path[j] for j in other],
+                    witnesses=[[j+1, next(i for i, edge in bad.items() if edge.intersection(kept) == {j})] for j in kept],
+                    removed=[g for j, g in enumerate(path) if j not in kept])
+
+    def validate_guards(self, proof, values, path, active, steps):
+        dissent = [i for i, v in enumerate(values) if v != values[active[0]]]
+        allowed = dict.fromkeys((a, b) for a, b, _ in path)
+        for *_, alternatives in steps:
+            allowed.update(dict.fromkeys(alternatives))
+        groups = defaultdict(list)
+        for port in allowed:
+            col = self.column(port)
+            if col[-1] == -1 or not all(col[i] == col[-1] for i in active):
+                continue
+            hits = tuple(i for i in dissent if col[i] != col[-1])
+            if hits:
+                groups[hits].append([*port, col[-1]])
+        aliases = list(groups.values())
+        guards = [group[0] for group in aliases]
+        missing = [i+1 for i in dissent if any(self.column((a, b))[i] == -1 for a, b, _ in guards)]
+        require(proof and proof["guards"] == guards and proof["aliases"] == aliases and proof["missing"] == missing,
+                "reader substitution or changed domain")
+        bad = {i+1: {j for j, edge in enumerate(groups, 1) if i in edge} for i in dissent}
+        validate_conditions(proof, bad)
+
+    def repairs(self, steps, values, sites):
+        old = []
+        members = points(self.width, sites)
+        for i, j, p, total, removed, _ in steps:
+            a, b = self.samples[i], self.samples[j]
+            conflict = [a.event, b.event]
+            different = [self.value(k, p) for k in (i, j)]
+            answers = [ends(values[k]) for k in (i, j)]
+            refs = [a.before, a.event, b.before, b.event]
+            for lag, _ in [*old, p]:
+                for k in (i, j):
+                    refs.extend(self.samples[r].before for r in range(k-lag, k))
+            key = "generated-read/"+digest([conflict, members, old, p, different, answers])
+            yield dict(id=key, conflict=conflict, members=members, phase=0, commands=[a.command, b.command],
+                       answers=answers, old=old.copy(), added=list(p), values=different, sources=list(dict.fromkeys(refs)),
+                       total=total, removed=removed)
+            old.append(list(p))
+
+    def phases(self):
+        for sites, words in self.groups(phase=True):
+            status, _, active, _, _ = self.query(words)
+            if status != "known" or not words[active[0]]:
+                continue
+            path = words[active[0]]
+            prior = path[0][1]
+            if any(self.current[i-1] != prior for i in sites):
+                continue
+            for phase, _, value in path:
+                if value != path[-1][-1]:
+                    yield dict(id=digest([sites, phase, prior, value]), phase=phase, members=points(self.width, sites),
+                               prior=prior, value=value, sources=sorted(self.samples[i].event for i in active))
+
+    def verify_rows(self, issue, counts):
+        repairs, ports, touched = [], set(), 0
+        groups = list(self.groups())
+        require(len(issue["rows"]) == len(groups), "omitted generated query")
+        for (sites, values), row in zip(groups, issue["rows"], strict=True):
+            status, path, support, steps, conflict = self.query(values)
+            created = list(self.repairs(steps, values, sites))
+            repairs.extend(created)
+            touched += len(sites)
+            prior, = {int(self.current[i-1]) for i in sites}
+            value = None
+            if status == "known":
+                t = values[support[0]]
+                if t and t//256 != prior:
+                    status = "inapplicable"
+                else:
+                    value = t % 256 if t else prior
+            ports.update((a, b) for a, b, _ in path)
+            expected = dict(sites=sites, id=digest([sites, 0, prior, value]), prior=prior, value=value,
+                            status=status, path=path, support=[i+1 for i in support], conflict=conflict,
+                            causes=[r["id"] for r in created], projection=self.projection(values, prior))
+            require({k: v for k, v in row.items() if k != "conditions"} == expected, "unbound generated reader")
+            if expected["projection"]:
+                for i in sites:
+                    self.plain[i-1] = expected["projection"]["value"]
+            proof = row["conditions"]
+            if status == "known":
+                self.validate_guards(proof, values, path, support, steps)
+                counts["joint"] += int(any(len(key) > 1 for key in proof["keys"]))
+                counts["alternatives"] += int(len(proof["keys"]) > 1)
+                counts["deletions"] += sum(map(len, proof["witnesses"]))
+                counts["missing"] += len(proof["missing"])
+            else:
+                require(proof is None, "published unknown read")
+            counts[status] += 1
+        require(repairs == issue["repairs"] and self.current.size-touched == issue["untouched"] and
+                list(self.phases()) == issue["phases"], "wrong repair, member or phase")
+        edges = []
+        ports = sorted(ports)
+        for i, p in enumerate(ports, 1):
+            for j in range(1, i):
+                a, b = self.column(p)[:-1], self.column(ports[j-1])[:-1]
+                edges.append(dict(fine=i, coarse=j, forward=read_factor(a, b), reverse=read_factor(b, a)))
+        require(issue["order"] == dict(ports=list(map(list, ports)), edges=edges), "unverified recovery order")
+        counts["factors"] = sum(edge[d]["status"] == "factor" for edge in edges for d in ("forward", "reverse"))
+        return repairs
+
+
+def uses_and_failures(issue, sample, width):
+    uses, failures = [], []
+    for row in issue["rows"]:
+        if row["status"] != "known":
+            continue
+        buckets = defaultdict(list)
+        for i in row["sites"]:
+            buckets[int(sample.windows[-1][i-1])].append(i)
+        for actual, sites in sorted(buckets.items()):
+            status = "supported" if row["value"] == actual else "refuted"
+            trial = dict(expected=row["value"], actual=actual, members=points(width, sites))
+            for k in row["causes"] or [row["id"]]:
+                uses.append(dict(id=k, **trial, status=status, phase=0))
+            if status == "refuted":
+                failures.append(dict(id=row["id"], **trial, scope="endpoint",
+                                     reason="split_members" if len(buckets) > 1 else "conflicting_output"))
+    for row in issue["phases"]:
+        for x, y in row["members"]:
+            phase = row["phase"]
+            actual = int(sample.windows[phase-1][y*width+x]) if phase <= len(sample.windows) else None
+            status = "unknown" if actual is None else "supported" if actual == row["value"] else "refuted"
+            trial = dict(id=row["id"], expected=row["value"], actual=actual, members=[[x, y]])
+            uses.append(dict(**trial, status=status, phase=phase))
+            if status == "refuted":
+                failures.append(dict(**trial, scope="phase", reason="conflicting_output"))
+    return uses, failures
+
+
+def revisit(prefix, waiting, issue):
+    trials, carry = [], []
+
+    def accepts(path):
+        return all(prefix.column((a, b))[-1] == v for a, b, v in path)
+
+    for task in waiting:
+        selected = [i for i in task["sites"] if prefix.current[i-1] == task["prior"]]
+        left = sorted(set(task["sites"]).difference(selected))
+        if left:
+            carry.append(dict(task, sites=left))
+        if selected:
+            trials.append(dict(id=task["id"], source=task["source"], sites=selected, prior=task["prior"],
+                               value=task["value"], full=accepts(task["path"]), reduced=accepts(task["short"]),
+                               other=accepts(task["other"]), complete=not left, removed=task["removed"]))
+    require(issue["trials"] == trials and not issue["dropped"], "lost or misaligned first revisit")
+    return carry
+
+
+def settle_trials(issue, sample, carry, failures, width):
+    closed = []
+    for t in issue["trials"]:
+        full, reduced, other = (t["value"] if t[k] else t["prior"] for k in ("full", "reduced", "other"))
+        actual = [int(sample.windows[-1][i-1]) for i in t["sites"]]
+        lost = [i for i, v in zip(t["sites"], actual, strict=True) if v == full and v != reduced]
+        if lost:
+            scope = "generated-scope/" + digest([t["id"], issue["command"], lost])
+            failures.append(dict(id=scope, expected=reduced, actual=full, members=points(width, lost),
+                                 scope="reduced", reason="lost_guard"))
+        closed.append(dict(id=t["id"], source=t["source"], sites=t["sites"], complete=t["complete"],
+                           full=full, reduced=reduced, other=other, actual=actual, removed=t["removed"],
+                           regressed=len(lost), improved=sum(v != full and v == reduced for v in actual)))
+    for row in issue["rows"]:
+        p = row["projection"]
+        if p and all(sample.windows[-1][i-1] == p["value"] for i in row["sites"]):
+            key = "generated-revisit/"+digest([sample.event, row["sites"], p])
+            carry.append(dict(id=key, source=sample.event, sites=row["sites"], **p))
+    return closed
+
+
+class GeneratedReadAudit:
+    def __init__(self):
+        self.samples = []
+        self.seen = set()
+        self.waiting = []
+        self.registered = set()
+        self.predictions = None
+
+    def reset(self):
+        self.samples.clear()
+        self.predictions = None
+        self.waiting.clear()
+
+    def verify(self, event, decision, check, prior, data, boundary):
+        self.predictions = None
+        before, ref = event["before_ref"], event["event_id"]
+        require(ref not in self.seen and ref != before, "duplicate discovery receipt")
+        self.seen.add(ref)
+        issue, result = decision.get("generated_reads"), check.get("generated_reads")
+        command = list(action(event["action"]))
+        version = (decision.get("adjacent_effect") or {}).get("version", 0)
+        excluded = not 1 <= command[0] <= 6 or "isolated_probe" in decision
+        if excluded or issue is None:
+            require(issue is None and result is None and "generated_read_version" not in decision and
+                    (excluded or version < 57), "missing or prohibited generated read")
+            # An isolated probe earns no use. Its actual, continuous public
+            # action still belongs to the same trial archive.
+            if boundary == "isolated_probe" and 1 <= command[0] <= 6:
+                frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
+                self.samples.append(original(event, command, frame.ravel(),
+                                             [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]]))
+            else:
+                self.reset()
+            return None
+        frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
+        counts = Counter()
+        require(issue["version"] == decision["generated_read_version"] == 1 and
+                issue["before"] == before and issue["command"] == command and
+                legal(command, frame, prior["available_actions"]) and issue["extent"] == list(frame.shape) and
+                issue["image"] == sha256(frame.tobytes(order="F")).hexdigest() and
+                issue["seal"] == digest({k: v for k, v in issue.items() if k != "seal"}), "misbound discovery ticket")
+        if self.samples:
+            require(self.samples[-1].event == before and np.array_equal(frame.ravel(), self.samples[-1].windows[-1]),
+                    "disconnected trial history")
+        # The independently validated operational domain may have lost a
+        # source. Remove only the earlier prefix, never bridge the new gap.
+        domain = decision.get("operational_domain") or {}
+        if "events" in domain and not domain.get("stamp", {}).get("locked"):
+            authorized = set(domain["events"])
+            lost = max((j+1 for j, r in enumerate(self.samples) if r.event not in authorized), default=0)
+            if lost:
+                del self.samples[:lost]
+                self.waiting.clear()
+        ids = [s.before for s in self.samples]+[before]
+        require(issue["reads"] == ids and issue["anchor"] == ids[0] and
+                issue["status"] == ("frozen" if self.samples else "no_samples"), "disconnected or late discovery evidence")
+        counts[issue["status"]] += 1
+        prefix = Prefix(self.samples, frame, command)
+        repairs = prefix.verify_rows(issue, counts)
+        carry = revisit(prefix, self.waiting, issue)
+        predictions = prefix.predictions()
+        # The current response is not used before all predictions are reconstructed.
+        active = boundary == "continuous"
+        expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
+                        repairs=[], uses=[], failures=[], omissions=[], candidates=[], trials=[], waiting=0, dropped=[])
+        if active:
+            sample = original(event, command, frame.ravel(),
+                              [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]])
+            expected["omissions"], expected["candidates"] = resulting(sample, prefix.width)
+            expected["uses"], expected["failures"] = uses_and_failures(issue, sample, prefix.width)
+            expected["trials"] = settle_trials(issue, sample, carry, expected["failures"], prefix.width)
+            expected["waiting"] = sum(len(t["sites"]) for t in carry)
+            for r in repairs:
+                if r["id"] not in self.registered:
+                    self.registered.add(r["id"])
+                    expected["repairs"].append(r)
+            self.samples.append(sample)
+            self.waiting = carry
+        else:
+            self.reset()
+        self.predictions = predictions
+        require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
+        for field, expected_value in expected.items():
+            require(result[field] == expected_value, "incorrect discovery " + field)
+        counts.update(checked=1, settled=int(active), boundary=int(not active), waiting=result["waiting"])
+        counts.update({k: len(result[k]) for k in ("uses", "failures", "repairs", "omissions", "candidates")})
+        counts.update(u["status"] for u in result["uses"])
+        counts.update(phase_uses=sum(u["phase"] > 0 for u in result["uses"]),
+                      historical=sum(r["added"][0] > 0 for r in result["repairs"]),
+                      pixel=sum(r["added"][1] > 0 for r in result["repairs"]),
+                      command=sum(r["added"][1] == 0 for r in result["repairs"]),
+                      revisits=sum(len(t["sites"]) for t in result["trials"]),
+                      improved=sum(t["improved"] for t in result["trials"]),
+                      regressed=sum(t["regressed"] for t in result["trials"]),
+                      shortened=sum(bool(t["removed"]) for t in result["trials"]),
+                      no_reply=sum(len(row["sites"]) for row in issue["rows"] if row["status"] != "known"))
+        paid = {u["id"] for u in result["uses"]}
+        counts["derived_uses"] = len(paid.intersection(self.registered))
+        counts["reused"] = len(paid.intersection(self.registered) - {r["id"] for r in result["repairs"]})
+        changes = [dict(id=r["id"], conflict=r["conflict"], added=r["added"], consumed=r["id"] in paid)
+                   for r in result["repairs"]]
+        return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
+                    changes=changes, registered=len(self.registered))
