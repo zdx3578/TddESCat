@@ -139,7 +139,7 @@ def candidates(models, rules, request):
 def discover(panels, request):
     require(set(request) in ({"frame", "menu", "commands"}, {"frame", "menu", "exclude"}),
             "unexpected proposed question")
-    models, rules = compile_roles(panels)
+    models, rules = compile_roles(panels, application=request if 'commands' in request else None)
     invariants = shared(panels)
     frame = request["frame"]
     common = project(invariants, frame)

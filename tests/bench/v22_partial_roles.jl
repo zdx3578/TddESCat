@@ -92,7 +92,8 @@ end
 
 learn(panels;binding=nothing)=compile(panels,observations(panels);binding)
 
-function compile(panels,raw;binding=nothing)
+function compile(panels,raw;binding=nothing,application=nothing)
+    current=isnothing(application) ? nothing : T.matrix_frame(application["frame"])
     tables=[G.transfer_observations(changes;changed_only=true) for changes in raw]
     events=reduce(vcat,[t.events for t in tables])
     allunique(events) || error("Reused arm in a role proof")
@@ -113,6 +114,20 @@ function compile(panels,raw;binding=nothing)
         readings=NamedTuple[]
         for key in sort!(candidates)
             isnothing(binding) || key==binding.key || continue
+            demand=nothing
+            if !isnothing(application)
+                targets=G.Point[]
+                for c in application["commands"]
+                    first(c)==first(key) || continue
+                    u,v=c[2]-key[2],c[3]-key[3]
+                    all(shape) do (x,y,value)
+                        checkbounds(Bool,current,v+y+1,u+x+1) && current[v+y+1,u+x+1]==value
+                    end || continue
+                    push!(targets,(u,v))
+                end
+                isempty(targets) && continue
+                demand=(current,targets)
+            end
             rows=NamedTuple[]
             support=Int[]
             indices=0
@@ -132,7 +147,7 @@ function compile(panels,raw;binding=nothing)
                 indices+=length(t.commands)
             end
             length(Set(r.origin for r in rows))>=2 || continue
-            proof=S.resolve(shape,rows,frames)
+            proof=S.resolve(shape,rows,frames;demand)
             id=T.semantic_hash((shape,key,proof))
             push!(rules,(;shape,key,proof,id))
             answers=sort!(unique(Int[value for r in rows for value in r.output]))

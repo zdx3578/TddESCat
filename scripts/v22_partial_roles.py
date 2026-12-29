@@ -103,7 +103,7 @@ def replies(tables, panels, shape, key):
     return result
 
 
-def compile_roles(panels, *, report=None):
+def compile_roles(panels, *, report=None, application=None):
     require(panels and all(set(p) == {"frame", "arms"} and
             all(set(a) == {"command", "frames"} for a in p["arms"]) for p in panels), "unexpected training columns")
     tables = [observed_roles(p) for p in panels]
@@ -128,10 +128,19 @@ def compile_roles(panels, *, report=None):
         origins = sorted({root for table in tables for root in table[3].get(shape, ())})
         readings = []
         for key in sorted(candidates[geometry(shape)]):
+            demand = None
+            if application is not None:
+                kind, dx, dy = key
+                frame = application["frame"]
+                active = [(x-dx, y-dy) for code, x, y in application["commands"] if code == kind and
+                          all(ink(frame, x-dx+u, y-dy+v) == value for u, v, value in shape)]
+                if not active:
+                    continue
+                demand = frame, active
             examples = replies(tables, panels, shape, key)
             if len({(u, v) for _, _, u, v, _ in examples}) < 2:
                 continue
-            proof = resolve(shape, examples, frames)
+            proof = resolve(shape, examples, frames, demand=demand)
             rules.append(dict(shape=list(map(list, shape)), key=key, proof=proof, id=digest([shape, key, proof])))
             readings.append(dict(key=key, answers=sorted({v for row in examples for v in row[4]}),
                                  support=[numbering[row[0]] for row in examples]))

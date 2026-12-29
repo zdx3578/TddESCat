@@ -137,3 +137,43 @@ class SharedTransitions(unittest.TestCase):
         self.assertEqual(both[0]["choice"], "whole")
         self.assertRaisesRegex(ValueError, "leak", fit_choice, plan, frame, {**actual, tuple(commands[2]): real})
         self.assertRaisesRegex(ValueError, "order", apply_choice, plan, list(reversed(fit)))
+
+    def test_query_projection_has_exact_support_and_negative_witness(self):
+        from scripts.v22_transfer_scope import apply, resolve
+        # The same prior 9 has two independently sufficient colours to its left and right.
+        rows = [("x", 0, 1, 0, (7,)), ("y", 1, 1, 0, (3,))]
+        frames = [[[1, 9, 2]], [[4, 9, 5]]]
+        full = resolve(((0, 0, 9),), rows, frames)
+        self.assertEqual(full["keys"], [[1], [2]])
+        observed = set()
+        for a in (1, 4, 6):
+            for b in (2, 5, 6):
+                frame = [[a, 9, b]]
+                focused = resolve(((0, 0, 9),), rows, frames, demand=(frame, [(1, 0)]))
+                prev, new = [apply(p, frame, (1, 0)) for p in (full, focused)]
+                observed.add(new["status"])
+                self.assertEqual([(prev[k], new[k]) for k in ("value", "support", "status")],
+                                 [(prev[k], prev[k]) for k in ("value", "support", "status")])
+                self.assertEqual(len(focused["applications"][0]["rejected"])+len(new["support"]), len(rows))
+                self.assertRaisesRegex(ValueError, "demand", apply, focused, [[0, 9, b]], (1, 0))
+                self.assertRaisesRegex(ValueError, "demand", apply, focused, frame, (1, 0), exclude=(1,))
+        self.assertEqual(observed, {"accepted", "disagreement", "unbound"})
+
+    def test_historical_and_calibrated_audit_keeps_exact_denominators(self):
+        from scripts.v22_whole_evidence import historical, calibration, common_and_residual
+        commands = [[6, 0, 0], [6, 1, 0]]
+        old = dict(frame=[[0, 9, 9]], arms=[dict(command=c, frames=[[[0, 9, 3]]]) for c in commands])
+        request = dict(frame=[[0, 9, 3]], commands=commands)
+        actual = {(6, 0, 0): [[[1, 3, 3]], [[0, 3, 3]]], (6, 1, 0): [[[0, 3, 3]]]}
+        rows = [dict(command=c, members=[[0, 0]], edits=[]) for c in commands]
+        issued = dict(claims=rows, proposal=dict(held=commands), common=dict(edits=[[1, 0, 9, 3]], missing=[]),
+                      forecasts=rows)
+        previous = historical(old, request, issued, actual)
+        self.assertEqual((previous["raw_same"], previous["residual_same"], previous["answer_held"]), (0, 2, 2))
+        covered = common_and_residual(request["frame"], actual, issued["common"]["edits"])
+        self.assertEqual((covered["residuals"], covered["windows"]), (1, 2))
+        scores = [dict(command=c, choice="common", n=2, common=1, whole=0) for c in commands]
+        paid = calibration(issued, scores, actual, request["frame"])
+        self.assertEqual(paid["scores"]["calibrated"]["brier"], "1/4")
+        scores[0]["choice"] = "whole"
+        self.assertRaisesRegex(ValueError, "unsupported", calibration, issued, scores, actual, request["frame"])

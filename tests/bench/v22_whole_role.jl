@@ -168,15 +168,17 @@ function run(input,target,output)
     !ispath(output) || error("Reusing issued plan")
     training=T.content_hash_file(input)
     panels=T.parse_json(read(input,String))
+    application=T.content_hash_file(target)
+    request=T.parse_json(read(target,String))
+    focused=Set(keys(request))==Set(["frame","commands","menu"]) ? request : nothing
     backend=S.N.contract()
     prior,rules,invariants=S.N.with_backend(backend) do
         raw=P.observations(panels)
-        models,programs=P.compile(panels,raw)
+        models,programs=P.compile(panels,raw;application=focused)
         models,programs,shared(raw)
     end
     T.content_hash_file(input)==training || error("Changed training")
-    application=T.content_hash_file(target)
-    result=bind(panels,prior,rules,invariants,T.parse_json(read(target,String)))
+    result=bind(panels,prior,rules,invariants,request)
     T.content_hash_file(target)==application || error("Changed pre-action inputs")
     T.atomic_json(output,(;training,application,backend,models=T.semantic_hash.(prior),rules,invariants,result...))
 end

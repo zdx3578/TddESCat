@@ -35,6 +35,24 @@ end
         @test W.combine(frame,common,[candidate]).edits==[(1,0,9,3),(2,0,3,1),(3,0,3,1)]
         conflict=(;members=[(1,0)],after=[2])
         @test isnothing(W.combine(frame,common,[candidate,conflict]).edits)
+        rows=[(;event="x",panel=1,origin=(1,0),output=[7]),(;event="y",panel=2,origin=(1,0),output=[3])]
+        frames=[[1 9 2],[4 9 5]]
+        shape=[(0,0,9)]
+        full=W.S.resolve(shape,rows,frames)
+        @test full.keys==[[1],[2]]
+        statuses=Set{String}()
+        for a in [1,4,6],b in [2,5,6]
+            current=[a 9 b]
+            focused=W.S.resolve(shape,rows,frames;demand=(current,[(1,0)]))
+            prior=W.S.apply(full,current,(1,0))
+            fresh=W.S.apply(focused,current,(1,0))
+            push!(statuses,fresh.status)
+            @test (prior.after,prior.support,prior.status)==(fresh.after,fresh.support,fresh.status)
+            @test length(only(focused.applications).rejected)+length(fresh.support)==length(rows)
+            @test_throws ErrorException W.S.apply(focused,[0 9 b],(1,0))
+            @test_throws ErrorException W.S.apply(focused,current,(1,0);exclude=[1])
+        end
+        @test statuses==Set(["accepted","disagreement","unbound"])
         labels=Dict((6,i,0)=>i<5 ? "change" : i<12 ? "hold" : "uncertain" for i in 0:14)
         sampled=W.sample(labels)
         @test length(sampled.study)==6 && length(sampled.held)==4

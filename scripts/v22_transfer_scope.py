@@ -16,7 +16,35 @@ def ink(frame, x, y):
     return frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
 
 
-def resolve(shape, rows, frames):
+def demanded_keys(demand, ports, columns, edges):
+    """Test existence in each equal-input subset, keeping both counterexamples and all supports.
+
+    A minimal transversal fits a row exactly when the larger set of agreeing
+    ports already separates the historical outcomes. One deletion-minimal
+    subset per supported row suffices for a fixed demand.
+    """
+    frame, origins = demand
+    found = set()
+    applications = []
+    for u, v in sorted(set(origins)):
+        values = [ink(frame, u+x, v+y) for x, y in ports]
+        rejected = []
+        for i, row in enumerate(zip(*columns, strict=True), 1):
+            kept = {j for j, (x, y) in enumerate(zip(values, row, strict=True), 1) if x == y}
+            failure = next((pair for edge, pair in edges.items() if edge.isdisjoint(kept)), None)
+            if failure:
+                rejected.append([i, *failure])
+                continue
+            for j in sorted(kept, reverse=True):
+                kept.remove(j)
+                if any(edge.isdisjoint(kept) for edge in edges):
+                    kept.add(j)
+            found.add(tuple(sorted(kept)))
+        applications.append(dict(origin=[u, v], values=values, rejected=rejected))
+    return list(map(list, sorted(found))), applications
+
+
+def resolve(shape, rows, frames, *, demand=None):
     """Check all minimal keys on the first sufficient neighbourhood.
 
     Missing pixels never count as evidence. Search expands only after a
@@ -63,7 +91,10 @@ def resolve(shape, rows, frames):
             if rows[i][4] != rows[j][4]:
                 edge = frozenset(k for k, col in enumerate(columns, 1) if col[i] != col[j])
                 edges.setdefault(edge, (i+1, j+1))
-    keys = sorted(sorted(key) for key in minimal_keys(edges))
+    if radius and demand is not None:
+        keys, result["applications"] = demanded_keys(demand, ports, columns, edges)
+    else:
+        keys = sorted(sorted(key) for key in minimal_keys(edges))
     deletions = [[[k, *next(pair for edge, pair in edges.items() if edge.intersection(key) == {k})]
                   for k in key] for key in keys]
     return dict(**result, status="narrowed" if radius else "constant", radius=radius, ports=ports,
@@ -72,6 +103,10 @@ def resolve(shape, rows, frames):
 
 def apply(proof, frame, origin, *, exclude=()):
     u, v = origin
+    if "applications" in proof:
+        values = [ink(frame, u+x, v+y) for x, y in proof["ports"]]
+        require(not exclude and any(c["origin"] == [u, v] and c["values"] == values
+                                    for c in proof["applications"]), "recompile changed demand")
     answers = defaultdict(set)
     used = []
     for index, key in enumerate(proof["keys"], 1):
