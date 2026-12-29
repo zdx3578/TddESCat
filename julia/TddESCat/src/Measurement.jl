@@ -138,22 +138,72 @@ end
 # A single observation extends an entire family of identical histories.
 # The guard and verdict are always decided separately. Share only the
 # new column for an identical old image and verdict, within this event.
+# Independent seeds can produce the exact same sequence of verdicts through
+# different paths. Group only read-only sources during one event. Keep the
+# ordered dictionary image as well as every event and verdict. Dictionaries
+# with a different insertion layout could diverge on a later append.
+struct NumericSourceImage
+    entries::Dict{String,Symbol}
+end
+
+function Base.hash(image::NumericSourceImage,h::UInt)
+    # Verdict sequence only narrows the candidates. Check all events in isequal.
+    for v in values(image.entries)
+        h=hash(v,h)
+    end
+    h
+end
+
+function Base.isequal(x::NumericSourceImage,y::NumericSourceImage)
+    a,b=x.entries,y.entries
+    a===b && return true
+    length(a)==length(b) || return false
+    # Dict.copy preserves these fields in the pinned Julia runtime. If a
+    # future runtime changes the representation, retain identity reuse only.
+    @static if all(k->hasfield(Dict{String,Symbol},k),(:slots,:maxprobe,:ndel))
+        a.maxprobe==b.maxprobe && a.ndel==b.ndel && a.slots==b.slots || return false
+        return all(left==right for (left,right) in zip(a,b))
+    else
+        return false
+    end
+end
+
+# Extension outcomes form a very short list, usually just one outcome.
+# Storing an entire second hash table per source would dominate small rows.
+mutable struct NumericExtensionBranch
+    verdict::Symbol
+    entries::Dict{String,Symbol}
+    other::Union{Nothing,NumericExtensionBranch}
+end
+
+function numeric_extension(original,event,answer)
+    updated=copy(original)
+    updated[event]=answer
+    NumericExtensionBranch(answer,updated,nothing)
+end
+
 struct NumericExtensions
     event::String
-    branches::IdDict{Dict{String,Symbol},Dict{Symbol,Dict{String,Symbol}}}
+    branches::IdDict{Dict{String,Symbol},NumericExtensionBranch}
+    images::Dict{NumericSourceImage,NumericExtensionBranch}
 end
-NumericExtensions(event)=NumericExtensions(event,IdDict())
+NumericExtensions(event)=NumericExtensions(event,IdDict(),Dict())
+
 function record_numeric_verdict!(extensions,h,event,answer)
     if h isa NumericHistory && h.shared && !isnothing(extensions)
         event==extensions.event || error("Unrelated numeric observation")
         get(h,event,nothing)===answer && return
         original=h.entries
-        branch=get!(Dict{Symbol,Dict{String,Symbol}},extensions.branches,original)
-        h.entries=get!(branch,answer) do
-            result=copy(original)
-            result[event]=answer
-            result
+        branch=get!(extensions.branches,original) do
+            get!(extensions.images,NumericSourceImage(original)) do
+                numeric_extension(original,event,answer)
+            end
         end
+        while branch.verdict!==answer
+            isnothing(branch.other) && (branch.other=numeric_extension(original,event,answer))
+            branch=branch.other
+        end
+        h.entries=branch.entries
     else
         h[event]=answer
     end
@@ -717,11 +767,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     end
     # Invalidate the old partitions before changing their answers. An
     # unreadable replacement cannot inherit a cover from the previous row.
-    for (key,claim) in f.claims
-        if !isnothing(get(claim,:numeric_cover,nothing))
-            f.claims[key]=merge(claim,(;numeric_cover=nothing))
-        end
-    end
+    map!(withdraw_numeric_cover,values(f.claims))
     # A row did not change between the guards of the same program.
     # Keep a separate answer cell (including :outside) for each formula.
     results=Dict{ScalarProgram,Symbol}()
@@ -919,14 +965,17 @@ function advanced_numeric_frontier(source,work)
     return advance_numeric!(f,work;source)
 end
 
+# The keys do not change. Mapping the values visits the same ordered
+# claims without hashing the large program/guard keys again for assignment.
+withdraw_numeric_cover(c)=isnothing(get(c,:numeric_cover,nothing)) ? c : merge(c,(;numeric_cover=nothing))
+detach_numeric_answers(c)=merge(c,(answers=copy(c.answers),))
+
 # Continue on a new owner just like advanced_numeric_frontier. A refit
 # can write every old answer, so detach all answer maps up front. Old
 # observations, syntax and published proofs are only read or replaced.
 function refit_numeric_frontier(source)
     f=advanced_numeric_frontier(source,0)
-    for (key,claim) in f.claims
-        f.claims[key]=merge(claim,(answers=copy(claim.answers),))
-    end
+    map!(detach_numeric_answers,values(f.claims))
     return f
 end
 
