@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from threading import Lock
 from time import time_ns
 
 from scripts.v21_capture_identity import file_digest, ROOT
@@ -76,6 +77,7 @@ class Checks:
         self.gap = context.settings
         self.julia = Path(self.native["julia"]["executable"])
         self.jobs = context.jobs
+        self.tree_gate = Lock()
         self.results = {}
 
     def run(self, name, argv, *, env=None, stdout=None):
@@ -100,7 +102,7 @@ class Checks:
             out = stdout.open("xb") if stdout else stream
             try:
                 with subprocess.Popen(command, cwd=ROOT, env=env, stdout=out, stderr=stream) as proc:
-                    with watch_resources(self.root, proc.pid, name):
+                    with watch_resources(self.root, proc.pid, name, tree_gate=self.tree_gate):
                         code = proc.wait()
             finally:
                 if stdout:
