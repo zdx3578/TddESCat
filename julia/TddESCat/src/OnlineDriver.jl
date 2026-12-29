@@ -5,6 +5,7 @@ module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
+using ..TddESCat: GeneratedReads, freeze_generated_reads
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
@@ -391,6 +392,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     generator=isnothing(restored) ? Dict{String,String}() : get(restored.state,:generator,Dict{String,String}())
     projection_cache=ProjectionCache()
     adjacent_memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
+    discovery=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION ?
+        GeneratedReads.History() : nothing
     position_cache=Ref{Any}(nothing)
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
@@ -1132,6 +1135,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !isnothing(joint_trial) && !isnothing(joint_trial.offer)
             push!(relation_offers,joint_trial.offer)
         end
+        if !isnothing(discovery)
+            GeneratedReads.refresh!(discovery,knowledge,obs,rec.before_ref)
+        end
         arbitration_phase!("effect_invention")
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
@@ -1709,6 +1715,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
         frozen_controls=control_collection ? freeze_control_uses(arbitration.control_offers,item,rec.before_ref,
             entry.event["sequence"],relation_task) : nothing
+        if !isnothing(discovery)
+            reader=freeze_generated_reads(discovery,knowledge.dependencies,obs,rec.before_ref,item.action;
+                isolated=haskey(decision_record,"isolated_probe"))
+            if !isnothing(reader)
+                decision_record["generated_read_version"]=reader.version
+                decision_record["generated_reads"]=reader
+            end
+        end
         member_version=get(session_contract,"unclaimed_version",0)
         members=if observe_omissions && member_version>=5
             member_forecast(knowledge.dependencies,keys(knowledge.role_language),obs,
@@ -1902,6 +1916,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 adjacent_memory,rec.before_ref,adjacent.forecast.command)
             if !isnothing(prediction)
                 union!(prediction.payload["event_reads"],adjacent.reads)
+                if haskey(decision_record,"generated_reads")
+                    union!(prediction.payload["event_reads"],decision_record["generated_reads"].reads)
+                end
             end
         end
         decision_record["question_contracts"] = contracts
