@@ -143,10 +143,36 @@ def settle(scores, differences, samples, actual, offers, params):
             samples[label] = dict(**params, actual=actual, original=old, alternative=current)
 
 
+def references(answers, image):
+    """Freeze simple replies exactly where a continued search could fill a genuine omission."""
+    selected = {}
+    for role, offers in answers.items():
+        if "live" in offers or "later" not in offers:
+            continue
+        purpose, bound, member = role
+        visible = ink(image, member)
+        still, retain = (visible, visible) if purpose == "terminal" else (int(visible == bound), 1)
+        selected[role] = offers["later"][0], still, retain
+    return selected
+
+
+def compare_fill(scores, answers, actual):
+    scores["eligible"] += 1
+    if actual is None:
+        scores["unknown"] += 1
+        return
+    for name, answer in zip(("later", "still", "retain"), answers, strict=True):
+        scores[name+("_supported" if answer == actual else "_refuted")] += 1
+        if name != "later" and answer != answers[0]:
+            delta = "regression" if actual == answer else "recovery" if actual == answers[0] else "both_wrong"
+            scores[name+"_"+delta] += 1
+
+
 def inspect_case(game, source, stream, version):
     ledger = MethodReview(version)
     programs, examples = {}, {}
     work, scores, counts = Counter(), Counter(), Counter()
+    fills = Counter()
     previous = prior = None
     for seq, item in enumerate(archive(game, source)):
         event, command = digest([source, seq]), item["action"]
@@ -157,6 +183,7 @@ def inspect_case(game, source, stream, version):
             issued = raw["issue"]["plan"]
             requests, profile = clients(ticket, previous, command, image, bounded=version >= 5)
             answers = freeze(ledger, programs, seq, previous, command, image, requests, profile, work)
+            baseline = references(answers, image)
             tracked = {role: (o["live"][0], o["live"][1]) for role, o in answers.items() if "live" in o}
             original = {(c["purpose"], ledger.active[c["id"]]["rows"][0][0], n): (c["expected"], c["id"])
                         for c in issued["calls"] if c["purpose"] != "aggregate" for n in c["members"]}
@@ -175,6 +202,8 @@ def inspect_case(game, source, stream, version):
                 actual = None
                 if continuous:
                     actual = ink(frames[-1], role[-1]) if role[0] == "terminal" else labels[role]
+                if role in baseline:
+                    compare_fill(fills, baseline[role], actual)
                 settle(scores, counts, examples, actual, offers, dict(event=event, sequence=seq, role=role))
             ledger.verify(seq, previous, event, event, command, image, frames, continuous, issued,
                           closed["receipt"], ticket, closed["check"])
@@ -185,7 +214,11 @@ def inspect_case(game, source, stream, version):
     for name in POLICIES:
         require(sum(scores[name+"_"+s] for s in ("unknown", "supported", "refuted", "missing")) == work["roles"],
                 "unmatched output population")
-    return dict(work=work, scores=scores, changes=counts, examples=examples)
+    require(fills["later_supported"] == counts["later_fill_right"] and
+            fills["later_refuted"] == counts["later_fill_wrong"] and
+            all(fills[k+"_supported"]+fills[k+"_refuted"]+fills["unknown"] == fills["eligible"]
+                for k in ("later", "still", "retain")), "different fallback payment populations")
+    return dict(work=work, scores=scores, changes=counts, examples=examples, fills=fills)
 
 
 def inspect(directory, *, legacy=None):
@@ -202,7 +235,8 @@ def inspect(directory, *, legacy=None):
     require(all(file_digest(p) == h for p, h in pins.items()), "substituted order audit")
 
     def totals(rows):
-        return {k: sum((Counter(games[g][k]) for g in rows), Counter()) for k in ("work", "scores", "changes")}
+        return {k: sum((Counter(games[g][k]) for g in rows), Counter())
+                for k in ("work", "scores", "changes", "fills")}
 
     best = max(sorted(games), key=lambda g: games[g]["scores"]["live_supported"]-games[g]["scores"]["first_supported"])
     return dict(scope="same_existing_readers_excluding_aggregate", authority=False, version=version,

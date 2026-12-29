@@ -1,0 +1,1082 @@
+{
+  "cases": [
+    {
+      "chain": "d1f8cf23a0b95acca0a831a3d047832919fa79d6ca850418723853c976a9856e",
+      "development": false,
+      "examples": {},
+      "frozen": "999c370e7e96f1c9877c8f677f31bd1e47835d5d7d91b21aef6e4c8e49eeb3da",
+      "game": "ls20-9607627b",
+      "intent": "636109150f6666e7ad95154de3249373cf8c4d5e9baac8118bff848e23fcf41e",
+      "menu": {
+        "attempted": 50,
+        "budget": 50,
+        "distinct": 4,
+        "levels_completed": 0,
+        "state": "NOT_FINISHED"
+      },
+      "observations": {
+        "by_step": [],
+        "different_colours": {},
+        "frame_counts": [
+          [
+            1,
+            49
+          ],
+          [
+            6,
+            1
+          ]
+        ],
+        "pairs": [
+          [
+            1,
+            1,
+            3
+          ],
+          [
+            1,
+            2,
+            4
+          ],
+          [
+            1,
+            3,
+            3
+          ],
+          [
+            1,
+            4,
+            3
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            2,
+            3
+          ],
+          [
+            2,
+            3,
+            4
+          ],
+          [
+            2,
+            4,
+            3
+          ],
+          [
+            3,
+            1,
+            3
+          ],
+          [
+            3,
+            2,
+            3
+          ],
+          [
+            3,
+            3,
+            3
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            2,
+            3
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            4,
+            2
+          ]
+        ]
+      },
+      "prior_net": 575,
+      "producer": "4241e23d0624b8483886dbf93593e237c53ec2ee",
+      "projection": {
+        "cells": {},
+        "counts": {},
+        "groups": {},
+        "missing_on_comparable": 0,
+        "no_phase": 50,
+        "reasons": {},
+        "windows": [
+          {
+            "first": 1,
+            "last": 5,
+            "no_phase": 5
+          },
+          {
+            "first": 6,
+            "last": 10,
+            "no_phase": 5
+          },
+          {
+            "first": 11,
+            "last": 15,
+            "no_phase": 5
+          },
+          {
+            "first": 16,
+            "last": 20,
+            "no_phase": 5
+          },
+          {
+            "first": 21,
+            "last": 25,
+            "no_phase": 5
+          },
+          {
+            "first": 26,
+            "last": 30,
+            "no_phase": 5
+          },
+          {
+            "first": 31,
+            "last": 35,
+            "no_phase": 5
+          },
+          {
+            "first": 36,
+            "last": 40,
+            "no_phase": 5
+          },
+          {
+            "first": 41,
+            "last": 45,
+            "no_phase": 5
+          },
+          {
+            "first": 46,
+            "last": 50,
+            "no_phase": 5
+          }
+        ],
+        "with_phase": 0
+      },
+      "receipts": {
+        "attempted": 50,
+        "continuous": 50,
+        "finite_uses": 98,
+        "legacy_uses": 2855
+      },
+      "trace": "e3361782000bed5c2aff53615640224b69735d6a21ee6995e22110794f24e370",
+      "with_deletion": 0,
+      "withdrawn": 0
+    },
+    {
+      "chain": "b9cb22d63097f4021bce54f68c72f326d6b3b7e20fe01e537802ec2cd52a3520",
+      "development": false,
+      "examples": {
+        "missing": {
+          "active": [
+            "742915f070e2dd79fce835114b5f01a0a8bc8aee1195e0b83f31e280843302df",
+            "69948c7f361d46e8f6c8c9358f2128aa426ddd758ed5bee4ebfc797e812c7eb6"
+          ],
+          "actual": 2,
+          "before_ref": "1eeeb7fb0de6ea9064a5e422c65a8df2eee67817481b0de20bc70400a09b9347",
+          "coherent": true,
+          "command": [
+            1,
+            -1,
+            -1
+          ],
+          "event_id": "32ffe9c66b21ec023a6cfcd550176e18d63328003182ed19a5fa0793495dd5b3",
+          "original": [
+            "1eeeb7fb0de6ea9064a5e422c65a8df2eee67817481b0de20bc70400a09b9347"
+          ],
+          "phase": 2,
+          "prior": 9,
+          "program": "47c5146a9b009e40621461bf1860961667f947d534a3bfe2716884c7ce8dcaac",
+          "proposed": null,
+          "status": "no_frame",
+          "step": 10,
+          "support": [
+            "1eeeb7fb0de6ea9064a5e422c65a8df2eee67817481b0de20bc70400a09b9347"
+          ],
+          "x": 22,
+          "y": 19
+        },
+        "unknown": {
+          "active": [
+            "4b8b353c892f73f1dd89fa997b0de84f4c026d908365546e71f80dcab6a13e59",
+            "48f315af4b007e1a08bc91c03471b7ae28672207c4b815d3946dbae26192fd52"
+          ],
+          "actual": null,
+          "before_ref": "32ffe9c66b21ec023a6cfcd550176e18d63328003182ed19a5fa0793495dd5b3",
+          "coherent": true,
+          "command": [
+            4,
+            -1,
+            -1
+          ],
+          "event_id": "ea9d00f0a9473a6485444e1d98cc7a2f46b85a8e1be76f3ac7e2ac4884400602",
+          "original": [
+            "1eeeb7fb0de6ea9064a5e422c65a8df2eee67817481b0de20bc70400a09b9347",
+            "32ffe9c66b21ec023a6cfcd550176e18d63328003182ed19a5fa0793495dd5b3"
+          ],
+          "phase": 2,
+          "prior": 9,
+          "program": "f7f98fe6426cde78abd7cde0b2a222524b8beaa2c34aac9c6aebb08acf69a638",
+          "proposed": 2,
+          "status": "known",
+          "step": 11,
+          "support": [
+            "4b8b353c892f73f1dd89fa997b0de84f4c026d908365546e71f80dcab6a13e59",
+            "48f315af4b007e1a08bc91c03471b7ae28672207c4b815d3946dbae26192fd52"
+          ],
+          "x": 21,
+          "y": 20
+        }
+      },
+      "frozen": "379f4028d635e00e237a1158c095e6a30387f92cb85907b9ef1908ef82ca4874",
+      "game": "tu93-2b534c15",
+      "intent": "c7740e6b46610c2067ae8b0c965d4936022fc4525bc84c455e8a1b87df27e8f9",
+      "menu": {
+        "attempted": 50,
+        "budget": 50,
+        "distinct": 4,
+        "levels_completed": 0,
+        "state": "GAME_OVER"
+      },
+      "observations": {
+        "by_step": [
+          {
+            "changes": {
+              "unknown": 4
+            },
+            "command": [
+              4,
+              -1,
+              -1
+            ],
+            "step": 11
+          }
+        ],
+        "different_colours": {
+          "unknown": 4
+        },
+        "frame_counts": [
+          [
+            1,
+            32
+          ],
+          [
+            8,
+            18
+          ]
+        ],
+        "pairs": [
+          [
+            1,
+            1,
+            3
+          ],
+          [
+            1,
+            2,
+            4
+          ],
+          [
+            1,
+            3,
+            3
+          ],
+          [
+            1,
+            4,
+            3
+          ],
+          [
+            2,
+            1,
+            3
+          ],
+          [
+            2,
+            2,
+            3
+          ],
+          [
+            2,
+            3,
+            4
+          ],
+          [
+            2,
+            4,
+            3
+          ],
+          [
+            3,
+            1,
+            3
+          ],
+          [
+            3,
+            2,
+            3
+          ],
+          [
+            3,
+            3,
+            3
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            4,
+            1,
+            3
+          ],
+          [
+            4,
+            2,
+            3
+          ],
+          [
+            4,
+            3,
+            3
+          ],
+          [
+            4,
+            4,
+            2
+          ]
+        ]
+      },
+      "prior_net": 45,
+      "producer": "4241e23d0624b8483886dbf93593e237c53ec2ee",
+      "projection": {
+        "cells": {
+          "candidate": {
+            "right_right": 206,
+            "unknown": 13,
+            "wrong_wrong": 9
+          },
+          "joint": {
+            "right_right": 206,
+            "unknown": 13,
+            "wrong_wrong": 9
+          },
+          "raw": {
+            "right_missing": 6,
+            "right_right": 200,
+            "unknown": 13,
+            "wrong_missing": 3,
+            "wrong_wrong": 6
+          }
+        },
+        "counts": {
+          "announced": 228,
+          "comparable": 215,
+          "differs": 4,
+          "fallback": 9,
+          "requests": 179,
+          "unavailable": 13,
+          "unsupported": 0
+        },
+        "groups": {
+          "candidate": {
+            "right_right": 162,
+            "unknown": 10,
+            "wrong_wrong": 7
+          },
+          "joint": {
+            "right_right": 162,
+            "unknown": 10,
+            "wrong_wrong": 7
+          },
+          "raw": {
+            "right_missing": 4,
+            "right_right": 158,
+            "unknown": 10,
+            "wrong_missing": 3,
+            "wrong_wrong": 4
+          }
+        },
+        "missing_on_comparable": 9,
+        "no_phase": 34,
+        "reasons": {
+          "known": 219,
+          "no_frame": 9
+        },
+        "windows": [
+          {
+            "first": 1,
+            "last": 5,
+            "no_phase": 5
+          },
+          {
+            "added": 0,
+            "announced": 26,
+            "comparable": 26,
+            "differs": 0,
+            "fallback": 9,
+            "first": 6,
+            "fixed": 0,
+            "last": 10,
+            "missing_on_comparable": 9,
+            "no_phase": 3,
+            "requests": 20,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 30,
+            "comparable": 17,
+            "differs": 4,
+            "fallback": 0,
+            "first": 11,
+            "fixed": 0,
+            "last": 15,
+            "missing_on_comparable": 0,
+            "no_phase": 3,
+            "requests": 23,
+            "unavailable": 13,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 14,
+            "comparable": 14,
+            "differs": 0,
+            "fallback": 0,
+            "first": 16,
+            "fixed": 0,
+            "last": 20,
+            "missing_on_comparable": 0,
+            "no_phase": 4,
+            "requests": 11,
+            "unsupported": 0,
+            "with_phase": 1
+          },
+          {
+            "added": 0,
+            "announced": 43,
+            "comparable": 43,
+            "differs": 0,
+            "fallback": 0,
+            "first": 21,
+            "fixed": 0,
+            "last": 25,
+            "missing_on_comparable": 0,
+            "no_phase": 2,
+            "requests": 34,
+            "unsupported": 0,
+            "with_phase": 3
+          },
+          {
+            "added": 0,
+            "announced": 29,
+            "comparable": 29,
+            "differs": 0,
+            "fallback": 0,
+            "first": 26,
+            "fixed": 0,
+            "last": 30,
+            "missing_on_comparable": 0,
+            "no_phase": 3,
+            "requests": 23,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 14,
+            "comparable": 14,
+            "differs": 0,
+            "fallback": 0,
+            "first": 31,
+            "fixed": 0,
+            "last": 35,
+            "missing_on_comparable": 0,
+            "no_phase": 4,
+            "requests": 11,
+            "unsupported": 0,
+            "with_phase": 1
+          },
+          {
+            "added": 0,
+            "announced": 28,
+            "comparable": 28,
+            "differs": 0,
+            "fallback": 0,
+            "first": 36,
+            "fixed": 0,
+            "last": 40,
+            "missing_on_comparable": 0,
+            "no_phase": 3,
+            "requests": 22,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 44,
+            "comparable": 44,
+            "differs": 0,
+            "fallback": 0,
+            "first": 41,
+            "fixed": 0,
+            "last": 45,
+            "missing_on_comparable": 0,
+            "no_phase": 2,
+            "requests": 35,
+            "unsupported": 0,
+            "with_phase": 3
+          },
+          {
+            "first": 46,
+            "last": 50,
+            "no_phase": 5
+          }
+        ],
+        "with_phase": 16
+      },
+      "receipts": {
+        "attempted": 50,
+        "continuous": 49,
+        "finite_uses": 98,
+        "legacy_uses": 2184,
+        "phase_projection_added": 0,
+        "phase_projection_announced": 228,
+        "phase_projection_comparable": 215,
+        "phase_projection_differs": 4,
+        "phase_projection_fallback": 9,
+        "phase_projection_fixed": 0,
+        "phase_projection_requests": 179,
+        "phase_projection_unavailable": 13,
+        "phase_projection_unsupported": 0
+      },
+      "trace": "52979aa804fc9276164663f9092ed68604de5d511e8947f15f005cf2f2db0387",
+      "with_deletion": 16,
+      "withdrawn": 228
+    },
+    {
+      "chain": "bb9467e3d96bebecd93e07fb57bca3204ed1fa60e0380319df20ff2480e96023",
+      "development": true,
+      "examples": {
+        "fixed": {
+          "active": [
+            "b63cdf7e382c334b91dbcf97df7de4d43da4688cf4ca70caf7a4062a92886516",
+            "d771dd114411c025a9859fecf55042640638e916999e2835e45908247b589400",
+            "8084aff62bc81a29e2e76fbab187a9cb40bd6c6c3a2d105e53103ffcb2a4caf9",
+            "2a69470a6ef550942f2f75a645a7cc21706a50b48a04a077de907c0b1d4eb9bd"
+          ],
+          "actual": 5,
+          "before_ref": "0808fcb6685b117c79296136fdbaddc5ab61b2f6ef75fe34788ed5df0c42c89a",
+          "coherent": true,
+          "command": [
+            5,
+            -1,
+            -1
+          ],
+          "event_id": "d21248b2442fe18435eaad5208b77e9245dbe42455b4ffaf2b0f5522cc83a86f",
+          "original": [
+            "0808fcb6685b117c79296136fdbaddc5ab61b2f6ef75fe34788ed5df0c42c89a"
+          ],
+          "phase": 2,
+          "prior": 9,
+          "program": "f1150a3470aa830c5a2ad62f12dc1e91a0f4a63b11c3807630a72f328931ed3c",
+          "proposed": 5,
+          "status": "known",
+          "step": 29,
+          "support": [
+            "b63cdf7e382c334b91dbcf97df7de4d43da4688cf4ca70caf7a4062a92886516",
+            "d771dd114411c025a9859fecf55042640638e916999e2835e45908247b589400",
+            "8084aff62bc81a29e2e76fbab187a9cb40bd6c6c3a2d105e53103ffcb2a4caf9",
+            "2a69470a6ef550942f2f75a645a7cc21706a50b48a04a077de907c0b1d4eb9bd"
+          ],
+          "x": 22,
+          "y": 22
+        },
+        "missing": {
+          "active": [
+            "d54661d10ce82a2a5e4cc946d421aa9075d99a97dc0b78ef4efda91c3cde0ced"
+          ],
+          "actual": 5,
+          "before_ref": "86468083cfd6fb6b42df28e481fdc951b8f8c979d7b6c860e0db78c4d5978799",
+          "coherent": true,
+          "command": [
+            2,
+            -1,
+            -1
+          ],
+          "event_id": "9a9ed3afaec2f9488e552192c44645d8e13cb93a734a8cb0a60d708bf77107ae",
+          "original": [
+            "19cd3d7e3628f1763c431d60e4b24ba20673e117affd73ce1d5a048d69922c3c",
+            "86468083cfd6fb6b42df28e481fdc951b8f8c979d7b6c860e0db78c4d5978799",
+            "a9d6728ee9c27d4686a9c1768e6715a9b8e29e46899f62ad9600df5567f94505"
+          ],
+          "phase": 2,
+          "prior": 9,
+          "program": "af0646f499bfbf9eea669a9f52d74bc5e0eecedafaa8375ef0971a4fd5a8e2fe",
+          "proposed": null,
+          "status": "no_frame",
+          "step": 26,
+          "support": [
+            "19cd3d7e3628f1763c431d60e4b24ba20673e117affd73ce1d5a048d69922c3c",
+            "86468083cfd6fb6b42df28e481fdc951b8f8c979d7b6c860e0db78c4d5978799",
+            "a9d6728ee9c27d4686a9c1768e6715a9b8e29e46899f62ad9600df5567f94505"
+          ],
+          "x": 16,
+          "y": 10
+        }
+      },
+      "frozen": "2797a8e3b6191ccc3b2febf90c972e72241be81fa0bb298ab433d69ccdc55607",
+      "game": "g50t-5849a774",
+      "intent": "fc1811238e44d65332fbc6c61ffe0dd83f0b9dd0b42900c571dee308a2b990e2",
+      "menu": {
+        "attempted": 50,
+        "budget": 50,
+        "distinct": 5,
+        "levels_completed": 0,
+        "state": "NOT_FINISHED"
+      },
+      "observations": {
+        "by_step": [
+          {
+            "changes": {
+              "fixed": 1
+            },
+            "command": [
+              5,
+              -1,
+              -1
+            ],
+            "step": 29
+          },
+          {
+            "changes": {
+              "fixed": 7
+            },
+            "command": [
+              2,
+              -1,
+              -1
+            ],
+            "step": 37
+          },
+          {
+            "changes": {
+              "fixed": 1
+            },
+            "command": [
+              4,
+              -1,
+              -1
+            ],
+            "step": 47
+          }
+        ],
+        "different_colours": {
+          "fixed": 9
+        },
+        "frame_counts": [
+          [
+            1,
+            22
+          ],
+          [
+            7,
+            15
+          ],
+          [
+            9,
+            8
+          ],
+          [
+            13,
+            4
+          ],
+          [
+            29,
+            1
+          ]
+        ],
+        "pairs": [
+          [
+            1,
+            1,
+            2
+          ],
+          [
+            1,
+            2,
+            2
+          ],
+          [
+            1,
+            3,
+            3
+          ],
+          [
+            1,
+            4,
+            2
+          ],
+          [
+            1,
+            5,
+            2
+          ],
+          [
+            2,
+            1,
+            2
+          ],
+          [
+            2,
+            2,
+            1
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            2,
+            4,
+            2
+          ],
+          [
+            2,
+            5,
+            2
+          ],
+          [
+            3,
+            1,
+            2
+          ],
+          [
+            3,
+            2,
+            3
+          ],
+          [
+            3,
+            3,
+            2
+          ],
+          [
+            3,
+            4,
+            2
+          ],
+          [
+            3,
+            5,
+            2
+          ],
+          [
+            4,
+            1,
+            2
+          ],
+          [
+            4,
+            2,
+            2
+          ],
+          [
+            4,
+            3,
+            2
+          ],
+          [
+            4,
+            4,
+            1
+          ],
+          [
+            4,
+            5,
+            2
+          ],
+          [
+            5,
+            1,
+            2
+          ],
+          [
+            5,
+            2,
+            2
+          ],
+          [
+            5,
+            3,
+            2
+          ],
+          [
+            5,
+            4,
+            2
+          ],
+          [
+            5,
+            5,
+            1
+          ]
+        ]
+      },
+      "prior_net": 36,
+      "producer": "4241e23d0624b8483886dbf93593e237c53ec2ee",
+      "projection": {
+        "cells": {
+          "candidate": {
+            "right_right": 283,
+            "unknown": 131,
+            "wrong_right": 9,
+            "wrong_wrong": 104
+          },
+          "joint": {
+            "right_right": 283,
+            "unknown": 131,
+            "wrong_right": 9,
+            "wrong_wrong": 104
+          },
+          "raw": {
+            "right_right": 283,
+            "unknown": 131,
+            "wrong_missing": 14,
+            "wrong_right": 9,
+            "wrong_wrong": 90
+          }
+        },
+        "counts": {
+          "announced": 527,
+          "comparable": 396,
+          "differs": 9,
+          "fallback": 48,
+          "requests": 360,
+          "unavailable": 131,
+          "unsupported": 0
+        },
+        "groups": {
+          "candidate": {
+            "right_right": 224,
+            "unknown": 72,
+            "wrong_right": 6,
+            "wrong_wrong": 58
+          },
+          "joint": {
+            "right_right": 224,
+            "unknown": 72,
+            "wrong_right": 6,
+            "wrong_wrong": 58
+          },
+          "raw": {
+            "right_right": 224,
+            "unknown": 72,
+            "wrong_missing": 8,
+            "wrong_right": 6,
+            "wrong_wrong": 50
+          }
+        },
+        "missing_on_comparable": 14,
+        "no_phase": 23,
+        "reasons": {
+          "known": 479,
+          "no_frame": 48
+        },
+        "windows": [
+          {
+            "first": 1,
+            "last": 5,
+            "no_phase": 5
+          },
+          {
+            "added": 0,
+            "announced": 12,
+            "comparable": 12,
+            "differs": 0,
+            "fallback": 0,
+            "first": 6,
+            "fixed": 0,
+            "last": 10,
+            "missing_on_comparable": 0,
+            "no_phase": 4,
+            "requests": 9,
+            "unsupported": 0,
+            "with_phase": 1
+          },
+          {
+            "added": 0,
+            "announced": 14,
+            "comparable": 14,
+            "differs": 0,
+            "fallback": 0,
+            "first": 11,
+            "fixed": 0,
+            "last": 15,
+            "missing_on_comparable": 0,
+            "no_phase": 2,
+            "requests": 11,
+            "unsupported": 0,
+            "with_phase": 3
+          },
+          {
+            "added": 0,
+            "announced": 24,
+            "differs": 0,
+            "fallback": 0,
+            "first": 16,
+            "fixed": 0,
+            "last": 20,
+            "missing_on_comparable": 0,
+            "no_phase": 3,
+            "requests": 15,
+            "unavailable": 24,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 114,
+            "comparable": 113,
+            "differs": 0,
+            "fallback": 0,
+            "first": 21,
+            "fixed": 0,
+            "last": 25,
+            "missing_on_comparable": 0,
+            "no_phase": 1,
+            "requests": 85,
+            "unavailable": 1,
+            "unsupported": 0,
+            "with_phase": 4
+          },
+          {
+            "added": 0,
+            "announced": 138,
+            "comparable": 41,
+            "differs": 1,
+            "fallback": 39,
+            "first": 26,
+            "fixed": 1,
+            "last": 30,
+            "missing_on_comparable": 14,
+            "requests": 68,
+            "unavailable": 97,
+            "unsupported": 0,
+            "with_phase": 5
+          },
+          {
+            "added": 0,
+            "announced": 57,
+            "comparable": 56,
+            "differs": 0,
+            "fallback": 1,
+            "first": 31,
+            "fixed": 0,
+            "last": 35,
+            "missing_on_comparable": 0,
+            "no_phase": 2,
+            "requests": 48,
+            "unavailable": 1,
+            "unsupported": 0,
+            "with_phase": 3
+          },
+          {
+            "added": 0,
+            "announced": 22,
+            "comparable": 21,
+            "differs": 7,
+            "fallback": 1,
+            "first": 36,
+            "fixed": 7,
+            "last": 40,
+            "missing_on_comparable": 0,
+            "no_phase": 3,
+            "requests": 16,
+            "unavailable": 1,
+            "unsupported": 0,
+            "with_phase": 2
+          },
+          {
+            "added": 0,
+            "announced": 60,
+            "comparable": 53,
+            "differs": 0,
+            "fallback": 7,
+            "first": 41,
+            "fixed": 0,
+            "last": 45,
+            "missing_on_comparable": 0,
+            "no_phase": 2,
+            "requests": 48,
+            "unavailable": 7,
+            "unsupported": 0,
+            "with_phase": 3
+          },
+          {
+            "added": 0,
+            "announced": 86,
+            "comparable": 86,
+            "differs": 1,
+            "fallback": 0,
+            "first": 46,
+            "fixed": 1,
+            "last": 50,
+            "missing_on_comparable": 0,
+            "no_phase": 1,
+            "requests": 60,
+            "unsupported": 0,
+            "with_phase": 4
+          }
+        ],
+        "with_phase": 27
+      },
+      "receipts": {
+        "attempted": 50,
+        "continuous": 50,
+        "finite_uses": 98,
+        "legacy_uses": 1736,
+        "phase_projection_added": 0,
+        "phase_projection_announced": 527,
+        "phase_projection_comparable": 396,
+        "phase_projection_differs": 9,
+        "phase_projection_fallback": 48,
+        "phase_projection_fixed": 9,
+        "phase_projection_requests": 360,
+        "phase_projection_unavailable": 131,
+        "phase_projection_unsupported": 0
+      },
+      "trace": "a997af4d2349c641fc7765fff1791bc71a2acb0f21f02424b35656f0daad43d6",
+      "with_deletion": 27,
+      "withdrawn": 527
+    }
+  ],
+  "ordinary_credit": false,
+  "protocol": "f1157ff6bbd521a9bc2b93ad1ff3d7b5165dd6abeae2be4318eb8186f1b29eef",
+  "rule": "a46ace4242d429550b17d2dcff81270874b9abe601be4384a6f9f98f60a2ca31"
+}

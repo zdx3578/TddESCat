@@ -116,6 +116,11 @@ class Delayed:
             keep.update(question["events"])
         self.history = {k: v for k, v in self.history.items() if k in keep}
         live = set(self.gaps)
+        # A second obstruction can outlive its active predecessor. Its
+        # dependencies include the first gap, which still carries the
+        # original method parent even when the new repair is literal.
+        for question in self.gaps.values():
+            live.update(question.get("dependencies", ()))
         for item in active.values():
             if item.get("sensors"):
                 live.update(item["dependencies"])

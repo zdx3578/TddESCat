@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 from scripts.v22_generated_reads import Prefix, original
-from scripts.v22_phase_questions import challenge_group, discover
+from scripts.v22_phase_questions import challenge_group, discover, unpaired
 from scripts.v22_phase_regions import projection
 from scripts.v22_phase_trials import stimulus
 
@@ -44,12 +44,33 @@ class PhaseQuestions(unittest.TestCase):
         other = original(dict(before_ref="e2", event_id="e3"), [6, 1, 1], self.a, [self.a])
         self.assertIsNone(discover(self.samples+[other], self.image, self.paid | {(6, 1, 1)}, self.seeds))
 
+    def test_unpaired_class_wakes_a_new_read_and_promotes_rare_trajectories(self):
+        x = np.zeros((6, 6), dtype=np.uint8)
+        a, b = x.copy(), x.copy()
+        a[0, 0] = b[0, 1] = 4
+        samples = []
+        for i, (u, v, image) in enumerate([(0, 0, a), (4, 4, b), (5, 5, b), (0, 0, a), (1, 1, a), (4, 5, b)], 1):
+            samples.append(original(dict(event_id=f"r{i}", before_ref=f"r{i-1}"), [6, u, v],
+                                    x.ravel(), [image.ravel(), x.ravel()]))
+            if i in (3, 4):
+                self.assertEqual(unpaired(samples, x)["event"], "r1")
+            if i >= 5:
+                self.assertIsNone(unpaired(samples, x))
+        paid = {tuple(s.command) for s in samples}
+        winner = discover(samples, x, paid, {s.event for s in samples}, balanced=True)
+        self.assertEqual(winner["version"], 2)
+        self.assertEqual(winner["loss"]["event"], "r1")
+        self.assertEqual(winner["demand"]["classes"], 2)
+        self.assertEqual(winner["demand"]["addresses"], 2)
+        self.assertNotIn(tuple(winner["command"]), paid)
+
     def test_no_future_packets_or_answers_on_extension(self):
         seed = dict(game="one", source="origin", producer="source", native={}, phase_region_version=1, sdk={},
                     commands=[[6, 0, 0]], ordinary_credit=False, authority=False)
         with tempfile.TemporaryDirectory() as folder, patch("scripts.v22_phase_trials.versions", return_value={}), \
                 patch("scripts.v22_phase_trials.action_category_identity", return_value={}), \
-                patch("scripts.v22_phase_trials.contract_at", return_value=True):
+                patch("scripts.v22_phase_trials.contract_at", return_value=True), \
+                patch("scripts.v22_phase_trials.projection_at", return_value=False) as project:
             path = Path(folder)/"intent.json"
             path.write_text(json.dumps(seed))
             self.assertEqual(stimulus("one", 1, 1, path)[1], seed["commands"])
@@ -59,6 +80,14 @@ class PhaseQuestions(unittest.TestCase):
             self.assertRaises(ValueError, stimulus, "other", 1, 1, path)
             path.write_text(json.dumps(dict(seed, answers=[[0, 1]])))
             self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
+            path.write_text(json.dumps(dict(seed, phase_projection_version=1)))
+            self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
+            project.return_value = True
+            self.assertEqual(stimulus("one", 1, 1, path)[1], seed["commands"])
+            for version in [None, True, 2]:
+                packet = dict(seed) if version is None else dict(seed, phase_projection_version=version)
+                path.write_text(json.dumps(packet))
+                self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
 
     def test_partial_deletion_or_hidden_reissue_must_fail(self):
         prefix = Prefix(self.samples, self.image, [6, 0, 3])

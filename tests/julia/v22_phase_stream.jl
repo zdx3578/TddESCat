@@ -96,3 +96,106 @@ using ..PhaseStreamTests: P,T,G,A,N
     end
 end
 end
+
+module PhaseRenewalTests
+using Test
+using ..PhaseStreamTests: P,G
+
+@testset "仅在已核无合法提问后回到新画面取样" begin
+    commands=Set{G.Command}([(6,2,2)])
+    pending=(;command=(6,2,3),before="origin")
+    @test P.accept_offer(pending,(6,2,3),"origin",true,false,commands)
+    @test !P.accept_offer(pending,(6,2,3),"different",true,false,commands)
+    @test !P.accept_offer(pending,(6,1,1),"origin",true,false,commands)
+    @test !P.accept_offer(nothing,(6,1,1),"origin",true,false,commands)
+    @test !P.accept_offer(nothing,(6,1,1),"origin",false,true,commands)
+    @test !P.accept_offer(nothing,(6,2,2),"origin",true,true,commands)
+    @test P.accept_offer(nothing,(6,1,1),"origin",true,true,commands)
+end
+end
+
+module PhaseFailureTests
+using Test
+using ..PhaseStreamTests: P,T,G,A,N
+
+@testset "只有实际已付且被推翻的单一预测才能激活下一轮" begin
+    prior=zeros(UInt8,4,4)
+    edited=copy(prior)
+    edited[1,3]=4
+    frames=[prior,edited,prior]
+    obs=T.PublicObservation("unknown","unknown",[prior],"NOT_FINISHED",0,2,Dict("id"=>0),[6],false)
+    N.with_backend(N.contract()) do
+        d=G.begin!(G.History(),"e0",prior)
+        k=T.OnlineKnowledge()
+        for (i,cmd) in enumerate([(6,0,0),(6,3,3),(6,1,1),(6,1,2)])
+            before=d.before
+            ref="e$i"
+            N.begin_dispatch!()
+            ticket=P.obligations(k,d,obs,cmd,i)
+            binding=ticket["action"]
+            after=T.PublicObservation("unknown","unknown",i==4 ? [edited] : frames,
+                "NOT_FINISHED",0,2,binding,[6],false)
+            event=Dict{String,Any}("event_id"=>ref,"sequence"=>i,"action"=>binding,"before_ref"=>before,
+                "completion"=>"confirmed","response_blob"=>"public$i")
+            result=P.payment!(k,d,obs,after,event,ticket)
+            receipt=result.check["generated_reads"]
+            cause=P.paid_loss(k,ticket,receipt,ref)
+            if i<4
+                @test isnothing(cause)
+            else
+                @test cause.event==ref && cause.before=="e3" && cause.command==cmd
+                @test cause.id==receipt.region.id && cause.mismatch.site==3 && cause.mismatch.phase==1
+                @test !k.dependencies.owners[cause.id].origin.qualified
+                @test_throws ErrorException P.paid_loss(k,ticket,receipt,"e3")
+                @test_throws ErrorException P.paid_loss(k,ticket,merge(receipt,(;source="wrong")),ref)
+            end
+        end
+    end
+end
+end
+
+module PhaseBalanceTests
+using Test
+using ..PhaseStreamTests: P,G,A
+@testset "不同有序作用各自保留缺口，重复同轴不能替代独立的完整命令" begin
+    before=zeros(UInt8,6,6)
+    d=G.begin!(G.History(),"r0",before)
+    paid=Set{G.Command}()
+    seeds=Set{String}()
+    for (i,(x,y,which)) in enumerate([(0,0,1),(4,4,2),(5,5,2),(0,0,1),(1,1,1),(4,5,2)])
+        edit=copy(before)
+        edit[1,which]=4
+        cmd=(6,x,y)
+        event="r$i"
+        G.advance!(d,A.action_frame_diff(event,d.before,cmd,before,[edit,before];menu=[6]))
+        push!(paid,cmd)
+        push!(seeds,event)
+        if i in (3,4)
+            @test P.unpaired(d).event=="r1"
+        elseif i>=5
+            @test isnothing(P.unpaired(d))
+        end
+    end
+    selected=P.discover(d,paid,seeds;balanced=true)
+    @test selected.version==2 && selected.loss.event=="r1"
+    @test selected.demand.classes==2 && selected.demand.addresses==2
+    @test selected.command ∉ paid
+end
+end
+
+module PhaseMenuTests
+using Test
+using ..PhaseStreamTests: P,G,A
+
+@testset "仅凭公开菜单尝试较少实收的相邻命令组合" begin
+    frame=zeros(UInt8,2,2)
+    d=G.begin!(G.History(),"e0",frame)
+    for (i,a) in enumerate((1,2,1,1,2,2))
+        q=P.menu_request(d,[2,7,1,6])
+        @test q.command==(a,-1,-1) && q.before==d.before && !q.control
+        G.advance!(d,A.action_frame_diff("e$i",d.before,q.command,frame,[frame];menu=[1,2]))
+    end
+    @test isnothing(P.menu_request(d,[6,7]))
+    @test P.menu_request(d,[1,5]).command==(5,-1,-1)
+end
+end

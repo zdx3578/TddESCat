@@ -232,14 +232,16 @@ class Patterns:
             row["roots"].update(q["reads"])
             result = measured(q, paid, effects, prior, data, deferred=deferred) if continuous else None
             if q["query_ref"] in deferred:
-                row.setdefault("dependent_motions", []).append(q["query_ref"])
+                kind = "dependent_pigments" if q["channel"].startswith("pigment-") else "dependent_motions"
+                row.setdefault(kind, []).append(q["query_ref"])
             row["parts"].append([q["query_ref"], q["port"], q["channel"], identity(q["operand"]),
                                  q["value"], q["holds"], paid["actual"], result])
         invalid = Dependencies(self.public, before).invalid if readers else set()
         for (definitions, version, semantics), row in readers.items():
             row["parts"].sort()
-            if "dependent_motions" in row:
-                row["dependent_motions"].sort()
+            for field in ("dependent_motions", "dependent_pigments"):
+                if field in row:
+                    row[field].sort()
             row["roots"] = sorted(row["roots"])
             required = set(row["roots"])
             for name in definitions:

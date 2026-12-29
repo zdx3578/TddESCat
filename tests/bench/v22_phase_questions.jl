@@ -14,13 +14,34 @@ function lost_stage(d,s)
     nothing
 end
 
-function discover(d,paid,seeds)
+function unpaired(d)
+    rows=[s for s in d.samples if first(s.command)==6 && s.frame==d.frame]
+    labels=N.labels([(s.phases,s.words) for s in rows])
+    for label in unique(labels)
+        group=findall(==(label),labels)
+        sample=rows[first(group)]
+        all(i->rows[i].command==sample.command,group) || continue
+        loss=lost_stage(d,sample)
+        isnothing(loss) || return (;sample.event,sample.command,loss)
+    end
+    nothing
+end
+
+function discover(d,paid,seeds;balanced=false)
     rows=[s for s in d.samples if first(s.command)==6 && s.frame==d.frame]
     length(rows)>=2 || return nothing
     labels=N.labels([(s.phases,s.words) for s in rows])
+    spent=(Dict{Int,Int}(),Dict{Int,Int}())
+    if balanced
+        for s in unique(r->r.command,rows), a in 1:2
+            v=s.command[a+1]
+            spent[a][v]=get(spent[a],v,0)+1
+        end
+    end
     options=Dict{G.Command,NamedTuple}()
     pairs=Set{Tuple{Int,Int}}()
-    for label in unique(labels)
+    classes=unique(labels)
+    for label in classes
         group=findall(==(label),labels)
         length(group)>=2 || continue
         loss=lost_stage(d,rows[first(group)])
@@ -51,15 +72,22 @@ function discover(d,paid,seeds)
                     c in paid && continue
                     product=a in xs && b in ys
                     rank=(-fresh,Int(!product),abs(x-u)+abs(y-v),c,i,j)
+                    body=(;command=c,kind=product ? "product" : "interval",parents,loss)
+                    if balanced
+                        counts=(get(spent[1],a,0),get(spent[2],b,0))
+                        demand=(;addresses=length(distinct),axes=counts,classes=length(classes))
+                        rank=(demand.addresses,maximum(counts),sum(counts),rank...)
+                        body=(;body...,demand)
+                    end
                     haskey(options,c) && options[c].rank<=rank && continue
-                    options[c]=(;rank,body=(;command=c,kind=product ? "product" : "interval",parents,loss))
+                    options[c]=(;rank,body)
                 end
             end
         end
     end
     isempty(options) && return nothing
     winner=argmin(q->q.rank,values(options)).body
-    body=(;version=1,before=d.before,winner...,pool=length(options),pairs=length(pairs),control=false)
+    body=(;version=balanced ? 2 : 1,before=d.before,winner...,pool=length(options),pairs=length(pairs),control=false)
     (;body...,id=T.semantic_hash(body))
 end
 

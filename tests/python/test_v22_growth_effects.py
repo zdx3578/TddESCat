@@ -134,6 +134,27 @@ class Growth(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "received credit"):
             summarize("56", [row], steps, 5)
 
+    def test_partial_color_and_motion_share_no_success_or_identity(self):
+        steps = [step(i) for i in range(1, 4)]
+        row = use(3)
+        reader = row["uses"][0]
+        reader.update(dependent_motions=["motion"], dependent_pigments=["color"],
+                      parts=[["motion", 1, "translation-a", "obj", [0, 0], False, [1, 1], None],
+                             ["color", 2, "pigment-b", "other", 9, True, 9, None]])
+        out = summarize("56", [row], steps, 5)
+        self.assertEqual(out["counts"]["dependent_pigment_observations"], 1)
+        self.assertEqual(out["counts"]["dependent_motion_observations"], 1)
+        self.assertIn("dependent_pigment_without_joint_binding", out["reasons"])
+        self.assertEqual(out["rates"]["growth_pattern_joint"]["trials"], 0)
+        for bad in (["motion"], ["unissued"], ["color", "color"]):
+            reader["dependent_pigments"] = bad
+            with self.assertRaises(ValueError):
+                summarize("56", [row], steps, 5)
+        reader["dependent_pigments"] = ["color"]
+        reader["parts"][1][-1] = True
+        with self.assertRaisesRegex(ValueError, "received credit"):
+            summarize("56", [row], steps, 5)
+
     def test_unknown_predicate_never_hides_a_failed_group_or_manufactures_a_hit(self):
         steps = [step(i) for i in range(1, 7)]
         rows = [use(3, False), use(4, True), use(5, False), use(6, True)]

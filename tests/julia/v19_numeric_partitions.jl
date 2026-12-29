@@ -1083,3 +1083,109 @@ end
         end
     end
 end
+
+@testset "部分判决只共享历史行的读取，所有缺行仍由本项独立求值" begin
+    T=TddESCat
+    function partial_rows()
+        f=T.ScalarFrontier()
+        # Deliberately differ from lexical, insertion and first-witness order.
+        for (id,x,a,b) in (("p2",0,2,1),("p1",0,0,2),("n",1,1,1),("hole",1,1,2))
+            features=Dict("a"=>a,"b"=>b,"role-members"=>x,"value"=>x,"foreign"=>a)
+            id=="hole" && delete!(features,"a")
+            slots=Dict(k=>x for k in T.COMPONENT_COUNT_FEATURES)
+            push!(f.order,id)
+            f.rows[id]=(;before=x,after=id=="hole" ? nothing : 0,state=(;features,slots),
+                phase=:final,capacity=nothing,reads=[id])
+        end
+        append!(f.literals,[("value",0),("a",0),("a",2),("role-members",0),("b",2)])
+        f
+    end
+    # Keep an unrelated event so that all 5^4 histories use the
+    # partial route, including equal-length histories missing a real row.
+    term=T.ScalarProgram(0)
+    states=(nothing,:positive,:counterexample,:outside,:unresolved)
+    for demand in (true,false)
+        Base.ScopedValues.with(T.NUMERIC_ROLE_DEMAND=>demand) do
+            for combination in Iterators.product(ntuple(_->states,4)...)
+                a=partial_rows()
+                b=partial_rows()
+                history=Dict{String,Symbol}("stale"=>:positive)
+                for (id,value) in zip(reverse(a.order),combination)
+                    isnothing(value) || (history[id]=value)
+                end
+                batch=T.RefitSeedBatch(T.RefitSingletons(b))
+                T.seed_singletons!(a,term,(;answers=history),nothing,nothing)
+                T.seed_singletons!(b,term,(;answers=history),nothing,batch)
+                @test a.work==b.work
+                @test collect(a.claims)==collect(b.claims)
+                @test isempty(batch.plans) && isempty(batch.run.issued) &&
+                    batch.run.requested==batch.run.scheduled==0
+            end
+        end
+    end
+    Base.ScopedValues.with(T.NUMERIC_ROLE_DEMAND=>true) do
+        left,right=partial_rows(),partial_rows()
+        batch=T.RefitSeedBatch(T.RefitSingletons(right))
+        first_term=T.ScalarProgram(0)
+        # A cover-only obligation must be promoted and its missing row
+        # evaluated even when the unconditional history is incomplete.
+        for f in (left,right)
+            key=(first_term,(("a",2),))
+            f.claims[key]=(;answers=T.NumericHistory(),cover_only=true)
+        end
+        for (j,answers) in pairs([
+            Dict("n"=>:counterexample,"p1"=>:positive,"p2"=>:positive),
+            Dict("p2"=>:positive,"n"=>:counterexample,"stale"=>:positive,"p1"=>:positive),
+            Dict("p2"=>:positive,"n"=>:counterexample,"hole"=>:counterexample),
+            Dict("p1"=>:positive,"hole"=>:unresolved,"p2"=>:outside,"stale"=>:counterexample),
+            Dict("hole"=>:outside,"n"=>:counterexample),
+            Dict("p1"=>:positive,"n"=>:counterexample,"p2"=>:positive,"hole"=>:unresolved,"stale"=>:outside)])
+            term=T.ScalarProgram(j-1)
+            original=copy(answers)
+            T.seed_singletons!(left,term,(;answers),nothing,nothing)
+            T.seed_singletons!(right,term,(;answers),nothing,batch)
+            @test answers==original
+            @test left.work==right.work
+            @test collect(left.claims)==collect(right.claims)
+            @test isempty(batch.run.issued) && isempty(batch.plans)
+            @test batch.run.requested==batch.run.scheduled==0
+            @test all(!haskey(c.answers,"stale") for c in values(right.claims))
+            for ((t,g),claim) in right.claims, id in right.order
+                @test claim.answers[id]===T.numeric_verdict(t,g,right.rows[id])
+            end
+        end
+        @test length(batch.rows)==4
+        @test !right.claims[(first_term,(("a",2),))].cover_only
+        @test filter(k->first(k)==first_term,right.work)==
+            [(first_term,((name,v),)) for (name,v) in (("value",0),("a",0),("b",2))]
+        @test !haskey(right.claims,(T.ScalarProgram(2),(("a",2),)))
+        @test !any(k->first(only(last(k)))=="role-members",keys(right.claims))
+        @test allunique(objectid(c.answers) for c in values(right.claims))
+        @test_throws ErrorException T.seed_singletons!(left,first_term,(;answers=Dict()),nothing,batch)
+    end
+end
+
+@testset "单条件逐行复判保持旧字典、撤证和延迟对比状态" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    t=T.ScalarProgram(0)
+    for i in 1:36
+        guard=(("f",i),)
+        answers=i==1 ? Dict{String,Symbol}() : T.NumericHistory()
+        f.claims[(t,guard)]=i==2 ? (;answers,contrast_only=1) :
+            i==3 ? (;answers,numeric_cover=(;proof=1),cover_only=true) :
+            iseven(i) ? (;answers,numeric_cover=nothing) : (;answers)
+    end
+    f.claims[(t,(("f",1),("g",0)))]=(;answers=T.NumericHistory())
+    for (j,data) in enumerate((Dict("f"=>1),Dict("f"=>2),Dict{String,Int}(),Dict("f"=>3)))
+        state=(;features=data,slots=Dict{String,Int}())
+        T.observe_numeric!(f,"same",1,j==3 ? nothing : 1,state)
+        for ((term,guard),claim) in f.claims
+            @test claim.answers["same"]===T.numeric_verdict(term,guard,f.rows["same"])
+        end
+        @test hasproperty(f.claims[(t,(("f",2),))],:contrast_only)==(j==1)
+        @test isnothing(f.claims[(t,(("f",3),))].numeric_cover)
+        @test f.claims[(t,(("f",3),))].cover_only
+        @test f.claims[(t,(("f",1),))].answers isa Dict
+    end
+end

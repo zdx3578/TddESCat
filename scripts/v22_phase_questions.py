@@ -7,10 +7,31 @@ import numpy as np
 
 from scripts.v22_generated_reads import Prefix
 from scripts.v22_operational import digest, require
+from scripts.v22_phase_projection import audit_projection
 from scripts.v22_phase_regions import audit_region, projection
 
 
-def discover(samples, image, paid, seeds):
+def hidden(witness):
+    start, end = witness.prior, witness.windows[-1]
+    return next((dict(event=witness.event, site=p, phase=k, observed=value, prior=int(start[p-1]),
+                      endpoint=int(end[p-1])) for p, w in sorted(witness.words.items())
+                 for k, _, value in w if value not in (start[p-1], end[p-1])), None)
+
+
+def unpaired(samples, image):
+    classes = defaultdict(list)
+    for row in samples:
+        if row.command[0] == 6 and np.array_equal(row.prior, image.ravel()):
+            classes[tuple(f.tobytes() for f in row.windows)].append(row)
+    for rows in classes.values():
+        first = rows[0]
+        loss = hidden(first)
+        if loss and all(row.command == first.command for row in rows):
+            return dict(event=first.event, command=first.command, loss=loss)
+    return None
+
+
+def discover(samples, image, paid, seeds, *, balanced=False):
     """Use raw ordered screens as equivalence keys, never the proposed program."""
     here = image.ravel()
     rows = [s for s in samples if s.command[0] == 6 and np.array_equal(s.prior, here)]
@@ -18,14 +39,14 @@ def discover(samples, image, paid, seeds):
     for i, sample in enumerate(rows):
         groups[tuple(f.tobytes() for f in sample.windows)].append(i)
     choices, joins = {}, set()
+    if balanced:
+        ports = {tuple(r.command) for r in rows}
+        axes = [Counter(c[i] for c in ports) for i in (1, 2)]
     for frames, indices in groups.items():
         if len(indices) < 2 or len(frames) < 2:
             continue
         witness = rows[indices[0]]
-        start, end = witness.prior, witness.windows[-1]
-        loss = next((dict(event=witness.event, site=p, phase=k, observed=value, prior=int(start[p-1]),
-                          endpoint=int(end[p-1])) for p, w in sorted(witness.words.items())
-                     for k, _, value in w if value not in (start[p-1], end[p-1])), None)
+        loss = hidden(witness)
         if not loss:
             continue
         first = {tuple(rows[i].command[1:]): i for i in reversed(indices)}
@@ -53,17 +74,23 @@ def discover(samples, image, paid, seeds):
                         continue
                     gap = a not in xs or b not in ys
                     rank = -fresh, int(gap), span, cmd, i, j
+                    extra = {}
+                    if balanced:
+                        counts = [axes[0][a], axes[1][b]]
+                        rank = len(first), max(counts), sum(counts), *rank
+                        extra["demand"] = dict(classes=len(groups), addresses=len(first), axes=counts)
                     if cmd not in choices or choices[cmd][0] > rank:
                         choices[cmd] = rank, dict(command=list(cmd), kind="interval" if gap else "product",
-                                                  parents=parents, loss=loss)
+                                                  parents=parents, loss=loss, **extra)
     if not choices:
         return None
     _, item = min(choices.values(), key=lambda q: q[0])
-    proposal = dict(version=1, before=samples[-1].event, **item, pool=len(choices), pairs=len(joins), control=False)
+    proposal = dict(version=2 if balanced else 1, before=samples[-1].event, **item, pool=len(choices),
+                    pairs=len(joins), control=False)
     return dict(**proposal, id=digest(proposal))
 
 
-def verify_cut(prefix, plan, root, next_plan):
+def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True):
     """The immediate follower refers to the withdrawn predecessor too."""
     index = next(i for i, r in enumerate(prefix.samples) if r.event == root)
     if index == len(prefix.samples)-1:
@@ -79,6 +106,7 @@ def verify_cut(prefix, plan, root, next_plan):
     remaining.verify_rows(next_plan, Counter())
     claim = plan["region"]
     other = audit_region(remaining, next_plan, [claim["id"]], strict=True)
+    audit_projection(remaining, next_plan, [claim["id"]], strict=strict_projection)
     if not other:
         return "closed"
     if other["status"] == "disputed":
@@ -88,7 +116,7 @@ def verify_cut(prefix, plan, root, next_plan):
     return "rebound" if same else "different"
 
 
-def challenge_group(prefix, plan, seeds, proof, totals):
+def challenge_group(prefix, plan, seeds, proof, totals, *, strict_projection=True):
     claim = plan["region"]
     classes = set()
     rows = {s.event: s for s in prefix.samples}
@@ -113,7 +141,8 @@ def challenge_group(prefix, plan, seeds, proof, totals):
             outcomes[name] = "no_opportunity"
         else:
             require(cut and cut["refs"] == removed and cut["retired"] == claim["id"], "incomplete class removal")
-            outcomes[name] = verify_cut(prefix, plan, removed[-1], cut["restored"])
+            outcomes[name] = verify_cut(prefix, plan, removed[-1], cut["restored"],
+                                        strict_projection=strict_projection)
             totals[name+"_withdrawn"] += len(removed)
         totals[name+"_"+outcomes[name]] += 1
     return outcomes

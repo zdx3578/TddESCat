@@ -834,7 +834,7 @@ end
 function refit_plan(f,term,answers,batch)
     allowed=nothing
     for e in f.order
-        answers[e]==:counterexample || continue
+        get(answers,e,nothing)===:counterexample || continue
         other=refit_atom_row(f,e,batch).excludes
         allowed=isnothing(allowed) ? copy(other) : intersect!(allowed,other)
         isempty(allowed) && return RefitSeedPlan(term,Int[],BitSet())
@@ -842,7 +842,7 @@ function refit_plan(f,term,answers,batch)
     order=Int[]
     mask=BitSet()
     for e in f.order
-        answers[e]==:positive || continue
+        get(answers,e,nothing)===:positive || continue
         for i in refit_atom_row(f,e,batch).witnesses
             !isnothing(allowed) && i ∉ allowed && continue
             in!(i,mask) || push!(order,i)
@@ -852,15 +852,27 @@ function refit_plan(f,term,answers,batch)
     RefitSeedPlan(term,order,mask)
 end
 
+# A partial expression can share the fixed row projections, never
+# another term's answers. Only recorded positives and counterexamples
+# participate. Keep the original first-witness order and the ordinary
+# immediate evaluation of each guard, including any missing history.
+function seed_partial_refit!(f,term,answers,batch)
+    plan=refit_plan(f,term,answers,batch)
+    for i in plan.order
+        schedule_numeric!(f,term,(f.literals[i],);immediate=true)
+    end
+    nothing
+end
+
 function seed_singletons!(f,term,claim,source,batch::RefitSeedBatch)
     run=batch.run
     f===run.owner && isnothing(source) || error("Unowned numeric refit")
     answers=claim.answers
-    length(answers)==length(f.order) || return seed_singletons!(f,term,claim,source,nothing)
+    length(answers)==length(f.order) || return seed_partial_refit!(f,term,answers,batch)
     key=Vector{Symbol}(undef,length(f.order))
     for (i,e) in pairs(f.order)
         answer=get(answers,e,nothing)
-        isnothing(answer) && return seed_singletons!(f,term,claim,source,nothing)
+        isnothing(answer) && return seed_partial_refit!(f,term,answers,batch)
         key[i]=answer
     end
     plan=get!(() -> refit_plan(f,term,answers,batch),batch.plans,key)
@@ -902,6 +914,29 @@ function observe_numeric_claim!(key,claim,event,row,results,extensions)
     answer=g==disproven ? :outside : g==unknown_truth ? :unresolved :
         get!(() -> numeric_verdict(term,(),row),results,term)
     record_numeric_verdict!(extensions,claim.answers,event,answer)
+end
+
+# A completed refit commonly leaves many one-literal claims with the
+# same history layout. A plain or withdrawn claim has no cover to retire
+# and no deferred contrast to discharge. All other layouts still pass
+# through the original metadata checks, including legacy dictionaries.
+const SingleNumericKey=Tuple{ScalarProgram,Tuple{NumericAtom}}
+const SingleNumericAnswer=Union{@NamedTuple{answers::NumericHistory},
+                                @NamedTuple{answers::NumericHistory,numeric_cover::Nothing}}
+
+function recheck_numeric_claims!(f,corrected,x,event,row)
+    results=Dict{ScalarProgram,Symbol}()
+    extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
+    for (key,claim) in f.claims
+        if key isa SingleNumericKey && claim isa SingleNumericAnswer
+            observe_numeric_claim!(key,claim,event,row,results,extensions)
+            continue
+        end
+        if hasproperty(claim,:contrast_only) && (corrected || (!isnothing(x) && x!=claim.contrast_only))
+            f.claims[key]=Base.structdiff(claim,(contrast_only=nothing,))
+        end
+        observe_numeric_claim!(key,claim,event,row,results,extensions)
+    end
 end
 
 """Append one real, domain-aligned measurement. Missing readings remain explicit."""
@@ -947,16 +982,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     # Invalidate the old partitions before changing their answers. An
     # unreadable replacement cannot inherit a cover from the previous row.
     map!(withdraw_numeric_cover,values(f.claims))
-    # A row did not change between the guards of the same program.
-    # Keep a separate answer cell (including :outside) for each formula.
-    results=Dict{ScalarProgram,Symbol}()
-    extensions=length(f.claims)>=32 ? NumericExtensions(event) : nothing
-    for (key,claim) in f.claims
-        if hasproperty(claim,:contrast_only) && (!isnothing(old) || (!isnothing(x) && x!=claim.contrast_only))
-            f.claims[key]=Base.structdiff(claim,(contrast_only=nothing,))
-        end
-        observe_numeric_claim!(key,claim,event,row,results,extensions)
-    end
+    recheck_numeric_claims!(f,!isnothing(old),x,event,row)
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
             normalized=count_program_code(f,term.code)
