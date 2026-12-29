@@ -492,6 +492,21 @@ function backfill_numeric_guard!(f,event,before_id,row,capacity)
     return true
 end
 
+# Only an absent event with a readable trial is certain to add a new row.
+# A re-observation can be identical and a guard backfill need not run at all.
+# Duplicates make the boundary arrive earlier, which remains conservative.
+function frozen_numeric_refit(f,pending,backfill)
+    length(pending)>1 || return nothing
+    run=RefitSingletons(f)
+    for trial in Iterators.reverse(pending)
+        event=trial.sample.event_id
+        (isnothing(trial.effects) || event in backfill || haskey(f.rows,event)) && continue
+        run.boundary=event
+        break
+    end
+    run
+end
+
 function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_components=nothing)
     any(e->!isnothing(e.numeric),rule.effects) || return rule
     source = findfirst(t->t.sample.event_id==rule.training_event,trials)
@@ -532,7 +547,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
         changed=expanded
-        refit=length(pending)>1 ? RefitSingletons(f) : nothing
+        refit=frozen_numeric_refit(f,pending,backfill)
         for trial in pending
             row=numeric_training_row(model,trial;language=f.role_language,
                 scope_witness=startswith(rule.id,"domain-refinement-") && trial.sample.event_id==rule.training_event)
@@ -559,6 +574,7 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
             end
             advance_numeric!(f,work)
         end
+        check_numeric_refit(f,refit)
         if !isnothing(refit) && refit.requested>0
             count_work!("numeric_refit_singletons_requested",refit.requested)
             count_work!("numeric_refit_singletons_scheduled",refit.scheduled)
