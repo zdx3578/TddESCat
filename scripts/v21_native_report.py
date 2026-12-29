@@ -7,7 +7,9 @@ from pathlib import Path
 
 from scripts.check_v13_process import replay_matches
 from scripts.v14_click_binding import checked_click_binding
-from scripts.v14_public_prefix import continuous_history, ordered_event_paths, public_blob, read_public_check, receipt_boundary
+from scripts.v14_public_prefix import (
+    continuous_history, ordered_event_paths, public_blob, read_public_check, receipt_boundary, review_revision_headers,
+)
 from scripts.v14_public_windows import original_launch_identity
 from scripts.v19_count_demand_audit import audit as count_audit
 from scripts.v20_target_audit import audit as target_audit, load, require
@@ -262,6 +264,11 @@ def continuation_ledger(rows):
 
 
 def summarize(public, *, diagnostic=None):
+    with review_revision_headers(public):
+        return _summarize(public, diagnostic=diagnostic)
+
+
+def _summarize(public, *, diagnostic=None):
     state = load(public / "supervision.json")
     require(state["state"] == "FINISHED" and original_launch_identity(public, state) == "verified",
             "Require a closed native session launched from an identified commit")

@@ -1,6 +1,8 @@
 """Reconstruct rejected first instructions and replay only dispatched public readers."""
 import argparse
 from collections import Counter, defaultdict
+from copy import deepcopy
+from functools import lru_cache
 import json
 from math import gcd
 from pathlib import Path
@@ -785,15 +787,36 @@ def prefix_events(public, prefix):
     return events
 
 
+def _query_receipts(public):
+    """Reuse only decoding of the same two predecessor bodies inside one command."""
+    @lru_cache(maxsize=2)
+    def decode(raw):
+        data = json.loads(raw)
+        frames = data.get("frame") if isinstance(data, dict) else None
+        if (type(frames) is list and all(type(frame) is list and all(
+                type(row) is list and all(type(cell) is int for cell in row) for row in frame) for frame in frames)):
+            data["frame"] = None
+            return data, frames
+        return data, None
+
+    def receipt(ref):
+        row = load(public / "events" / (ref + ".json"))
+        # Reopen every event and check its referenced blob's exact bytes each
+        # time. A changed event or corrupt body cannot hit by receipt identity.
+        template, frames = decode(public_blob(public, row["response_blob"]))
+        response = deepcopy(template)
+        if frames is not None:
+            response["frame"] = [[line.copy() for line in frame] for frame in frames]
+        return row, response
+
+    return receipt
+
+
 def audit(public, *, prefix=None):
     session = load(public / "learning/session.json")
     check_protocol(session, configured=1)
     from scripts.v21_slot_routes import observe_outcome, prior_routes
     slot_sources = prior_routes(public, session)
-
-    def receipt(ref):
-        row = load(public / "events" / (ref + ".json"))
-        return row, json.loads(public_blob(public, row["response_blob"]))
 
     heads, local, trace, isolated = {}, set(), [], {}
     prior = previous = previous_event = None
@@ -805,8 +828,8 @@ def audit(public, *, prefix=None):
         require(event["before_ref"] == previous and ref not in local and event["completion"] == "confirmed",
                 "Duplicate or disconnected event")
         response = json.loads(public_blob(public, event["response_blob"]))
-        check_command_binding(public, event, response["game_id"],
-                              previous=(previous_event, prior) if previous_event else None)
+        reopen = check_command_binding(public, event, response["game_id"], reopen=True,
+                                       previous=(previous_event, prior) if previous_event else None)
         previous_event = event
         action = event["action"]
         reply = response["action_input"]
@@ -816,8 +839,10 @@ def audit(public, *, prefix=None):
             heads.clear()
         else:
             name = event["command_ref"] + ".json"
-            decision = load(public / "decisions" / name, event["dispatch"]["decision_sha256"])
-            decision = expand_effect_question_lists(public, decision)
+            frozen, decision_digest = reopen(public, event)
+            require(decision_digest == event["dispatch"]["decision_sha256"], "Changed dispatch or observation")
+            decision = expand_effect_question_lists(public, frozen)
+            del frozen
             check = read_public_check(public, name, revision_headers=True)
             if "query_batch" not in decision:
                 prediction = load(public / "predictions" / name, event["dispatch"]["prediction_sha256"])
@@ -832,6 +857,7 @@ def audit(public, *, prefix=None):
                 continue
             check_protocol(session, decision)
             service = [] if prefix is not None else None
+            receipt = _query_receipts(public)
             statuses = verify_batch(decision, check, event, prior, response, heads, local, service=service,
                                     slot_sources=slot_sources, receipt=receipt)
             outcome = (check.get("public_relation_feedback") or {}).get("public_outcome")

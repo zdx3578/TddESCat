@@ -14097,7 +14097,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         event = json.loads(raw)
         response = public_response(public,event)
         ref = event["event_id"]
-        check_command_binding(public,event,game,previous=previous)
+        reopen_dispatch = check_command_binding(public,event,game,previous=previous,reopen=True)
         published = (public / "events" / (ref + ".json")).stat().st_mtime_ns
         published_interval = (published - prior_published) / 1e9 if prior_published is not None and published > prior_published else None
         prior_published = published
@@ -14181,10 +14181,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             binding_key = (context, action["id"], action.get("x"), action.get("y"))
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
-            decision_bytes = read_public_file(public, Path("decisions") / (command + ".json"))[0]
-            decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
-            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
-            del decision_bytes
+            decision, prediction, decision_digest = reopen_dispatch(public, event, prediction=True)
             if public_goal_plan_version:
                 next_no_policy = empty_policy_source(event, decision, decision_digest)
             from scripts.v21_dispatch_contract import raw_measurement

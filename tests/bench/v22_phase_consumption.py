@@ -440,7 +440,7 @@ def review(public, game, steps, last_prefix, *, methods=None):
                 and event["before_ref"] == (previous[0]["event_id"] if previous else None) and
                 (not previous or event["sequence"] == previous[0]["sequence"]+1) and reply["game_id"] == game,
                 "Discontinuous program input")
-        check_command_binding(public, event, game, previous=previous)
+        reopen_dispatch = check_command_binding(public, event, game, previous=previous, reopen=True)
         action = binding(event["action"])
         origin = prefix
         prefix = digest([prefix, action, observation(reply)])
@@ -455,9 +455,7 @@ def review(public, game, steps, last_prefix, *, methods=None):
         require(previous and cmd not in issued and len(actions) < len(steps), "Duplicate or extra dispatch")
         issued.add(cmd)
         step = steps[len(actions)]
-        raw, _ = read_public_file(public, "decisions/"+cmd+".json")
-        sealed = sha256(raw).hexdigest()
-        decision = json.loads(raw)
+        decision, sealed = reopen_dispatch(public, event)
         meta = dict(step=len(actions)+1, command=cmd, prefix=origin, decision=sealed, event=ref,
                     before=event["before_ref"], action=action, segment=segment,
                     boundary=boundary(event, previous[1], reply, decision.get("adjacent_effect")))
