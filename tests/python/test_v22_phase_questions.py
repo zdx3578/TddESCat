@@ -11,7 +11,7 @@ from unittest.mock import patch
 import numpy as np
 
 from scripts.v22_generated_reads import Prefix, original
-from scripts.v22_phase_questions import challenge_group, discover
+from scripts.v22_phase_questions import challenge_group, discover, unpaired
 from scripts.v22_phase_regions import projection
 from scripts.v22_phase_trials import stimulus
 
@@ -43,6 +43,26 @@ class PhaseQuestions(unittest.TestCase):
                                                        self.seeds)["command"])
         other = original(dict(before_ref="e2", event_id="e3"), [6, 1, 1], self.a, [self.a])
         self.assertIsNone(discover(self.samples+[other], self.image, self.paid | {(6, 1, 1)}, self.seeds))
+
+    def test_unpaired_class_wakes_a_new_read_and_promotes_rare_trajectories(self):
+        x = np.zeros((6, 6), dtype=np.uint8)
+        a, b = x.copy(), x.copy()
+        a[0, 0] = b[0, 1] = 4
+        samples = []
+        for i, (u, v, image) in enumerate([(0, 0, a), (4, 4, b), (5, 5, b), (0, 0, a), (1, 1, a), (4, 5, b)], 1):
+            samples.append(original(dict(event_id=f"r{i}", before_ref=f"r{i-1}"), [6, u, v],
+                                    x.ravel(), [image.ravel(), x.ravel()]))
+            if i in (3, 4):
+                self.assertEqual(unpaired(samples, x)["event"], "r1")
+            if i >= 5:
+                self.assertIsNone(unpaired(samples, x))
+        paid = {tuple(s.command) for s in samples}
+        winner = discover(samples, x, paid, {s.event for s in samples}, balanced=True)
+        self.assertEqual(winner["version"], 2)
+        self.assertEqual(winner["loss"]["event"], "r1")
+        self.assertEqual(winner["demand"]["classes"], 2)
+        self.assertEqual(winner["demand"]["addresses"], 2)
+        self.assertNotIn(tuple(winner["command"]), paid)
 
     def test_no_future_packets_or_answers_on_extension(self):
         seed = dict(game="one", source="origin", producer="source", native={}, phase_region_version=1, sdk={},

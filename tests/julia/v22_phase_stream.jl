@@ -153,3 +153,32 @@ using ..PhaseStreamTests: P,T,G,A,N
     end
 end
 end
+
+module PhaseBalanceTests
+using Test
+using ..PhaseStreamTests: P,G,A
+@testset "不同有序作用各自保留缺口，重复同轴不能替代独立的完整命令" begin
+    before=zeros(UInt8,6,6)
+    d=G.begin!(G.History(),"r0",before)
+    paid=Set{G.Command}()
+    seeds=Set{String}()
+    for (i,(x,y,which)) in enumerate([(0,0,1),(4,4,2),(5,5,2),(0,0,1),(1,1,1),(4,5,2)])
+        edit=copy(before)
+        edit[1,which]=4
+        cmd=(6,x,y)
+        event="r$i"
+        G.advance!(d,A.action_frame_diff(event,d.before,cmd,before,[edit,before];menu=[6]))
+        push!(paid,cmd)
+        push!(seeds,event)
+        if i in (3,4)
+            @test P.unpaired(d).event=="r1"
+        elseif i>=5
+            @test isnothing(P.unpaired(d))
+        end
+    end
+    selected=P.discover(d,paid,seeds;balanced=true)
+    @test selected.version==2 && selected.loss.event=="r1"
+    @test selected.demand.classes==2 && selected.demand.addresses==2
+    @test selected.command ∉ paid
+end
+end

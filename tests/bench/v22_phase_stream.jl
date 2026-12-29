@@ -84,6 +84,7 @@ function serve(native)
     paid=Set{G.Command}()
     seeds=pending=removed=loss=nothing
     exhausted=adaptive=waiting=false
+    budget=0
     for raw in eachline(stdin)
         q=T.parse_json(raw)
         if q["op"]=="open"
@@ -94,7 +95,8 @@ function serve(native)
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
         elseif q["op"]=="recover"
-            matching(q,("op","step"))
+            budget=get(q,"supplement",0)
+            matching(q,budget>0 ? ("op","step","supplement") : ("op","step"))
             isnothing(ticket) && isnothing(seeds) && !isnothing(loss) &&
                 q["step"]==sequence+1 && loss.event==history.before ||
                 error("Recovery requires the immediately preceding refutation")
@@ -111,12 +113,20 @@ function serve(native)
                 seeds=Set{String}(s.event for s in history.samples)
             end
             adaptive==(q["op"]=="consider") || error("Changed sampling contract")
+            extra=(;)
             if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
-                pending=discover(history,paid,seeds)
+                pending=discover(history,paid,seeds;balanced=budget>0)
+                if budget>length(seeds) && !isnothing(pending)
+                    lacking=unpaired(history)
+                    if !isnothing(lacking)
+                        extra=(;deferred=pending,lacking)
+                        pending=nothing
+                    end
+                end
             end
             exhausted=isnothing(pending) && !adaptive
             waiting=isnothing(pending) && adaptive
-            emit((;proposal=pending))
+            emit((;proposal=pending,extra...))
         elseif q["op"]=="ask"
             matching(q,("op","step","command"))
             c=Tuple(Int.(q["command"]))
