@@ -107,3 +107,45 @@ class MethodNamingTests(unittest.TestCase):
                 frame = after
 
         self.assertEqual(list(process(lambda i: f"evt-{i}")), list(process(lambda i: digest([i, 1]))))
+
+
+class DifferentClients(unittest.TestCase):
+    def test_against_hidden_midphase_and_unissued_substitutes(self):
+        def replay(tamper=False):
+            ledger = MethodReview()
+            frame = [[0]*4, [0]*4]
+            rows = []
+            for i in range(1, 14):
+                cmd = [2 if i in {2, 5, 7, 11, 12, 13} else 1, -1, -1]
+                before, event = "i"+str(i-1), "i"+str(i)
+                decision, check = {}, {}
+                after = deepcopy(frame)
+                if i in (2, 3):
+                    after[0][0] = int(i == 2)
+                if 5 <= i <= 8:
+                    after[0][1] = i % 2
+                frames = [after]
+                if 6 <= i <= 8:
+                    selector = dict(sites=[2], prior=frame[0][1], status="known", value=1, causes=["r"])
+                    decision["generated_reads"] = dict(before=before, command=cmd, rows=[selector])
+                    use = dict(phase=0, id="r", members=[[1, 0]], actual=after[0][1], expected=1,
+                               status="supported" if after[0][1] else "refuted")
+                    check["generated_reads"] = dict(status="settled", event=event, uses=[use])
+                if 10 <= i <= 12:
+                    offer = dict(kind="prepare", plan=dict(holds=[[3, 1, 0]]))
+                    decision["generated_route"] = dict(before=before, selected=cmd, served=True, offer=offer)
+                    if i > 10:
+                        frames.insert(0, [after[0], [0, 0, 0, 1]])
+                    damage = [[1, 3, 1, 0, 1]] if i > 10 else []
+                    check["generated_route"] = dict(event=event, selected=cmd, boundary="continuous",
+                                                    damage=[] if tamper and i == 12 else damage)
+                rows.append(ledger.simulate(i, before, event, event, cmd, frame, frames, True, decision, check))
+                frame = after
+            return rows
+        cases = replay()
+        self.assertTrue(cases[7][1]["publications"])
+        self.assertTrue(any(x.get("cross_purpose") and x["actual"] == 0 and x["expected"] == 0
+                            for x in cases[11][1]["uses"]))
+        self.assertFalse(any(x["purpose"] == "protection" for x in cases[12][0]["calls"]))
+        with self.assertRaises(ValueError):
+            replay(True)

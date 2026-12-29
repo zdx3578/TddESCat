@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 
 from scripts.v22_operational import require
+from scripts import v22_method_clients as client
 from tests.bench.v14_computation_process import digest
 
 
@@ -171,7 +172,7 @@ class Publications:
         method = inv = desc = None
         generation = 0
         origin = "literal" if parent is None else "correction"
-        unseen = new_role = False
+        unseen = new_role = cross_purpose = False
         teaching = set()
         for mid, m in self.methods.items():
             if m["arity"] != len(ports) or m["parent"] != parent:
@@ -185,6 +186,7 @@ class Publications:
                 inv = invocation(method, generation, when, scope, ports, len(rows[0]), program, roots)
                 unseen = all(x["ports"] != ports for x in proof["examples"])
                 new_role = all(x["purpose"] != purpose for x in proof["examples"])
+                cross_purpose = new_role and len({x["purpose"] for x in proof["examples"]}) == 2
                 teaching = proof["roots"]
                 break
         key = "revision-reader/"+digest(dict(scope=scope, method=method, events=events, invocation=inv,
@@ -193,7 +195,7 @@ class Publications:
                     purpose=purpose, origin=origin, events=events, groups=groups, members=members, ports=ports,
                     program=program, parent=parent, failure=failure, unseen=unseen, new_role=new_role)
         state[key] = dict(item, at=when, rows=rows, target=target, checked=False, dependencies=dependencies,
-                          reference=reference, roots=roots, teaching=teaching)
+                          reference=reference, roots=roots, teaching=teaching, cross_purpose=cross_purpose)
         return item
 
 
@@ -204,7 +206,7 @@ class MethodReview:
         self.previous = None
         self.sequence = -1
 
-    def forecast(self, sequence, before, cmd, frame):
+    def forecast(self, sequence, before, cmd, frame, requests=None):
         p = self.previous
         ready = p and self.sequence+1 == sequence and p["event"] == before and cmd[0] not in (0, 7)
         calls, reads, unknown = [], set(), 0
@@ -214,7 +216,9 @@ class MethodReview:
             t = self.active[key]
             cases = defaultdict(list)
             for n in t["members"]:
-                v = project(inputs(frame, n, cmd, p["command"]), t["ports"])
+                if t["purpose"] != "terminal" and n not in (requests or {}).get((t["purpose"], t["rows"][0][0]), ()):
+                    continue
+                v = project(client.bindings(inputs(frame, n, cmd, p["command"]), t), t["ports"])
                 answer = t["reference"].get(v)
                 if answer is None:
                     unknown += 1
@@ -226,17 +230,21 @@ class MethodReview:
                 reads.update(t["events"])
         body = dict(version=1, before=before, command=cmd, sequence=sequence, calls=calls, reads=sorted(reads),
                     unknown=unknown)
+        if requests:
+            body["clients"] = client.client_seal(requests)
         return dict(body, seal=digest(body))
 
-    def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous):
+    def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous, decision=None, check=None):
         require(self.sequence < sequence, "duplicate method settlement")
-        plan = self.forecast(sequence, before, cmd, frame)
+        requests = client.clients(decision, before, cmd, frame)
+        plan = self.forecast(sequence, before, cmd, frame, requests)
         p = self.previous
         eligible = continuous and cmd[0] not in (0, 7)
         valid = eligible and p and p["event"] == before and self.sequence+1 == sequence
         self.sequence = sequence
         issued, settled = sequence*2, sequence*2+1
         after = frames[-1]
+        answers = client.measured(requests, frames, event, cmd, check) if eligible else {}
         lost = defaultdict(set)
         paid = dict(version=1, event=event, group=group, seal=plan["seal"], conflicts=[], repairs=[],
                     publications=[], uses=[], withdrawn=[], unknown=plan["unknown"])
@@ -249,15 +257,18 @@ class MethodReview:
             for n in c["members"]:
                 value, state, row = None, "unknown", ()
                 if separate:
-                    value = ink(after, n)
+                    value = (ink(after, n) if item["purpose"] == "terminal" else
+                             answers[item["purpose"], item["rows"][0][0], n])
                     state = "supported" if value == c["expected"] else "refuted"
                     if state == "refuted":
-                        row = inputs(frame, n, cmd, p["command"])
+                        row = client.bindings(inputs(frame, n, cmd, p["command"]), item)
                 outputs[state, value, row].append(n)
             for (status, actual, row), sites in sorted(outputs.items()):
                 paid["uses"].append(dict(id=key, method=item["method"], generation=c["generation"],
                     purpose=c["purpose"], expected=c["expected"], actual=actual, status=status,
                     unseen=separate and item["unseen"], new_role=separate and item["new_role"], members=sites))
+                if separate and item["new_role"]:
+                    paid["uses"][-1]["cross_purpose"] = item["cross_purpose"]
                 if status == "supported":
                     publication = self.library.admit(item, event, group, before, settled, sites[0])
                     if publication:
@@ -302,12 +313,16 @@ class MethodReview:
                                             [p["before"]], [u, v], [u[0], value])
                 if extra:
                     paid["repairs"].append(extra)
-        self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame,
+            if answers:
+                def observe(n):
+                    return inputs(p["frame"], n, p["command"], p["earlier"]), inputs(frame, n, cmd, p["command"])
+                client.conflicts(self.library, self.active, p, answers, observe, before, event, group, settled, paid)
+        self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame, answers=answers,
                               earlier=p["command"] if valid else None) if eligible else None)
         return plan, paid
 
-    def verify(self, sequence, before, event, group, cmd, frame, frames, continuous, plan, receipt):
-        expected, paid = self.simulate(sequence, before, event, group, cmd, frame, frames, continuous)
+    def verify(self, sequence, before, event, group, cmd, frame, frames, continuous, plan, receipt, decision=None, check=None):
+        expected, paid = self.simulate(sequence, before, event, group, cmd, frame, frames, continuous, decision, check)
         require(digest(plan) == digest(expected), "wrong pre-action method invocation")
         require(digest(receipt) == digest(paid), "wrong method lineage, use, withdrawal or settlement")
         result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
@@ -333,6 +348,7 @@ class MethodReview:
             result["unseen"] += size*item["unseen"]
             result["new_role"] += size*item["new_role"]
             result["successor"] += size*(item["generation"] > 1)
+            result["cross_purpose"] += size*item.get("cross_purpose", False)
             result["role_"+item["purpose"]] += size
             if item["purpose"] == "terminal":
                 for n in item["members"]:
@@ -346,11 +362,12 @@ class MethodReview:
 
 def checked_counts(items):
     keys = ("conflicts", "repairs", "published", "revised", "proposed", "used", "supported", "refuted",
-            "withdrawn", "unknown", "new_role", "unseen", "successor", "improved", "regressed")
+            "withdrawn", "unknown", "new_role", "unseen", "successor", "improved", "regressed", "cross_purpose")
     items = {k: 0 for k in keys} | dict(items)
     require(all(type(v) is int and v >= 0 for v in items.values()) and
             items["used"] == items["supported"] + items["refuted"] and
             items["used"] + items["unknown"] == items["proposed"] and
+            items["cross_purpose"] <= items["new_role"] and
             max(items["new_role"], items["unseen"], items["successor"]) <= items["used"],
             "unbalanced generated method outcomes")
     return items
@@ -395,4 +412,4 @@ def review_method_payment(review, event, decision, check, prior, data, cmd, cont
             require(check[record][key] == group, "altered method confirmation group")
     return review.verify(event["sequence"], event["before_ref"], event_id, group, list(cmd),
                          prior["frame"][-1], data["frame"], continuous,
-                         decision["generated_methods"], check["generated_methods"])
+                         decision["generated_methods"], check["generated_methods"], decision, check)
