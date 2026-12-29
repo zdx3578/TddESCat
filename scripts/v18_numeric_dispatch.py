@@ -148,8 +148,19 @@ class DispatchGraph:
                 "Repeated or invalid scalar dictionary key")
         return dict(entries)
 
-    def answer_snapshot(self, ref):
+    def answer_snapshot(self, ref, *, private=False):
         items = self.node(ref, "tuple")[1]
+        if private and items and items[0] == ["symbol", "ordered_numeric_answers_v1"]:
+            require(len(items) >= 3, "Missing private answer pages")
+            cells = []
+            for i, pointer in enumerate(items[1:], 2):
+                part = self.node(pointer, "tuple")[1]
+                require(isinstance(part, list) and 2 <= len(part) <= 64 and len(part) % 2 == 0
+                        and (i == len(items) or len(part) == 64), "Invalid private answer page")
+                cells.extend(part)
+            items = cells
+        elif private:
+            require(4 <= len(items) <= 64, "Invalid private answers")
         require(len(items) % 2 == 0 and all(isinstance(v, list) and len(v) == 2 and v[0] == "symbol"
                                            and isinstance(v[1], str) for v in items[1::2]),
                 "Invalid scalar answers")
@@ -212,8 +223,7 @@ class DispatchGraph:
         if len(block) == 7:
             require(block[6], "Empty private answers")
             for snapshot in block[6]:
-                cells = self.answer_snapshot(snapshot)
-                require(2 <= len(cells) <= 32, "Invalid private answers")
+                cells = self.answer_snapshot(snapshot, private=True)
                 private.append(tuple((k, v[1]) for k, v in cells.items()))
         last = 0
         suffixes = [self.named(v) for v in extras]
