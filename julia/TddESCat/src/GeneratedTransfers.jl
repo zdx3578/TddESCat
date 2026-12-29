@@ -64,7 +64,7 @@ function transfer_program(changes)
     (;before,events,charts)
 end
 
-function transfer_apply(program,frame,commands)
+function transfer_apply(program,frame,commands;binding=nothing)
     height,width=size(frame)
     results=NamedTuple[]
     for c in commands
@@ -72,6 +72,9 @@ function transfer_apply(program,frame,commands)
         claims=NamedTuple[]
         for chart in program.charts, r in chart.readings
             first(c)==first(r.key) || continue
+            if !isnothing(binding)
+                r.key==binding.key && chart.shape==binding.shape || continue
+            end
             roots=first(c)==6 ? ((c[2]-r.key[2],c[3]-r.key[3]),) : chart.origins
             for (u,v) in roots
                 all(chart.shape) do (dx,dy,value)
@@ -94,4 +97,26 @@ function transfer_apply(program,frame,commands)
         push!(results,(;command=c,claims))
     end
     results
+end
+
+# A surviving witness must apply both before and after withdrawing paid
+# occurrences. A freshly learned constant cannot expand an old conditional
+# use automatically. Fresh claims have their own verification path.
+function rebind_transfer(previous, replacements, withdrawn)
+    !isempty(previous.application) && legal(previous.command) && !isempty(previous.members) &&
+        allunique(previous.members) || error("Missing application")
+    !isempty(previous.sources) && allunique(previous.sources) || error("Missing authorization")
+    key=(previous.application,previous.command,previous.members)
+    for p in replacements
+        (p.application,p.command,p.members)==key || error("Different role request")
+        isdisjoint(p.sources,withdrawn) || error("Retired transfer source")
+        allunique(p.sources) && (isnothing(p.after) || !isempty(p.sources) && length(p.after)==length(p.members)) ||
+            error("Unpaid replacement")
+    end
+    values=unique([p.after for p in replacements])
+    covered=sort!(unique(String[e for p in replacements for e in p.sources if e in previous.sources]))
+    status=isempty(values) ? "lost" :
+        length(values)>1 || isnothing(only(values)) ? "unresolved" :
+        isempty(covered) ? "missing_support" : "accepted"
+    (;status,covered,after=status=="accepted" ? only(values) : nothing)
 end

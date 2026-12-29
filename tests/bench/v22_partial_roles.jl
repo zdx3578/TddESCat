@@ -83,7 +83,7 @@ function incidence(tables)
     parts
 end
 
-function learn(panels)
+function learn(panels;binding=nothing)
     !isempty(panels) && all(p->Set(keys(p))==Set(["frame","arms"]) &&
         all(a->Set(keys(a))==Set(["command","frames"]) && first(a["command"])==6,p["arms"]),panels) ||
         error("Unexpected training fields")
@@ -100,11 +100,13 @@ function learn(panels)
     charts=NamedTuple[]
     rules=NamedTuple[]
     for shape in shapes
+        isnothing(binding) || shape==binding.shape || continue
         candidates=get(domains,geometry(shape),Key[])
         isempty(candidates) && continue
         origins=sort!(unique(G.Point[c.origin for t in tables for c in get(t.classes,shape,NamedTuple[])]))
         readings=NamedTuple[]
         for key in sort!(candidates)
+            isnothing(binding) || key==binding.key || continue
             rows=NamedTuple[]
             support=Int[]
             indices=0
