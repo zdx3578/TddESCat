@@ -220,6 +220,7 @@ include("GeneratedUtility.jl")
 include("GeneratedHandoffs.jl")
 include("GeneratedOutcomes.jl")
 include("GeneratedPurposes.jl")
+include("GeneratedConditional.jl")
 include("GeneratedSettlement.jl")
 end
 

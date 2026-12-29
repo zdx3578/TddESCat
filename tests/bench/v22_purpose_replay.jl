@@ -55,7 +55,8 @@ function episode(initial)
         old=build()
         alternate=nothing
         if !isnothing(old.offer) && old.offer.kind=="prepare"
-            context=G.purpose_context(groups,[Tuple(Int.(h)) for h in request["protected"]])
+            mode=get(request,"conditional",false) ? G.conditional_context : G.purpose_context
+            context=mode(groups,[Tuple(Int.(h)) for h in request["protected"]])
             trial=build(;purpose=context)
             trial.reads==old.reads || error("Used a different prefix")
             alternate=(;trial.purpose,trial.offer,row=ballot_row(trial,commands))
@@ -69,7 +70,7 @@ function episode(initial)
             removed=Set{String}(payment["exclude"])
             issubset(removed,keys(groups)) || error("Future or unrelated qualification")
             admitted=Dict(k=>v for (k,v) in groups if k ∉ removed)
-            revised=build(;purpose=G.purpose_context(admitted,context.holds))
+            revised=build(;purpose=mode(admitted,context.holds))
             old.reads==revised.reads || error("Withdrawal changed M2's prefix")
             emit((;revised.purpose,revised.offer,row=ballot_row(revised,commands)))
             payment=T.parse_json(readline())

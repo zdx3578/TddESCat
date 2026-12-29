@@ -9,6 +9,7 @@ from scripts.v22_generated_routes import (
     inverse_image, rebuild_guards, scope_of, use_key, verify_subgoal,
 )
 from scripts.v22_operational import action, digest, legal, require
+from tests.bench.v22_conditional_proof import completion
 from tests.bench.v22_purpose_review import assessment, assignment, protected
 
 
@@ -103,7 +104,7 @@ def denials(binding, events):
         yield dict(exclude=list(refs), targets=targets)
 
 
-def review(decision, prior, book, samples, events, alternate):
+def review(decision, prior, book, samples, events, alternate, *, conditional=False):
     issue = decision["generated_route"]
     candidate, claim = alternate["offer"], alternate["purpose"]
     current = issue["offer"]
@@ -118,6 +119,7 @@ def review(decision, prior, book, samples, events, alternate):
     original = dict(decision, generated_route=dict(issue, answered=issue.get("answered", [])))
     ordered = preparations(book, original, frame, menu, samples, projections, prefix)
     options, labs, reasons = [], [], Counter()
+    pending = {}
     reads = set(issue["reads"])
     observed = {s.event: events[s.event] for s in samples}
 
@@ -129,15 +131,27 @@ def review(decision, prior, book, samples, events, alternate):
         if (any([x, y] in e["members"] and v != e["value"] for x, y, v in holds)
                 or not protected(table, holds)):
             return "preserve"
-        if not p["safety"][0]:
+        provisional = not p["safety"][0]
+        if provisional and (not conditional or p["safety"][1] or not p["safety"][2]):
             return "conditional"
         caller = plan["caller"]
         sites = [x+1+y*frame.shape[1] for x, y in e["members"]]
         _, witnesses, _ = rebuild_guards(frame, samples, caller, sites, e["prior"], e["value"])
         wanted = [[x, y, e["prior"]] for x, y in e["members"] if frame[y, x] != e["prior"]]
-        roles = [(p["command"], joint_inputs(table, wanted+plan["holds"])), (caller, e["sources"])]
+        if provisional:
+            evidence = completion(p, frame, table, wanted, holds, samples, witnesses)
+            if evidence is None:
+                return "conditional"
+            first = evidence["supports"]
+        else:
+            first = joint_inputs(table, wanted+plan["holds"])
+        roles = [(p["command"], first), (caller, e["sources"])]
         roles.extend((caller, [w["counterexample"]]) for w in witnesses)
         match = support(roles, observed, reads)
+        if provisional:
+            if match:
+                pending[p["scope"]] = match, evidence
+            return "conditional"
         if not match:
             return "unconfirmed"
         options.append((p, match))
@@ -160,12 +174,21 @@ def review(decision, prior, book, samples, events, alternate):
                     labs.append((p, match))
     kind = "advance" if options else "experiment" if labs else "abstain"
     q, basis = options[0] if options else max(labs, key=lambda t: t[0]["rank"], default=(None, None))
+    conditional_rows = [p for p in ordered if p["scope"] in pending] if not options else []
+    change = {}
+    if conditional_rows:
+        change = dict(previous=q["scope"] if q else None, previous_kind=kind)
+        kind = "conditional"
+        q = conditional_rows[0]
+        basis, change["completion"] = pending[q["scope"]]
+        change["missing_terminal"] = assessment(q["effect"], frame)[1]
     key = q["scope"] if q else None
     wanted = assessment(q["effect"], frame)[1] if options else 0
     expected = dict(reason=reason, selection=kind, present=have, missing=missing, prior=current["scope"],
-                    removed=current["scope"] if key != current["scope"] else None, options=len(options or labs),
+                    removed=current["scope"] if key != current["scope"] else None,
+                    options=len(options or conditional_rows or labs),
                     independent=basis["witnesses"] if basis else [], groups=basis["groups"] if basis else [],
-                    admitted=wanted, replacement=key, control=False, protected=holds)
+                    admitted=wanted, replacement=key, control=False, protected=holds, **change)
     require(digest(expected) == digest(claim) and bool(candidate) == bool(q)
             and bool(alternate["row"]) == bool(candidate), "incorrect priority, witness, or restoration")
     if candidate:
@@ -173,7 +196,7 @@ def review(decision, prior, book, samples, events, alternate):
         require(candidate["scope"] == key and candidate["fresh"] == (key not in book.paid)
                 and candidate["opened"] is None and candidate["proof"] not in book.failed,
                 "ineligible consumer or altered priority")
-        if options:
+        if options or conditional_rows:
             require(candidate["kind"] == "prepare" and candidate["trial"] is None, "wrong use of preparation")
             verify_subgoal(candidate["plan"], candidate["effect"], list(cmd), frame, samples, projections[cmd])
             inverse_image(candidate["plan"], candidate["effect"], frame, samples, set(available), projections, prefix)
@@ -181,5 +204,9 @@ def review(decision, prior, book, samples, events, alternate):
             require(candidate["kind"] == "experiment" and candidate["plan"] is None
                     and candidate["effect"] == q["effect"], "not the selected reader")
             book.experiment(candidate)
-    return dict(reasons=dict(reasons), better=len(options), experiments=len(labs),
-                binding=basis, cuts=cuts(basis) if basis else None)
+    result = dict(reasons=dict(reasons), better=len(options), experiments=len(labs),
+                  binding=basis, cuts=cuts(basis) if basis else None)
+    if conditional:
+        result["conditional"] = [dict(scope=p["scope"], command=p["command"], caller=p["plan"]["caller"],
+                                      completion=pending[p["scope"]][1]) for p in conditional_rows]
+    return result
