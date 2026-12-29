@@ -23,6 +23,7 @@ from scripts.v14_public_prefix import (
 from scripts.v18_resume_settlement import settled_counts
 from scripts.v21_scoped_claims import receipt_root
 from scripts.v22_authority import AuthorityAudit
+from scripts.v22_case_review import review_cases
 from scripts.v22_commitment import audit_unsent, failure_rows
 from scripts.v22_effect_metrics import EVIDENCE as METRICS
 from scripts.v22_health import History, identity, rate, require
@@ -982,7 +983,18 @@ def verify_batch_charges(batch, seal, rows):
             and batch["charged_actions"] == actions+earlier, "75 incomplete batch ledger")
 
 
-def verify_collection(root, rows, *, launch=None):
+def _review_attempt(work):
+    game, root, seal, digest = work
+    raw = read_public_file(root, f"checks/{game}/status.json")[0]
+    require(sha256(raw).hexdigest() == digest, "75 changed game report during review "+game)
+    row = json.loads(raw)
+    del raw
+    require(row["game"] == game and read(root, f"checks/{game}/health.json") == row["health"],
+            "75 replaced game report "+game)
+    return dict(game=game, attempts=verify_attempt(root, row, seal))
+
+
+def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     """Final independent closure, outside the immutable in-game health snapshot."""
     root = Path(root).resolve(strict=True)
     manifest = read(root, "manifest.json")
@@ -1003,12 +1015,16 @@ def verify_collection(root, rows, *, launch=None):
             "75 open batch or changed closing seal")
     require(evidence_batch(persisted), "75 missing independent game readings")
     verify_batch_charges(read(root, "checks/batch/summary.json"), seal, persisted)
-    attempts = []
+    work = []
     for row in persisted:
         game = row["game"]
-        require(read(root, f"checks/{game}/status.json") == row
-                and read(root, f"checks/{game}/health.json") == row["health"], "75 replaced game report "+game)
-        attempts.extend(verify_attempt(root, row, seal))
+        raw = read_public_file(root, f"checks/{game}/status.json")[0]
+        require(json.loads(raw) == row, "75 replaced game report "+game)
+        work.append((game, root, seal, sha256(raw).hexdigest()))
+        del raw
+    del persisted
+    completed_reviews = review_cases(root/"captures", work, _review_attempt, jobs, journal)
+    attempts = [a for result in completed_reviews for a in result["attempts"]]
     require(len({tuple(a["service"]) for a in attempts}) == len(attempts), "75 reused native process")
     completed = sum(a["complete"] for a in attempts)
     traced = sum(a["traced_actions"] for a in attempts)

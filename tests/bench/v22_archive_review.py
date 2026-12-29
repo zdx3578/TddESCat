@@ -11,6 +11,7 @@ from scripts import v22_health_review, v22_reflection, v22_review_timing, v22_wi
 from scripts.v14_public_prefix import open_public_file, read_public_file
 from scripts.v21_capture_identity import file_digest, verifier_identity
 from scripts.v21_public25 import aggregate as aggregate_native, inspect_case
+from scripts.v22_case_review import source_bytes
 from scripts.v22_evidence_effects import verified_build, verify_attempt
 from scripts.v22_health import require
 from scripts.v22_receipts import aggregate, inspect
@@ -167,14 +168,7 @@ def _check_charges(census, attempts):
 def _estimate(work):
     """Schedule long replays first using file sizes only. The published order remains unchanged."""
     root, _, _, _, game, _ = work
-    case = root / "captures" / game / game
-    total = 0
-    for attempt in (case, case / "transport-retry"):
-        for name in ("decisions", "checks", "predictions"):
-            directory = attempt / "public" / name
-            if directory.resolve() == directory and directory.is_dir():
-                total += sum(path.lstat().st_size for path in directory.glob("*.json"))
-    return total
+    return source_bytes(root / "captures", game)
 
 
 def _summarize(dest, results):

@@ -495,6 +495,7 @@ PYTHON_PROBES = {
     "test_v22_self_effects.": (65,),
     "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
+    "test_v22_case_review.": (75,),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),
@@ -1314,9 +1315,26 @@ def public_batch(root, kind, status, record, destination):
         "show", launch["commit"]+":scripts/v22_acceptance.py")
     require(("collection_evidence" in summary) == closed, "unbound independent collection")
     if closed:
+        from scripts.v22_case_review import source_bytes, verify_schedule
         from scripts.v22_evidence_effects import verify_collection
+        workers = status["workers"]
+        current = b'extra["closed_reviews"]' in git("show", launch["commit"]+":scripts/v22_acceptance.py")
+        require(type(workers) is int and workers > 0 and
+                ("closed_reviews" in summary) == (current and workers > 1), "unbound closed review schedule")
+        if current and workers > 1:
+            stamps = summary["closed_reviews"]
+            require(set(stamps) == {"native", "attempts"}
+                    and json.loads(evidence_file(root, "checks/manifest.json")[1])["workers"] == workers,
+                    "changed closed review worker count")
+            sizes = {game: source_bytes(root/"captures", game) for game in games}
+            previous = status["started_ns"]
+            for key, path in (("native", "checks/batch/native-review.json"), ("attempts", "checks/attempt-review.json")):
+                address, raw = evidence_file(root, path, stamps[key])
+                require(address == stamps[key], "missing closed review seal")
+                previous = verify_schedule(json.loads(raw), sizes, workers, manifest["config"]["resources"],
+                                           previous, status["ended_ns"])
         expected = json.loads(evidence_file(root, "checks/collection-evidence.json", summary["collection_evidence"])[1])
-        require(expected == verify_collection(root, checks, launch=launch) and expected["status"] == "verified",
+        require(expected == verify_collection(root, checks, launch=launch, jobs=workers) and expected["status"] == "verified",
                 "missing or different evidence collection")
         record((75,), ["independent"], seal=summary["collection_evidence"], readings=expected["rates"])
     if version is not None:

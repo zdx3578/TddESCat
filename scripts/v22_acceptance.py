@@ -180,7 +180,7 @@ def admission_limit(policy, available, jobs):
     return min(jobs, max(1, (room - (peak - ordinary)) // ordinary))
 
 
-def dispatch_public(pool, work, jobs, policy, journal):
+def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
     """Recheck RAM before refilling the pool. A slow audit keeps its worker and its original budget."""
     results, pending = [None] * len(work), {}
     index, previous = 0, None
@@ -194,10 +194,11 @@ def dispatch_public(pool, work, jobs, policy, journal):
             if state != previous:
                 log["decisions"].append(dict(time_ns=time_ns(), available=available, limit=limit,
                                              active=len(pending), start=[w[0] for w in work[index:index+count]]))
-                save(journal, log)
+                if journal is not None:
+                    save(journal, log)
                 previous = state
             for i in range(index, index+count):
-                pending[pool.submit(run_game, work[i])] = i
+                pending[pool.submit(run_game if reviewer is None else reviewer, work[i])] = i
             index += count
         if not pending:
             # No worker can signal memory returning from another batch.
@@ -211,7 +212,9 @@ def dispatch_public(pool, work, jobs, policy, journal):
             require(row["game"] == work[i][0], "Misrouted collection result")
             results[i] = row
             log["completed"].append(row["game"])
-        if done:
+            if reviewer is not None:
+                log.setdefault("review_costs", {})[row["game"]] = row["cost"]
+        if done and journal is not None:
             save(journal, log)
     return results
 
@@ -306,7 +309,7 @@ def public(context, seal, dispatch_history=None):
     closing = context.identity()["launch"]
     save(directory/"collection-end.json", dict(ending=closing, rows=rows))
     require(seal == closing, "Production build changed during collection")
-    passed = batch(directory, report/"batch")
+    passed = batch(directory, report/"batch", jobs=context.jobs)
     planned = len(rows)*seal["budget"]
     original = json.loads((report/"batch/summary.json").read_bytes())
     audited = [r["receipts"] for r in rows if "receipts" in r]
@@ -324,7 +327,8 @@ def public(context, seal, dispatch_history=None):
     require(all("health" in row and "review_latency" in row for row in rows), "Missing per-step health verification")
     save(report/"review-latency.json", v22_review_timing.batch(report, rows))
     from scripts.v22_evidence_effects import verify_collection
-    closing_evidence = verify_collection(context.output, rows, launch=seal)
+    closing_evidence = verify_collection(context.output, rows, launch=seal, jobs=context.jobs,
+                                         journal=report/"attempt-review.json")
     save(report/"collection-evidence.json", closing_evidence)
     require(closing_evidence["status"] == "verified", "Missing or incomplete official attempts")
     health = v22_health_review.batch_health(rows, formal=True)
@@ -339,13 +343,17 @@ def public(context, seal, dispatch_history=None):
         for game, r in original["games"].items()})
     require(not lengths["incomplete"] and lengths["charged"] == original["charged_actions"]
             and lengths["selected"] == totals["actions"], "Inconsistent per-game horizons")
+    extra = {}
+    if context.jobs > 1:
+        extra["closed_reviews"] = dict(native=file_digest(report/"batch/native-review.json"),
+                                       attempts=file_digest(report/"attempt-review.json"))
     return dict(summary="checks/batch/summary.json", games=len(rows), planned_actions=planned,
                 actual=original["charged_actions"], selected=totals["actions"], wins=original["wins"],
                 full_horizon=lengths["full_horizon"], lengths=lengths, opportunities=totals["plans"],
                 comparison="checks/receipts.json", reflection=overview, window_archives=original["window_archives"],
                 review_latency=file_digest(report/"review-latency.json"),
                 collection_evidence=file_digest(report/"collection-evidence.json"),
-                step_health=file_digest(report/"health.json"))
+                step_health=file_digest(report/"health.json"), **extra)
 
 
 def run(args):
