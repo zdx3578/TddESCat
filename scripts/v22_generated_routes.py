@@ -46,9 +46,13 @@ def use_key(command, effect):
                    sorted(set(tuple(x) for x in effect["guards"]))])
 
 
-def frozen_effects(samples, frame, command):
+def frozen_effects(samples, frame, command, *, prefix=None, focus=None):
     """Recover the decision table using the independent raw-history reader."""
-    prefix = Prefix(samples, frame, command)
+    if prefix is None:
+        prefix = Prefix(samples, frame, command)
+    elif prefix.command != command:
+        prefix = (prefix.with_command(command) if hasattr(prefix, "with_command")
+                  else Prefix(samples, frame, command))
     last = next((i for i in reversed(range(len(samples))) if samples[i].command == command), None)
     predictions = {}
 
@@ -62,6 +66,8 @@ def frozen_effects(samples, frame, command):
                                 rivals=sorted(set(evidence)-{value}))
 
     for sites, values in prefix.groups():
+        if focus is not None and focus.isdisjoint(sites):
+            continue
         old = int(prefix.current[sites[0]-1])
         if any(prefix.current[i-1] != old for i in sites):
             continue
@@ -85,6 +91,8 @@ def frozen_effects(samples, frame, command):
         if kinds and set(kinds) != {old}:
             declare(sites, 0, old, min(kinds) if main is None else main, path, kinds)
     for sites, words in prefix.groups(phase=True):
+        if focus is not None and focus.isdisjoint(sites):
+            continue
         status, path, active, _, _ = prefix.query(words)
         if status != "known" or not words[active[0]]:
             continue
@@ -210,6 +218,67 @@ def verify_subgoal(plan, effect, command, frame, samples, table):
                 and r.items() <= complete.items() for r in rows.values()), "unsafe command projection")
 
 
+def inverse_image(plan, effect, frame, samples, commands, projections, prefix):
+    """Independently recover the whole finite preimage, not just the chosen arm.
+
+    Commands never observed in this prefix share their query result. Only
+    member and guard groups can influence this inverse image.
+    """
+    required = {(x, y): v for x, y, v in plan["wanted"]}
+    holds = {(x, y): v for x, y, v in plan["holds"]}
+    complete = required | holds
+    focus = {x+1+y*frame.shape[1] for x, y in complete}
+    seen = {tuple(row.command) for row in samples}
+    groups = defaultdict(list)
+    for c in commands:
+        groups[c if c in seen else None].append(c)
+    support = defaultdict(set)
+    rows, blocked = {}, set()
+    for k, peers in groups.items():
+        table = next((projections[c] for c in peers if c in projections), None)
+        if table is None:
+            table = frozen_effects(samples, frame, list(peers[0]), prefix=prefix, focus=focus)
+        evidence = defaultdict(dict)
+        for item in table.values():
+            for x, y in item["members"]:
+                if (x, y) not in complete:
+                    continue
+                for answer in item["evidence"]:
+                    value = answer["value"]
+                    if (x, y) in holds and value != holds[x, y]:
+                        blocked.add(k)
+                    if item["phase"]:
+                        continue
+                    if required.get((x, y)) == value:
+                        support[x, y].add(k)
+                    for event in answer["sources"]:
+                        evidence[event][x, y] = value
+        rows[k] = evidence
+    # Ineligible rows do not contribute an uncovered guard or acquire
+    # universal status from an empty set of observed successors.
+    anchor = min(required, key=lambda pt: len(support[pt]))
+    result = {key: [] for key in ("candidates", "blocked", "possible", "unknown", "universal")}
+    origins = set(effect["sources"])
+    for k in support[anchor]:
+        peers = groups[k]
+        if k in blocked:
+            result["blocked"].extend(peers)
+            continue
+        values = rows[k].values()
+        if any(required.items() <= row.items() for row in values):
+            result["candidates"].extend(peers)
+            origins.update(rows[k])
+        if any(complete.items() <= row.items() for row in values):
+            result["possible"].extend(peers)
+        if values and all(complete.items() <= row.items() for row in values):
+            result["universal"].extend(peers)
+        if not values or any(row.items() < complete.items() for row in values):
+            result["unknown"].extend(peers)
+    require(tuple(plan["caller"]) in commands and plan["sources"] == sorted(origins)
+            and all(plan[key] == [list(c) for c in sorted(peers)] for key, peers in result.items()),
+            "changed command domain, partial witnesses or preimage")
+
+
 class RouteReview:
     """An independent state machine. Only verified, issued events enter its history."""
 
@@ -219,11 +288,27 @@ class RouteReview:
         self.reset()
 
     def reset(self):
+        self.anchor = None
         self.live = None
         self.failed = set()
         self.paid = set()
         self.pending = {}
         self.stats = defaultdict(lambda: dict(closed=0, used=0, avoided=0, events=[]))
+
+    def align(self, samples, decision, before):
+        """Mirror the contiguous admissible suffix before the new result is paid."""
+        domain = decision.get("operational_domain") or {}
+        if "events" in domain and not domain.get("stamp", {}).get("locked"):
+            available = set(domain["events"])
+            removed = next((j+1 for j in reversed(range(len(samples)))
+                            if samples[j].event not in available), 0)
+            if removed:
+                samples = samples[removed:]
+        anchor = samples[0].before if samples else before
+        if self.anchor is not None and self.anchor != anchor:
+            self.reset()
+        self.anchor = anchor
+        return samples
 
     def experiment(self, offer):
         trial, effect = offer["trial"], offer["effect"]
@@ -265,11 +350,12 @@ class RouteReview:
         require({tuple(r["command"]) for r in claimed} == needed and len(needed) == len(claimed),
                 "missing precommitted arm")
         projections = {}
+        prefix = Prefix(samples, frame, selected)
         for row in claimed:
             c = row["command"]
             require(row["before"] == before and legal(c, frame, menu) and c[0] in range(1, 7),
                     "unavailable complete command")
-            expected = frozen_effects(samples, frame, c)
+            expected = frozen_effects(samples, frame, c, prefix=prefix)
             actual = {r["id"]: r for r in row["effects"]}
             require(actual == expected and len(actual) == len(row["effects"]), "changed member prediction or evidence")
             projections[tuple(c)] = expected
@@ -292,6 +378,10 @@ class RouteReview:
                 require(issue["plans"] > 0 and issue["joins"]["reachable"] == issue["plans"],
                         "missing preparatory paths")
                 verify_subgoal(offer["plan"], e, command, frame, samples, source)
+                if issue["served"]:
+                    ranked = {action(row["action"]) for row in decision["candidates"]}
+                    admitted = {c for c in ranked if 1 <= c[0] <= 6 and legal(c, frame, menu)}
+                    inverse_image(offer["plan"], e, frame, samples, admitted, projections, prefix)
             else:
                 require(source.get(e["id"]) == e, "caller never forecast this outcome")
                 if kind == "continue":
@@ -348,6 +438,7 @@ class RouteReview:
                 self.reset()
             return None
         frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
+        samples = self.align(samples, decision, event["before_ref"])
         projections = self.validate(event, decision, check, frame, prior["available_actions"], samples)
         selected = issue["selected"]
         plan = paired_request(event, issue, frame, projections, step, prefix)
@@ -409,16 +500,34 @@ class RouteReview:
                    unread=sum(c["matched"] is None for c in checks), damage=len(damage),
                    outside=outside, error=error, progress=progress, reused=len(reused),
                    avoided=sum(c["avoided"] for c in reused), closed=len(closed), pending=len(self.pending),
-                   pair=plan and plan["id"], withdrawn=withdrawn, menu=prior["available_actions"])
+                   pair=plan and plan["id"], mode=plan and plan["mode"],
+                   offered=issue["offer"] and issue["offer"]["command"], boundary=boundary,
+                   pending_by_action=Counter(r["command"][0] for r in self.pending.values()),
+                   withdrawn=withdrawn, menu=prior["available_actions"])
         self.issued.append(row)
         return row
 
 
 def paired_request(event, issue, frame, projections, step, prefix):
-    """One frozen request per paid change. An unchanged pixel is an explicit baseline."""
-    if not issue["served"] or not issue["changed"] or issue["without"][0] == 7:
+    """Freeze both arms on the same opportunity, including an unchanged choice.
+
+    For a declined proposal the learner's command belongs to the alternative
+    arm only. Matching commands can check reproducibility but never direction.
+    """
+    offer, selected, without = issue["offer"], issue["selected"], issue["without"]
+    if not offer or not without or without[0] == 7:
         return None
-    offer, selected, other = issue["offer"], issue["selected"], issue["without"]
+    offered = offer["command"]
+    require((selected != without) is issue["changed"] and (not issue["served"] or selected == offered),
+            "changed offer was not paid")
+    if selected != offered:
+        other = offered
+        arm = "alternative"
+        mode = "indirect" if issue["changed"] else "retained"
+    else:
+        other = without
+        arm = "selected"
+        mode = ("changed" if issue["served"] else "indirect") if issue["changed"] else "replicated"
     a, b = projections[tuple(selected)], projections[tuple(other)]
     focal = offer["effect"]
     # Output probes with a nonfinal time window cannot stand for endpoint control.
@@ -434,18 +543,21 @@ def paired_request(event, issue, frame, projections, step, prefix):
     protected = [list(q) for q in sorted({tuple(q) for q in guards if tuple(q[:2]) not in target})]
     left = render(frame, a.values())
     right = render(frame, b.values())
-    goals = [[x, y, int(frame[y, x]), expected, int(right[y, x])] for x, y, expected in targets]
+    goals = [[x, y, int(frame[y, x]), expected if selected == offered else int(left[y, x]),
+              expected if other == offered else int(right[y, x])] for x, y, expected in targets]
+    proposed = left if arm == "selected" else right
     require(goals and len(goals) == len(target), "lost joint target members")
 
     def compressed(f):
         return [[int(x), int(y), int(f[y, x])] for y, x in zip(*np.where(f != frame), strict=True)]
 
     task = dict(step=step, prefix=prefix, before=issue["before"], selected=selected, alternative=other,
+                mode=mode, served=issue["served"], generated_arm=arm, without=without,
                 goals=goals, holds=protected, kind=offer["kind"], family=offer["scope"], proof=offer["proof"],
                 command=event["command_ref"], decision_sha256=event["dispatch"]["decision_sha256"],
                 predicted=dict(selected=compressed(left), alternative=compressed(right)),
                 separates=any(a != b for x, y, old, a, b in goals),
-                proposal_matches=all(expected == left[y, x] for x, y, expected in targets))
+                proposal_matches=all(expected == proposed[y, x] for x, y, expected in targets))
     return dict(task, id=digest(task))
 
 
@@ -458,6 +570,8 @@ def summary(rows):
                       closed=r["closed"], reused=r["reused"], avoided=r["avoided"], progress=r["progress"],
                       withdrawn=int(bool(r["withdrawn"])), exact=int(r["error"] == 0),
                       outside=r["outside"] or 0, scoped=int(r["outside"] is not None))
+        if r["mode"]:
+            counts["paired_"+r["mode"]] += 1
         if r["kind"]:
             counts.update({"offered_"+r["kind"]: 1, "paid_"+r["kind"]: int(r["served"]),
                            "changed_"+r["kind"]: int(r["changed"])})
@@ -466,6 +580,37 @@ def summary(rows):
     if observations:
         counts["pending_at_end"] = observations[-1]["pending"]
     return counts
+
+
+def by_action(rows):
+    """Attribute a declined proposal to its own command, never to the winner."""
+    results = {}
+    for code in range(1, 8):
+        selected = [row for row in rows if row.get("generated_route")
+                    and row["generated_route"]["selected"][0] == code]
+        scores = summary(selected)
+        for key in list(scores):
+            if key.startswith("offered_"):
+                del scores[key]
+        scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
+                      no_answer=0, incomparable=0, declined=0, excluded=0)
+        results[code] = scores
+    for row in rows:
+        audit = row.get("generated_route")
+        if not audit:
+            continue
+        for code in audit["menu"]:
+            results[code].update(menus=1, excluded=int(code == 7))
+        if audit["offered"]:
+            results[audit["offered"][0]].update(offers=1, declined=int(not audit["served"]),
+                                                **{"offered_"+audit["kind"]: 1})
+        boundary = audit["boundary"] != "continuous"
+        results[audit["selected"][0]].update(incomparable=int(boundary),
+            no_answer=int(not boundary and audit["checks"] == audit["unread"]))
+    last = (rows[-1].get("generated_route") or {}) if rows else {}
+    for code, counts in results.items():
+        counts["pending_at_end"] = last.get("pending_by_action", {}).get(code, 0)
+    return results
 
 
 def totals(parts):

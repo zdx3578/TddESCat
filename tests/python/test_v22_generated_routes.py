@@ -74,6 +74,22 @@ class GeneratedRouteChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "guard"):
             verify_subgoal(plan, effect, ONE, self.frame, self.samples[:2], self.pred)
 
+    def test_invalid_predecessor_opens_a_new_observation_domain(self):
+        audit = RouteReview()
+        audit.align(self.samples, {}, "e3")
+        audit.pending["one"] = dict(event="e1")
+        audit.issued.append(dict(event="e2"))
+        enabled = dict(operational_domain=dict(events=["e1", "e2", "e3"]))
+        self.assertEqual(audit.align(self.samples, enabled, "e3"), self.samples)
+        self.assertIn("one", audit.pending)
+        retired = dict(operational_domain=dict(events=["e1", "e3"]))
+        self.assertEqual(audit.align(self.samples, retired, "e3"), self.samples[2:])
+        self.assertEqual(audit.anchor, "e2")
+        self.assertNotIn("one", audit.pending)
+        self.assertEqual(audit.issued, [dict(event="e2")])
+        self.assertEqual(audit.align(self.samples, dict(operational_domain=dict(events=[])), "e3"), [])
+        self.assertEqual(audit.anchor, "e3")
+
     def test_no_future_frame(self):
         forecast = dict(command=ONE, effects=[dict(self.effect, phase=2)])
         issue = dict(selected=ONE, predictions=[forecast])
@@ -104,15 +120,27 @@ class GeneratedRouteChecks(unittest.TestCase):
 
     def test_sealed_alternative_never_takes_answer(self):
         event = dict(command_ref="c", dispatch=dict(decision_sha256="d"))
-        proposal = dict(kind="prepare", effect=self.effect, plan=self.plan, scope="s", proof="v")
+        proposal = dict(kind="prepare", command=ONE, effect=self.effect, plan=self.plan, scope="s", proof="v")
         issue = dict(offer=proposal, served=True, changed=True, selected=ONE, without=TWO, before="e3")
         answers = {tuple(ONE): self.pred, tuple(TWO): {}}
         plan = paired_request(event, issue, self.frame, answers, 4, "frozen")
         self.assertEqual(plan["goals"], [[0, 0, 1, 2, 1], [1, 0, 1, 2, 1]])
         self.assertEqual(plan["holds"], [[2, 0, 3]])
         self.assertTrue(plan["separates"])
-        for altered in (dict(issue, changed=False), dict(issue, served=False), dict(issue, without=[7, -1, -1])):
+        self.assertEqual((plan["mode"], plan["generated_arm"]), ("changed", "selected"))
+        for altered in (dict(issue, offer=None), dict(issue, without=[7, -1, -1]),
+                        dict(issue, offer=dict(proposal, effect=dict(self.effect, phase=1)))):
             self.assertIsNone(paired_request(event, altered, self.frame, answers, 4, "frozen"))
+        retained = dict(issue, selected=TWO, changed=False, served=False)
+        declined = paired_request(event, retained, self.frame, answers, 4, "frozen")
+        self.assertEqual((declined["mode"], declined["generated_arm"]), ("retained", "alternative"))
+        self.assertEqual(declined["goals"], [[0, 0, 1, 1, 2], [1, 0, 1, 1, 2]])
+        self.assertFalse(declined["served"])
+        self.assertEqual(declined["alternative"], ONE)
+        repeated = paired_request(event, dict(issue, changed=False, without=ONE), self.frame, answers, 4, "frozen")
+        self.assertEqual(repeated["mode"], "replicated")
+        self.assertEqual(repeated["goals"], [[0, 0, 1, 2, 2], [1, 0, 1, 2, 2]])
+        self.assertFalse(repeated["separates"])
 
 
 class GeneratedPairs(unittest.TestCase):
@@ -123,7 +151,7 @@ class GeneratedPairs(unittest.TestCase):
         self.history = [dict(command="reset", event="e0", response=self.initial),
                         dict(command="c1", prefix="p", event="e1", response=self.replies["selected"],
                              decision="d", action=ONE, step=1)]
-        offer = dict(kind="prepare", plan=dict(wanted=[[0, 0, 2], [1, 0, 2]], holds=[[2, 0, 3]]),
+        offer = dict(kind="prepare", command=ONE, plan=dict(wanted=[[0, 0, 2], [1, 0, 2]], holds=[[2, 0, 3]]),
                      scope="s", proof="v", effect=dict(phase=0))
         issue = dict(served=True, changed=True, selected=ONE, without=TWO, before="e0", offer=offer)
         event = dict(command_ref="c1", dispatch=dict(decision_sha256="d"))
@@ -131,11 +159,28 @@ class GeneratedPairs(unittest.TestCase):
         self.plan = paired_request(event, issue, screen(1), forecasts, 1, "p")
         self.arms = {k: dict(guid=k, card=k+"-card", status="aligned") for k in self.replies}
 
+    def test_an_unchanged_offered_action_is_still_counted_in_its_own_menu(self):
+        from scripts.v22_generated_routes import by_action
+        active = dict(selected=ONE, without=ONE, changed=False, served=False, kind="experiment", handoff=None,
+                      checks=0, matched=0, unread=0, damage=0, closed=0, reused=0, avoided=0, progress=0,
+                      pair="precommitted", mode="retained", withdrawn=None, error=2, outside=None,
+                      pending=0, offered=TWO, boundary="continuous", menu=[1, 2, 7], pending_by_action={})
+        scores = by_action([dict(generated_route=active)])
+        self.assertEqual((scores[1]["menus"], scores[1]["attempts"], scores[1]["no_answer"]), (1, 1, 1))
+        self.assertEqual((scores[2]["menus"], scores[2]["attempts"], scores[2]["declined"]), (1, 0, 1))
+        self.assertEqual((scores[2]["offers"], scores[2]["issued"]), (1, 0))
+        self.assertEqual((scores[7]["menus"], scores[7]["excluded"]), (1, 1))
+        self.assertEqual(scores[5]["menus"], 0)
+
     def test_reuse_only_complete_pair(self):
         from scripts.v22_generated_forks import requests
         older = [dict(prefix="p", index=1, selected=ONE, alternative=TWO)]
         row, = requests(self.history, [self.plan], older)
         self.assertEqual(row["reuse"], 0)
+        bad = dict(self.plan, predicted={"selected": [[-1, 0, 2]], "alternative": []})
+        bad["id"] = digest({k: v for k, v in bad.items() if k != "id"})
+        with self.assertRaises(ValueError):
+            requests(self.history, [bad], older)
         row, = requests(self.history, [self.plan], [])
         self.assertIsNone(row["reuse"])
         for x in (dict(self.plan, before="late"), dict(self.plan, prefix="other"),
@@ -143,17 +188,55 @@ class GeneratedPairs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 requests(self.history, [x], older)
 
+    def test_no_directional_credit_for_replicating_the_original_command(self):
+        from scripts.v22_generated_forks import compare_case, requests, statistics
+        task = dict(self.plan, alternative=ONE, mode="replicated", without=ONE, separates=False,
+                    goals=[[x, y, old, value, value] for x, y, old, value, alt in self.plan["goals"]],
+                    predicted={k: self.plan["predicted"]["selected"] for k in self.replies})
+        task["id"] = digest({k: v for k, v in task.items() if k != "id"})
+        approved, = requests(self.history, [task], [])
+        self.assertIsNone(approved["reuse"])
+        copies = dict.fromkeys(self.replies, self.replies["selected"])
+        result = compare_case("g", task, self.initial, self.arms, copies, True)
+        self.assertTrue(result["replicated"])
+        partial = compare_case("g", task, self.initial, self.arms, self.replies, True)
+        self.assertFalse(partial["replicated"])
+        summary = statistics([dict(game="g", receipts=[dict(reuse=None)], cases=[result])],
+                             dict(bootstrap_seed=3, bootstrap_replicates=10))
+        self.assertEqual(summary["by_mode"]["replicated"]["replicated"], 1)
+        self.assertEqual(summary["counts"]["directional"], 0)
+        self.assertEqual(summary["paired_games"], 0)
+        task["mode"] = "changed"
+        task["id"] = digest({k: v for k, v in task.items() if k != "id"})
+        with self.assertRaises(ValueError):
+            requests(self.history, [task], [])
+
+    def test_unserved_proposal_does_not_claim_the_real_observation(self):
+        from scripts.v22_generated_forks import compare_case, requests, statistics
+        task = dict(self.plan, mode="retained", served=False, generated_arm="alternative", without=ONE)
+        task["id"] = digest({k: v for k, v in task.items() if k != "id"})
+        requests(self.history, [task], [])
+        result = compare_case("g", task, self.initial, self.arms, self.replies, True)
+        self.assertEqual(result["own_goal"], [False, True])
+        summary = statistics([dict(game="g", receipts=[dict(reuse=None)], cases=[result])],
+                             dict(bootstrap_seed=3, bootstrap_replicates=10))
+        self.assertEqual(summary["by_mode"]["retained"]["alternative_only"], 1)
+        self.assertEqual(summary["by_mode"]["retained"]["served"], 0)
+        self.assertEqual(summary["by_mode"]["changed"]["planned"], 0)
+
     def test_two_arms_external_progress_and_reversal(self):
         from scripts.v22_generated_forks import compare_case
         def verdict():
             return compare_case("anonymous", self.plan, self.initial, self.arms, self.replies, True)
         yes = verdict()
         self.assertTrue(yes["joint"] and yes["exact"] and yes["pure"])
+        self.assertEqual((yes["members"], yes["protected"], yes["guard_visits"]), (2, 1, [1, 1]))
         self.assertEqual(yes["outside"], [0, 0])
         self.replies["selected"]["frame"].insert(0, screen(2, 5).tolist())
         lost = verdict()
         self.assertTrue(lost["joint"] and not lost["safe"] and lost["exact"])
         self.assertEqual(lost["damage"], [[[1, 2, 0, 3, 5]], []])
+        self.assertEqual(lost["guard_visits"], [2, 1])
         self.replies["selected"]["frame"] = [screen(2, 4).tolist()]
         beyond = verdict()
         self.assertTrue(beyond["joint"] and not beyond["exact"] and not beyond["pure"])
