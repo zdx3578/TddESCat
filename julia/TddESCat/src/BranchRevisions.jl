@@ -169,7 +169,58 @@ function bind_shape(b,wanted)
     nothing
 end
 
-function correct(b,observations)
+# Align output fibres at two values of one argument. Every partial one-to-one
+# relation on a finite set admits a permutation extension. A missing target
+# has a unique image iff just one codomain element remains unused.
+function transport(b,q,f,axis)
+    length(b.fields)==2 && axis in (1,2) && length(q)==length(first(b.rows)) || return
+    a,z=b.fields[axis],b.fields[3-axis]
+    x=lookup(q,f,a)
+    context=lookup(q,f,z)
+    -1 in (x,context) && return
+    slices=Dict{Int,Dict{Int,Int}}()
+    alphabet=Set{Int}()
+    for (row,image,y) in zip(b.rows,b.raw,b.labels)
+        first(row)==first(q) || continue
+        get!(Dict{Int,Int},slices,lookup(row,image,a))[lookup(row,image,z)]=y
+        push!(alphabet,y)
+    end
+    haskey(slices,x) && !haskey(slices[x],context) || return
+    goal=slices[x]
+    images=Set{Int}()
+    for s in values(slices)
+        haskey(s,context) || continue
+        left=Dict{Int,Int}()
+        right=Dict{Int,Int}()
+        consistent=true
+        for (k,y) in s
+            haskey(goal,k) || continue
+            w=goal[k]
+            if get!(left,y,w)!=w || get!(right,w,y)!=y
+                consistent=false
+                break
+            end
+        end
+        consistent && !isempty(left) || continue
+        if haskey(left,s[context])
+            push!(images,left[s[context]])
+        else
+            union!(images,setdiff(alphabet,keys(right)))
+        end
+        length(images)>1 && return
+    end
+    length(images)==1 ? only(images) : nothing
+end
+
+function forecast(c,b,rule,q,f)
+    haskey(rule,:transport) || return predict(c,q,f)
+    axis=rule.transport
+    value=transport(b,q,f,axis)
+    isnothing(value) && (value=predict(c,q,f).value)
+    (;value,read=[b.fields[axis],b.fields[3-axis]])
+end
+
+function correct(b,observations;parent=nothing)
     isempty(observations) && return
     any(o->isnothing(last(o)),observations) && return
     function select(v,shape)
@@ -180,6 +231,13 @@ function correct(b,observations)
     end
     first=select(b,Int[])
     !isnothing(first) && return first
+    if !isnothing(parent) && length(b.fields)==2
+        c=compile_reader(b,parent)
+        for axis in (1,2)
+            r=(;program=parent,shape=Int[],transport=axis)
+            all(forecast(c,b,r,q,f).value==y for (q,f,y) in observations) && return r
+        end
+    end
     length(b.fields)<3 || return
     seen=Set{Vector{Int}}()
     for p in probes(b)
@@ -204,6 +262,8 @@ function issue!(book,rule,support,at;parent=nothing,generation=1)
     m=length(rule.program)
     1<=m<=3 && sort(abs.(rule.program))==collect(1:m) && last(rule.program)>0 ||
         throw(ArgumentError("Invalid refinement"))
+    !haskey(rule,:transport) || (rule.transport in (1,2) && m==2 && isempty(rule.shape)) ||
+        throw(ArgumentError("Invalid transport"))
     # Separate the graph rewrite for binding the fields from the positions
     # where its compiled classifier may return before the final join.
     old=T.revision_term(T.Slot(0),1:m-1)
@@ -225,7 +285,7 @@ function generation!(book,issuer,b,reader,events,at)
     problem=bind_shape(b,rule.shape)
     isnothing(problem) && return (;status=:unbound,value=nothing,receipt=nothing)
     c=compile_reader(problem,rule.program)
-    historical=all(predict(c,x,f).value==y for (x,f,y) in zip(b.rows,b.raw,b.labels))
+    historical=all(forecast(c,problem,rule,x,f).value==y for (x,f,y) in zip(b.rows,b.raw,b.labels))
     query=(;b.rows,b.labels,retained=b.fields[1:end-1],events)
     verify=q->(;before=issuer.article.body.acquired<at,
         disjoint=length(q.events)==length(q.rows) && allunique(q.events) &&

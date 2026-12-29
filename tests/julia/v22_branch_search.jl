@@ -41,6 +41,19 @@ const BR=BranchRevisions
     @test BR.predict(BR.compile_reader(BR.bind_shape(y,fixed.shape),fixed.program),first(f)).value==6
     @test isnothing(BR.correct(y,[f,(f[1],f[2],5)]))
     @test isnothing(BR.bind_shape(b,fixed.shape))
+    z=[4,1,7]
+    @test BR.transport(b,z,UInt8[],1)==6
+    @test BR.transport(b,z,UInt8[],2)==6
+    @test BR.transport(b,q,UInt8[],2)===nothing
+    adapted=BR.correct(b,[(z,UInt8[],6)];parent=rule.program)
+    @test adapted.transport==1
+    @test BR.forecast(c,b,adapted,z,UInt8[]).value==6
+    @test BR.forecast(c,b,adapted,q,UInt8[]).value==5
+    @test all(BR.forecast(c,b,adapted,r,UInt8[]).value==v for (r,v) in zip(b.rows,b.labels))
+    ambiguous=BR.refine([[0,1,1],[0,2,1],[0,1,2]],[1,2,3],[1])
+    @test BR.transport(ambiguous,[0,2,2],UInt8[],1)===nothing
+    collisions=BR.refine([[0,1,1],[0,2,1],[0,1,2],[0,2,2],[0,1,3]],[1,2,4,2,1],[1])
+    @test BR.transport(collisions,[0,2,3],UInt8[],1)===nothing
 end
 
 TddESCat.NativeActionCategory.with_backend(TddESCat.NativeActionCategory.contract()) do

@@ -3,7 +3,7 @@ from itertools import combinations
 import unittest
 
 from tests.bench.v22_branch_search import (
-    Work, attach, closure, evaluate, generalize, instantiate, recover, teach,
+    Work, attach, closure, evaluate, forecast, generalize, instantiate, recover, teach, transport,
 )
 
 
@@ -105,3 +105,28 @@ class BranchSearch(unittest.TestCase):
         self.assertEqual(evaluate(changed,(2,6,8,9,1),r["program"]),42)
         self.assertIsNone(recover(b, [(x,b"",6), (x,b"",5)]))
         self.assertIsNone(instantiate(sample()[0],r["shape"]))
+
+    def test_counterexample_can_induce_transport_across_a_rectangle(self):
+        b, _ = sample()
+        q = (4,1,7)
+        self.assertEqual(evaluate(b,q,(2,1)),5)
+        self.assertEqual(transport(b,q,b"",1),6)
+        self.assertEqual(transport(b,q,b"",2),6)
+        r = recover(b,[(q,b"",6)],parent=(2,1))
+        self.assertEqual(r["transport"],1)
+        self.assertEqual(forecast(b,q,b"",r)[0],6)
+        # No aligned action pair in this fibre.
+        self.assertIsNone(transport(b,(4,8,7),b"",1))
+        self.assertEqual(forecast(b,(4,8,7),b"",r)[0],5)
+        c=attach(((9,3,7),(9,1,7),(9,3,4)),(25,10,10),(1,))
+        self.assertEqual(forecast(c,(9,1,4),b"",r)[0],25)
+        for row,y in zip(c.rows,c.labels):
+            self.assertEqual(forecast(c,row,b"",r)[0],y)
+
+    def test_no_completion_when_multiple_images_or_colliding_maps(self):
+        b = attach(((0,1,1),(0,2,1),(0,1,2)),(1,2,3),(1,))
+        self.assertIsNone(transport(b,(0,2,2),b"",1))
+        c = attach(((0,1,1),(0,2,1),(0,1,2),(0,2,2),(0,1,3)),(1,2,4,2,1),(1,))
+        self.assertIsNone(transport(c,(0,2,3),b"",1))
+        self.assertIsNone(transport(c,(0,2,-1),b"",1))
+        self.assertIsNone(transport(c,(0,2,3),b"",0))

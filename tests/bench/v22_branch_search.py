@@ -162,7 +162,59 @@ def instantiate(b, pattern):
     return next((v for t, v in alternatives(b) if t == tuple(pattern)), None)
 
 
-def recover(b, observations):
+def transport(b,q,raw,axis):
+    """Only unique finite bijective extensions are admissible hypotheses.
+
+    Fix an observed value x of one axis. Other observed contexts give a
+    partial mapping from the output at x to the output at the requested
+    axis value. Compute all possible images for this query under every
+    bijective extension, never assuming a numeric action on the alphabet.
+    """
+    if b is None or len(b.fields)!=2 or axis not in (1,2) or not q:
+        return
+    a,c = b.fields[axis-1],b.fields[2-axis]
+    goal,context = value(q,raw,a),value(q,raw,c)
+    if -1 in (goal,context):
+        return
+    entries = {(value(r,f,a),value(r,f,c)):y for r,f,y in zip(b.rows,b.raw,b.labels)
+               if r[0]==q[0]}
+    if (goal,context) in entries:
+        return
+    alphabet = set(entries.values())
+    candidates = set()
+    for (origin,k),y in entries.items():
+        if k!=context:
+            continue
+        pairs = {(label,entries[goal,index]) for (x,index),label in entries.items()
+                 if x==origin and (goal,index) in entries}
+        if not pairs or len(dict(pairs))!=len(pairs) or len({w for _,w in pairs})!=len(pairs):
+            continue
+        images = dict(pairs)
+        candidates.update({images[y]} if y in images else alphabet-set(images.values()))
+    if len(candidates)==1:
+        return next(iter(candidates))
+
+
+def forecast(b,q,raw,rule,*,meter=None):
+    if "transport" in rule:
+        axis = rule["transport"]
+        path = [b.fields[axis-1],b.fields[2-axis]]
+        y = transport(b,q,raw,axis)
+        if meter is not None:
+            meter.reads += len(path)
+            meter.tests += len(b.rows)
+        if y is not None:
+            return y,path
+        return evaluate(b,q,rule["program"],raw),path
+    work = Work()
+    y = evaluate(b,q,rule["program"],raw,meter=work)
+    if meter is not None:
+        meter.reads += work.reads
+        meter.tests += work.tests
+    return y,[b.fields[abs(p)-1] for p in rule["program"]][:work.reads]
+
+
+def recover(b, observations, *, parent=None):
     """Replay the failed program as a new task. Never give it the future query."""
     if not observations or any(y is None for _, _, y in observations):
         return
@@ -181,6 +233,11 @@ def recover(b, observations):
     r = search((), b)
     if r:
         return r
+    if parent and len(b.fields)==2 and sorted(map(abs,parent))==[1,2]:
+        for axis in (1,2):
+            candidate = dict(program=parent,shape=(),transport=axis)
+            if all(forecast(b,q,f,candidate)[0]==y for q,f,y in observations):
+                return candidate
     for pattern, extended in alternatives(b):
         r = search(pattern, extended)
         if r:
