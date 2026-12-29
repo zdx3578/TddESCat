@@ -263,6 +263,31 @@ end
     live=epoch.nodes[epoch.objects[table]]
     canonical=[ref[2] for column in live[2:4] for ref in column]
     @test epoch.edges[epoch.objects[table]][1:length(canonical)]==canonical
+    # A known slot avoids an identity lookup. The parent still emits
+    # every edge in the original order and the child is visited normally.
+    checked=Int[]
+    visited=Int[]
+    visit_known=function(v,i,compact)
+        @test compact && v===epoch.by_slot[i]
+        push!(visited,i)
+        T.ScalarWireRef(i)
+    end
+    repeated_entry=T.repeated_claim_columns(table,live,epoch.by_slot,visit_known,checked)
+    @test checked==visited==canonical
+    @test all(repeated_entry[i]===live[i] for i in 2:5)
+    for bad in (Any["bad",1],Any["ref",0],Any["ref",true],
+                Any["ref",1.0],Any["ref",big(typemax(UInt))+2],Any["ref",1,1])
+        altered=deepcopy(live)
+        altered[4][end]=bad
+        empty!(checked)
+        empty!(visited)
+        @test_throws ErrorException T.repeated_claim_columns(table,altered,epoch.by_slot,visit_known,checked)
+        @test isempty(checked) && isempty(visited)
+    end
+    missing=copy(epoch.by_slot)
+    missing[last(canonical)]=nothing
+    @test_throws ErrorException T.repeated_claim_columns(table,live,missing,visit_known,checked)
+    @test isempty(checked) && isempty(visited)
     initial=deepcopy(epoch.edges)
     @test save_columns()==raw
     @test epoch.edges==initial
@@ -412,6 +437,48 @@ end
     table[key(1,3)]=(;answers=shared,unknown=true)
     @test entry(save_columns())[1]=="dict"
     @test T.unpack_cognition(save_columns()).table==table
+end
+
+@testset "重复封存逐字段核对端口、守卫和原始见证身份" begin
+    T=TddESCat
+    slots=[(1,1,1)]
+    guards=((),(("f",1),),(("f",1),("g",2)))
+    for ports in ((),("p",),("","p"),ntuple(string,35)), guard in guards
+        term=T.ScalarProgram(17,ports)
+        key=(term,guard)
+        code=string(term.code)
+        expression=(;code,ports,guard)
+        evidence=[1]
+        rest=(;anchor="e",evidence,extension=(;order=("x","y")))
+        extra=(;numeric_cover=rest)
+        claim=(;answers=T.NumericHistory(),numeric_cover=(;expression,rest...))
+        matches(c,e=extra)=T.same_scalar_claim(key,c,slots,1,Any[term],Any[guard],Any[e],[code])
+        @test matches(claim)
+        @test matches(merge(claim,(;answers=Dict("e"=>:positive))))
+        @test !matches(merge(claim,(;answers="missing")))
+        @test !matches(merge(claim,(;cover_only=false)))
+        @test !matches(merge(claim,(;cover_only=false)),merge(extra,(;cover_only=false)))
+        @test matches((;claim.answers,cover_only=false,claim.numeric_cover),(;cover_only=false,extra...))
+        @test !matches(claim,(;numeric_cover=merge(rest,(;evidence=copy(evidence)))))
+        @test !matches(claim,(;numeric_cover=(;evidence,anchor="e",rest.extension)))
+        @test !matches(claim,(;numeric_cover=merge(rest,(;extension=(;order=("y","x"))))))
+        # Old tuple equality checks exact layout even when == identifies
+        # a value written with abstract field types.
+        wide=NamedTuple{(:code,:ports,:guard),Tuple{AbstractString,Tuple,Tuple}}((code,ports,guard))
+        @test wide==expression && wide!==expression
+        for expr in (wide,(;ports,code,guard),(;code,ports,guard,future=true),(;code,ports),
+                     (;code="017",ports,guard),(;code,ports=(ports...,"q"),guard),
+                     (;code,ports,guard=(guard...,("extra",3))),nothing)
+            broken=merge(claim,(;numeric_cover=(;expression=expr,rest...)))
+            @test !matches(broken)
+            @test isnothing(T.scalar_claim_suffix(broken,key,code))
+        end
+        late=merge(claim,(;numeric_cover=(;rest...,expression)))
+        @test !matches(late)
+        @test isnothing(T.scalar_claim_suffix(late,key,code))
+        push!(evidence,2)
+        @test matches(claim) && extra.numeric_cover.evidence==[1,2]
+    end
 end
 
 @testset "私有答案遇到外部别名时恢复可变身份" begin

@@ -270,15 +270,25 @@ valid_scalar_suffix(v) = v isa NamedTuple &&
     (!haskey(v,:contrast_only) || v.contrast_only isa Int) &&
     get(v,:cover_only,false) isa Bool && get(v,:numeric_cover,nothing) isa Union{Nothing,NamedTuple}
 
+# Validate the original port tuple first. Its concrete type lets Julia
+# compare the entire expression without constructing a boxed replacement.
+function scalar_cover_suffix(proof,key,code)
+    !isempty(proof) && first(keys(proof))===:expression || return nothing
+    expr=proof.expression
+    expr isa NamedTuple{(:code,:ports,:guard)} && expr.ports===key[1].ports &&
+        expr===(;code,ports=expr.ports,guard=key[2]) || return nothing
+    return Base.tail(proof)
+end
+
 function derived_scalar_suffix(suffix,key,code)
     haskey(suffix,:contrast_only) && !isempty(key[2]) && return nothing
     proof=get(suffix,:numeric_cover,nothing)
     isnothing(proof) && return suffix
     # Verify the entire expression first. An unfamiliar proof keeps the old
     # representation, including any mismatched expression, for investigation.
-    !isempty(proof) && first(keys(proof))===:expression &&
-        proof.expression===(;code,ports=key[1].ports,guard=key[2]) || return nothing
-    return merge(suffix,(numeric_cover=Base.tail(proof),))
+    rest=scalar_cover_suffix(proof,key,code)
+    isnothing(rest) && return nothing
+    return merge(suffix,(numeric_cover=rest,))
 end
 
 function scalar_claim_suffix(claim,key,code)
@@ -293,7 +303,18 @@ end
 # comparing the remaining proof do not allocate a second boxed row.
 function same_scalar_claim(key::ScalarClaimKey,claim,slots,row,programs,guards,extras,codes)
     i,j,k=slots[row]
-    key[1]===programs[i] && key[2]===guards[j] && scalar_claim_suffix(claim,key,codes[i])===extras[k]
+    key[1]===programs[i] && key[2]===guards[j] || return false
+    if claim isa NamedTuple{(:answers,:numeric_cover)} && claim.numeric_cover isa NamedTuple
+        claim.answers isa ScalarAnswerMap || return false
+        # This layout has no other fields to project. Compare the full
+        # remaining proof, including field types and mutable identities.
+        rest=scalar_cover_suffix(claim.numeric_cover,key,codes[i])
+        isnothing(rest) && return false
+        expected=extras[k]
+        expected isa NamedTuple{(:numeric_cover,),Tuple{typeof(rest)}} && expected.numeric_cover===rest
+    else
+        scalar_claim_suffix(claim,key,codes[i])===extras[k]
+    end
 end
 same_scalar_claim(key,claim,slots,row,programs,guards,extras,codes)=false
 
@@ -316,11 +337,20 @@ index_scalar_claim!(key,claim,programs,guards,extras,codes,indices)=false
 # The indices are immutable once published. They can outlive one particular
 # set of answer maps. Validate every row in the current dictionary order
 # before touching pack, so a mismatch can rebuild without extra edges.
-function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
+function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack,edges=nothing)
     !isnothing(old) && old[1]=="scalar_claims" || return nothing
     slots=old[5]
     slots isa Vector{NTuple{3,Int}} && length(slots)==length(table) || return nothing
-    palette(column)=Any[owners[ref[2]] for ref in column]
+    function member(ref)
+        ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" ||
+            error("Invalid scalar palette reference")
+        i=ref[2]
+        strict_integer(i) && 1<=i<=length(owners) || error("Invalid scalar palette index")
+        owner=owners[Int(i)]
+        isnothing(owner) && error("Missing scalar palette owner")
+        owner
+    end
+    palette(column)=Any[member(ref) for ref in column]
     programs,guards,extras=palette(old[2]),palette(old[3]),palette(old[4])
     codes=String[string(p.code) for p in programs]
     for (row,(key,claim)) in enumerate(table)
@@ -328,15 +358,26 @@ function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack)
     end
     # A proof can still contain a mutable witness. Traverse all palettes
     # normally and defer the answer column until external aliases are known.
-    visit(xs)=Any[pack(v) for v in xs]
-    return Any["scalar_claims",visit(programs),visit(guards),visit(extras),slots,Any[]]
+    function visit(xs,column)
+        isnothing(edges) && return Any[pack(v) for v in xs]
+        # All rows matched the live owners. A known slot bypasses the
+        # identity lookup and suppresses automatic parent edges in pack.
+        # Re-emit that edge once, then visit the value and mutable children.
+        for (value,ref) in zip(xs,column)
+            i=Int(ref[2])
+            push!(edges,i)
+            pack(value,i,true)
+        end
+        column
+    end
+    return Any["scalar_claims",visit(programs,old[2]),visit(guards,old[3]),visit(extras,old[4]),slots,Any[]]
 end
 
-function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
+function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk,edges=nothing)
     n=length(table)
     n>=32 || return nothing
     if !full_walk
-        prior=repeated_claim_columns(table,epoch.nodes[slot],epoch.by_slot,pack)
+        prior=repeated_claim_columns(table,epoch.nodes[slot],epoch.by_slot,pack,edges)
         isnothing(prior) || return prior
     end
     programs=IdDict{Any,Int}()
@@ -1047,7 +1088,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # by their owning trial with references to the exact rules.
             columns=x isa DigestPairTable && !isnothing(epoch) && !isnothing(store) ?
                 digest_pair_columns(x,store,epoch,slot) : nothing
-            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack,epoch,slot,full_walk) : nothing
+            claims=x isa ScalarClaimTable && !isnothing(epoch) ? packed_scalar_claims(x,pack,epoch,slot,full_walk,epoch.edges[slot]) : nothing
             if !isnothing(claims)
                 push!(pending,(slot,x,claims))
                 claims
