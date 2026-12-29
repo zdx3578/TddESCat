@@ -83,11 +83,17 @@ function incidence(tables)
     parts
 end
 
-function learn(panels;binding=nothing)
+function observations(panels)
     !isempty(panels) && all(p->Set(keys(p))==Set(["frame","arms"]) &&
         all(a->Set(keys(a))==Set(["command","frames"]) && first(a["command"])==6,p["arms"]),panels) ||
         error("Unexpected training fields")
-    tables=[G.transfer_observations(S.GeneratedBranchTrials.observations(p);changed_only=true) for p in panels]
+    S.GeneratedBranchTrials.observations.(panels)
+end
+
+learn(panels;binding=nothing)=compile(panels,observations(panels);binding)
+
+function compile(panels,raw;binding=nothing)
+    tables=[G.transfer_observations(changes;changed_only=true) for changes in raw]
     events=reduce(vcat,[t.events for t in tables])
     allunique(events) || error("Reused arm in a role proof")
     frames=T.matrix_frame.([p["frame"] for p in panels])
