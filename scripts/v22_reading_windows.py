@@ -239,6 +239,12 @@ class WindowReadings:
         version = self.session["unclaimed_version"]
         require(decision.get("unclaimed_version") == version, "missing omission contract")
         potential = {}
+        service = self.session.get("observation_service_version", 0)
+        require(type(service) is int and service in (0, 1) and (not service or version >= 4)
+                and type(decision.get("observation_service_version", 0)) is int
+                and decision.get("observation_service_version", 0) == service, "unregistered observation service")
+        deliveries = []
+        dispatch = dict(command=event["action"], deliveries=deliveries) if service else {}
         if "isolated_probe" not in decision:
             screen = Screen(prior["frame"][-1])
             for scope in sorted(obs.index.get(digest(domain(prior)), ())):
@@ -247,7 +253,7 @@ class WindowReadings:
                 proposal = reader(obs.facts[scope].values(), screen, event["before_ref"])
                 if proposal:
                     potential[scope] = proposal
-            ranked = obs.pending(prior, event["before_ref"], rebind=version >= 4)
+            ranked = obs.pending(prior, event["before_ref"], rebind=version >= 4, **dispatch)
         else:
             ranked = []
         offers = {r["observation_probe"]["scope"]: r for r in decision["task_arbitration"].get("candidates", ())
@@ -269,9 +275,14 @@ class WindowReadings:
                         and q["question"] == offers[p["scope"]]["question"]
                         and q["question"] in decision["task_arbitration"]["served"], "unpaid omission consumer")
                 uses.append((q["question"], p))
-            else:
+            elif not service:
                 require(decision.get("observation_forecast") == p, "unread subsequent observation")
                 uses.append((None, p))
+        if service:
+            require(("observation_forecast" in decision) == bool(deliveries)
+                    and identity(decision.get("observation_forecast", [])) == identity(deliveries),
+                    "missing or reordered observation services")
+            uses.extend((None, p) for p in deliveries)
         used = {p["scope"]: p for _, p in uses}
         require(len(used) == len(uses) and contracts.keys() == {p["scope"] for q, p in uses if q is not None}
                 and bool(decision.get("observation_forecast")) == any(q is None for q, _ in uses),

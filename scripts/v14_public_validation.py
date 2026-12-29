@@ -8297,6 +8297,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Motion-role question did not read its frozen sources and original response")
         if probe is not None and not c.get("control_use"):
             expected = role_outcome(probe, answer)
+        elif c.get("generated_probe"):
+            from scripts.v22_generated_routes import verify_service
+            expected = verify_service(decision, c, event, check)
         elif c.get("effect_probe"):
             from scripts.v21_effect_invention import verify_service
             expected = verify_service(decision, prediction, c, check)
@@ -13505,7 +13508,7 @@ def empty_policy_source(event, decision, digest):
     return None
 
 
-def prior_policy_input(public, previous, no_policy, receipt, decision_at):
+def prior_policy_input(public, previous, no_policy, receipt, decision_at, *, descriptor_sha256=None):
     """Reuse only the absence of a policy on this exact, reverified predecessor."""
     if not previous["action"]["id"]:
         return {}
@@ -13513,9 +13516,12 @@ def prior_policy_input(public, previous, no_policy, receipt, decision_at):
         return decision_at(previous["event_id"])
     event, command, digest = no_policy
     if ((event, command) != (previous["event_id"], previous["command_ref"])
+            or descriptor_sha256 is not None and read_public_file(
+                public, Path("events") / (event + ".json"), digest=True)[0] != descriptor_sha256
+            or (previous.get("dispatch") or {}).get("decision_sha256", digest) != digest
             or receipt(event)[0] != previous
             or read_public_file(public, Path("decisions") / (command + ".json"), digest=True)[0] != digest):
-        raise ValueError("Prior goal source changed during category audit")
+        raise ValueError("Prior goal source changed during audit")
     return {}
 
 
@@ -13535,7 +13541,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
 
     if ((category_progress is not None and not category_only)
             or (category_only and (window_snapshot is None or not window_summary or archive_windows))):
-        raise ValueError("Only a category summary can use the compact prior goal")
+        raise ValueError("Only a category summary can use the compact category report")
     no_policy = None
     window_rows = None
     if window_snapshot is None:
@@ -13844,7 +13850,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     stability_version=stability_contract(closure_session)
     from scripts.v21_command_domains import CommandDomains
     command_domains = CommandDomains() if (stability_version and closure_session.get("control_routing_version") == 1
-        and closure_session.get("scoped_use_version", 0) in (3, 4, 5) and not closure_session["frozen"]) else None
+        and closure_session.get("scoped_use_version", 0) in (3, 4, 5, 6) and not closure_session["frozen"]) else None
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -14091,7 +14097,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         event = json.loads(raw)
         response = public_response(public,event)
         ref = event["event_id"]
-        check_command_binding(public,event,game,previous=previous)
+        reopen_dispatch = check_command_binding(public,event,game,previous=previous,reopen=True)
         published = (public / "events" / (ref + ".json")).stat().st_mtime_ns
         published_interval = (published - prior_published) / 1e9 if prior_published is not None and published > prior_published else None
         prior_published = published
@@ -14110,7 +14116,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"]:
             if inventory is not None:
                 inventory.reset(event)
-            if closure_session.get("scoped_use_version") in (4, 5) and not closure_session["frozen"]:
+            if closure_session.get("scoped_use_version") in (4, 5, 6) and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))
@@ -14175,11 +14181,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             binding_key = (context, action["id"], action.get("x"), action.get("y"))
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
-            decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
-            decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
-            decision_digest = hashlib.sha256(decision_bytes).hexdigest()
-            del decision_bytes
-            if category_only and public_goal_plan_version:
+            decision, prediction, decision_digest = reopen_dispatch(public, event, prediction=True)
+            if public_goal_plan_version:
                 next_no_policy = empty_policy_source(event, decision, decision_digest)
             from scripts.v21_dispatch_contract import raw_measurement
             scoped_dispatch = checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
@@ -14629,11 +14632,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 from scripts.v14_control_qualification import checked_goal_recheck
 
                 prior_event = previous[0]
-                prior_decision = prior_policy_input(public, prior_event, no_policy, receipt, decision_at)
+                # A missing policy has no goal or preparation. Reopen both originals
+                # before using this fact, even if the event is still in the receipt cache.
+                prior_decision = prior_policy_input(public, prior_event, no_policy, receipt, decision_at,
+                                                    descriptor_sha256=receipt_hashes[-2]["descriptor_sha256"])
                 if category_progress is not None and prior_event["action"]["id"]:
                     prior_lookup = "verified_absence" if no_policy is not None else "full_decision"
-                if category_only:
-                    no_policy = next_no_policy
+                no_policy = next_no_policy
                 prior_check = (effect_check_at(event["before_ref"])
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)

@@ -104,7 +104,7 @@ class Prefix:
             self.splits[left, right] = key
         return self.splits[left, right]
 
-    def forecast(self, action, image):
+    def forecast(self, action, image, *, trace=False):
         def predict(group):
             mask = (1 << len(self.history))-1
             while mask:
@@ -122,7 +122,8 @@ class Prefix:
             source = pixels(image)
             return np.where((codes != 0) & (codes//16 == source), codes % 16, source)
         edits = np.array([predict(group) for group in self.groups], dtype=np.uint8)[self.labels]
-        return apply(edits), apply(self.latest[action]) if action in self.latest else pixels(image)
+        both = apply(edits), apply(self.latest[action]) if action in self.latest else pixels(image)
+        return (*both, edits) if trace else both
 
     def settle(self, action, image, actual):
         before, after = pixels(image), pixels(actual)
@@ -258,27 +259,44 @@ def run(settings):
     compare, audit = needs[:, :2].any(axis=1), needs[:, 2]
     require((compare.sum(), audit.sum()) == (240, 256), "over-pruned audit")
     games, total, fresh = {}, Counter(), set()
+    controls, populations = Counter(), {}
     seen = np.zeros(4096, dtype=bool)
     seen[list(witnesses)] = True
     for path in files:
         issued = balance = direct = 0
         model, scores = Prefix(), Counter()
+        fixed = Counter()
+        credit = np.zeros(4096, dtype=np.int32)
         for item in actions(path):
             if item is None:
                 model, balance, direct = Prefix(), 0, 0
+                credit.fill(0)
                 continue
             issued += 1
             action, before, actual, valid = item
             if not valid:
                 model, balance, direct = Prefix(), 0, 0
+                credit.fill(0)
                 continue
-            a, b = model.forecast(action, before)
+            a, b, proposed = model.forecast(action, before, trace=True)
+            # 第 39 篇对照覆盖全部可比动作。比较器仍只在第 50 步之后调用。
+            # 每个旧组内的信用相等，分组时子组继承旧信用，按实际编辑码更新。
+            prior = pixels(before)
+            gated = np.where(credit > 0, a, prior)
+            truth = pixels(actual)
+            disagreement = a != b
+            fixed.update(comparable=1, moving=int(not np.array_equal(prior, truth)), cells=len(truth),
+                         source=int(np.count_nonzero(prior != truth)), plain=int(np.count_nonzero(a != truth)),
+                         last=int(np.count_nonzero(b != truth)), gated=int(np.count_nonzero(gated != truth)),
+                         questions=int(disagreement.sum()), favors_first=int(np.count_nonzero(disagreement & (a == truth))),
+                         favors_last=int(np.count_nonzero(disagreement & (b == truth))))
+            edits = np.where(prior == truth, 0, 16*prior+truth)
+            credit += (proposed == edits).astype(np.int32) - (edits == 0)
             if issued > 50:
                 prefix = a.astype(int)*16+b
                 ask, inspect = compare[prefix], audit[prefix]
                 chosen = a if balance > 0 else b
                 require(np.array_equal(chosen, a if direct > 0 else b), "changed prefix selection")
-                truth = pixels(actual)
                 triples = prefix*16+truth
                 fresh.update(triples[~seen[triples]].tolist())
                 answers = table[prefix*16].copy()
@@ -296,12 +314,18 @@ def run(settings):
                               first=int(one.sum()), second=int(two.sum()), fresh=int((~seen[triples]).sum()))
             model.settle(action, before, actual)
         require(issued == 300, "truncated holdout")
+        fixed.update(issued=issued, incomparable=issued-fixed["comparable"])
+        controls.update(fixed)
+        populations[path.name] = fixed
         games[path.name] = scores
         total.update(scores)
     require(total == Counter(steps=5786, cells=23699456, questions=42248, inspect=23699456,
                              both=141831, blind=141744, different=991, first=148222, second=177601,
                              selected=148853, fresh=4559) and len(fresh) == 78, "holdout drift")
-    return dict(source=REVISION, archives={p.name: h for p, h in files.items()}, training=witnesses,
+    require(controls == Counter(issued=7500, incomparable=546, comparable=6954, moving=5753, cells=6954*4096,
+                                source=237899, plain=180102, last=213819, gated=188425, questions=48658,
+                                favors_first=41128, favors_last=7411), "fixed-program control drift")
+    return dict(fixed=dict(totals=controls, games=populations), source=REVISION, archives={p.name: h for p, h in files.items()}, training=witnesses,
                 program=program, functions=32, operations=OPS, checks=total, games=games, fresh=sorted(fresh),
                 traffic=traffic)
 

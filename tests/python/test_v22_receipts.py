@@ -15,6 +15,41 @@ def interval(seq, start, duration, stage="ready", command="a", generation="first
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_reader_commitment_covers_five_ordered_original_files(self):
+        from hashlib import sha256
+        from tempfile import TemporaryDirectory
+
+        from scripts.v22_operational import digest
+        from scripts.v22_receipts import receipt_evidence, save_read_evidence
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+            file = root/"sample.json"
+            save_read_evidence(file, {"反例": 1, "reads": ["b", "a"]})
+            original = file.read_bytes()
+            save_read_evidence(file, {"reads": ["b", "a"], "反例": 1})
+            self.assertEqual(original, file.read_bytes())
+            save_read_evidence(file, {"reads": ["a", "b"], "反例": 1})
+            self.assertNotEqual(original, file.read_bytes())
+            parts = []
+            for i, name in enumerate(names):
+                data = json.dumps([i]).encode()
+                (root/name).write_bytes(data)
+                parts.append([name, sha256(data).hexdigest()])
+            expected = receipt_evidence(root)
+            self.assertEqual(expected, digest(parts))
+            self.assertNotEqual(expected, digest(parts[::-1]))
+            for name in names:
+                source = root/name
+                data = source.read_bytes()
+                source.write_bytes(data+b" ")
+                self.assertNotEqual(expected, receipt_evidence(root))
+                source.unlink()
+                self.assertRaises(FileNotFoundError, receipt_evidence, root)
+                source.write_bytes(data)
+            self.assertEqual(expected, receipt_evidence(root))
+
     def test_position_provenance(self):
         fixture = Path(__file__).resolve().parents[1]/"fixtures/v22_position_recovery.json"
         case = json.loads(fixture.read_bytes())
@@ -171,7 +206,7 @@ class ReceiptTests(unittest.TestCase):
         with patch("scripts.v22_receipts.make_pairs", return_value=[]), patch(
                 "scripts.v22_receipts.classify", return_value="terminal"), patch(
                 "scripts.v22_receipts.deletion_evidence", return_value=dict(witnesses=[])) as deletion:
-            ledger = Receipts()
+            ledger = Receipts(strict_regions=False)
             ledger(event, decision, check, data, data)
             self.assertEqual([u["primary"] for u in ledger.uses], [False, True])
             self.assertEqual(ledger.by_action[6]["object_primary"], 1)
@@ -179,7 +214,7 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(deletion.call_count, 1)
             proof["primary"] = 3
             with self.assertRaises(ValueError):
-                Receipts()(event, decision, check, data, data)
+                Receipts(strict_regions=False)(event, decision, check, data, data)
 
     def test_unknown_source_removal_credit(self):
         arb = dict(source_replay=dict(contrasts=[

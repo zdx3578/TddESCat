@@ -6,11 +6,173 @@ from unittest.mock import patch
 import json
 from unittest import TestCase
 
-from scripts.v14_public_prefix import expand_effect_verdicts, expand_revision_terms, read_public_check
+from scripts.v14_public_prefix import (
+    VerifiedRevisionHeader, expand_effect_verdicts, expand_revision_terms, read_public_check, review_revision_headers,
+)
 from scripts.v14_public_validation import materialized_revisions, revision_ledger, revision_witnesses, semantic_digest
 
 
 class RevisionTerms(TestCase):
+    def test_shared_projection_reopens_original_and_never_shares_editable_data(self):
+        from scripts.v22_evidence_effects import original_check
+
+        for check in self.column_check():
+            for row in check["revisions"]:
+                row["refuted_queries"] = []
+            check["feedback"] = {"scope": ["甲", False, 1.0, None, -0.0]}
+            raw = json.dumps(check, ensure_ascii=False).encode()
+            expected = expand_revision_terms(json.loads(raw), revision_headers=True)
+            with TemporaryDirectory() as root:
+                public = Path(root)
+                (public / "checks").mkdir()
+                path = public / "checks" / "c.json"
+                path.write_bytes(raw)
+
+                def read():
+                    return read_public_check(public, path.name, revision_headers=True)
+
+                with patch("scripts.v14_public_prefix.expand_revision_terms", wraps=expand_revision_terms) as verify:
+                    with review_revision_headers(public):
+                        first = read()
+                        self.assertEqual(first, expected)
+                        first["revisions"][0]["refuted_queries"].append("forged")
+                        first["feedback"]["scope"].clear()
+                        second = read()
+                        self.assertEqual(second, expected)
+                        self.assertTrue(all(type(r) is VerifiedRevisionHeader for r in second["revisions"]))
+                        self.assertFalse(original_check(public, path.name, raw, first))
+                        self.assertTrue(original_check(public, path.name, raw, second))
+                        self.assertEqual(verify.call_count, 1)
+                        # Full readers remain independently mutable. The other
+                        # filename and the nested audit are distinct scopes.
+                        full = read_public_check(public, path.name)
+                        self.assertIn("parent_meaning", full["revisions"][0])
+                        read_public_check(public, "other", raw=raw, revision_headers=True)
+                        with review_revision_headers(public):
+                            self.assertEqual(read(), expected)
+                        self.assertEqual(read(), expected)
+                        self.assertEqual(verify.call_count, 4)
+                        damaged = json.loads(raw)
+                        damaged["revisions"][0]["parent_semantics"] = "0"*64
+                        path.write_bytes(json.dumps(damaged).encode())
+                        with self.assertRaisesRegex(ValueError, "meaning changed"):
+                            read()
+                        path.write_bytes(raw[:-1])
+                        with self.assertRaises(json.JSONDecodeError):
+                            read()
+                        path.unlink()
+                        with self.assertRaises(FileNotFoundError):
+                            read()
+                        path.write_bytes(raw)
+                        self.assertEqual(read(), expected)
+                        self.assertEqual(verify.call_count, 5)
+                    self.assertEqual(read(), expected)
+                    self.assertEqual(verify.call_count, 6)
+
+    def test_invalidated_scopes_refutations_and_full_budget_always_recompute(self):
+        check, _ = self.column_check()
+        refuted = json.dumps(check).encode()
+        for row in check["revisions"]:
+            row["refuted_queries"] = []
+        raw = json.dumps(check).encode()
+
+        def read(contents):
+            return read_public_check(None, "c", raw=contents, revision_headers=True)
+
+        with patch("scripts.v14_public_prefix.expand_revision_terms", wraps=expand_revision_terms) as verify:
+            with self.assertRaisesRegex(ValueError, "rollback"):
+                with review_revision_headers(None):
+                    read(raw)
+                    raise ValueError("rollback")
+            read(raw)
+            with review_revision_headers(None):
+                first = read(refuted)
+                second = read(refuted)
+                first["revisions"][3]["parent_meaning"]["numeric"][0][0]["code"] = "mutated"
+                self.assertNotEqual(first, second)
+                self.assertIn("replacement_meaning", second["revisions"][3])
+            self.assertEqual(verify.call_count, 4)
+            with patch("scripts.v14_public_prefix._ReviewedChecks.limit", 1), review_revision_headers(None):
+                self.assertEqual(read(raw), read(raw))
+            self.assertEqual(verify.call_count, 6)
+
+    def test_sealed_verdicts_always_reopen_dispatch_and_independent_declarations(self):
+        import zlib
+        from scripts.v14_public_prefix import EFFECT_DECLARATIONS_CODEC, VERDICT_INPUTS, VERDICT_OUTPUTS
+        from tests.bench.v14_computation_process import digest
+
+        check, _ = self.column_check()
+        for row in check["revisions"]:
+            row["refuted_queries"] = []
+        count = 2049
+        declarations = [dict(dict.fromkeys(VERDICT_INPUTS, "frozen"), query_ref=sha256(str(i).encode()).hexdigest())
+                        for i in range(count)]
+        source = json.dumps(declarations).encode()
+        blob = zlib.compress(source)
+        chunk = dict(count=count, bytes=len(source), sha256=sha256(blob).hexdigest())
+        storage = dict(codec=EFFECT_DECLARATIONS_CODEC, count=count, chunks=[chunk])
+        dispatch = json.dumps(dict(command_id="cmd", effect_declarations_storage=storage)).encode()
+        decision = sha256(dispatch).hexdigest()
+        query = sha256("".join(r["query_ref"] for r in declarations).encode()).hexdigest()
+        verdicts = dict(templates=[dict(dict.fromkeys(VERDICT_OUTPUTS, None), event="e")], slots=[1]*count)
+        check.update(effect_query_checks=dict(verdicts, format="sealed-effect-verdicts/v1", count=count,
+                                             decision_sha256=decision, query_sha256=query, output_sha256=digest(verdicts)),
+                     coverage=dict(queries=dict(format="sealed-effect-coverage/v1", count=count, decision_sha256=decision)))
+        raw = json.dumps(check).encode()
+        with TemporaryDirectory() as root:
+            public = Path(root)
+            (public / "decisions").mkdir()
+            (public / "blobs").mkdir()
+            command, archive = public / "decisions" / "cmd.json", public / "blobs" / chunk["sha256"]
+            command.write_bytes(dispatch)
+            archive.write_bytes(blob)
+
+            def read():
+                return read_public_check(public, command.name, raw=raw, revision_headers=True)
+
+            with review_revision_headers(public):
+                self.assertEqual(len(read()["effect_query_checks"]), count)
+                archive.write_bytes(blob + b" ")
+                with self.assertRaisesRegex(ValueError, "Public blob changed"):
+                    read()
+                archive.write_bytes(blob)
+                command.write_bytes(dispatch + b" ")
+                with self.assertRaisesRegex(ValueError, "Invalid sealed verdict"):
+                    read()
+
+    def test_grounded_ports_authenticate_unread_meanings_without_materializing_them(self):
+        from tests.bench.v14_numeric_process import grounded_inputs
+        term = dict(code="x", ports=[1], guard=[])
+        meaning = dict(numeric=dict(slots=[[1] * 1025]))
+        digest = semantic_digest(dict(numeric=[[term] * 1025]))
+        change = dict(parent_meaning=meaning, replacement_meaning=meaning,
+                      parent_semantics=digest, replacement_semantics=digest)
+        effect = dict(family="translation", values=[1, 2])
+        evidence = dict(event_ref="e", before_ref="b", effects=[effect])
+        receipt = dict(evidence=evidence, revisions=[change],
+                       revision_terms=dict(format="mechanism-numeric-terms/v1", count=2050, terms=[term]))
+        with TemporaryDirectory() as tmp:
+            original, derived = Path(tmp) / "original", Path(tmp) / "derived"
+            bindings = derived / "learning" / "a"
+            bindings.mkdir(parents=True)
+            (bindings / "observations.json").write_text(json.dumps(
+                dict(bindings=dict(port=dict(event_ref="e", role_slots=[[3, 4]], effects=[effect])))))
+            (original / "events").mkdir(parents=True)
+            (original / "checks").mkdir()
+            (original / "events" / "e.json").write_text(json.dumps(dict(command_ref="c", before_ref="b")))
+            check = original / "checks" / "c.json"
+            check.write_text(json.dumps(receipt))
+            with patch("scripts.v14_public_prefix._copy_json_tree", side_effect=AssertionError):
+                self.assertEqual(grounded_inputs(derived, original=original),
+                                 {"e": [["(link $3 $4 (vec i1 i2))"] * 2]})
+            evidence["before_ref"] = "other"
+            check.write_text(json.dumps(receipt))
+            self.assertFalse(grounded_inputs(derived, original=original))
+            change["replacement_semantics"] = "0" * 64
+            check.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "meaning changed"):
+                grounded_inputs(derived, original=original)
+
     def test_audit_headers_stream_all_occurrences_and_only_expand_refuted_queries(self):
         terms = [dict(code='行,"\\\n' + str(i), ports=[True, i], guard=[dict(b=None, a="é")])
                  for i in range(2)]
@@ -229,3 +391,27 @@ class RevisionTerms(TestCase):
         reject(lambda t, _: t.update(count=t["count"]-1))
         reject(lambda t, _: t.update(count=t["count"]+1))
         reject(lambda t, _: t.update(extra=0))
+
+    def test_reuse_is_local_to_the_whole_authenticated_meaning(self):
+        from scripts import v14_public_prefix as reader
+        old, new = self.column_check()
+        expected = expand_revision_terms(old, revision_headers=True)
+        with patch.object(reader, "_ordered_meaning_digest", wraps=reader._ordered_meaning_digest) as measured:
+            self.assertEqual(expand_revision_terms(new, revision_headers=True), expected)
+            self.assertEqual(measured.call_count, 2)
+            self.assertEqual(expand_revision_terms(new, revision_headers=True), expected)
+            self.assertEqual(measured.call_count, 4)
+        for key, value in (("effect", "changed"), ("conditions", 2), ("numeric", dict(columns=[3, 2, 1])),
+                           ("unread", True)):
+            changed = deepcopy(new)
+            changed["revisions"][-1]["parent_meaning"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "meaning changed"):
+                expand_revision_terms(changed, revision_headers=True)
+        for position in (3, -1):
+            changed = deepcopy(new)
+            changed["revisions"][position]["replacement_semantics"] = "0"*64
+            with self.assertRaisesRegex(ValueError, "meaning changed"):
+                expand_revision_terms(changed, revision_headers=True)
+        new["revision_terms"]["terms"][0]["code"] = "changed"
+        with self.assertRaisesRegex(ValueError, "meaning changed"):
+            expand_revision_terms(new, revision_headers=True)

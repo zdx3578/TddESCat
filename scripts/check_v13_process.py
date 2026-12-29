@@ -96,11 +96,46 @@ def check_dispatch_seal(public, event, command, previous=None):
     return chosen
 
 
-def check_command_binding(public, event, game, *, previous=None):
+def check_command_binding(public, event, game, *, previous=None, reopen=False):
+    """Validate the dispatch and optionally retain its private parse for one second read."""
     ref = event["command_ref"]
     command = load(public / "commands" / (ref + ".json"))
     check_receipt_command(command,event,game)
-    check_dispatch_seal(public,event,command,previous)
+    chosen = check_dispatch_seal(public,event,command,previous)
+    if not reopen or not event["action"]["id"]:
+        return None
+
+    # Nobody receives the parsed decision before the independent byte check.
+    # Capture the original identity by value, including the complete seal,
+    # coordinates, response and predecessor, without retaining a mutable event.
+    identity = json.dumps(event, sort_keys=True, allow_nan=False)
+    expected = (command.get("dispatch") or {}).get("decision_sha256")
+    forecast_sha = (command.get("dispatch") or {}).get("prediction_sha256")
+    consumed = False
+
+    def read_again(root, receipt, *, prediction=False):
+        nonlocal chosen, consumed
+        from scripts.v14_public_prefix import _decision_and_prediction, read_public_file
+
+        require(not consumed, "Dispatch reading already consumed")
+        consumed = True
+        record, chosen = chosen, None
+        require(root == public and json.dumps(receipt, sort_keys=True, allow_nan=False) == identity,
+                "Foreign dispatch reading")
+        name = ref + ".json"
+        raw = read_public_file(root, Path("decisions") / name)[0]
+        digest = sha256(raw).hexdigest()
+        if expected is None:
+            # Pre-seal archives have no authenticated first decision to reuse.
+            record = json.loads(raw)
+        else:
+            require(record is not None and digest == expected, "Changed dispatch or observation")
+        if prediction:
+            decision, forecast = _decision_and_prediction(root, name, raw, record, forecast_sha=forecast_sha)
+            return decision, forecast, digest
+        return record, digest
+
+    return read_again
 
 
 def replay_matches(public, receipts):

@@ -48,19 +48,27 @@ def review(root, status, source, launch, rows, options, *, on_game=None):
             and jobs["commit"] == summary["public_commit"] == launch["commit"]
             and [job["game"] for job in jobs["attempts"]] == [row["game"] for row in rows] == launch["games"]
             and len(set(launch["games"])) == 25, "incomplete or crossed intervention schedule")
-    reports, links, identities = [], [], set()
+    from scripts import v22_generated_forks as generated
+    reports, links, identities, extra = [], [], set(), []
     for job, row in zip(jobs["attempts"], rows, strict=True):
         game = job["game"]
         public, ledger = select(source, launch, row)
-        require(job == dict(game=game, public=str(public), plans=ledger.pairs), "changed intervention inputs")
-        observations = timeline(public, game) if ledger.pairs or on_game is not None else []
+        expected = dict(game=game, public=str(public), plans=ledger.pairs)
+        if ledger.route_review.issued:
+            expected["generated"] = ledger.route_review.scheduled
+        require(job == expected, "changed intervention inputs")
+        observations = timeline(public, game) if ledger.pairs or job.get("generated") or on_game is not None else []
         report, items = review_game(root/game, game, observations, ledger.pairs, identities)
         reports.append(report)
+        if "generated" in job:
+            extra.append(generated.review(root/game, game, observations, job["generated"], items, identities))
         links.append(pair_chains(history_report(ledger.uses), report, items))
         if on_game is not None:
             on_game(game, ledger, report, links[-1], observations)
     require(links == read(root/"object-chains.json"), "unverified assignment to object trials")
     result = statistics(reports, options)
+    if extra:
+        result["generated_route"] = generated.statistics(extra, options)
     result.update(connected=sum(r["verified"] for r in links), reissued=sum(r["reissued"] for r in links),
                   connected_games=sum(r["verified"] > 0 for r in links), schedule=seal,
                   public_commit=launch["commit"], source=str(source),

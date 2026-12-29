@@ -286,19 +286,22 @@ def summarize(task, rows, steps, width):
                         "wrong pattern origin")
                 c.update(readers=1, declarations=len(use["parts"]), issued=int(use["issued"]))
                 used.update(defs)
-                deferred = set(use.get("dependent_motions", ()))
-                require(len(deferred) == len(use.get("dependent_motions", ())), "duplicate dependent motion")
+                deferred = {}
+                for name, channel in (("motion", "translation-"), ("pigment", "pigment-")):
+                    for ref in use.get("dependent_" + name + "s", ()):
+                        require(ref not in deferred, "duplicate dependent component")
+                        deferred[ref] = channel, name
                 for part in use["parts"]:
                     unique((e, part[0]))
                     if part[0] in deferred:
-                        deferred.remove(part[0])
-                        require(part[2].startswith("translation-") and part[6] is not None and part[-1] is None,
+                        prefix, name = deferred.pop(part[0])
+                        require(part[2].startswith(prefix) and part[6] is not None and part[-1] is None,
                                 "dependent reading received credit")
-                        c["dependent_motion_observations"] += 1
+                        c["dependent_" + name + "_observations"] += 1
                     if part[-1] is not None:
                         require(part[-1] is ((part[4] == part[6]) is part[5]), "changed group member")
                         c.update(compared=1, correct=int(part[-1]))
-                require(not deferred, "unknown dependent motion")
+                require(not deferred, "unknown dependent component")
                 wrong = [p for p in use["parts"] if p[-1] is False]
                 whole = all(p[-1] is not None for p in use["parts"])
                 # A known counterexample settles the conjunction even when
@@ -521,8 +524,9 @@ def summarize(task, rows, steps, width):
             reasons.append("reset_condition_without_confirmation")
         if c["partially_observed"]:
             reasons.append("missing_predicate_observation")
-        if c["dependent_motion_observations"]:
-            reasons.append("dependent_motion_without_joint_binding")
+        for name in ("motion", "pigment"):
+            if c["dependent_" + name + "_observations"]:
+                reasons.append("dependent_" + name + "_without_joint_binding")
         if c["evidence_only_replacements"]:
             reasons.append("unchanged_executable_meaning")
         if c["issued"] and not c["applications"]:

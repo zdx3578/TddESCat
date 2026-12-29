@@ -17,6 +17,11 @@ def outcome_summary(audit, *, outcomes=True):
     require([f'window/{w["start"]}/{w["end"]}' for w in windows] == keys
             and all(w["tail"] is (w["end"]-w["start"] < 4) for w in windows), "Missing five-step or tail check")
     delivery = audit["review_delivery"]
+    consumers = {}
+    if "consumer_reads" in delivery:
+        seen = Counter(r["reader"] for r in delivery["consumer_reads"])
+        require(set(seen) <= {"owner_followup", "reset_boundary"}, "Unrecognized checkpoint or boundary reader")
+        consumers["consumer_reads"] = dict(seen)
     focus = {r["window"]: r for r in audit["computation_windows"]}
     require(len(focus) == len(audit["computation_windows"]) and focus.keys() <= set(keys),
             "Repeated or foreign computation window")
@@ -81,7 +86,7 @@ def outcome_summary(audit, *, outcomes=True):
                 peak_outstanding=audit["backlog"]["peak_outstanding"],
                 terminal_pending=len(audit["backlog"]["pending"]), continuous=audit["continuous"],
                 structural=audit["structural"], rechecked=audit["rechecked"], status=audit["status"],
-                sampling_reliable=audit["sampling"]["reliable"], on_duty=audit["service"]["on_duty"])
+                sampling_reliable=audit["sampling"]["reliable"], on_duty=audit["service"]["on_duty"], **consumers)
 
 
 def bind_read_methods(audit, health, receipts):
@@ -126,6 +131,7 @@ def review(public, checks, seal, receipts, output, *, health=None):
 
 def aggregate(rows):
     counts = Counter()
+    consumers = Counter()
     outcomes, statuses, controls = Counter(), Counter(), Counter()
     for row in rows:
         statuses[row["status"]] += 1
@@ -136,7 +142,11 @@ def aggregate(rows):
         counts["missing_windows"] += len(row["missing_windows"])
         if "controls" in row:
             controls.update(row["controls"])
+        if "consumer_reads" in row:
+            consumers.update(row["consumer_reads"])
         if row["outcomes"] is not None:
             outcomes.update(row["outcomes"])
     extra = dict(controls=dict(controls)) if controls else {}
+    if consumers:
+        extra["consumer_reads"] = dict(consumers)
     return dict(games=len(rows), counts=dict(counts), outcomes=dict(outcomes), statuses=dict(statuses), **extra)

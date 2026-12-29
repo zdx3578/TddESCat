@@ -17,7 +17,7 @@ const COGNITIVE_TYPES = let
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
-        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal InterventionMemory RelationSample RelationAgenda RelationProducer
+        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal GeneratedRouteJournal InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch SlotSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
@@ -475,19 +475,79 @@ function scalar_snapshot_slot!(buckets,table::ScalarAnswerMap,slot)
     return slot
 end
 
+# An ordinal indexes each occurrence, not the content of an answer.
+# 0 excluded, 1 a private map, 2 repeated within these columns.
+# The first ordinal, not a hash, selects the object to compare. Keep the
+# load at most 2/3 and never delete a bucket during a visit. This table is
+# writer-local and cannot appear in a checkpoint or outlive this call.
+struct AnswerOccurrences{T<:Integer}
+    first::Vector{T}
+    values::Vector{ScalarAnswerMap}
+    state::Vector{UInt8}
+end
+private_answer(q::AnswerOccurrences,i)=q.state[i]==1
+
+@inline function answer_index(q::AnswerOccurrences,m::ScalarAnswerMap)
+    mask=length(q.first)-1
+    i=Int(hash(objectid(m)) & UInt(mask))+1
+    @inbounds while true
+        n=Int(q.first[i])
+        (iszero(n) || q.values[n]===m) && return i
+        i=(i & mask)+1
+    end
+end
+
+function Base.haskey(q::AnswerOccurrences,m::ScalarAnswerMap)
+    i=Int(q.first[answer_index(q,m)])
+    !iszero(i) && !iszero(q.state[i])
+end
+Base.isempty(q::AnswerOccurrences)=!any(!iszero,q.state)
+
+function answer_occurrences(pending,epoch,::Type{T},n) where T<:Integer
+    width=nextpow(2,max(4,n+cld(n,2)))
+    q=AnswerOccurrences(zeros(T,width),Vector{ScalarAnswerMap}(undef,n),zeros(UInt8,n))
+    offset=0
+    for (_,table,_) in pending, claim in values(table)
+        m=getfield(claim,1)::ScalarAnswerMap
+        offset+=1
+        q.values[offset]=m
+        length(m)>=2 || continue
+        i=answer_index(q,m)
+        prior=Int(q.first[i])
+        if iszero(prior)
+            q.first[i]=offset
+            q.state[offset]=1
+        else
+            q.state[prior]=2
+        end
+    end
+    # Every external edge was visited before the answer columns. When
+    # claims outnumber owner slots, query the shorter reverse index. It
+    # also contains aliases retained by a stable parent, so keep checking
+    # the normal sealed-branch fallback for any remaining occurrences.
+    @assert offset==n
+    if length(epoch.objects)<=length(epoch.by_slot)<n
+        for entry in epoch.by_slot
+            entry isa ScalarAnswerMap || continue
+            index=Int(q.first[answer_index(q,entry)])
+            iszero(index) || (q.state[index]=0)
+        end
+    else
+        for i in eachindex(q.values)
+            !iszero(q.state[i]) && haskey(epoch.objects,q.values[i]) && (q.state[i]=0)
+        end
+    end
+    q
+end
+
 # An answer with any external reference keeps its ordinary graph identity.
 # The remaining ordered snapshots are values only. Never share a mutable
 # dictionary when reconstructing two different rows from the same slot.
 function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk=false)
-    private=IdDict{ScalarAnswerMap,Bool}()
-    sizehint!(private,sum(t->length(t[2]),pending;init=0))
-    for (_,table,_) in pending, claim in values(table)
-        # scalar_claim_suffix validated this first field on every row.
-        m=getfield(claim,1)::ScalarAnswerMap
-        if length(m)>=2 && !haskey(epoch.objects,m)
-            private[m]=!haskey(private,m)
-        end
-    end
+    n=sum(t->length(t[2]),pending;init=0)
+    # Use compact ordinals when possible, with native integers for larger inputs.
+    private=answer_occurrences(pending,epoch,n<=typemax(UInt32) ? UInt32 : Int,n)
+    offset=0
     for (slot,table,kind) in pending
         push!(enclosing,slot)
         palette=Any[]
@@ -498,9 +558,9 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
         images=IdDict{Dict{String,Symbol},Int}()
         column=kind[6]
         sizehint!(column,length(table))
-        for claim in values(table)
-            m=getfield(claim,1)::ScalarAnswerMap
-            if get(private,m,false)
+        for i in offset+1:offset+length(table)
+            m=private.values[i]
+            if private_answer(private,i)
                 index=if !full_walk && m isa NumericHistory && m.shared
                     get!(images,m.entries) do
                         scalar_snapshot_slot!(indices,m,length(palette)+1)
@@ -514,6 +574,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
                 push!(column,pack(m))
             end
         end
+        offset+=length(table)
         isempty(palette) || push!(kind,palette)
         if isempty(palette)
             delete!(epoch.private_tables,slot)
@@ -1078,13 +1139,29 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     return (;schema_version=1,types,nodes,root)
 end
 
+# Visit a heterogeneous row once, in wire order. A generator over these
+# values repeatedly widens its intermediate array and specializes on the
+# observed type sequence. Only the final tuple needs the concrete types.
+function restore_cognitive_tuple(unpack,fields)
+    fields isa AbstractVector || error("Invalid cognitive tuple fields")
+    # The native short-tuple path needs no scratch array.
+    length(fields)<=10 && firstindex(fields)==1 && return ntuple(i->unpack(fields[i]),length(fields))
+    values=Vector{Any}(undef,length(fields))
+    for (i,v) in enumerate(fields)
+        values[i]=unpack(v)
+    end
+    Tuple(values)
+end
+
 function unpack_cognition(wire;store=nothing,epoch=nothing)
     wire["schema_version"] == 1 || error("Unsupported cognitive checkpoint")
     types = restore_type.(wire["types"])
     nodes = wire["nodes"]
-    objects = Dict{Int,Any}()
+    # Row ids already address the node array. A slot is unassigned until
+    # its value is complete. Seen but unassigned means a back edge.
+    objects = Vector{Any}(undef,length(nodes))
     integer_images=IntegerImages()
-    visiting = BitSet()
+    seen = BitSet()
     edges = isnothing(epoch) ? nothing : [Int[] for _ in nodes]
     enclosing = Ref(0)
     function unpack(row)
@@ -1099,13 +1176,15 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         tag == "symbol" && return Symbol(row[2])
         tag == "enum" && return types[row[2]](row[3])
         tag == "number" && return parse(types[row[2]],row[3])
-        tag == "ref" || error("Invalid cognitive reference")
-        id = Int(row[2])
+        tag=="ref" && length(row)==2 || error("Invalid cognitive reference")
+        slot=row[2]
+        strict_integer(slot) && 1<=slot<=length(nodes) || error("Invalid cognitive reference")
+        id=Int(slot)::Int
         parent = enclosing[]
         isnothing(edges) || parent == 0 || push!(edges[parent],id)
-        haskey(objects,id) && return objects[id]
-        id in visiting && error("Cyclic cognitive data")
-        push!(visiting,id)
+        isassigned(objects,id) && return objects[id]
+        id in seen && error("Cyclic cognitive data")
+        push!(seen,id)
         enclosing[] = id
         entry = nodes[id]
         kind = entry[1]
@@ -1123,14 +1202,21 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             length(entry)==5 || error("Invalid cognitive dependency index")
             restore_dependency_index(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),entry[5])
         elseif kind == "named"
+            length(entry)==3 && entry[2] isa AbstractVector && entry[3] isa AbstractVector ||
+                error("Invalid cognitive record")
             labels=entry[2]
-            names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
-                unpack(labels) : Tuple(Symbol.(labels))
+            names = if length(labels)==2 && labels[1]=="ref" && strict_integer(labels[2])
+                unpack(labels)
+            else
+                all(v->v isa AbstractString,labels) || error("Invalid cognitive field label")
+                Tuple(Symbol.(labels))
+            end
             names isa Tuple{Vararg{Symbol}} && length(names)==length(entry[3]) ||
                 error("Invalid cognitive field names")
-            NamedTuple{names}(Tuple(unpack(v) for v in entry[3]))
+            NamedTuple{names}(restore_cognitive_tuple(unpack,entry[3]))
         elseif kind == "tuple"
-            Tuple(unpack(v) for v in entry[2])
+            length(entry)==2 || error("Invalid cognitive tuple")
+            restore_cognitive_tuple(unpack,entry[2])
         elseif kind == "proof_column"
             length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
                 error("Invalid immutable proof column")
@@ -1214,7 +1300,11 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10)
+            elseif T===RelationConstructionBank && length(fields)==12
+                # The generator branch appended method_tasks directly after effect_failures.
+                RelationConstructionBank((unpack(v) for v in fields[1:11])...,
+                    (Dict() for _ in 1:4)...,unpack(fields[12]))
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -1250,29 +1340,29 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             error("Unknown cognitive data tag")
         end
         objects[id] = result
-        delete!(visiting,id)
         enclosing[] = parent
         return result
     end
     root = unpack(wire["root"])
     if !isnothing(epoch)
-        identities = IdDict{Any,Int}(object=>id for (id,object) in objects)
+        identities = IdDict{Any,Int}(objects[id]=>id for id in seen)
         # Decoder interning can make equal immutable values share an identity.
         # In that case retain the decoded graph and start a fresh writer.
-        if length(identities)==length(objects)
+        if length(identities)==length(seen)
             epoch.objects = identities
             epoch.nodes = nodes
             epoch.edges = edges
             epoch.free = Int[]
-            epoch.live=BitSet(keys(objects))
-            epoch.by_slot=Any[get(objects,i,nothing) for i in eachindex(nodes)]
+            epoch.live=seen
+            epoch.by_slot=objects
             epoch.private_tables=BitSet(i for i in epoch.live if
                 nodes[i][1]=="scalar_claims" && length(nodes[i])==7)
             empty!(epoch.leaf_values)
             update_leaf_index!(epoch,((typeof(objects[i]),nodes[i][4],1)
                 for i in epoch.live if objects[i] isa CheckedLeafVector))
             for slot in eachindex(nodes)
-                haskey(objects,slot) && continue
+                isassigned(objects,slot) && continue
+                objects[slot]=nothing
                 # Shared pages can still carry older, unreachable rows.
                 nodes[slot] = nothing
                 push!(epoch.free,slot)
@@ -1432,6 +1522,7 @@ function read_cognitive_owner(store,owner)
 end
 
 include("CognitivePages.jl")
+include("ConstructionCursors.jl")
 
 """Bind the completed source prefix and any unfinished source work to the epoch."""
 function source_watermarks!(store,event,phase,previous,parent)
@@ -1808,7 +1899,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             boundary=now
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
             if !isnothing(release)
-                manifest=merge(manifest,(knowledge_release=release,))
+                stored=store_construction_cursors(store,release,previous;metrics)
+                manifest=merge(manifest,(knowledge_release=stored,))
             end
             now=time_ns()
             metrics["knowledge_release_ns"]=Int(now-boundary)
@@ -1893,8 +1985,8 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
     if haskey(manifest,"knowledge_release")
         release=manifest["knowledge_release"]
         actual=release_descriptor(owners["run"].state,release["library"];construction=haskey(release["pending"],"open_construction"))
-        descriptor=parse_json(JSON.json(actual))
-        if haskey(release["pending"],"open_construction")
+        descriptor=parse_json(JSON.json(checked_cursor_release(store,actual,release)))
+        if haskey(release["pending"],"open_construction") && release["pending"]["open_construction"]["cursors"] isa AbstractVector
             old=release["pending"]["open_construction"]["cursors"]
             current=descriptor["pending"]["open_construction"]["cursors"]
             for (prior,cursor) in zip(old,current)
@@ -1921,9 +2013,15 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            haskey(record,"generated_methods")==haskey(ticket.decision_record,"generated_methods") &&
+                get(record,"generated_methods",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_methods",nothing))) ||
+                error("Changed frozen method applications")
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
+            haskey(record,"generated_route")==haskey(ticket.decision_record,"generated_route") &&
+                get(record,"generated_route",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_route",nothing))) ||
+                error("Changed frozen generated route")
             haskey(record,"adjacent_effect")==haskey(ticket.decision_record,"adjacent_effect") &&
                 get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket.decision_record,"adjacent_effect",nothing))) ||
                 error("Changed frozen adjacent public effect")
@@ -1965,8 +2063,14 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Read opportunity changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
+            get(record,"observation_service_version",0)===get(ticket.decision_record,"observation_service_version",0) &&
+                get(record,"observation_forecast",nothing)==parse_json(JSON.json(get(ticket.decision_record,"observation_forecast",nothing))) ||
+                error("Observation audience changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
+            get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
+                get(record,"generated_reads",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_reads",nothing))) ||
+                error("Generated readers changed after dispatch")
             get(record,"regulation_experiment_version",0)===get(ticket.decision_record,"regulation_experiment_version",0) &&
                 get(record,"regulation_research",nothing)==parse_json(JSON.json(get(ticket.decision_record,"regulation_research",nothing))) ||
                 error("Regulation experiment changed after dispatch")
@@ -2029,7 +2133,7 @@ function cognitive_run_protocol(session,frozen)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
     paths=get(session,"quotient_path_version",0)
-    paths===0 || paths===1 && scoped==5 || error("Unknown quotient path protocol")
+    paths===0 || paths===1 && scoped in (5,6) || error("Unknown quotient path protocol")
     paths===1 && (fields=merge(fields,(quotient_path_version=paths,)))
     paid=get(session,"paid_check_version",0)
     paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
@@ -2073,7 +2177,7 @@ function cognitive_run_protocol(session,frozen)
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5))) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5,6))) ||
             error("Invalid scoped withdrawal protocol")
         application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end
@@ -2089,6 +2193,10 @@ function cognitive_run_protocol(session,frozen)
     observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
+    delivery=get(session,"observation_service_version",0)
+    delivery===0 || delivery===OBSERVATION_SERVICE_VERSION && observations>=4 && !frozen ||
+        error("Invalid service observation contract")
+    delivery==1 && (fields=merge(fields,(observation_service_version=delivery,)))
     regulation=get(session,"regulation_experiment_version",0)
     regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations in 3:UNCLAIMED_VERSION &&
         get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
@@ -2256,6 +2364,9 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    if hasproperty(run.state,:knowledge) && hasproperty(run.state.knowledge,:constructions)
+        verify_revision_tasks(run.state.knowledge)
+    end
     journal=get(run.state,:read_generation,nothing)
     get(run,:join_pair_version,0)===get(expected,:join_pair_version,0) ||
         error("Changed binary join checkpoint")
@@ -2430,6 +2541,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
                 error("Missing regulation research ticket")
+            get(record,"observation_service_version",0)===get(protocol,:observation_service_version,0) ||
+                error("Missing observation service ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
                 get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
                     error("Missing observation companion ticket")

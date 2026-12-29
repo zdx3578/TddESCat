@@ -1,6 +1,7 @@
 # Late settlement of omissions. Distinguish an exposed pixel from a joint
 # question about it, and a repeatable observation from a cause or a policy.
 const UNCLAIMED_VERSION=9
+const OBSERVATION_SERVICE_VERSION=1
 
 # The paid search restriction currently costs more than an exhaustive
 # scan on short public prefixes. Preserve v6 for unrestricted play.
@@ -231,7 +232,7 @@ function observation_reader(live,frame,before,action)
         groups=getproperty.(ordered,:group),first_sequence=source.sequence)
 end
 
-function pending_observations(index,obs,before;rebind=false)
+function pending_observations(index,obs,before;rebind=false,services=nothing)
     domain=observation_domain(obs)
     space="observation/"*response_digest(domain)
     # A new request may share the paid command with an already learned
@@ -249,11 +250,69 @@ function pending_observations(index,obs,before;rebind=false)
             push!(proposals,proposal)
         end
     end
+    # Only representatives can enter the vote. Keep every eligible scope
+    # by command until arbitration names the actual audience. Role transfer
+    # is evaluated lazily for additional readers on the issued command.
+    if !isnothing(services)
+        for p in proposals
+            push!(get!(Vector{NamedTuple},services,action_key(p.action)),p)
+        end
+    end
     return map(observation_agenda(proposals)) do k
         p=proposals[k]
         rebind && p.mode=="repeat" && p.spec.kind=="role_destination" ?
             merge(p,(role_rebinding=role_rebinding(index,space,p),)) : p
     end
+end
+
+observation_order(p)=(p.mode!="repeat",length(p.facts),p.first_sequence,p.scope)
+
+function served_observations(index,obs,action,before,contracts,services;rebind=false)
+    active=Set{String}(c.observation_probe.scope for c in contracts if hasproperty(c,:observation_probe))
+    proposals=get(services,action_key(action),())
+    space="observation/"*response_digest(observation_domain(obs))
+    selected=NamedTuple[]
+    for p in proposals
+        p.before==before && p.action==action || error("Foreign observation service")
+        p.scope in active && continue
+        if rebind && p.mode=="repeat" && p.spec.kind=="role_destination"
+            p=merge(p,(role_rebinding=role_rebinding(index,space,p),))
+        end
+        push!(selected,p)
+    end
+    allunique(p.scope for p in selected) || error("Duplicate observation service")
+    sort!(selected;by=observation_order)
+end
+
+function check_observation_services(index,record,contracts,action,before)
+    version=get(record,"observation_service_version",0)
+    batch=get(record,"observation_forecast",nothing)
+    if version===0
+        batch isa AbstractVector && error("Unversioned observation services")
+        return
+    end
+    version===OBSERVATION_SERVICE_VERSION && get(record,"unclaimed_version",0)>=4 ||
+        error("Unknown observation service protocol")
+    !haskey(record,"observation_forecast") && return
+    batch isa AbstractVector && !isempty(batch) && !haskey(record,"isolated_probe") &&
+        issorted(batch;by=observation_order) || error("Invalid observation audience")
+    seen=Set{String}(c.observation_probe.scope for c in contracts if hasproperty(c,:observation_probe))
+    for p in batch
+        p.action==action && p.before==before && p.scope ∉ seen && !isempty(p.facts) &&
+            length(p.facts)==length(p.events)==length(p.groups) && allunique(p.facts) &&
+            isdisjoint(p.facts,index.invalid) && isdisjoint(p.events,index.invalid) ||
+            error("Withdrawn or overlapping observation")
+        question="observation-question/"*p.scope
+        question ∉ index.invalid && index.owners[question].origin.action==action ||
+            error("Changed observation service binding")
+        for (id,event,group) in zip(p.facts,p.events,p.groups)
+            fact=index.owners[id].origin.fact
+            fact.scope==p.scope && fact.event==event && fact.group==group && fact.spec==p.spec ||
+                error("Changed source of observation service")
+        end
+        push!(seen,p.scope)
+    end
+    check_role_permissions(index,((observation_probe=p,) for p in batch))
 end
 
 function observation_offers(readers)
@@ -309,6 +368,14 @@ function check_observation_record!(index,before,event,decision,recorded,expected
     version isa Int && version in 0:UNCLAIMED_VERSION &&
         (version>0)==haskey(recorded,"unclaimed") ||
         error("Unversioned or missing observation settlement")
+    audience=get(decision,"observation_service_version",0)
+    audience===0 || audience===OBSERVATION_SERVICE_VERSION && version>=4 ||
+        error("Unknown recovered observation service protocol")
+    if haskey(decision,"observation_forecast")
+        !haskey(decision,"isolated_probe") && version>0 &&
+            (decision["observation_forecast"] isa AbstractVector)==(audience==1) ||
+            error("Unversioned or isolated observation audience")
+    end
     version==0 && return
     data=recorded["unclaimed"]
     if version>=3 && !haskey(decision,"isolated_probe")
@@ -318,7 +385,7 @@ function check_observation_record!(index,before,event,decision,recorded,expected
         for p in ar["candidates"]
             haskey(p,"observation_probe") && p["action"]==event["action"] || continue
             probe=p["observation_probe"]
-            isempty(readers) && p["ready"] && !p["control"] && !haskey(p,"control_use") &&
+            !haskey(readers,p["question"]) && p["ready"] && !p["control"] && !haskey(p,"control_use") &&
                 p["source"]=="effect_discrimination" && p["reason"]=="test_unclaimed_observation" &&
                 probe["mode"]=="repeat" && probe["action"]==event["action"] &&
                 probe["before"]==event["before_ref"] || error("Changed observation candidate")
@@ -327,13 +394,41 @@ function check_observation_record!(index,before,event,decision,recorded,expected
         offered=sort!(collect(setdiff(keys(readers),ranked)))
         contracted=[c for c in decision["question_contracts"] if haskey(c,"observation_probe")]
         matched=String[r["question"] for r in data["answers"] if !isnothing(r["question"])]
-        offered==ar["observation_companions"] && length(offered)<=1 &&
+        offered==ar["observation_companions"] && allunique(p["scope"] for p in values(readers)) &&
             ar["choice"]["question"] ∉ offered && length(readers)==length(contracted) &&
             all(c->c["action"]==event["action"] && isempty(c["queries"]) &&
                 c["observation_probe"]==get(readers,c["question"],nothing),contracted) &&
             allunique(matched) && issetequal(matched,keys(readers)) && issubset(matched,ar["served"]) ||
             error("Observation companion recovery changed its paid command or reader")
-        version>=4 && verify_role_record!(index,before,event,readers,data,recorded["coverage"]["confirmation_group"])
+        services=Dict{String,Any}()
+        if audience===OBSERVATION_SERVICE_VERSION
+            passive=get(decision,"observation_forecast",[])
+            passive isa AbstractVector && (!haskey(decision,"observation_forecast") || !isempty(passive)) ||
+                error("Malformed paid observation batch")
+            received=[r for r in data["answers"] if isnothing(r["question"])]
+            active=Set(p["scope"] for p in values(readers))
+            issorted(passive;by=p->(p["mode"]!="repeat",length(p["facts"]),p["first_sequence"],p["scope"])) &&
+                length(passive)==length(received) || error("Dropped observation service")
+            for (p,r) in zip(passive,received)
+                scope=p["scope"]
+                scope ∉ active && !haskey(services,scope) && scope==r["scope"] &&
+                    p["before"]==event["before_ref"] && p["action"]==event["action"] &&
+                    p["spec"]==r["spec"] && p["mode"]==r["mode"] && p["answer"]==r["expected"] &&
+                    p["groups"]==r["groups"] && !isempty(p["facts"]) &&
+                    length(p["facts"])==length(p["events"])==length(p["groups"]) && allunique(p["facts"]) ||
+                    error("Changed observation service")
+                index.owners["observation-question/"*scope].origin.action==event["action"] ||
+                    error("Recovered a foreign observation service")
+                for (id,source,source_group) in zip(p["facts"],p["events"],p["groups"])
+                    fact=index.owners[id].origin.fact
+                    fact.sequence<event["sequence"] && fact.event==source && fact.group==source_group &&
+                        fact.scope==scope && response_digest(fact.spec)==response_digest(p["spec"]) ||
+                        error("Late or unrelated observation service")
+                end
+                services[scope]=p
+            end
+        end
+        version>=4 && verify_role_record!(index,before,event,readers,data,recorded["coverage"]["confirmation_group"];services)
     end
     group=recorded["coverage"]["confirmation_group"]
     retained=Set{String}()

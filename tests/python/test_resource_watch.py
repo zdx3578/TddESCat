@@ -5,14 +5,78 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Lock
 import unittest
 from unittest.mock import patch
 
-from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, io_scope_changes,
-                                         process_metrics, query_metrics, review_targets, watch_resources)
+from tddesc_tools.resource_watch import (Changes, ResourceWatch, SolverPressure, _read_proc, io_scope_changes,
+                                         process_metrics, process_tree, query_metrics, review_targets, watch_resources)
 
 
 class ResourceWatchTests(unittest.TestCase):
+    def test_tree_reads_all_tasks_and_distinguishes_partial_records(self):
+        def stat(start, threads=1):
+            fields = [0]*22
+            fields[11:13] = [2, 3]
+            fields[17], fields[19], fields[21] = threads, start, 4
+            return "1 (name ) has spaces) "+" ".join(map(str, fields))
+
+        files = {}
+        for pid, tasks in ((1, [1, 2]), (3, [3])):
+            base = f"/proc/{pid}"
+            files[f"{base}/stat"] = stat(pid+100, len(tasks))
+            files[f"{base}/io"] = "read_bytes: 32\nwrite_bytes: 52\n"
+            for tid in tasks:
+                prefix = f"{base}/task/{tid}"
+                files[f"{prefix}/stat"] = stat(tid+100)
+                files[f"{prefix}/io"] = f"read_bytes: {tid*10}\nwrite_bytes: {tid*3}\n"
+                files[f"{prefix}/children"] = "3" if tid < 3 else ""
+        names = {"/proc/1/task": ["1", "2"], "/proc/3/task": ["3"]}
+        with patch("tddesc_tools.resource_watch.os.listdir", side_effect=names.__getitem__), \
+                patch("tddesc_tools.resource_watch._read_proc", side_effect=files.__getitem__):
+            tree, missing = process_tree(1)
+            self.assertFalse(missing)
+            self.assertEqual(sorted(tree), [(1, 101), (3, 103)])
+            self.assertEqual(tree[1, 101], dict(ticks=5, threads=2, rss=4*os.sysconf("SC_PAGE_SIZE"),
+                read=32, write=52, tasks={(1, 101): dict(read=10, write=3), (2, 102): dict(read=20, write=6)}))
+            self.assertEqual(tree[3, 103]["tasks"], {(3, 103): dict(read=30, write=9)})
+            del files["/proc/1/task/2/io"]
+            self.assertEqual(process_tree(1)[1], {"task_io_partial"})
+            del files["/proc/3/stat"]
+            self.assertEqual(process_tree(1)[1], {"task_io_partial", "process_tree_partial"})
+
+    def test_long_task_children_read_to_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"children"
+            contents = " ".join(str(i) for i in range(1, 15000))
+            path.write_text(contents)
+            self.assertEqual(_read_proc(path), contents)
+
+    def test_proc_gate_keeps_elapsed_gap_and_releases_before_gpu(self):
+        gate = Lock()
+
+        def tree(pid):
+            self.assertTrue(gate.locked())
+            return {}, {"task_io_partial"}
+
+        def gpu():
+            self.assertFalse(gate.locked())
+            return {}
+
+        with tempfile.TemporaryDirectory() as directory, patch("sys.stderr", new=io.StringIO()), \
+                patch("tddesc_tools.resource_watch.gpu_metrics", side_effect=gpu), \
+                patch("tddesc_tools.resource_watch.process_tree", side_effect=tree), \
+                (Path(directory)/"log").open("w+") as stream:
+            watch = ResourceWatch(os.getpid(), stream, interval=2, public=None, tree_gate=gate)
+            watch.last_success -= 5
+            watch.sample()
+            self.assertEqual(watch.health()["status"], "inconclusive")
+            self.assertEqual(watch.gaps, 1)
+            stream.seek(0)
+            row = next(json.loads(line) for line in stream)
+            self.assertEqual(row["missing"], ["task_io_partial"])
+            self.assertGreaterEqual(row["io_accounting"]["tree_wait_ns"], 0)
+
     def test_query_metrics_require_integer_timing_even_without_pending_identities(self):
         vote = dict(action=[1,-1,-1], attempts=[], total=0, expanded=0, deferred=0)
         decision = dict(action=dict(id=1), count_branch_demand_version=1, count_partition_version=1,

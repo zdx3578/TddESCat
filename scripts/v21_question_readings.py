@@ -591,12 +591,22 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
         return {}
     evidence = check["evidence"]
     if (evidence["action"] != event["action"] or evidence["before_ref"] != event["before_ref"]
-            or evidence["event_ref"] != event["event_id"] or not _visible_trace(evidence, prior, response)):
+            or evidence["event_ref"] != event["event_id"]):
         raise ValueError("Inconsistent partial motion history")
+    single = len(response["frame"]) == 1
+    if not single and not _visible_trace(evidence, prior, response):
+        raise ValueError("Inconsistent partial motion history")
+    geometry = {-1: components(prior["frame"][-1]), len(response["frame"])-1: components(response["frame"][-1])}
+    if single:
+        # A complete endpoint can still leave unexplained pixels. Reconstruct
+        # every covered change before treating a stationary member as readable.
+        if not count_residual(evidence, event, prior, response, geometry.__getitem__):
+            raise ValueError("Inconsistent partial motion residual")
+        residual = set(map(tuple, evidence["residual"]))
     tables = []
-    for frame in (prior["frame"][-1], response["frame"][-1]):
+    for group in geometry.values():
         table = {}
-        for color, cells in components(frame):
+        for color, cells in group:
             table.setdefault(shape(color, cells), set()).add(cells)
         tables.append(table)
     motions, pigments = {}, set()
@@ -633,6 +643,9 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
         basis = tuple(map(tuple, q["operand"]))
         if not basis or any(len(cell) != 3 or any(type(n) is not int for n in cell) for cell in basis):
             raise ValueError("Invalid partial motion basis")
+        if single and basis not in motions and (not q["channel"].startswith("translation-")
+                or basis in pigments or q["value"] != [0, 0] or any(type(n) is not int for n in q["value"])):
+            continue
         if basis not in images:
             color = basis[0][2]
             cells = frozenset((x, y) for x, y, _ in basis)
@@ -646,6 +659,18 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
                 if not _translated_support(motion, tables):
                     continue
                 actual = motion["values"]
+            elif single:
+                # A unique whole component may have disappeared into a different
+                # support. A distinct unsubstituted sibling can remain in place.
+                if len(old) != 1 or new - old:
+                    continue
+                if cells in new and cells.isdisjoint(residual):
+                    actual = [0, 0]
+            elif cells in new:
+                # Multi-transition receipts cannot identify the same member
+                # by equal endpoints. A new copy elsewhere is not a departure
+                # of this origin. The sibling can still refute the tuple.
+                actual = None
             elif new - old:
                 # Multiple departing copies compete for the new support. Without
                 # an identified origin, no one copy inherits the displacement.

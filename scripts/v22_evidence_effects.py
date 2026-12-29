@@ -16,14 +16,16 @@ from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
 from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group
 from scripts.v14_public_prefix import (
     VERDICT_INPUTS, check_event_names, checked_payment_index, checked_payment_seal,
-    committed_action_verdicts, confirmed_public_response, coverage_triples,
+    VerifiedRevisionHeader, committed_action_verdicts, confirmed_public_response, coverage_triples,
     expand_public_decision, ordered_event_paths, public_blob, read_public_check,
-    read_public_file, read_public_prediction,
+    read_public_file, read_public_prediction, review_revision_headers,
 )
 from scripts.v18_resume_settlement import settled_counts
 from scripts.v21_scoped_claims import receipt_root
 from scripts.v22_authority import AuthorityAudit
+from scripts.v22_case_review import review_cases
 from scripts.v22_commitment import audit_unsent, failure_rows
+from scripts.v22_effect_metrics import EVIDENCE as METRICS
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_operational import action
 from scripts.v22_step_readings import boundary
@@ -32,7 +34,6 @@ from tests.bench.v21_common_replay import edits, grade
 
 
 VERSION = 1
-from scripts.v22_effect_metrics import EVIDENCE as METRICS
 SOURCES = {
     "02": ["learning/authority/issued", "commands", "learning/authority/closed"],
     "03": ["events", "learning/paid-checks", "effect-confirmations"],
@@ -65,6 +66,17 @@ def scope_for(prior):
     # Explicit revisits can bridge a RESET only under the original comparable input.
     return identity([prior[k] for k in ("game_id", "guid", "levels_completed", "state")]
                     + [sorted(prior["available_actions"]), prior["frame"][-1]])
+
+
+def _headers(check):
+    return [i for i, row in enumerate((check or {}).get("revisions", ())) if type(row) is VerifiedRevisionHeader]
+
+
+def original_check(public, name, raw, check):
+    """Require a fresh original and agreement with its independently verified projection."""
+    indices = _headers(check)
+    original = read_public_check(public, name, raw=raw, revision_headers=bool(indices))
+    return original == check and _headers(original) == indices
 
 
 class Confirmations:
@@ -200,6 +212,15 @@ def port_obligations(decision, prediction, check, event):
                 "05 unobserved verdict "+ref)
         state = {"unknown": "incomplete", "inapplicable": "unavailable"}.get(status, "checked")
         yield dict(item, state=state, reason=result["observation_reason"], verdict=status)
+
+
+def pending_delivery(previous, settlement):
+    """Only a paid ordinary action can replace the pending queue, including across RESET."""
+    require(len(settlement["before"]) == len(previous) and set(settlement["before"]) == previous,
+            "05 pending delivery lost")
+    pending = set(settlement["after"])
+    require(len(pending) == len(settlement["after"]), "05 duplicated pending question")
+    return pending
 
 
 def question_obligations(decision, prediction, check, event):
@@ -497,7 +518,9 @@ class EvidenceEffects:
         ref = event["event_id"]
         try:
             check_event_names(event)
-            if not self.groups.first(event, identity([event, decision, check, prior, data])):
+            # A compact row still carries both independently rebuilt meaning
+            # digests. Retain its ordinal and type on duplicate imports.
+            if not self.groups.first(event, identity([event, decision, check, prior, data, _headers(check)])):
                 return
             self._check(event, decision, check, prior, data, ledger)
         except (KeyError, IndexError, TypeError, ValueError, AssertionError, OSError) as error:
@@ -557,7 +580,7 @@ class EvidenceEffects:
                         and reset["full_reset"] == data["full_reset"], "06 changed reset handoff")
             self.segment += 1
             self.reset_count += 1
-            self.questions.clear()
+            # RESET cuts observation ancestry. Only a service settlement changes the pending queue.
             if self.lineage is not None:
                 self.lineage.reset()
             row.update(step=self.count, segment=self.segment, boundary="reset")
@@ -590,7 +613,7 @@ class EvidenceEffects:
                 "02 decision, coordinates or supplier changed")
         raw, _ = read_public_file(public, Path("checks")/name)
         digest = sha256(raw).hexdigest()
-        require(read_public_check(public, name, raw=raw) == check and check["event_ref"] == ref
+        require(original_check(public, name, raw, check) and check["event_ref"] == ref
                 and check["action"] == event["action"], "05 different event or check")
         checked_payment_seal(public, self.session, decision, event, seal["decision_sha256"], digest)
         expanded = expand_public_decision(public, decision)
@@ -629,13 +652,12 @@ class EvidenceEffects:
         row["pending_before"] = identity(sorted(self.questions))
         settlement = check.get("question_settlement")
         if settlement:
-            require(set(settlement["before"]) == self.questions, "05 pending delivery lost")
+            pending = pending_delivery(self.questions, settlement)
             row["recovered"] = recovered_questions(self.open_questions, settlement, ref, self.count, self.segment)
             for d in duties:
                 if d["kind"] == "question" and d["state"] == "not_due":
                     self.open_questions[self.segment, ref, d["key"]] = self.count
-            self.questions = set(settlement["after"])
-            require(len(self.questions) == len(settlement["after"]), "05 duplicated pending question")
+            self.questions = pending
         if label != "continuous":
             self.segment += 1
 
@@ -731,48 +753,69 @@ def replay_evidence(public, summary, width=5):
         data = json.loads(public_blob(public, event["response_blob"]))
         name = event["command_ref"]+".json"
         decision = check = None
-        if event["action"]["id"]:
-            decision = read(public, Path("decisions")/name)
-            check = read_public_check(public, name)
-        audit.check(event, decision, check, prior, data, None)
+        with review_revision_headers(public):
+            if event["action"]["id"]:
+                decision = read(public, Path("decisions")/name)
+                check = read_public_check(public, name, revision_headers=True)
+            audit.check(event, decision, check, prior, data, None)
         prior = data
     return audit.finish(summary)
 
 
-def evidence_batch(rows):
-    """Recompute aggregates from the per-attempt audit. Historical contracts stay unchanged."""
-    reports = [row["health"].get("evidence") for row in rows]
-    if not any(reports):
-        return {}
+def _evidence_state(row):
+    """Check each physical issue against this game's actual events before returning to the batch."""
+    report = row["health"].get("evidence")
+    game, receipts = row["game"], row["receipts"]
+    require(report and report["version"] == VERSION and report["game"] == game == report["attempt"]["game"]
+            and report["actions"] == receipts["actions"] and report["resets"] == receipts["resets"]
+            and report["last_prefix"] == receipts["last_prefix"],
+            "75 wrong game, attempt, or prefix")
+    events = report["events"]
+    require(len(events) == report["actions"]+report["resets"]
+            and len({e["event"] for e in events}) == len({e["command"] for e in events}) == len(events)
+            and sum(not e["action"][0] for e in events) == report["resets"]
+            and [e["step"] for e in events if e["action"][0]] == list(range(1, report["actions"]+1)),
+            "03 event count changed")
+    stamps = set()
+    for i, event in enumerate(events):
+        require(event["before"] == (events[i-1]["event"] if i else None), "06 broken batch predecessor")
+        if i:
+            token = event["session"], event["issue"]
+            require(token not in stamps, "75 reused physical issue")
+            stamps.add(token)
+    expected = summarize(events, report["handoffs"], report["width"], report["duplicates"], report["pending"],
+                         report.get("duty_revisions"))
+    require(not expected["blocked"] and all(report[k] == v for k, v in expected.items()),
+            "75 missing consumption or changed audit rates "+game)
+    return dict(game=game, proof=identity(report), actions=report["actions"], resets=report["resets"],
+                last_prefix=report["last_prefix"], stamps=stamps,
+                counts={task: reading["counts"] for task, reading in expected["tasks"].items()})
+
+
+def _combine_evidence(rows, states):
+    """Recheck attribution and issue uniqueness across every game, then pool the denominators."""
     totals, stamps, games = defaultdict(Counter), set(), {}
-    for row, report in zip(rows, reports, strict=True):
-        game, receipts = row["game"], row["receipts"]
-        require(report and report["version"] == VERSION and report["game"] == game == report["attempt"]["game"]
-                and report["actions"] == receipts["actions"] and report["resets"] == receipts["resets"]
-                and report["last_prefix"] == receipts["last_prefix"] and game not in games,
+    for row, state in zip(rows, states, strict=True):
+        game = row["game"]
+        require(state["game"] == game and game not in games
+                and all(state[k] == row["receipts"][k] for k in ("actions", "resets", "last_prefix")),
                 "75 wrong game, attempt, or prefix")
-        events = report["events"]
-        require(len(events) == report["actions"]+report["resets"]
-                and len({e["event"] for e in events}) == len({e["command"] for e in events}) == len(events)
-                and sum(not e["action"][0] for e in events) == report["resets"]
-                and [e["step"] for e in events if e["action"][0]] == list(range(1, report["actions"]+1)),
-                "03 event count changed")
-        for i, event in enumerate(events):
-            require(event["before"] == (events[i-1]["event"] if i else None), "06 broken batch predecessor")
-            if i:
-                token = event["session"], event["issue"]
-                require(token not in stamps, "75 reused physical issue")
-                stamps.add(token)
-        expected = summarize(events, report["handoffs"], report["width"], report["duplicates"], report["pending"],
-                             report.get("duty_revisions"))
-        require(not expected["blocked"] and all(report[k] == v for k, v in expected.items()),
-                "75 missing consumption or changed audit rates "+game)
-        games[game] = identity(report)
-        for task, reading in expected["tasks"].items():
-            totals[task].update(reading["counts"])
+        require(len(state["stamps"]) == max(0, state["actions"]+state["resets"]-1)
+                and stamps.isdisjoint(state["stamps"]), "75 missing or reused physical issue")
+        stamps.update(state["stamps"])
+        games[game] = state["proof"]
+        for task, counts in state["counts"].items():
+            totals[task].update(counts)
     metrics = {k: v for task, counts in totals.items() for k, v in rates(task, counts).items()}
     return dict(evidence=dict(version=VERSION, games=games, counts={k: dict(v) for k, v in totals.items()},
                               rates=metrics, status="awaiting_batch", net_gain=None))
+
+
+def evidence_batch(rows):
+    """Recompute aggregates from the per-attempt audit. Historical contracts stay unchanged."""
+    if not any(row["health"].get("evidence") for row in rows):
+        return {}
+    return _combine_evidence(rows, map(_evidence_state, rows))
 
 
 def verify_source_tree(files, launch):
@@ -820,6 +863,7 @@ def verified_build(manifest, launch):
     """Hash verifier and profile bytes from the recorded Git revision, even on a new checkout."""
     import tomllib
     from scripts.v22_capabilities import git, snapshot
+    from scripts.v22_collection_io import check_reference_contract
     from tddesc_tools.run import SOURCE_ROOTS
     from tests.bench.check_public25 import source_manifest
     commit = launch["commit"]
@@ -840,7 +884,10 @@ def verified_build(manifest, launch):
     sources.update({profile: launch["profile"], "config/v21_common_public25.toml": launch["agent"],
                     "config/acceptance/arc_public25.toml": launch["suite"]})
     files = snapshot(commit, SOURCE_ROOTS)
+    from scripts.v22_phase_contract import contract_from_files, verify_version
     verify_source_tree(files, launch)
+    verify_version(launch, contract_from_files(files))
+    check_reference_contract(launch, files["scripts/v22_acceptance.py"])
     config = tomllib.loads(files[profile].decode())
     suite = tomllib.loads(files["config/acceptance/arc_public25.toml"].decode())
     require(sources.keys() <= files.keys() and all(sha256(files[p]).hexdigest() == h for p, h in sources.items())
@@ -961,8 +1008,26 @@ def verify_batch_charges(batch, seal, rows):
             and batch["charged_actions"] == actions+earlier, "75 incomplete batch ledger")
 
 
-def verify_collection(root, rows, *, launch=None):
+def _review_attempt(work):
+    from scripts.v22_collection_io import read_health, referenced
+
+    game, root, seal, digest = work
+    raw = read_public_file(root, f"checks/{game}/status.json")[0]
+    require(sha256(raw).hexdigest() == digest, "75 changed game report during review "+game)
+    row = json.loads(raw)
+    del raw
+    require(row["game"] == game, "75 replaced game report "+game)
+    row["health"] = read_health(root, row, seal)
+    result = dict(game=game, attempts=verify_attempt(root, row, seal))
+    if referenced(seal):
+        result["evidence"] = _evidence_state(row)
+    return result
+
+
+def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     """Final independent closure, outside the immutable in-game health snapshot."""
+    from scripts.v22_collection_io import CollectionPublication, referenced, streamed
+
     root = Path(root).resolve(strict=True)
     manifest = read(root, "manifest.json")
     seal = manifest["launch"]
@@ -974,20 +1039,40 @@ def verify_collection(root, rows, *, launch=None):
     start = read(root, "checks/manifest.json")
     workers = start.pop("workers")
     require(type(workers) is int and workers > 0 and start == seal, "75 different verification configuration")
-    # Normalize in-memory Counters and integer map keys exactly as persisted by the collector.
-    persisted = json.loads(json.dumps(rows, allow_nan=False))
-    require([row["game"] for row in persisted] == seal["games"]
-            and read(root, "checks/collection.json") == persisted
-            and read(root, "captures/collection-end.json") == dict(ending=seal, rows=persisted),
-            "75 open batch or changed closing seal")
-    require(evidence_batch(persisted), "75 missing independent game readings")
-    verify_batch_charges(read(root, "checks/batch/summary.json"), seal, persisted)
-    attempts = []
-    for row in persisted:
-        game = row["game"]
-        require(read(root, f"checks/{game}/status.json") == row
-                and read(root, f"checks/{game}/health.json") == row["health"], "75 replaced game report "+game)
-        attempts.extend(verify_attempt(root, row, seal))
+    if streamed(seal):
+        # Independently re-encode every original status. The caller's
+        # earlier publication cannot confer verification credit here.
+        publication = CollectionPublication(root, seal, rows)
+        publication.closing(root/"captures", seal)
+        persisted = rows
+        batch = publication.read_batch()
+        work = [(game, root, seal, digest) for game, digest in publication.statuses.items()]
+    else:
+        # Historic unformatted records can only be compared as normalized JSON.
+        persisted = json.loads(json.dumps(rows, allow_nan=False))
+        require([row["game"] for row in persisted] == seal["games"]
+                and read(root, "checks/collection.json") == persisted
+                and read(root, "captures/collection-end.json") == dict(ending=seal, rows=persisted),
+                "75 open batch or changed closing seal")
+        batch = read(root, "checks/batch/summary.json")
+        work = []
+        for row in persisted:
+            game = row["game"]
+            raw = read_public_file(root, f"checks/{game}/status.json")[0]
+            require(json.loads(raw) == row, "75 replaced game report "+game)
+            work.append((game, root, seal, sha256(raw).hexdigest()))
+            del raw
+    if not referenced(seal):
+        require(evidence_batch(persisted), "75 missing independent game readings")
+    verify_batch_charges(batch, seal, persisted)
+    del persisted, batch
+    completed_reviews = review_cases(root/"captures", work, _review_attempt, jobs, journal)
+    if referenced(seal):
+        for result in completed_reviews:
+            selected = [a["proof"] for a in result["attempts"] if a["selected"]]
+            require(selected == [result["evidence"]["proof"]], "75 changed independent game proof")
+        _combine_evidence(rows, (result["evidence"] for result in completed_reviews))
+    attempts = [a for result in completed_reviews for a in result["attempts"]]
     require(len({tuple(a["service"]) for a in attempts}) == len(attempts), "75 reused native process")
     completed = sum(a["complete"] for a in attempts)
     traced = sum(a["traced_actions"] for a in attempts)

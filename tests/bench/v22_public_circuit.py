@@ -1,4 +1,4 @@
-"""Reconstruct a complete public click design comparison from original receipts."""
+"""Reconstruct public click or coordinate-free command designs from original receipts."""
 import argparse
 import hashlib
 import json
@@ -49,22 +49,36 @@ def replay(decision, model, checkpoint, isolated, circuit_model=None):
     if (len(members) != 1 or not (members[0]["parameters"] == posterior.digest(artifact)
                                   == chains["artifact_sha256"] == fitted["parameter_sha256"])
             or prediction["random"] or prediction["outside"] or chains["status"] != "qualified"
-            or artifact["dimensions"][:3] != [7, 64, 64] or chains["contract"]["before"] != before
-            or n < 3 or any(v is not None for v in prediction["conditions"][3:])
+            or not n or artifact["dimensions"][0] != 7 or chains["contract"]["before"] != before
             or chains["contract"]["receipt"] != list(range(n, len(artifact["dimensions"])))):
         raise ValueError("Not a bound action/x/y posterior")
     expected = members[0]["forecast"]
     suffix = [None]*len(chains["contract"]["receipt"])
-    inputs = [[a["id"]-1, a["x"], a["y"], *prediction["conditions"][3:], *suffix] for item in raw["candidates"]
-              if (a := item["action"])["id"] == 6]
+    selected = prediction["conditions"][0]
+    if selected == 5:
+        if n < 3 or artifact["dimensions"][:3] != [7, 64, 64] or any(
+                v is not None for v in prediction["conditions"][3:]):
+            raise ValueError("Not a public click-only projection")
+        inputs = [[a["id"]-1, a["x"], a["y"], *prediction["conditions"][3:], *suffix]
+                  for item in raw["candidates"] if (a := item["action"])["id"] == 6]
+    else:
+        if circuit_model is None or any(v is not None for v in prediction["conditions"][1:]):
+            raise ValueError("Expected a bound public action with no other measured values")
+        inputs = []
+        for item in raw["candidates"]:
+            action = item["action"]
+            if set(action) != {"id"} or type(action["id"]) is not int or action["id"] not in (1, 2, 3, 4, 5, 7):
+                raise ValueError("Expected a coordinate-free menu")
+            inputs.append([action["id"]-1, *prediction["conditions"][1:], *suffix])
     if len(inputs) != len(set(map(tuple, inputs))):
         raise ValueError("Duplicate input command")
     anchor = inputs.index(prediction["conditions"]+suffix)
     inputs.insert(0, inputs.pop(anchor))
     request = dict(artifact=artifact, evidence=inputs, target=targets,
                    posterior=chains, contract=prediction["posterior_contract"],
-                   schema_sha256=prediction["schema_digest"], projections=[r["quotient"] for r in expected["projections"]])
-    torch.set_num_threads(chains["threads"])
+                   schema_sha256=prediction["schema_digest"],
+                   projections=[r["quotient"] if "quotient" in r else r["positions"] for r in expected["projections"]])
+    initial_threads = torch.get_num_threads()
     work = {}
     token = measured_work.set(work)
     try:
@@ -77,10 +91,13 @@ def replay(decision, model, checkpoint, isolated, circuit_model=None):
         elapsed = perf_counter()-start
     finally:
         measured_work.reset(token)
+    if torch.get_num_threads() != chains["threads"]:
+        raise ValueError("Query ignored the posterior execution policy")
     if result["rows"][0] != expected or len(result["rows"]) != len(inputs):
         raise ValueError("Original paid prediction or command coverage changed")
     return result, dict(decision=source, model=artifact_id, checkpoint=checkpoint_id, isolated=isolated,
                         request=posterior.digest(request), output=posterior.digest(result), seconds=elapsed,
+                        initial_threads=initial_threads, threads=torch.get_num_threads(),
                         rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, work=work, inputs=len(inputs))
 
 

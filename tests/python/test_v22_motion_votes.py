@@ -95,6 +95,49 @@ class MotionVotes(TestCase):
         check, base, result = scenario
         return local_motion_votes(set(self.declared), self.declared, check, self.prediction, self.event, base, result)
 
+    def residual(self):
+        check, _, _ = self.partial()
+        # Losing the last 3 merges the neighbouring 2 into a larger component.
+        # The unrelated expansion of the 4s leaves exactly one unexplained pixel.
+        base = dict(self.frame, frame=[[[1, 1, 0, 2, 3, 0, 4, 4, 0, 0]]])
+        result = dict(self.frame, frame=[[[1, 1, 0, 2, 2, 0, 4, 4, 4, 0]]])
+        context = dict(domain=dict(exclusions=[], include_displays=False), prototype=[[0, 0, 3]],
+                       before_count=1, after_count=0)
+        count = dict(family="count", context=context, values=[-1], changed=[[4, 0]],
+                     before=[[4, 0, 3]], after=[])
+        check["evidence"].update(complete=True, alternatives=[], public_delta={}, effects=[count],
+                                 residual=[[8, 0]], live_meters=[], uncertain_meters=[])
+        self.rows[0].update(actual=[0, 0], raw_value=[0, 0], raw_effect=True)
+        for row in self.rows:
+            row["joint_status"] = "unresolved"
+        return check, base, result
+
+    def test_complete_single_response_with_one_unexplained_pixel(self):
+        scenario = self.residual()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+        self.rows.reverse()
+        self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
+
+    def test_single_response_requires_original_coverage_and_its_own_stationary_sibling(self):
+        for field, bad in (("residual", []), ("residual", [[4, 0]]), ("effects", []), ("complete", False),
+                           ("alternatives", ["unresolved"]), ("action", dict(id=1))):
+            scenario = self.residual()
+            scenario[0]["evidence"][field] = bad
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.partial_votes(scenario)
+        scenario = self.residual()
+        scenario[0]["evidence"]["effects"][0]["context"]["after_count"] = 1
+        with self.assertRaisesRegex(ValueError, "Count coverage"):
+            self.partial_votes(scenario)
+        scenario = self.residual()
+        self.rows[0].update(status="supported", agreement="supported")
+        with self.assertRaisesRegex(ValueError, "partial motion evidence"):
+            self.partial_votes(scenario)
+        scenario = self.residual()
+        self.rows[1].update(observable=True, actual=[0, 0], raw_value=[0, 0], raw_effect=True)
+        with self.assertRaisesRegex(ValueError, "partial motion evidence"):
+            self.partial_votes(scenario)
+
     def test_joint_counterexample_with_no_second_image(self):
         scenario = self.partial()
         self.assertEqual(self.partial_votes(scenario), {"n": "unknown", "p": "unknown"})
@@ -165,6 +208,39 @@ class MotionVotes(TestCase):
         result["frame"][-1][0] = [0, 0, 0, 0, 2, 0]
         check["evidence"]["public_delta"]["response_trace"][1]["changed_pixels"] = 3
         return check, base, result
+
+    def returning_with_copy(self):
+        # A unique sibling stays measurable. The second support disappears,
+        # returns at the old location and has another copy at the end.
+        check, base, result = self.partial()
+        base["frame"][0][0][5] = 0
+        result["frame"][0][0][3] = 0
+        result["frame"][-1][0][3] = 2
+        for transition, count in zip(check["evidence"]["public_delta"]["response_trace"], (6, 1), strict=True):
+            transition["changed_pixels"] = count
+        return check, base, result
+
+    def test_reappearing_component_and_extra_copy_do_not_identify_a_departure(self):
+        check, base, result = self.returning_with_copy()
+        self.assertEqual(self.partial_votes((check, base, result)), {"n": "unknown", "p": "unknown"})
+        # The same endpoints but an invalid intermediate frame cannot pay.
+        broken = deepcopy(result)
+        broken["frame"][0][0][3] = 2
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, broken))
+        # A new copy is not an observation of where the original went.
+        self.rows[1].update(observable=True, observation_reason="observed", actual=[2, 0],
+                            raw_value=[2, 0], raw_effect=False)
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, result))
+
+    def test_unchanged_origin_cannot_certify_a_logged_displacement_to_a_new_copy(self):
+        check, base, result = self.returning_with_copy()
+        check["evidence"]["effects"].append(dict(family="translation", before=[[3, 0, 2]], after=[[5, 0, 2]],
+                                                 context=dict(unmatched_before=1, stationary=0),
+                                                 changed=[[3, 0], [5, 0]], values=[2, 0]))
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, result))
 
     def test_competing_sources_allow_no_member_credit(self):
         check, base, result = self.ambiguous()

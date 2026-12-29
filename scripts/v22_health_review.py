@@ -9,6 +9,7 @@ from scripts.v22_foundation_review import verify_foundation
 from scripts.v22_health import History, identity, require
 from scripts.v22_health_catalog import coverage, live_rates, verify_native
 from scripts.v22_live_health import LiveHealth, VERSION
+from scripts.v22_phase_lineage import phase_protocol
 from scripts.v22_relation_review import RelationReview, relation_batch
 
 
@@ -102,8 +103,7 @@ class PhaseReview:
         self.steps, self.pending = [], []
         self.report = None
         session = json.loads(read_public_file(public, "learning/session.json")[0])
-        self.enabled = (session.get("scoped_use_version") == 5
-                        and bool(session.get("phase_branch_version")) and not session["frozen"])
+        self.enabled = phase_protocol(session)
 
     def check(self, actual, measured, decision):
         expected = measured["counts"].get("phase_pending", 0)
@@ -261,7 +261,7 @@ class Review:
             for use, payment in zip(dispatch["applications"], payments, strict=True):
                 status = payment["status"]
                 self.settlements[use["reader"]+"_"+status] += 1
-                if use["reader"] != "phase" and use["role"] != "replaced":
+                if use["reader"] in ("member", "endpoint") and use["role"] != "replaced":
                     require(status == ("supported" if slots[use["slot"]] else "refuted"), "changed program use")
 
     def finish(self, summary):

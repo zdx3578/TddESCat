@@ -2,12 +2,41 @@
 from collections import Counter
 from itertools import combinations_with_replacement, product
 from unittest import TestCase
+from unittest.mock import patch
 
 from tests.bench.v18_query_costs import duration_union, paired, phases, summarize
-from tests.bench.v14_program_process import exact_literal_counts, explicit_literal_rows
+from tests.bench.v14_program_process import bool_formula, exact_literal_counts, explicit_literal_rows, small_boolean_rows
 
 
 class LiteralCountMath(TestCase):
+    def test_required_points_bound_only_conjunctions_and_keep_other_clauses(self):
+        order = list(reversed(range(16)))
+        zero = dict(op="cube", literals=[(i, False) for i in order])
+        one = dict(op="cube", literals=[(i, True) for i in order])
+        both = dict(op="or", args=[one, zero, one, dict(op="cube", literals=[(5, True), (5, False)])])
+        guard = dict(op="not", arg=dict(op="cube", literals=[(3, False)]))
+        with patch("tests.bench.v14_program_process.product", side_effect=AssertionError):
+            self.assertEqual(small_boolean_rows(order, dict(op="and", args=[guard, both])), {(True,) * 16})
+            self.assertEqual(small_boolean_rows(order, dict(op="and", args=[zero, one])), set())
+            self.assertEqual(small_boolean_rows([], dict(op="cube", literals=[])), {()})
+        malformed = dict(op="or", args=[one, dict(op="cube", literals=[(42, True)])])
+        with self.assertRaises(KeyError):
+            small_boolean_rows(order, dict(op="and", args=[malformed, one]))
+
+    def test_sparse_and_dense_readers_agree_on_all_small_boolean_relations(self):
+        order = [2, 0, 1]
+        domain = list(product((False, True), repeat=len(order)))
+        cubes = [dict(op="cube", literals=list(zip(order, point))) for point in domain]
+        partial = dict(op="cube", literals=[(0, True)])
+        for mask in range(1 << len(domain)):
+            relation = dict(op="or", args=[c for j, c in enumerate(cubes) if mask & (1 << j)])
+            for formula in (relation, dict(op="and", args=[partial, relation]),
+                            dict(op="or", args=[relation, partial]), dict(op="not", arg=relation)):
+                expected = {p for p in domain if bool_formula(formula, dict(zip(order, p)))}
+                self.assertEqual(small_boolean_rows(order, formula), expected)
+        self.assertEqual(small_boolean_rows([3, 3], dict(op="cube", literals=[(3, True)])),
+                         {(False, True), (True, True)})
+
     def test_signed_cancellation_unused_variable_and_zero_weight(self):
         order = [2, 0, 1]
         points = set(product((False, True), repeat=3))

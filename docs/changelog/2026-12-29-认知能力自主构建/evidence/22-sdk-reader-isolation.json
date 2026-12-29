@@ -1,0 +1,284 @@
+{
+  "admissions": {
+    "test_start": 1798562330353562616,
+    "train_end": 1798562155585782173
+  },
+  "authority": false,
+  "commit": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+  "construction_source": "a27919739c68fb9fffa83f8e42754c92a5a455d16a9f30f07e40d7b27761a589",
+  "derived": {
+    "counted": [
+      {
+        "ambiguous": 0,
+        "commands": 253,
+        "compared": 300,
+        "new": 300,
+        "new_refuted": 102,
+        "new_supported": 198,
+        "plans": 1,
+        "refuted": 102,
+        "supported": 198,
+        "unknown": 0,
+        "unmatched": 0
+      }
+    ],
+    "program": {
+      "binding.json": "126af45839bb5fe158cd7bcb94fdb4245316a9203ab0f4781fcb6f9c38c2e5aa",
+      "branch-model.json": "8416e61f35b59189456a498fd110f24c9eb6fdce0b3fdc99b0fcaf89861ab36a",
+      "panels.json": "f3edbf37b78b7d51cd6e92cd0ab7a64fb5a5500961ff0a20d8e4ba9aef58b9d5"
+    },
+    "removal": [
+      {
+        "actual": [
+          1,
+          1,
+          1
+        ],
+        "alternatives": [],
+        "chart": "ff6f236164289a9364aa37df8b530aa8d88a8ab58dadc56822eeb303a94df0e7",
+        "command": [
+          6,
+          12,
+          35
+        ],
+        "expected": 5,
+        "members": [
+          [
+            13,
+            35
+          ],
+          [
+            13,
+            36
+          ],
+          [
+            13,
+            37
+          ]
+        ],
+        "occurrences": 2,
+        "removed": [
+          "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+          "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0"
+        ],
+        "settlement": "refuted",
+        "status": "lost"
+      }
+    ],
+    "scheduled": 253,
+    "source": "a27919739c68fb9fffa83f8e42754c92a5a455d16a9f30f07e40d7b27761a589",
+    "tested": 253,
+    "timing": {
+      "test_start": 1798561988692504727,
+      "train_end": 1798561772967647542
+    },
+    "train": [
+      22
+    ]
+  },
+  "derived_inputs": "37f568be4ac2f2d6eaad4c35454ea2022d4c45e9b7f9726b9039ed07ff3746e3",
+  "ordinary_credit": false,
+  "readers": {
+    "counted": [
+      {
+        "ambiguous": 0,
+        "commands": 11,
+        "compared": 25,
+        "new": 25,
+        "new_supported": 25,
+        "plans": 1,
+        "refuted": 0,
+        "supported": 25,
+        "unknown": 0,
+        "unmatched": 0
+      }
+    ],
+    "program": {
+      "binding.json": "90b64b09e0e3dfb5197493796067f8acb6705af89ca7f35720b9a80dbc676302",
+      "branch-model.json": "88438145c33f7990b69ba5921f9c9fe9a2159afff1274aeb41bf7dc15cfb4a10",
+      "panels.json": "f3edbf37b78b7d51cd6e92cd0ab7a64fb5a5500961ff0a20d8e4ba9aef58b9d5"
+    },
+    "removal": [
+      {
+        "actual": [
+          5,
+          5,
+          5
+        ],
+        "alternatives": [],
+        "chart": "ff6f236164289a9364aa37df8b530aa8d88a8ab58dadc56822eeb303a94df0e7",
+        "command": [
+          6,
+          35,
+          44
+        ],
+        "expected": 5,
+        "members": [
+          [
+            36,
+            44
+          ],
+          [
+            36,
+            45
+          ],
+          [
+            36,
+            46
+          ]
+        ],
+        "occurrences": 2,
+        "removed": [
+          "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+          "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0"
+        ],
+        "settlement": "supported",
+        "status": "lost"
+      }
+    ],
+    "scheduled": 11,
+    "source": "1d888f2809600ad90f47dc6526585ae8027badfb058115832dbd3abbeec9424d",
+    "tested": 11,
+    "timing": {
+      "test_start": 1798561988331366619,
+      "train_end": 1798561772134632579
+    },
+    "train": [
+      22
+    ]
+  },
+  "refine": {
+    "counted": [
+      {
+        "ambiguous": 0,
+        "commands": 242,
+        "compared": 289,
+        "new": 289,
+        "new_refuted": 102,
+        "new_supported": 187,
+        "plans": 1,
+        "refuted": 102,
+        "supported": 187,
+        "unknown": 0,
+        "unmatched": 0
+      },
+      {
+        "ambiguous": 0,
+        "commands": 242,
+        "compared": 451,
+        "new": 209,
+        "new_refuted": 107,
+        "new_supported": 102,
+        "plans": 1,
+        "refuted": 107,
+        "supported": 344,
+        "unknown": 0,
+        "unmatched": 0
+      }
+    ],
+    "program": {
+      "binding.json": "466bda2a9f7300469ee3b65f45e0c55fa8ee82fda822b07f755bf5594f3f0b9b",
+      "branch-model.json": "ff3a8184f4705d82b61999a1902f15ebb3011ab12e9f01a02089da5e6bf63d38",
+      "panels.json": "35cfc4c17c5aa94ee569b9e3114177cdec2b0c10955d7466efad843efdcc9f2b"
+    },
+    "removal": [
+      {
+        "actual": [
+          1,
+          1,
+          1
+        ],
+        "alternatives": [
+          "352dbe6aa7faeb7c79444406388eb3bb5c8a2049b8780b1999dc87a0296d44f2"
+        ],
+        "chart": "ff6f236164289a9364aa37df8b530aa8d88a8ab58dadc56822eeb303a94df0e7",
+        "command": [
+          6,
+          12,
+          35
+        ],
+        "expected": 5,
+        "members": [
+          [
+            13,
+            35
+          ],
+          [
+            13,
+            36
+          ],
+          [
+            13,
+            37
+          ]
+        ],
+        "occurrences": 2,
+        "removed": [
+          "18fcc5a3bd907c9ae4b8be931078fd9070ca40b6ae3bfb784724962a1ab703ed",
+          "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0"
+        ],
+        "settlement": "refuted",
+        "status": "substitute"
+      },
+      {
+        "actual": [
+          1,
+          1,
+          1
+        ],
+        "alternatives": [
+          "ff6f236164289a9364aa37df8b530aa8d88a8ab58dadc56822eeb303a94df0e7"
+        ],
+        "chart": "352dbe6aa7faeb7c79444406388eb3bb5c8a2049b8780b1999dc87a0296d44f2",
+        "command": [
+          6,
+          12,
+          35
+        ],
+        "expected": 5,
+        "members": [
+          [
+            13,
+            35
+          ],
+          [
+            13,
+            36
+          ],
+          [
+            13,
+            37
+          ]
+        ],
+        "occurrences": 12,
+        "removed": [
+          "087222ed597e128f03c9c5c8f1b43e9d33a7c032fd30791dc0b28fc60d443745",
+          "1ed753d1584a4bf9a839ad82e97b4c462d10c0075a86c3fb20b7e59d509b7117",
+          "3a010e54aa2023859698583d1bc5509e90ec1954cab8216be02a47f617f757a9",
+          "455623500d45cfebc30c4f99fe655ae8582141d261572518b0c9a04b351e852f",
+          "99b362efbdc7c01386f34bb116ff25988d9eb89b6138fd35aa2ed3a746736115",
+          "a1de50ab3383f58e19ea31dcb131e52dca8f490a19be63826c1edd5164180e1e",
+          "ada81d419d16b6bd56778b91c00927cbbd8ca55c32800023a79eeca932c585bf",
+          "b08b02f5e4c8382375c39109619e40db48725de0b8dcbbfb35bc154fb5126e1b",
+          "b5b161afc22e4c0c7021f734f3a3b94383c7068bcdca478e2cbdeb37641762fb",
+          "bbe8bd00aead5a7fbb655967474e48b1c88c6ac0deed800c1fbc02b4f1f707c0",
+          "de7f390c8cb82b101024a6e1c6bf99edb3e27f2430eccdab42e9afcc3a075412",
+          "ff406e7602f2f8c7f05f0a287e38c57d827b704f1afe747f0bd171fa898804da"
+        ],
+        "settlement": "refuted",
+        "status": "substitute"
+      }
+    ],
+    "scheduled": 242,
+    "source": "45de3f42cdad5ea09c9b024e138011041fca9bdbc38c52991553a82eb18719dc",
+    "tested": 242,
+    "timing": {
+      "test_start": 1798562386915907095,
+      "train_end": 1798562332018726386
+    },
+    "train": [
+      22,
+      253
+    ]
+  }
+}

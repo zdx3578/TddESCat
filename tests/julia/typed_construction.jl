@@ -17,6 +17,8 @@ const T=TddESCat
     run(f,n)=T.advance_relation_construction!(T.judge_constructed_output,f,n)
     uninterrupted=machine()
     full=run(uninterrupted,1200)
+    @test !isempty(full) && all(row->!isempty(row.image.generation_paths),full)
+    @test all(row->all(p->p.program==row.image.program && !isempty(p.sources),row.image.generation_paths),full)
     first=machine()
     left=run(first,490)
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(first))))

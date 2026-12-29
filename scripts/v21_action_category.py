@@ -180,8 +180,9 @@ def verify_ticket(ticket, session, *, isolated=False):
             fields.update(("settings", "versions"))
         if version >= 56:
             fields.update(("protocol", "operations"))
-            require(version == 56 and isinstance(native, dict) and native.get("protocol") == ACTION_PROTOCOL
-                    and native.get("operations") == ACTION_OPERATIONS, "Invalid action kernel contract")
+            protocol, operations = (22, ACTION_OPERATIONS[:75]) if version == 56 else (ACTION_PROTOCOL, ACTION_OPERATIONS)
+            require(version in (56, 57) and isinstance(native, dict) and native.get("protocol") == protocol
+                    and native.get("operations") == operations, "Invalid action kernel contract")
         require(isinstance(native, dict) and set(native) == fields and integer(native["version"])
                 and native["version"] == (3 if version >= 56 else 2 if version >= 54 else 1) and all(
                     isinstance(native[k], str) and re.fullmatch("[0-9a-f]{64}", native[k])

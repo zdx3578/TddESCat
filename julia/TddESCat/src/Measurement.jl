@@ -457,8 +457,9 @@ mutable struct NumericPartitionBatch
     same_cardinality::Union{Nothing,Bool}
     images::Union{Nothing,GuardImages}
     index::Union{Nothing,NumericGuardIndex}
+    retiring::Bool
 end
-numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing,nothing)
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing,nothing,false)
 Base.length(batch::NumericPartitionBatch) = sum(s->length(s.anchors),values(batch.schedules);init=0)
 
 function numeric_cover_domain(f,batch)
@@ -560,6 +561,15 @@ function apply_numeric_plan!(f,term,plan,source,batch)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
+        # Most guards have just one literal. Recover that concrete type
+        # at the point where the heterogeneous proof list is indexed.
+        if partition isa FrozenGuardPartition
+            alternative=partition.alternatives[j]
+            if alternative isa FrozenSingleGuard
+                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code)
+                continue
+            end
+        end
         code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
     end
 end
@@ -580,16 +590,24 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
         claim=f.claims[key]
     end
-    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code)
+    retiring=batch isa NumericPartitionBatch && batch.retiring
+    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code,retiring)
 end
 
 # A claim can come from a legacy dictionary or a shared private history,
 # with or without prior proof fields. Dispatch once on the actual claim
 # and port tuple after resolving omissions and completing missing rows.
-function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code)
+function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring=false)
     answers=claim.answers
     answers[anchor]==:positive && all(e->answers[e]==:outside,negatives) ||
         error("Numerical cover did not separate its original conflict")
+    if retiring
+        # The next new row withdraws every cover before any publication.
+        # Keep the key, answer history, guard status and eventual record
+        # layout. Only the short-lived presentation of the proof is absent.
+        f.claims[(term,guard)]=haskey(claim,:numeric_cover) ? claim : merge(claim,(;numeric_cover=nothing))
+        return code
+    end
     isnothing(code) && (code=string(term.code))
     expression=(;code,ports,guard)
     # Reuse the frozen proof fields in order. Keep the general
@@ -754,8 +772,20 @@ mutable struct RefitSingletons
     issued::Dict{ScalarProgram,BitSet}
     requested::Int
     scheduled::Int
+    boundary::Union{Nothing,String}
 end
-RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0)
+RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0,nothing)
+
+function pending_numeric_retraction(f,run)
+    isnothing(run) && return false
+    f===run.owner || error("Unowned numeric refit")
+    !isnothing(run.boundary) && !haskey(f.rows,run.boundary)
+end
+
+function check_numeric_refit(f,run)
+    pending_numeric_retraction(f,run) && error("Missing final numeric observation")
+    nothing
+end
 
 struct RefitAtomRow
     witnesses::Vector{Int}
@@ -944,6 +974,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
+    isnothing(batch) || (batch.retiring=pending_numeric_retraction(f,refit))
     seeds=length(f.terms)<=1 ? nothing : isnothing(refit) ? NumericSeedBatch() : RefitSeedBatch(refit)
     for term in f.terms
         seed_numeric_guards!(f,term;batch,seeds)
@@ -1165,23 +1196,28 @@ numeric_order_key(x)=(length(x.code),x.code,x.ports,x.guard)
 # Do not share this lossy view with planning, qualifications or feedback.
 struct TrialProgramIndex
     programs::Vector{ScalarProgram}
-    guards::Vector{Tuple{Tuple,Bool,Vector{Int}}}
-    contrast::Vector{Union{Nothing,Int}}
+    guards::Vector{Tuple{Tuple,Bool,BitSet}}
+    contrast::Dict{Int,BitSet}
 end
 
 function TrialProgramIndex(f::ScalarFrontier)
     programs=ScalarProgram[]
     ids=Dict{ScalarProgram,Int}()
-    groups=Dict{Tuple{Tuple,Bool},Vector{Int}}()
-    for ((term,guard),claim) in numeric_claims(f)
+    groups=Dict{Tuple{Tuple,Bool},BitSet}()
+    histories=IdDict{Dict{String,Symbol},Bool}()
+    for ((term,guard),claim) in numeric_claims(f,histories)
         id=get!(ids,term) do
             push!(programs,term)
             length(programs)
         end
         key=(guard,get(claim,:cover_only,false))
-        push!(get!(Vector{Int},groups,key),id)
+        push!(get!(BitSet,groups,key),id)
     end
-    contrast=Union{Nothing,Int}[get(get(f.claims,(term,()),(;)),:contrast_only,nothing) for term in programs]
+    contrast=Dict{Int,BitSet}()
+    for (id,term) in pairs(programs)
+        blocked=get(get(f.claims,(term,()),(;)),:contrast_only,nothing)
+        isnothing(blocked) || push!(get!(BitSet,contrast,blocked),id)
+    end
     return TrialProgramIndex(programs,[(k[1],k[2],members) for (k,members) in groups],contrast)
 end
 
@@ -1189,20 +1225,23 @@ const TrialProgramCache = IdDict{ScalarFrontier,TrialProgramIndex}
 
 function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
     index=get!(() -> TrialProgramIndex(f),cache,f)
-    active=falses(length(index.programs))
+    # 同一程序的多个已证守卫只决定一次启用。未知守卫单独保留否决权，
+    # 即使相同程序在其他守卫下已生效，只有该组全因当前输入被排除才可跳过。
+    active=BitSet()
+    blocked=get(index.contrast,input,nothing)
     for (guard,restricted,ids) in index.guards
         restricted && f.rows[first(f.order)].guard_input.instance!=instance && continue
         truth=scalar_guard(guard,state)
         truth==disproven && continue
-        for id in ids
-            !isnothing(index.contrast[id]) && isequal(index.contrast[id],input) && continue
-            truth==proven || return nothing
-            active[id]=true
+        if truth==proven
+            union!(active,ids)
+        elseif isnothing(blocked) || !issubset(ids,blocked)
+            return nothing
         end
     end
+    isnothing(blocked) || setdiff!(active,blocked)
     expected=nothing
-    for i in eachindex(active)
-        active[i] || continue
+    for i in active
         value=scalar_value(index.programs[i],input,state.slots)
         (isnothing(value) || value<0 || (!isnothing(upper) && value>upper)) && return nothing
         if isnothing(expected)
@@ -1215,7 +1254,8 @@ function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
 end
 
 function numeric_meaning(f)
-    return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f)];
+    histories=IdDict{Dict{String,Symbol},Bool}()
+    return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f,histories)];
         by=numeric_order_key)
 end
 
@@ -1363,13 +1403,15 @@ function bound_numeric_successors(f,state,input,evaluations;lower=0,upper=nothin
         # guard has one truth in this call. A missing reading still has to
         # compete, and this temporary map never survives a new binding.
         guards=Dict{Tuple,Truth}()
+        # 只有在本次绑定内全部消费的投影才共用历史判定。惰性读取可能中途让出控制权。
+        histories=isnothing(evaluations) ? nothing : IdDict{Dict{String,Symbol},Bool}()
         function required(key,claim)
             term,guard=key
             truth=get!(() -> scalar_guard(guard,state),guards,guard)
             truth==disproven && return false
             !isnothing(input) && isequal(get(get(f.claims,(term,()),(;)),:contrast_only,nothing),input) &&
                 return false
-            valid_numeric_claim(f,claim) || return false
+            valid_numeric_claim(f,claim,histories) || return false
             return !get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance
         end
         return (successor(key[1],key[2],claim,guards[key[2]])
@@ -1386,11 +1428,12 @@ end
 # instance. Only these immutable snapshots are shared. Assertions, answer
 # cells, and the vectors exposed to downstream readers stay private.
 mutable struct NumericReadBlocks
+    omissions::IdDict{Dict{String,Symbol},Tuple}
     prefixes::Dict{Tuple,Tuple{Vararg{String}}}
     calibration::Union{Nothing,Tuple{Vararg{String}}}
     roles::Dict{String,Tuple{Vararg{String}}}
 end
-NumericReadBlocks()=NumericReadBlocks(Dict(),nothing,Dict())
+NumericReadBlocks()=NumericReadBlocks(IdDict(),Dict(),nothing,Dict())
 
 function numeric_read_omissions(order,answers)
     omitted=nothing
@@ -1418,7 +1461,13 @@ function training_block!(blocks,f,omitted)
 end
 
 function numeric_read_prefix!(blocks,f,answers,covered)
-    omitted=numeric_read_omissions(f.order,answers)
+    omitted=if answers isa NumericHistory && answers.shared
+        get!(blocks.omissions,answers.entries) do
+            numeric_read_omissions(f.order,answers)
+        end
+    else
+        numeric_read_omissions(f.order,answers)
+    end
     prefix=training_block!(blocks,f,omitted)
     covered || return prefix
     # An unresolved row excluded by the initial mask can return as a

@@ -1,7 +1,8 @@
 """Freeze the first confirmed public actions with exactly their causal dependencies."""
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 from pathlib import Path
@@ -80,6 +81,8 @@ def checked_payment_seal(public, session, decision, event, decision_digest, chec
 
 def public_library_head(public):
     """Read the library from the same committed snapshot as its scientific consumers."""
+    from scripts.v19_cognitive_pages import decoded_construction_release
+
     public=Path(public)
     session=public/"learning/session.json"
     if session.is_file() and json.loads(read_public_file(public,Path("learning/session.json"))[0]).get("knowledge_release_version")==1:
@@ -88,7 +91,7 @@ def public_library_head(public):
             return {}
         current=json.loads(read_public_file(public,pointer)[0])
         manifest=json.loads(public_blob(public,current["manifest"]))
-        release=manifest["knowledge_release"]
+        release=decoded_construction_release(manifest["knowledge_release"], lambda ref: public_blob(public,ref))
         if not isinstance(release["generation"],int) or release["generation"]<0 or not isinstance(release["pending"],dict):
             raise ValueError("Knowledge release has no matching dependency generation or pending consumers")
         return release["library"]
@@ -164,7 +167,59 @@ class VerifiedRevisionHeader(dict):
     """Both meaning digests were verified. No editable meaning tree is attached."""
 
 
-def _ordered_meaning_digest(meaning, columns, encoded, canonical):
+_reviewed_checks = ContextVar("reviewed_checks", default=None)
+
+
+class _ReviewedChecks:
+    """Bounded, immutable projections inside one independent verification pass."""
+
+    limit = 32 * 1024 * 1024
+
+    def __init__(self, public):
+        self.public = public
+        self.pages = OrderedDict()
+        self.size = 0
+
+    def restore(self, key):
+        packed = self.pages.get(key)
+        if packed is None:
+            return None
+        self.pages.move_to_end(key)
+        check = json.loads(zlib.decompress(packed))
+        check["revisions"] = [VerifiedRevisionHeader(row) for row in check["revisions"]]
+        return check
+
+    def remember(self, key, original_size, result):
+        # Any refutation requires its two independently editable trees. Let
+        # the ordinary reader rebuild the whole receipt in that case.
+        if not all(type(row) is VerifiedRevisionHeader for row in result["revisions"]):
+            return
+        try:
+            data = json.dumps(result, separators=(",", ":"), allow_nan=False).encode("ascii")
+        except (ValueError, RecursionError):
+            return
+        if len(data) >= original_size:
+            return
+        packed = zlib.compress(data, 1)
+        if len(packed) > self.limit:
+            return
+        while self.size + len(packed) > self.limit:
+            self.size -= len(self.pages.popitem(last=False)[1])
+        self.pages[key] = packed
+        self.size += len(packed)
+
+
+@contextmanager
+def review_revision_headers(public):
+    """Reopen each original. Reuse only a fully checked identical byte sequence in this pass."""
+    token = _reviewed_checks.set(_ReviewedChecks(public))
+    try:
+        yield
+    finally:
+        _reviewed_checks.reset(token)
+
+
+def _ordered_meaning_digest(meaning, columns, encoded, canonical, *, conditions=None):
     # Stream the exact canonical JSON of one meaning. Validate ordinals and
     # first-use ordering before this pass. Bound the temporary join size.
     proof = hashlib.sha256(b"{")
@@ -173,6 +228,9 @@ def _ordered_meaning_digest(meaning, columns, encoded, canonical):
             proof.update(b",")
         proof.update(canonical(name))
         proof.update(b":")
+        if name == "conditions" and conditions is not None:
+            proof.update(conditions)
+            continue
         if name != "numeric":
             proof.update(canonical(meaning[name]))
             continue
@@ -307,7 +365,11 @@ def expand_revision_terms(check, *, revision_headers=False):
         raise ValueError("Invalid or duplicate numeric revision term")
     used = total = 0
     revisions = []
-    for row in source["revisions"]:
+    # A v2 column has exactly one immutable ordinal in this validated
+    # receipt. No witness or result is shared between distinct receipts.
+    packed = source is not check
+    seen_columns, conditions, meanings = set(), {}, {}
+    for index, row in enumerate(source["revisions"]):
         omit = revision_headers and not row.get("refuted_queries")
         restored = VerifiedRevisionHeader(row) if omit else dict(row)
         for side in ("parent", "replacement"):
@@ -317,16 +379,38 @@ def expand_revision_terms(check, *, revision_headers=False):
             if not isinstance(ref, dict) or set(ref) != {"slots"} or not isinstance(ref["slots"], list):
                 raise ValueError("Missing numeric revision slots")
             columns = ref["slots"]
-            for slots in columns:
+            if packed:
+                original = check["revisions"][index][field]
+            for position, slots in enumerate(columns):
                 if not isinstance(slots, list):
                     raise ValueError("Expected an ordered revision column")
                 total += len(slots)
+                if packed:
+                    ordinal = original["numeric"]["columns"][position]
+                    # First-use bounds only grow. A repeated reference has
+                    # already passed the stricter bounds at its first use.
+                    if ordinal in seen_columns:
+                        continue
+                    seen_columns.add(ordinal)
                 for slot in slots:
                     if type(slot) is not int or not 1 <= slot <= len(terms) or slot > used + 1:
                         raise ValueError("Invalid numeric revision ordinal")
                     if slot > used:
                         used = slot
-            if omit:
+            if omit and packed:
+                # Include every field of the compressed meaning, including
+                # ordered columns and conditions. The digest is still over
+                # the complete original JSON, and compared on every side.
+                key = canonical(original)
+                if key not in meanings:
+                    number = original["conditions"]
+                    if number not in conditions:
+                        conditions[number] = canonical(meaning["conditions"])
+                    meanings[key] = _ordered_meaning_digest(
+                        meaning, columns, encoded, canonical, conditions=conditions[number])
+                digest = meanings[key]
+                del restored[field]
+            elif omit:
                 digest = _ordered_meaning_digest(meaning, columns, encoded, canonical)
                 del restored[field]
             else:
@@ -391,9 +475,21 @@ def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_hea
 def read_public_check(public, filename, *, raw=None, revision_headers=False):
     if raw is None:
         raw, _ = read_public_file(public, Path("checks") / filename)
+    review = _reviewed_checks.get() if revision_headers and type(raw) is bytes else None
+    key = None
+    if review is not None and public == review.public:
+        key = str(filename), hashlib.sha256(raw).digest()
+        restored = review.restore(key)
+        if restored is not None:
+            return restored
     check = json.loads(raw)
     if not isinstance(check.get("effect_query_checks"), dict):
-        return expand_revision_terms(check, revision_headers=revision_headers)
+        result = expand_revision_terms(check, revision_headers=revision_headers)
+        if key is not None and "revision_terms" in check:
+            review.remember(key, len(raw), result)
+        return result
+    # Verdict templates also depend on a separate decision and its source
+    # blobs. Reopen those dependencies and reconstruct the verdicts every time.
     encoded, _ = read_public_file(public, Path("decisions") / filename)
     digest = hashlib.sha256(encoded).hexdigest()
     decision = json.loads(encoded)
@@ -688,8 +784,15 @@ def read_public_decision_and_prediction(public, filename, *, decision_bytes=None
     """Read both logical records while decoding each declaration chunk once."""
     if decision_bytes is None:
         decision_bytes, _ = read_public_file(public, Path("decisions") / filename)
+    return _decision_and_prediction(public, filename, decision_bytes, json.loads(decision_bytes))
+
+
+def _decision_and_prediction(public, filename, decision_bytes, decision, *, forecast_sha=None):
+    """Expand a private decision parse and freshly opened forecast from the same command."""
     raw, _ = read_public_file(public, Path("predictions") / filename)
-    decision, prediction = json.loads(decision_bytes), json.loads(raw)
+    if forecast_sha is not None and hashlib.sha256(raw).hexdigest() != forecast_sha:
+        raise ValueError("Frozen prediction changed on reread")
+    prediction = json.loads(raw)
     from_decision = "effect_claim_view" in prediction
     if from_decision:
         checked_prediction_decision(public, filename, raw, prediction, decision_bytes, decision)
@@ -753,6 +856,8 @@ def check_pending_order(diagnosis, original, later=None):
 
 
 def committed_action_verdicts(public, head, *, observations=None):
+    from scripts.v19_cognitive_pages import decoded_construction_release
+
     verdicts = {}
     cursor = head
     path = Path("learning/session.json")
@@ -766,6 +871,7 @@ def committed_action_verdicts(public, head, *, observations=None):
     prev_ref = later = None
     while cursor is not None:
         epoch = json.loads(public_blob(public,cursor))
+        release = decoded_construction_release(epoch.get("knowledge_release") or {}, lambda ref: public_blob(public, ref))
         current = epoch.get("self_diagnosis")
         if stable and current is not None:
             if current["record"] != prev_ref:
@@ -799,7 +905,6 @@ def committed_action_verdicts(public, head, *, observations=None):
                     manifest=cursor, event=event, sequence=epoch["sequence"], parent=epoch["parent"],
                     publication_ns=diagnosis["publication_ns"], bytes=diagnosis["record_bytes"], phase=phase)
             if event is not None and progress.get("confirmed") == event:
-                release = epoch.get("knowledge_release") or {}
                 if phase == "event_fit":
                     observations["fits"].setdefault(event, cursor)
                 observations["watermarks"].setdefault(event, dict(
@@ -1211,7 +1316,7 @@ def freeze_prefix(public, destination, selected):
         dst.write_bytes(data)
         os.utime(dst,ns=(info.st_atime_ns,info.st_mtime_ns))
         return dst
-    from scripts.v19_cognitive_pages import CODEC, decoded_page
+    from scripts.v19_cognitive_pages import CODEC, decoded_construction_release, decoded_page
     page_keys = set()
     page_blocks = {}
 
@@ -1270,7 +1375,13 @@ def freeze_prefix(public, destination, selected):
     def walk(item):
         if isinstance(item,dict):
             if "knowledge_release" in item:
-                head = item["knowledge_release"]["library"]
+                release = item["knowledge_release"]
+                logical = decoded_construction_release(release, lambda ref: public_blob(public, ref))
+                if logical is not release:
+                    # Copy the physical owner and then walk its logical rows once.
+                    walk(release["pending"]["open_construction"]["cursors"]["source"]["chunks"])
+                    item = dict(item, knowledge_release=logical)
+                head = logical["library"]
                 for kind in ("publication", "construction"):
                     if kind in head:
                         copy_library(kind, head[kind])

@@ -117,6 +117,23 @@ class SettlementTests(unittest.TestCase):
         self.assertRaises(ValueError, reviewed_snapshot, output, report)
         current.write_text(json.dumps(dict(observed, status="observing")))
         self.assertEqual(reviewed_snapshot(output, report), replay)
+        from scripts.v22_collection_io import save_health, save_large
+        seal = dict(scope="bounded_diagnostics", budget=50, games=[game], window_storage="json-gzip-v2",
+                    step_health_version=VERSION, effect_review_version=1, health_reference_version=1)
+        save_large(root/"captures/collection-start.json", seal)
+        receipts = dict(game=game, actions=1, last_prefix="a"*64)
+        report.update(chain="b"*64, evidence=receipts)
+        duplicate.write_text(json.dumps(dict(observed, chain=report["chain"])))
+        status = dict(game=game, receipts=receipts)
+        status["health_reference"] = save_health(output, dict(status, health=report), seal)
+        save_large(output.with_name("status.json"), status)
+        # A valid binding cannot give this deliberately partial monitor
+        # the missing independent checks. Corruption must fail even earlier.
+        with self.assertRaisesRegex(ValueError, "partial independent effects"):
+            reviewed_snapshot(output, report)
+        output.write_bytes(output.read_bytes()+b" ")
+        with self.assertRaisesRegex(ValueError, "replaced game report"):
+            reviewed_snapshot(output, report)
 
     def test_replayed_recalls_check_cutoff_content_and_omission(self):
         root = Path(self.enterContext(TemporaryDirectory()))

@@ -74,6 +74,8 @@ end
 function authority_right(c)
     if c.reason===:member_methods
         return (1,1,authority_id(c.previous),authority_id(c.current),0,0,0)
+    elseif c.reason===:generated_sources
+        return (5,1,authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:transfer_sources
         return (4,1,authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:grant
@@ -305,6 +307,8 @@ function review_ticket(rec,entry,state,ticket)
     end
     transfer=V22Transfer.revision(state.knowledge,entry,record;include_valid=true)
     isnothing(transfer) || push!(rights,transfer)
+    generated=GeneratedRoutes.revision(state.knowledge,entry,record;include_valid=true)
+    isnothing(generated) || push!(rights,generated)
     authority_review(rec,ticket.before,entry.event["response_blob"],ticket.decision_sha256,
         action_key(ticket.item.action),gate.command,gate.remaining,rights)
 end

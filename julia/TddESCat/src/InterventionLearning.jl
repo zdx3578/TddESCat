@@ -154,7 +154,7 @@ function primitive_alternatives(memory,obs,ranked,attempts,confirmed_count;ordin
 end
 
 function intervention_offers(memory,scene,obs,ranked,attempts;
-                             explore,goal_learning,confirmed_count,agenda=nothing,
+                             explore,goal_learning,confirmed_count,agenda=nothing,adaptive=false,
                              groups=nothing,meters=(),condition_view=nothing,empty_followups=nothing)
     6 in obs.available_actions || (scene = ())
     level = obs.levels_completed
@@ -170,8 +170,10 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
     if !isnothing(agenda)
         append!(offers,changed_context_probes(agenda,obs,scene))
     end
-    alternatives = primitive_alternatives(memory,obs,ranked,attempts,confirmed_count)
-    iseven(confirmed_count) && append!(offers,alternatives)
+    alternatives = primitive_alternatives(memory,obs,ranked,attempts,confirmed_count;ordinary_only=adaptive)
+    # The active contract presents all available primitives to the common
+    # experimental arbiter. Legacy checkpoints keep the old presentation.
+    (adaptive || iseven(confirmed_count)) && append!(offers,alternatives)
     context = isnothing(agenda) ? nothing : relation_context(obs)
     roles = [c for c in scene if get(memory.probes,(level,c.instance),0) == 0 ||
         !isnothing(agenda) && !c.broad && !haskey(agenda.visits,(context,action_key(click_action(c.point))))]
@@ -184,7 +186,7 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
         (;action=click_action(point),probe=:coordinate,candidate,goal=nothing,fallback=index,
             reason="distinguish_uncovered_coordinate")
     end
-    !isnothing(coordinate) && mod(confirmed_count,7)==6 && push!(offers,coordinate)
+    !adaptive && !isnothing(coordinate) && mod(confirmed_count,7)==6 && push!(offers,coordinate)
     if !isnothing(agenda)
         # Coverage tracks representative visits. Comparisons below track the
         # currently bound effect's model and conditions at the same object.
@@ -197,8 +199,8 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
         push!(offers,(action=click_action(candidate.point),probe=:representative,candidate,goal=nothing,
             fallback=nothing,reason="probe_visible_object"))
     end
-    !isnothing(coordinate) && mod(confirmed_count,7)!=6 && push!(offers,coordinate)
-    isodd(confirmed_count) && append!(offers,alternatives)
+    !isnothing(coordinate) && (adaptive || mod(confirmed_count,7)!=6) && push!(offers,coordinate)
+    !adaptive && isodd(confirmed_count) && append!(offers,alternatives)
     return offers
 end
 choose_intervention(args...;kwargs...) = first_offer(intervention_offers(args...;kwargs...))
@@ -245,7 +247,7 @@ function sweep_reconsideration(selected,prev,next)
     return (;question=selected.question,measured)
 end
 
-function observe_intervention!(memory,choice,before,after,effects;learn=true,ordinal,selected=nothing)
+function observe_intervention!(memory,choice,before,after,effects;learn=true,ordinal,selected=nothing,adaptive=false)
     prev,next = before.observation,after.observation
     event = after.event["event_id"]
     prior = before.event["event_id"]
@@ -276,7 +278,7 @@ function observe_intervention!(memory,choice,before,after,effects;learn=true,ord
         repeats = outcome == :new_observation ? 0 : repeats+1
         ordinary = ordinal + 2*(repeats+1)^2
         test = outcome==:new_observation ? sweep_reconsideration(selected,prev,next) : nothing
-        eligible_at = isnothing(test) ? ordinary : ordinal
+        eligible_at = adaptive || !isnothing(test) ? ordinal : ordinary
         memory.primitive_schedule[key] = (repeats,eligible_at)
         plan=(;outcome,eligible_at,repeats,earlier=outcome == :revisited ? first(earlier) : nothing)
         isnothing(test) ? plan : merge(plan,(reconsideration=(;ordinary,test...),))

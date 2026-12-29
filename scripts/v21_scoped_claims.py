@@ -180,6 +180,8 @@ def final_programs(decision):
                 question = digest(["phase", cmd[0], p["phase"], p["old"]])
                 proof = [response["seal"], p["admission"], p["phase"], p["old"], p["value"], p["cells"]]
                 add("phase", role, question, p["definition"], proof, slot)
+    from scripts.v22_finite_capabilities import applications
+    rows.extend(applications(decision))
     if len({r["id"] for r in rows}) != len(rows):
         raise ValueError("Duplicate program settlement")
     return rows
@@ -187,7 +189,7 @@ def final_programs(decision):
 
 def program_receipts(dispatch, decision, check, event, frames):
     """One result per real binding. No control benefit is inferred here."""
-    for field in ("effect_invention", "adjacent_effect"):
+    for field in ("effect_invention", "adjacent_effect", "capability"):
         if (field in decision) != (field in check):
             raise ValueError("Missing or foreign program settlement")
     inv = decision.get("effect_invention")
@@ -202,7 +204,10 @@ def program_receipts(dispatch, decision, check, event, frames):
     measured, result = {}, []
     for row in dispatch["applications"]:
         i = row["slot"] - 1
-        if row["reader"] == "phase":
+        if row["role"] == "settlement":
+            from scripts.v22_finite_capabilities import payment
+            status = payment(row, decision, check, event)
+        elif row["reader"] == "phase":
             proof = verdict["parts"][i]
             if row["definition"] != proof["definition"]:
                 raise ValueError("Phase receipt changed its program")
@@ -239,12 +244,15 @@ def program_receipts(dispatch, decision, check, event, frames):
 
 def checked_dispatch_uses(session, decision, event, read_dispatch):
     version = session.get("scoped_use_version", 0)
-    if type(version) is not int or version not in (0, 1, 2, 3, 4, 5) or type(decision.get("scoped_use_version", 0)) is not int:
+    if type(version) is not int or version not in (0, 1, 2, 3, 4, 5, 6) or type(decision.get("scoped_use_version", 0)) is not int:
         raise ValueError("Unknown scoped use protocol")
+    if ((session.get("common_action_version") == 57 and version != 6) or
+            (version != 6 and "capability" in decision)):
+        raise ValueError("Missing finite capability protocol")
     if decision.get("scoped_use_version", 0) != version:
         raise ValueError("Dispatch lost its scoped use protocol")
     paths = session.get("quotient_path_version", 0)
-    if (type(paths) is not int or paths not in (0, 1) or paths and version != 5 or
+    if (type(paths) is not int or paths not in (0, 1) or paths and version not in (5, 6) or
             type(decision.get("quotient_path_version", 0)) is not int or
             decision.get("quotient_path_version", 0) != paths):
         raise ValueError("Changed quotient path protocol")
@@ -260,7 +268,7 @@ def checked_dispatch_uses(session, decision, event, read_dispatch):
     if typed and publication is None:
         raise ValueError("Missing pre-action construction evidence")
     expected = dispatch_uses(decision, publication=publication)
-    if version == 5:
+    if version in (5, 6):
         expected["applications"] = final_programs(decision)
     elif "quotient_bindings" in decision:
         raise ValueError("Unversioned quotient consumers")
@@ -497,7 +505,7 @@ class ScopedAudit:
                 updates.append(dict(scope=scope, **adjudicate(available)))
         if decision.get("scoped_history", []) != readers:
             raise ValueError("Changed, missing or foreign scoped consumer history")
-        if version == 5:
+        if version in (5, 6):
             extra["applications"] = program_receipts(dispatch, decision, check, event, frames)
         expected = dict(root=root, services=services, facts=facts, updates=updates, **extra)
         if removed is not None:
@@ -538,7 +546,7 @@ class ScopedAudit:
         self.events.add(ref)
         self.unverified.update(unverified)
         uses = []
-        if version == 5 and extra["applications"]:
+        if version in (5, 6) and extra["applications"]:
             # The same event can pay for several providers. Replaced targets
             # stay visible without becoming interventions or confirmations.
             uses = [dict(**row, status=result["status"])
@@ -546,7 +554,7 @@ class ScopedAudit:
             if session.get("quotient_path_version") and decision.get("quotient_bindings"):
                 from scripts.v22_quotient_paths import verify
                 paths = verify(decision["quotient_bindings"], event, receipt)
-                paid = [r for r in uses if r["reader"] != "phase"]
+                paid = [r for r in uses if r["reader"] in ("member", "endpoint")]
                 if len(paid) != paths["applications"]:
                     raise ValueError("Unsettled quotient graph")
                 verdicts = defaultdict(int)
@@ -554,7 +562,7 @@ class ScopedAudit:
                     verdicts[r["role"] + "/" + r["status"]] += 1
                 self.quotient_paths.append(dict(**paths, sequence=seq, root=root, verdicts=dict(verdicts)))
             self.programs.append(dict(event=ref, sequence=seq, root=root, uses=uses))
-        if version == 5 and session.get("phase_branch_version") and not session["frozen"]:
+        if version in (5, 6) and session.get("phase_branch_version") and not session["frozen"]:
             from scripts.v22_phase_lineage import PhaseLineage
             if self.phase_lineage is None:
                 self.phase_lineage = PhaseLineage()
@@ -674,7 +682,7 @@ def withdrawal_effect(session, seq, ref, constructed, extra):
     item = extra.get("motion_application") or {}
     from scripts.v21_motion_applications import valid_motion_supports
     paths = item.get("supports", [])
-    if (session.get("motion_application_version") not in (2, 3) or session.get("scoped_use_version") not in (4, 5)
+    if (session.get("motion_application_version") not in (2, 3) or session.get("scoped_use_version") not in (4, 5, 6)
             or item.get("event") != ref or not paths or not valid_motion_supports(item)):
         raise ValueError("Expected a disjoint pair of confirmed motion proofs from this application")
     removed = {"motion-selected": paths[:1], "motion-alternate": paths[1:], "motion-both": paths}[use]
@@ -711,11 +719,11 @@ def check_scoped_withdrawal(execution, session):
     budget = execution.get("max_ordinary_actions")
     if (not valid_withdrawal(value) or session.get(key) != value or session.get("frozen") is not False
             or "withdraw_click_sequence" in execution or "withdraw_click_sequence" in session
-            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4, 5)):
+            or type(budget) is not int or budget < 1 or session.get("scoped_use_version") not in (2, 3, 4, 5, 6)):
         raise ValueError("Different, unbounded or combined scoped intervention")
     if parse_withdrawal(value)[1].startswith("motion-") and (
             session.get("motion_application_version") not in (2, 3) or session.get("motion_priority_version") != 1
-            or session["scoped_use_version"] not in (4, 5) or execution.get("frozen_evaluation")
+            or session["scoped_use_version"] not in (4, 5, 6) or execution.get("frozen_evaluation")
             or any(k in execution or k in session for k in ("withhold_motion_priority_sequence",
                                                              "withhold_motion_grant_sequence", "withhold_regulation_sequence"))):
         raise ValueError("Motion proof withdrawal requires a single verified paid application")

@@ -82,6 +82,22 @@ class GuardDisclosure(unittest.TestCase):
             self.assertEqual([], expected_proofs(self.rows, requested, self.vocabulary, self.answers, {}))
         check_envelope(dict(rows=[], proofs=[]), self.rows, [])
 
+    def test_requested_literal_never_substitutes_for_an_original_value_or_negative(self):
+        for row in self.rows:
+            row["state"]["features"].update(extra=0 if row["event"] == "p" else 1)
+        candidate, = term_proofs(self.rows, "0", []).values()
+        chosen = candidate["expression"]
+        vocabulary = self.vocabulary + [["extra", 0]]
+        attached = {digest(chosen): candidate}
+        for requested in ([chosen], [chosen, self.expr], [self.expr, chosen]):
+            self.assertEqual(expected_proofs(self.rows, iter(requested), vocabulary, self.answers, attached), [candidate])
+        for changed in (dict(chosen, guard=[["extra", 1]]), dict(chosen, guard=[["extra", False]])):
+            with self.assertRaises(ValueError):
+                expected_proofs(self.rows, [changed], vocabulary, self.answers, attached)
+        del self.rows[-1]["state"]["features"]["extra"]
+        with self.assertRaises(ValueError):
+            expected_proofs(self.rows, [chosen], vocabulary, self.answers, attached)
+
     def test_still_running_is_not_a_completed_distinction(self):
         partial = deepcopy(self.answers)
         partial["0", ()].pop("y")
@@ -291,7 +307,9 @@ class DispatchPageMath(unittest.TestCase):
 
     def test_shared_receipt_identity_and_layout(self):
         def recover(slots, refs, *, value=3):
-            ref = lambda i: ["ref", i]
+            def ref(i):
+                return ["ref", i]
+
             keys = ["definition", "qualification", "query_ref", "value", "operand_digest"]
             rows = [["struct", 1, list(map(ref, range(2, 7)))]]
             for column in ([ref(7)], slots, ["a", "b"], ["g1", "g2"], refs):

@@ -11,6 +11,7 @@ from scripts.v14_public_prefix import (
 from scripts.v18_revision_readings import direct_experiments, scalar_expression
 from scripts.v18_scalar_work import check_scalar_stream, check_scalar_summary, scalar_columns
 from scripts.v22_health import identity, require
+from scripts.v22_joint_settlement import pending_quantity_refs
 from tests.bench.v14_numeric_process import ComponentIndex, compare_numeric, components, integer_program
 from tests.bench.v22_guard_images import check_users, revision_links
 
@@ -164,6 +165,9 @@ class Expressions:
             pairs[query] = (q, verdict)
             key = (q["numeric_scope"], q["semantic_digest"], identity(q["expression"]))
             buckets[key].append(query)
+        payments = {r["query_ref"]: r for r in check["effect_query_checks"]}
+        deferred = pending_quantity_refs(self.public, event, claims, payments, prior, data, pairs.keys(),
+                                         ticket=ticket)
         indexes, local = {}, {}
 
         def parts(i):
@@ -196,7 +200,8 @@ class Expressions:
             call_key = (version, slot, sample["channel"], expr["code"], tuple(expr["ports"]))
             linked = binding(calls.get(call_key), scope, primary, state, expr)
             proof = dict(scope=key, expression=expr, event=ref, queries=queries)
-            votes, first_error, failures = check_users(pairs, proof, observed, seen, exclusions=exclusions)
+            votes, first_error, failures = check_users(pairs, proof, observed, seen, exclusions=exclusions,
+                                                      deferred=deferred)
             rejected.update(failures)
             sources = set()
             applicable = []
@@ -205,6 +210,8 @@ class Expressions:
                 q, v = pairs[query]
                 require(q["guard"] != "proven" or all(x is True for x in truth), "illegal scalar guard")
                 sources.update(q["reads"])
+                if query in deferred:
+                    continue
                 if q["guard"] == "proven" and q["holds"] is True and q["value"] is not None and v["observable"]:
                     require(type(v["raw_value"]) is int and v["raw_value"] == observed and
                             v["agreement"] == v["status"] == ("supported" if q["value"] == observed else "refuted")

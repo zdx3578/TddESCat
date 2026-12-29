@@ -152,6 +152,11 @@ class SweepProbes(unittest.TestCase):
             verify(selected=dict(arb, candidates=[]))
         ordinary = deepcopy(schedule)
         del ordinary["reconsideration"]
+        actual = dict(outcome="unchanged", repeats=1, eligible_at=6, earlier=None)
+        evidence = dict(intervention_feedback=dict(schedule=actual))
+        verify_reconsideration(dict(service_index=5), evidence, event, prior, after, rows, adaptive=True)
+        with self.assertRaises(ValueError):
+            verify_reconsideration(dict(service_index=5), evidence, event, prior, after, rows)
         ordinary.update(eligible_at=8)
         verify(ordinary, dict(after, frame=[frame(4)]))
         with self.assertRaises(ValueError):

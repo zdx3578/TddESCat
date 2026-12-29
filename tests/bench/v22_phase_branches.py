@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 import sys
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2])]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python/src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.v21_effect_invention import InventionAudit, canonical, digest, emitted_rows, require
 
 

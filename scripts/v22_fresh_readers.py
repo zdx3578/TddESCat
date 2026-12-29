@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from time import monotonic_ns
 
+from scripts import v22_reader_branches as branches
 from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
 from scripts.v22_sdk_branches import TrialEnvironments, read_arm, versions, RESET
@@ -170,7 +171,8 @@ def execute(ctx):
                 predictions, proof = derived_predictions(ask, frozen_model, tests["questions"], admitted)
             else:
                 predictions, proof = predict(ask, frozen_model, tests["questions"]), None
-        schedule = dict(preparation=preparation, prefix=digest(prefix), branch=intro["sha256"],
+        generated = branches.schedule(ctx, prefix, tests["commands"])
+        schedule = dict(preparation=preparation, prefix=digest(prefix), branch=intro["sha256"], generated=generated,
                         predictions=predictions, derivation=proof, **tests)
         save(out/"schedule.json", schedule)
         seal = file_digest(out/"schedule.json")
@@ -199,8 +201,10 @@ def execute(ctx):
     answers = [None if replies[tuple(q["click"])] is None else evidence(q, replies[tuple(q["click"])])
                for q in tests["questions"]]
     counts = scores(predictions, tests["questions"], answers)
-    save(out/"outcomes.json", dict(answers=answers, forecasts=counts, trials=trials))
-    return dict(entry=preparation, schedule=seal, definition=model_digest, branches=len(trials),
+    programs = branches.verified(out, prefix, tests["commands"], generated)
+    transfer = branches.measure(programs, {(6, *point): frame for point, frame in replies.items()})
+    save(out/"outcomes.json", dict(answers=answers, forecasts=counts, trials=trials, generated=transfer))
+    return dict(generated=transfer, entry=preparation, schedule=seal, definition=model_digest, branches=len(trials),
                 verified_prefix=sum(t["verified"] for t in trials), questions=len(answers),
                 historical_command_overlap=len(tests["historical_commands"]),
                 confirmed=sum(t["status"] == "aligned" for t in trials),

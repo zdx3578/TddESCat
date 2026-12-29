@@ -9,6 +9,31 @@ from scripts.v21_collect import arguments
 
 
 class V22Acceptance(unittest.TestCase):
+    def test_wall_times_only_change_queue_order(self):
+        from scripts.v22_acceptance import collection_order, launch_schedule
+
+        games = ["first", "second", "third"]
+        work = [(name, object()) for name in games]
+        self.assertEqual(launch_schedule(work, None), (work, None))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for game, end in zip(games, (2, 12, 12)):
+                path = root/game/"diagnostic.command.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(dict(start_ns=1, end_ns=end, extra="ignored")))
+            ordered, schedule = launch_schedule(work, root)
+            self.assertEqual(ordered, [work[1], work[2], work[0]])
+            self.assertNotIn("ignored", json.dumps(schedule))
+            self.assertIs(ordered[0], work[1])
+            replies = [dict(game=name) for name, _ in ordered]
+            self.assertEqual(collection_order(games, replies), [dict(game=name) for name in games])
+            self.assertRaises(ValueError, collection_order, games, replies[:-1])
+            self.assertRaises(ValueError, collection_order, games, replies[:-1] + [replies[0]])
+            self.assertRaises(ValueError, launch_schedule, [work[0], work[0]], root)
+            for start, end in ((1, 1), (2, 1), (True, 2), (1, 2.5)):
+                path.write_text(json.dumps(dict(start_ns=start, end_ns=end)))
+                self.assertRaises(ValueError, launch_schedule, work, root)
+
     def test_law_summary_reads_the_actual_json_encoding(self):
         with TemporaryDirectory() as d:
             report = Path(d)
