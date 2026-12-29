@@ -127,13 +127,35 @@ def challenge(prefix, plan, actual, proof, totals):
         totals[verify_cut(prefix, plan, root, row["restored"])] += 1
 
 
-def paid(log, game, program, initial, worker, sdk, questions=0):
+def opening(frame, menu, budget):
+    """Choose widely separated visible positions without any historical schedule."""
+    from scripts.v22_fresh_regions import seed
+    require(type(budget) is int and budget > 0, "invalid opening budget")
+    basis = seed(frame, menu)
+    # Keep only the minimum distance to the selected set for each candidate.
+    remaining = {tuple(c): float("inf") for c in basis["commands"]}
+    selected = []
+    while remaining and len(selected) < budget:
+        c = min(remaining, key=lambda k: (-remaining[k], k))
+        selected.append(list(c))
+        del remaining[c]
+        for x in remaining:
+            remaining[x] = min(remaining[x], (x[1]-c[1])**2+(x[2]-c[2])**2)
+    return dict(components=basis["components"], ports=len(basis["commands"]), commands=selected)
+
+
+def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0):
     fresh = log.fresh
     reads = GeneratedReadAudit(strict_regions=True)
     finite, totals, examples = FiniteAudit(), Counter(), []
     prior = state = anchor = None
     history, seeds, completed = set(), None, 0
-    for n in range(1+len(program)+questions):
+    for n in range(1+(reset_budget or len(program))+questions):
+        if n > len(program)+questions:
+            break
+        if reset_budget and 0 < n <= len(program) and (state.current[0] != "NOT_FINISHED" or 6 not in state.menu):
+            totals["opening_blocked"] += 1
+            break
         proposal = None
         if n > len(program):
             if seeds is None:
@@ -188,6 +210,11 @@ def paid(log, game, program, initial, worker, sdk, questions=0):
         visible = dict(game_id="anonymous", guid="episode", **reply)
         if not n:
             require(row == dict(anchor=ref, native=initial), "changed native contract")
+            if reset_budget:
+                sample = opening(reply["frame"][-1], state.menu, reset_budget)
+                require(digest(log.record(n, "sample", sample)) == digest(sample), "unbound opening schedule")
+                program = sample["commands"]
+                totals.update(components=sample["components"], ports=sample["ports"], chosen=len(program))
         else:
             event = dict(event_id=ref, before_ref=anchor, sequence=n, action=ticket["action"])
             boundary = classify(prior, event, visible)
@@ -247,28 +274,37 @@ def stimulus(game, through, questions, prefix_ticket):
     return prefix_ticket, seed["commands"], dict(questions=questions, proposal_version=1)
 
 
-def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None):
+def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None, from_reset=False):
     fresh = worker is not None
-    source, program, extension = stimulus(game, through, questions, prefix_ticket)
+    if from_reset:
+        require(type(through) is int and through > 0 and type(questions) is int and questions > 0 and
+                prefix_ticket is None, "historical stimulus or missing reset budget")
+        source, program = None, []
+        extension = dict(questions=questions, proposal_version=1, opening_version=1, opening_budget=through)
+    else:
+        source, program, extension = stimulus(game, through, questions, prefix_ticket)
     manifest = out/"intent.json"
     producer = (subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
                 if fresh else json.loads(manifest.read_bytes())["producer"])
     require(contract_at(producer), "issuer predates ordered readers")
     expected = action_category_identity()
-    intent = dict(producer=producer, sdk=versions(), game=game, source=file_digest(source), commands=program,
-                  ordinary_credit=False, authority=False, phase_region_version=1, native=expected, **extension)
+    intent = dict(producer=producer, sdk=versions(), game=game, source=file_digest(source) if source else None,
+                  commands=program, ordinary_credit=False, authority=False, phase_region_version=1,
+                  native=expected, **extension)
     stamp = seal(manifest, intent, fresh)
     path = out/"paid.jsonl.gz"
     with gzip.open(path, "xb" if fresh else "rb", compresslevel=3) as raw:
-        summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions)
-    require(file_digest(manifest) == stamp and file_digest(source) == intent["source"], "changed fixed stimulus")
+        summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions,
+                       reset_budget=through if from_reset else 0)
+    require(file_digest(manifest) == stamp and (not source or file_digest(source) == intent["source"]),
+            "changed fixed stimulus")
     result = dict(producer=producer, game=game, authority=False, ordinary_credit=False, intent=stamp,
                   trace=file_digest(path), **summary)
     seal(out/"summary.json", result, fresh)
     return result
 
 
-def run(game, through, out, *, questions=0, prefix_ticket=None):
+def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False):
     from scripts.v22_acceptance import plan, verify_bundle
     games, bundle = plan()
     verify_bundle(bundle, games)
@@ -277,7 +313,7 @@ def run(game, through, out, *, questions=0, prefix_ticket=None):
     out.mkdir(parents=True)
     with native(out) as worker:
         return collect(game, through, out, worker, PublicSDK(bundle, out/"sdk"),
-                       questions=questions, prefix_ticket=prefix_ticket)
+                       questions=questions, prefix_ticket=prefix_ticket, from_reset=from_reset)
 
 
 if __name__ == "__main__":
@@ -287,8 +323,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--questions", type=int, default=0)
     parser.add_argument("--prefix-ticket", type=Path)
+    parser.add_argument("--from-reset", action="store_true", help="derive initial commands from the public opening")
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args()
-    result = (collect if args.inspect else run)(args.game, args.through, args.output,
-                                               questions=args.questions, prefix_ticket=args.prefix_ticket)
+    operation = collect if args.inspect else run
+    result = operation(args.game, args.through, args.output, questions=args.questions,
+                       prefix_ticket=args.prefix_ticket, from_reset=args.from_reset)
     print(json.dumps(result["totals"], ensure_ascii=False, sort_keys=True))
