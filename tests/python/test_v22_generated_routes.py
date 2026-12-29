@@ -1,0 +1,151 @@
+"""刪除历史成员、改写源端口和捏造已付实验均应失败。"""
+from copy import deepcopy
+import unittest
+
+import numpy as np
+
+from scripts.v22_generated_reads import original
+from scripts.v22_generated_routes import (RouteReview, digest, frozen_effects, paired_request, paid_readings,
+                                          summary, totals, verify_subgoal)
+
+
+ONE, TWO = [1, -1, -1], [2, -1, -1]
+
+
+def screen(x, v=3):
+    return np.array([[x, x, v], [4, 4, 5]], dtype=np.uint8)
+
+
+def change(n, cmd, before, after):
+    return original(dict(event_id=f"e{n}", before_ref=f"e{n-1}"), cmd, before.ravel(), [after.ravel()])
+
+
+class GeneratedRouteChecks(unittest.TestCase):
+    def setUp(self):
+        self.frame = screen(1)
+        self.samples = [change(1, ONE, screen(1), screen(2)), change(2, TWO, screen(2), screen(1)),
+                        change(3, TWO, screen(2, 8), screen(5, 8))]
+        self.pred = frozen_effects(self.samples, self.frame, ONE)
+        self.plan = dict(caller=TWO, wanted=[[0, 0, 2], [1, 0, 2]], holds=[[2, 0, 3]],
+                         sources=["e1", "e2"], candidates=[ONE], blocked=[], possible=[], universal=[], unknown=[ONE])
+        self.effect = dict(id=digest([[1, 2], 0, 2, 1]), members=[[0, 0], [1, 0]], phase=0, prior=2, value=1,
+                           guards=self.plan["wanted"]+self.plan["holds"], evidence=[dict(value=1, sources=["e2"])],
+                           guard_witnesses=[dict(guard=[2, 0, 3], source="e2", counterexample="e3")],
+                           sources=["e2"], rivals=[])
+
+    def test_joint_sources_and_necessary_guard(self):
+        def validate(plan, effect, forecast):
+            verify_subgoal(plan, effect, ONE, self.frame, self.samples, forecast)
+
+        validate(self.plan, self.effect, self.pred)
+        with self.assertRaises(ValueError):
+            validate(dict(self.plan, universal=[ONE]), self.effect, self.pred)
+        with self.assertRaises(ValueError):
+            validate(self.plan, dict(self.effect, members=[[0, 0]]), self.pred)
+        with self.assertRaises(ValueError):
+            validate(dict(self.plan, holds=[]), dict(self.effect, guards=self.plan["wanted"], guard_witnesses=[]), self.pred)
+        forged = deepcopy(self.effect)
+        forged["guard_witnesses"][0]["counterexample"] = "e2"
+        with self.assertRaises(ValueError):
+            validate(self.plan, forged, self.pred)
+        torn = deepcopy(self.pred)
+        next(iter(torn.values()))["members"] = [[1, 0]]
+        with self.assertRaises(ValueError):
+            validate(self.plan, self.effect, torn)
+
+    def test_no_future_frame(self):
+        forecast = dict(command=ONE, effects=[dict(self.effect, phase=2)])
+        issue = dict(selected=ONE, predictions=[forecast])
+        early, = paid_readings(issue, [screen(1)])
+        self.assertIsNone(early["matched"])
+        self.assertEqual(early["observed"], [])
+        truth, = paid_readings(issue, [screen(9), screen(1)])
+        self.assertTrue(truth["matched"])
+        bad = screen(1)
+        bad[0, 1] = 8
+        partial, = paid_readings(issue, [screen(9), bad])
+        self.assertFalse(partial["matched"])
+        self.assertEqual(paid_readings(dict(issue, selected=TWO), [screen(1)]), [])
+
+    def test_same_issued_opportunity_once(self):
+        review = RouteReview()
+        old = dict(event="e1", command=ONE, value=1)
+        review.pending["k"] = old
+        issue = dict(served=False)
+        self.assertEqual(review.close(issue, "e2", [], False, [1, 2]), ([], []))
+        reads = [dict(key="k", value=4, observed=[1, 1], matched=False)]
+        closed, used = review.close(issue, "e3", reads, False, [1, 2])
+        self.assertEqual(closed, ["k"])
+        self.assertEqual(used[0]["avoided"], -2)
+        self.assertEqual(review.close(issue, "e4", reads, False, [1, 2]), ([], []))
+        self.assertEqual(totals([dict(avoided=-2), dict(avoided=1)])["avoided"], -1)
+        self.assertEqual(summary([])["reviewed"], 0)
+
+    def test_sealed_alternative_never_takes_answer(self):
+        event = dict(command_ref="c", dispatch=dict(decision_sha256="d"))
+        proposal = dict(kind="prepare", effect=self.effect, plan=self.plan, scope="s", proof="v")
+        issue = dict(offer=proposal, served=True, changed=True, selected=ONE, without=TWO, before="e3")
+        answers = {tuple(ONE): self.pred, tuple(TWO): {}}
+        plan = paired_request(event, issue, self.frame, answers, 4, "frozen")
+        self.assertEqual(plan["goals"], [[0, 0, 1, 2, 1], [1, 0, 1, 2, 1]])
+        self.assertEqual(plan["holds"], [[2, 0, 3]])
+        self.assertTrue(plan["separates"])
+        for altered in (dict(issue, changed=False), dict(issue, served=False), dict(issue, without=[7, -1, -1])):
+            self.assertIsNone(paired_request(event, altered, self.frame, answers, 4, "frozen"))
+
+
+class GeneratedPairs(unittest.TestCase):
+    def setUp(self):
+        self.initial = dict(frame=[screen(1).tolist()], levels_completed=0, available_actions=[1, 2],
+                            state="NOT_FINISHED", full_reset=False)
+        self.replies = dict(selected=dict(self.initial, frame=[screen(2).tolist()]), alternative=self.initial)
+        self.history = [dict(command="reset", event="e0", response=self.initial),
+                        dict(command="c1", prefix="p", event="e1", response=self.replies["selected"],
+                             decision="d", action=ONE, step=1)]
+        offer = dict(kind="prepare", plan=dict(wanted=[[0, 0, 2], [1, 0, 2]], holds=[[2, 0, 3]]),
+                     scope="s", proof="v", effect=dict(phase=0))
+        issue = dict(served=True, changed=True, selected=ONE, without=TWO, before="e0", offer=offer)
+        event = dict(command_ref="c1", dispatch=dict(decision_sha256="d"))
+        forecasts = {tuple(ONE): {"a": dict(members=[[0, 0], [1, 0]], value=2, phase=0)}, tuple(TWO): {}}
+        self.plan = paired_request(event, issue, screen(1), forecasts, 1, "p")
+        self.arms = {k: dict(guid=k, card=k+"-card", status="aligned") for k in self.replies}
+
+    def test_reuse_only_complete_pair(self):
+        from scripts.v22_generated_forks import requests
+        older = [dict(prefix="p", index=1, selected=ONE, alternative=TWO)]
+        row, = requests(self.history, [self.plan], older)
+        self.assertEqual(row["reuse"], 0)
+        row, = requests(self.history, [self.plan], [])
+        self.assertIsNone(row["reuse"])
+        for x in (dict(self.plan, before="late"), dict(self.plan, prefix="other"),
+                  dict(self.plan, alternative=[6, 0, 6]), dict(self.plan, goals=self.plan["goals"][:1])):
+            with self.assertRaises(ValueError):
+                requests(self.history, [x], older)
+
+    def test_two_arms_external_progress_and_reversal(self):
+        from scripts.v22_generated_forks import compare_case
+        def verdict():
+            return compare_case("anonymous", self.plan, self.initial, self.arms, self.replies, True)
+        yes = verdict()
+        self.assertTrue(yes["joint"] and yes["exact"] and yes["pure"])
+        self.assertEqual(yes["outside"], [0, 0])
+        self.replies["selected"]["frame"].insert(0, screen(2, 5).tolist())
+        lost = verdict()
+        self.assertTrue(lost["joint"] and not lost["safe"] and lost["exact"])
+        self.assertEqual(lost["damage"], [[[1, 2, 0, 3, 5]], []])
+        self.replies["selected"]["frame"] = [screen(2, 4).tolist()]
+        beyond = verdict()
+        self.assertTrue(beyond["joint"] and not beyond["exact"] and not beyond["pure"])
+        self.assertEqual(beyond["outside"], [1, 0])
+        self.replies["alternative"] = dict(self.initial, frame=[screen(2).tolist()])
+        self.replies["selected"] = dict(self.initial)
+        self.assertTrue(verdict()["reversed"])
+        self.replies["selected"] = dict(self.initial, levels_completed=1)
+        self.arms["selected"]["status"] = "boundary"
+        edge = verdict()
+        self.assertFalse(edge["comparable"])
+        self.assertEqual(edge["progress"], [1, 0])
+        self.assertIsNone(edge["joint"])
+        self.arms["selected"]["guid"] = self.arms["alternative"]["guid"]
+        with self.assertRaises(ValueError):
+            verdict()

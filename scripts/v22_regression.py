@@ -46,7 +46,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
-          "test_v22_generated_control.",
+          "test_v22_generated_control.", "test_v22_generated_routes.",
           "test_v22_growth_effects.",
           "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
@@ -208,7 +208,7 @@ class Checks:
             ("v22_response_calibration",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
-            ("v22_generated_control",), ("v22_generated_routes",),
+            ("v22_generated_control",), ("v22_generated_routes", out/"generated_routes.json"),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap), ("v22_frame_repair", self.gap),
@@ -279,6 +279,7 @@ class Checks:
         self.bench("v22_commitment_audit", out/"commitment.json", "--withdrawal", out/"unsent",
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
+        self.bench("v22_generated_routes", out/"generated_routes.json")
         self.bench("v22_phase_branches", out/"phase_branches.json")
         self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")
