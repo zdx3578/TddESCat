@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import re
 
+from scripts.v22_blind_evidence import PaidEvidence, detail, fingerprint
+
 
 GRADES = ("no_opportunity", "uncovered", "partial", "equivalent")
 
@@ -113,6 +115,10 @@ class Measurements:
         self.collisions = {}
         self.totals = Counter()
         self.layers = {}
+        self.evidence = PaidEvidence(self)
+
+    def edge(self, key, grade, evidence, *, feedback=False):
+        register(self.feedback if feedback else self.dependencies, key, grade, evidence)
 
     def observe(self, evidence, *names, status="partial"):
         for name in names:
@@ -195,6 +201,9 @@ class Measurements:
         for r in feedback["received"]:
             key = game, r["id"]
             require(r["loss"] == event != r["source"] and key not in self.notices, "feedback receipt changed")
+            if "removed" in r:
+                require(r["id"] == "generated-feedback/"+fingerprint([r["scope"], event]) and
+                        r["removed"] and r["prior"] != r["value"], "changed loss claim")
             self.notices[key] = step, r
             register(self.feedback, link, "partial", dict(where, received=r))
             register(self.feedback, ("抽象粗细", "知识维护"), "partial", dict(where, received=r))
@@ -207,10 +216,14 @@ class Measurements:
             require(source in self.notices and key not in self.revisions and
                     self.notices[source][0] < step and self.notices[source][1]["loss"] == r["loss"] and
                     r["processed"] == event, "unbound feedback processing")
+            if "removed" in self.notices[source][1]:
+                require(r["revision"] == "generated-correction/"+fingerprint([r["notice"], r["guard"]])
+                        and r["guard"] in self.notices[source][1]["removed"], "foreign correction")
             self.revisions[key] = step, r
             self.observe(where, "学习规则", "反馈闭合")
             register(self.dependencies, ("实际结果", "修订对象"), "partial", dict(where, processed=r))
             register(self.dependencies, ("修订对象", "学习规则"), "partial", dict(where, processed=r))
+        same_answer = Counter((site, item["predicted"]) for item in feedback["reused"] for site in item["sites"])
         for use in feedback["reused"]:
             key = game, use["revision"]
             require(key in self.revisions and key not in self.completed, "unprocessed or repeated correction")
@@ -223,17 +236,44 @@ class Measurements:
                     use["actual"].count(use["predicted"]) == use["improved"] and
                     use["actual"].count(use["without"]) == use["regressed"], "false suppression comparison")
             self.completed.add(key)
-            evidence = dict(where, received=origin, processed=r, reused=use)
-            register(self.feedback, link, "equivalent", evidence)
-            register(self.feedback, ("抽象粗细", "知识维护"), "equivalent", evidence)
-            register(self.dependencies, ("知识维护", "反馈闭合"), "equivalent", evidence)
-            register(self.dependencies, ("独立对照", "学习规则"), "partial", evidence)
+            require(len(set(use["sites"])) == len(use["sites"]), "duplicated corrected member")
+            # Withhold just this notice. Other independently purchased
+            # corrections at the same occurrence still get their answers.
+            exclusive = [v for site, v in zip(use["sites"], use["actual"], strict=True)
+                         if same_answer[site, use["predicted"]] == 1]
+            gain, loss = exclusive.count(use["predicted"]), exclusive.count(use["without"])
+            evidence = dict(where, received=origin, processed=r, reused=use, unique=len(exclusive),
+                            substituted=len(use["sites"])-len(exclusive), unique_gain=gain, unique_loss=loss)
+            self.totals.update(revision_improved=use["improved"], revision_regressed=use["regressed"],
+                               unique_revision_improved=gain, unique_revision_regressed=loss)
+            if not exclusive:
+                self.totals["substituted_corrections"] += 1
+                self.collisions.setdefault("correction_substitution", evidence)
+                continue
+            if "removed" in origin:
+                require(use["without"] == origin["value"] and use["predicted"] == origin["prior"] and
+                        origin["source"] != origin["loss"] != r["processed"] != event, "detached correction use")
+                self.edge(("实际结果", "转移语义"), "equivalent", evidence, feedback=True)
+                self.edge(("学习规则", "抽象粗细"), "equivalent", evidence, feedback=True)
+                self.edge(("修订对象", "学习规则"), "equivalent", evidence, feedback=True)
+                self.edge(("实际结果", "修订对象"), "equivalent", evidence)
+                self.edge(("实际结果", "学习规则"), "partial", evidence)
+                self.edge(("判断状态", "学习规则"), "partial", evidence)
+                self.edge(("结构保持", "修订对象"), "partial", evidence)
+                self.edge(("实际结果", "独立对照"), "partial", evidence)
+                self.edge(("独立对照", "改善归因"), "partial", evidence)
+                self.edge(("改善归因", "反馈闭合"), "partial", evidence)
+                self.observe(evidence, "修订对象", "反馈闭合", status="equivalent")
+            self.edge(link, "equivalent", evidence, feedback=True)
+            self.edge(("抽象粗细", "知识维护"), "equivalent", evidence, feedback=True)
+            self.edge(("知识维护", "反馈闭合"), "equivalent", evidence)
+            self.edge(("独立对照", "学习规则"), "partial", evidence)
             self.collisions.setdefault("correction", evidence)
             self.observe(evidence, "反馈闭合", "独立对照", "改善归因")
-            self.totals.update(revision_improved=use["improved"], revision_regressed=use["regressed"])
 
     def consume(self, game, row):
         where = dict(game=game, event=row["event"], before=row["before"], step=row["step"])
+        self.evidence.consume(row, where)
         self.totals["steps"] += 1
         self.observe(where, "所指领域", "发生身份", "适用范围", "信息时点", "采样与编码",
                      "证据来源", "动作落实", "实际结果", "实现状态", "机会覆盖")
@@ -292,12 +332,6 @@ class Measurements:
             self.observe(where, "策略跨度", "保护与风险", "目标来源")
         if route.get("served"):
             self.observe(where, "资格判断", "优先与注意", "决定权限")
-            if route.get("changed") and route.get("without") is not None:
-                require(route["selected"] == row["action"] and route["selected"] != route["without"],
-                        "invalid action comparison")
-                self.observe(where, "决策影响")
-                register(self.dependencies, ("备选生成", "决策影响"), "partial",
-                         dict(where, selected=route["selected"], without=route["without"]))
         method = row.get("generated_methods") or {}
         if method.get("published"):
             self.observe(where, "学习规则", "方法谱系", "构造深度", "递归方式")
@@ -318,7 +352,7 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def trajectories(directory):
+def trajectories(directory, *, preview=False):
     """Freeze each source identity before opening any descriptive reference."""
     files = []
     seen = set()
@@ -332,9 +366,18 @@ def trajectories(directory):
         if not {"game", "actions", "windows"} <= set(totals):
             continue
         game = totals["game"]
-        require(game not in seen and not totals["partial"], "repeated or partial game")
+        require(game not in seen and (preview or not totals["partial"]), "repeated or partial game")
         seen.add(game)
         rows = json.loads(path.read_bytes())
+        auxiliary = {name: path.with_name(name+".json") for name in
+                     ("audit", "uses", "deletions", "law_history", "handoffs") if path.with_name(name+".json").is_file()}
+        checksums = {name: digest(p) for name, p in auxiliary.items()}
+        stamp = totals.get("receipt_evidence")
+        if stamp is not None:
+            keys = ("uses", "deletions", "law_history", "handoffs")
+            require(set(keys) <= checksums.keys(), "missing sealed receipt")
+            parts = [["steps.json", hashes[0]], *[[k+".json", checksums[k]] for k in keys]]
+            require(stamp == fingerprint(parts), "changed independent receipt file")
         if totals.get("trusted_source") == "archived_dispatch_only":
             data = json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
             require(sha256(data).hexdigest() == totals["commitments"], "different archived reader commitments")
@@ -342,6 +385,8 @@ def trajectories(directory):
             audit = json.loads(path.with_name("audit.json").read_bytes())
             require(audit["game"] == game and audit["commitment_sha256"] == totals["commitments"],
                     "detached game commitments")
+        else:
+            require(preview, "sealed audit required outside diagnostics")
         require(len(rows) == totals["actions"] and len({r["event"] for r in rows}) == len(rows) and
                 all(r["step"] == i for i, r in enumerate(rows, 1)), "missing, repeated or reordered step")
         require(len(totals["windows"]) == (len(rows)+4)//5, "wrong window coverage")
@@ -371,9 +416,19 @@ def trajectories(directory):
                 require(notice["source"] in known, "feedback without a prior actual use")
             ledger.consume(game, row)
             known.add(row["event"])
-        require(hashes == [digest(path), digest(summary)], "audit source changed while scanning")
+        if "uses" in auxiliary or "deletions" in auxiliary or any(row.get("payments") for row in rows):
+            require({"uses", "deletions", "law_history", "handoffs"} <= auxiliary.keys(),
+                    "missing paid object history")
+            ledger.evidence.objects(game, rows, *(json.loads(auxiliary[name].read_bytes())
+                                    for name in ("uses", "deletions", "law_history", "handoffs")))
+        require(hashes == [digest(path), digest(summary)] and
+                checksums == {name: digest(p) for name, p in auxiliary.items()},
+                "audit source changed while scanning")
         files.append(dict(game=game, actions=len(rows), path=str(path.relative_to(directory)),
-                          steps=hashes[0], summary=hashes[1], commitments=totals.get("commitments")))
+                          steps=hashes[0], summary=hashes[1], commitments=totals.get("commitments"),
+                          partial=totals["partial"], auxiliary=checksums, receipt_evidence=stamp,
+                          source=totals.get("trusted_source", "reviewed_decisions" if stamp else
+                                            "verified_audit_only" if "audit" in auxiliary else "diagnostic")))
     require(files, "missing sealed per-game steps")
     return ledger, files
 
@@ -385,24 +440,44 @@ def grade_counts(rows):
 
 def report(ledger, reference, layers, modes):
     names = reference["names"]
-    require(set(ledger.dimensions) <= set(names.values()) and set(ledger.layers) <= set(layers),
-            "reference and observed semantic alignments diverge")
+
+    def missing_edge(a, b, *, feedback):
+        # A missing retrospective assertion is not a zero-opportunity trial.
+        # Only an observed, scoped probe can establish a missing trigger.
+        missing = {k: ledger.evidence.absent(k) for k in (a, b) if k not in ledger.dimensions}
+        if any(r["status"] == "unverified" for r in missing.values()):
+            return detail("unverified", "unmeasured_endpoint")
+        if missing:
+            return dict(detail("no_opportunity", "measured_zero_opportunities"), endpoints=list(missing))
+        return detail("unverified", "unlinked_feedback" if feedback else "no_isolated_effect")
 
     def relations(table, expected):
-        return [dict(source=a, target=b, **resolution(table, (a, b))) for a, b in sorted(expected)]
+        return [dict(source=a, target=b, **(table.get((a, b)) or
+                     missing_edge(a, b, feedback=table is ledger.feedback))) for a, b in sorted(expected)]
 
     dimensions = [dict(index=i, name=name, view=reference["membership"][i], purpose=reference["goals"][i],
-                       **resolution(ledger.dimensions, name)) for i, name in sorted(names.items())]
+                       **(ledger.dimensions.get(name) or ledger.evidence.absent(name)))
+                  for i, name in sorted(names.items())]
     dependencies = relations(ledger.dependencies, reference["dependencies"])
     feedback = relations(ledger.feedback, reference["feedback"])
-    stages = [dict(layer=name, **resolution(ledger.layers, name)) for name in layers]
-    views = [dict(index=i, name=name, dimensions=grade_counts([r for r in dimensions if r["view"] == i]))
+    stages = [dict(layer=name, **(ledger.layers.get(name) or detail("unverified", "unmeasured_layer")))
+              for name in layers]
+    families = dict(dimensions=dimensions, dependencies=dependencies, feedback=feedback, layers=stages)
+    unresolved = {k: Counter(v["reason"] for v in values if v["status"] == "unverified")
+                  for k, values in families.items()}
+    views = [dict(index=i, name=name, dimensions=grade_counts([r for r in dimensions if r["view"] == i]),
+                  unresolved=sum(r["status"] == "unverified" and r["view"] == i for r in dimensions))
              for i, name in sorted(reference["views"].items())]
-    categories = [dict(index=k, dimensions=grade_counts([r for r in dimensions if r["index"] in ids]))
+    categories = [dict(index=k, dimensions=grade_counts([r for r in dimensions if r["index"] in ids]),
+                       unresolved=sum(r["status"] == "unverified" and r["index"] in ids for r in dimensions))
                   for k, ids in sorted(reference["tools"].items())]
-    unexpected = dict(dependencies=relations(ledger.dependencies, set(ledger.dependencies)-reference["dependencies"]),
+    unexpected = dict(dimensions=[dict(name=k, **ledger.dimensions[k])
+                                  for k in sorted(set(ledger.dimensions)-set(names.values()))],
+                      layers=[dict(layer=k, **ledger.layers[k]) for k in sorted(set(ledger.layers)-set(layers))],
+                      dependencies=relations(ledger.dependencies, set(ledger.dependencies)-reference["dependencies"]),
                       feedback=relations(ledger.feedback, set(ledger.feedback)-reference["feedback"]),
                       concrete_programs=list(ledger.classes.values()), projections=ledger.collisions,
+                      paid_constructions=ledger.evidence.reader_examples,
                       prior_program_exhaustion="unverified", new_math_primitive="unverified")
     root = Path(__file__).resolve().parents[1]
     references = ["julia/TddESCat/src/RevisionPrograms.jl", "tests/julia/v22_generated_methods.jl",
@@ -412,7 +487,12 @@ def report(ledger, reference, layers, modes):
     return dict(grades=dict(equivalent="在给定用途和实测支持上独立复得删项影响或完整反馈",
                             partial="有具体发生，尚缺完整的删除、替代或后续再用见证",
                             uncovered="已有检验机会，证据未能成立或存在替代",
-                            no_opportunity="没有该项检验机会的记录"),
+                            no_opportunity="专项探针已运行，实测范围内相关触发次数为零"),
+                unresolved=dict(meaning="暂不入四栏，缺少专项取证、无法归因或未形成可查闭环",
+                                counts={k: sum(v.values()) for k, v in unresolved.items()},
+                                reasons=unresolved, observations=ledger.evidence.unresolved),
+                probes=dict(receipts=ledger.evidence.module_rows, checked=ledger.evidence.probes,
+                            triggered=ledger.evidence.opportunities),
                 counts=dict(dimensions=grade_counts(dimensions), dependencies=grade_counts(dependencies),
                             feedback=grade_counts(feedback), layers=grade_counts(stages)),
                 dimensions=dimensions, dependencies=dependencies, feedback=feedback, views=views,
@@ -421,15 +501,17 @@ def report(ledger, reference, layers, modes):
                               completed=len(ledger.completed)))
 
 
-def review(directory, reference, layers):
-    ledger, files = trajectories(directory)
+def review(directory, reference, layers, *, preview=False):
+    ledger, files = trajectories(directory, preview=preview)
     # Load the human checklist only after all measured traces have been reduced.
     source = {str(p): digest(p) for p in (reference, layers)}
     table = parse_table(reference.read_text(encoding="utf-8"))
     levels, schemes = parse_layers(layers.read_text(encoding="utf-8"))
     result = report(ledger, table, levels, schemes)
     require(all(v == digest(Path(p)) for p, v in source.items()), "reference changed while scanning")
-    return dict(audits=files, reference=source, **result)
+    return dict(audits=files, reference=source, preview=preview,
+                complete_capture=not preview and all(not f["partial"] for f in files),
+                **result)
 
 
 if __name__ == "__main__":
@@ -438,9 +520,10 @@ if __name__ == "__main__":
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--layers", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--preview", action="store_true", help="允许未完前缀，仅供诊断")
     args = parser.parse_args()
     output = review(args.directory.resolve(strict=True), args.reference.resolve(strict=True),
-                    args.layers.resolve(strict=True))
+                    args.layers.resolve(strict=True), preview=args.preview)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(output, handle, ensure_ascii=False, indent=2, sort_keys=True)
-    print(json.dumps(output["counts"], ensure_ascii=False))
+    print(json.dumps(dict(**output["counts"], unresolved=output["unresolved"]["counts"]), ensure_ascii=False))
