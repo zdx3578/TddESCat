@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[2])]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python/src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.v21_effect_invention import InventionAudit, validate_route
 from scripts.v21_read_generation import ReadGenerationAudit, source_scope, read_cases, unedited
 

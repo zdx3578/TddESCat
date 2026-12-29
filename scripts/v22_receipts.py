@@ -1,8 +1,10 @@
 """V22 action, population and prediction denominators recovered from signed decisions and public replies."""
 from collections import Counter, defaultdict
+import json
 from statistics import mean
 
 from scripts.v21_collect import save
+from scripts.v21_capture_identity import file_digest
 from scripts.v22_generated_methods import MethodReview, review_method_payment
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
@@ -551,6 +553,21 @@ class Receipts:
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 
+def save_read_evidence(path, value):
+    # 多进程各有哈希种子。固定映射顺序，保留数组顺序，分块写避免一次分配全部回执。
+    pending = path.with_suffix(".part")
+    with pending.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(value, stream, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        stream.write("\n")
+    pending.replace(path)
+
+
+def receipt_evidence(directory):
+    # 固定名称和顺序。逐文件以原始字节封存，避免在内存里重建全部窗口。
+    names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+    return digest([[name, file_digest(directory/name)] for name in names])
+
+
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
             health_review=None, review_times=None):
     directory.mkdir(parents=True, exist_ok=False)
@@ -563,7 +580,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             health_review.check(event, decision, check, prior, data, ledger)
             if review_times is not None:
                 review_times.mark(event, health_review.observer.chain)
-    result = audit(public, partial=partial, on_receipt=reviewed)
+    result = audit(public, partial=partial, on_receipt=reviewed, revision_headers=True)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
@@ -575,13 +592,16 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             from scripts.v22_native_traffic import verified_traffic
             summary["native_traffic"] = verified_traffic(public, ledger.rows, ACTION_OPERATIONS, require_modes=require_modes)
     history = history_report(ledger.uses)
-    save(directory/"handoffs.json", handoffs(result["game"], ledger))
+    save_read_evidence(directory/"handoffs.json", handoffs(result["game"], ledger))
     summary.update(partial=partial, object_chains=history["complete"], reissued=history["reissued"],
                    refusals=sum(len(row["refused"]) for row in ledger.rows))
     for name, item in (("audit", result), ("timing", timed), ("plans", ledger.pairs), ("uses", ledger.uses),
                        ("generated-plans", ledger.route_review.scheduled), ("steps", ledger.rows), ("resets", ledger.reset), ("deletions", ledger.deletions),
-                       ("law_history", history), ("summary", summary)):
-        save(directory/(name+".json"), item)
+                       ("law_history", history)):
+        emit = save_read_evidence if name in ("steps", "uses", "deletions", "law_history") else save
+        emit(directory/(name+".json"), item)
+    summary["receipt_evidence"] = receipt_evidence(directory)
+    save(directory/"summary.json", summary)
     return summary
 
 

@@ -10,7 +10,7 @@ import json
 from struct import iter_unpack
 
 from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
-from scripts.v18_numeric_cover import require, singleton_guard_columns, term_proofs
+from scripts.v18_numeric_cover import require, required_singletons, singleton_guard_columns, term_proofs
 from scripts.v19_cognitive_pages import decoded_page
 from tests.bench.v14_numeric_process import digest
 
@@ -386,6 +386,8 @@ def expected_proofs(rows, requested, literals, answers, attached):
 
     generated, found = {}, {}
     vocabulary = set(map(tuple, literals))
+    requested = tuple(requested)
+    needed = required_singletons(requested)
     for expr in requested:
         if not expr["guard"]:
             continue
@@ -400,7 +402,7 @@ def expected_proofs(rows, requested, literals, answers, attached):
                 value = integer_program(int(code), iter(ports), row["before"], row["state"]["slots"])
                 status = "unresolved" if value is None else "positive" if value == row["after"] else "counterexample"
                 require(known[row["event"]] == status, "Dispatch changed a scalar conflict classification")
-            generated[term] = term_proofs(rows, code, list(ports)) if len(known) == len(rows) else {}
+            generated[term] = term_proofs(rows, code, list(ports), singletons=needed[term]) if len(known) == len(rows) else {}
         key = digest(expr)
         candidate = generated[term].get(key)
         if candidate is not None and all(tuple(atom) in vocabulary for atom in expr["guard"]):

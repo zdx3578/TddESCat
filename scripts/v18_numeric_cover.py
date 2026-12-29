@@ -19,26 +19,52 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def numeric_guard_distinctions(anchor, negatives):
+def required_singletons(expressions):
+    """Restrict only terms whose entire requested nonempty guard set consists of single literals."""
+    requested = {}
+    for expr in expressions:
+        guard = expr["guard"]
+        if not guard:
+            continue
+        key = expr["code"], tuple(expr["ports"])
+        if len(guard) != 1:
+            requested[key] = None
+        elif (names := requested.setdefault(key, {})) is not None:
+            literal, = guard
+            require(isinstance(literal, (list, tuple)) and len(literal) == 2 and type(literal[0]) is str,
+                    "Malformed scalar guard literal")
+            names.setdefault(literal[0], set()).add(digest(literal[1]))
+    return requested
+
+
+def numeric_guard_distinctions(anchor, negatives, *, singletons=None):
     """Use only names readable at the positive anchor and at every negative."""
     from scripts.v14_public_validation import minimal_distinction_cover
 
     if not negatives:
         return
     rows = [r["state"]["features"] for r in negatives]
-    atoms = [[k, v] for k, v in sorted(anchor.items())
-             if all(k in r for r in rows) and any(r[k] != v for r in rows)]
-    singles = [[atom] for atom in atoms if all(r[atom[0]] != atom[1] for r in rows)]
-    for literals in singles or [atoms]:
+    if singletons is not None:
+        # A single selected column must separate every negative by itself.
+        # Its value still comes solely from the positive training anchor.
+        cases = [[[k, anchor[k]]] for k in sorted(singletons) if k in anchor
+                 and all(k in r and r[k] != anchor[k] for r in rows)]
+        path = "singleton"
+    else:
+        atoms = [[k, v] for k, v in sorted(anchor.items())
+                 if all(k in r for r in rows) and any(r[k] != v for r in rows)]
+        singles = [[atom] for atom in atoms if all(r[atom[0]] != atom[1] for r in rows)]
+        cases = singles or [atoms]
+        path = "singleton" if singles else "joint_cover"
+    for literals in cases:
         clauses = [[i for i, (k, v) in enumerate(literals, 1) if r[k] != v] for r in rows]
         sources = [r["event"] for r in negatives]
         cover = minimal_distinction_cover(clauses, sources)
         if cover["status"] == "covered":
-            yield dict(literals=literals, negatives=sources, cover=cover,
-                       path="singleton" if singles else "joint_cover")
+            yield dict(literals=literals, negatives=sources, cover=cover, path=path)
 
 
-def term_proofs(rows, code, ports):
+def term_proofs(rows, code, ports, *, singletons=None):
     """Training compares raw integers. Only dispatch clips the output to capacity."""
     require(isinstance(code, str) and code.isascii() and code.isdecimal() and str(int(code)) == code and
             isinstance(ports, list) and all(isinstance(p, str) for p in ports) and (not ports or ports[-1]),
@@ -54,8 +80,24 @@ def term_proofs(rows, code, ports):
             return {}
         (positives if value == row["after"] else negatives).append(row)
     proofs = {}
+    pending = None if singletons is None else {k: set(values) for k, values in singletons.items()}
     for anchor in positives:
-        for proof in numeric_guard_distinctions(anchor["state"]["features"], negatives):
+        features = anchor["state"]["features"]
+        selected = None
+        if pending is not None:
+            if not pending:
+                break
+            selected = []
+            for name in pending.keys() & features.keys():
+                value = digest(features[name])
+                if value in pending[name]:
+                    # The same literal always sees the same negative rows.
+                    # Compare it once at the earliest matching positive.
+                    selected.append(name)
+                    pending[name].remove(value)
+                    if not pending[name]:
+                        del pending[name]
+        for proof in numeric_guard_distinctions(features, negatives, singletons=selected):
             guard = [proof["literals"][i - 1] for i in proof["cover"]["selected"]]
             expression = dict(code=code, ports=ports, guard=guard)
             proofs.setdefault(digest(expression), dict(expression=expression, anchor=anchor["event"], **proof))
@@ -64,6 +106,8 @@ def term_proofs(rows, code, ports):
 
 def checked_expressions(rows, proofs):
     """Recover the earliest anchor independently for each published expression."""
+    proofs = tuple(proofs)
+    needed = required_singletons(p["expression"] for p in proofs)
     generated = {}
     last = None
     for proof in proofs:
@@ -74,7 +118,7 @@ def checked_expressions(rows, proofs):
         last = order
         term = code, tuple(ports)
         if term not in generated:
-            generated[term] = term_proofs(rows, code, ports)
+            generated[term] = term_proofs(rows, code, ports, singletons=needed.get(term))
         expected = generated[term].get(digest(expr))
         require(expected is not None and digest(expected) == digest(proof),
                 "Scalar guard differs from the original conflicts, minimal columns or private witnesses")

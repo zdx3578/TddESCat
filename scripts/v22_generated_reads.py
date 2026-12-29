@@ -685,7 +685,52 @@ class GeneratedReadAudit:
         self.waiting = []
         self.feedback = []
         self.registered = set()
+        self.origin = {}
+        self.profiles = set()
         self.predictions = None
+
+    def examples(self, prefix, issue, result):
+        """Keep one linked paid case per role and outcome, after verification."""
+        for repair in result["repairs"]:
+            self.origin[repair["id"]] = result["event"]
+        current = {r["id"]: r for r in issue["repairs"]}
+        if not current:
+            return []
+        positions = {s.event: i for i, s in enumerate(prefix.samples)}
+        out = []
+        for use in result["uses"]:
+            key = use["id"]
+            if key not in current or key not in self.origin:
+                continue
+            row = current[key]
+            issued = self.origin[key]
+            age, slot = row["added"]
+            profile = ("paid", bool(age), (slot > 0) - (slot < 0), bool(row["old"]),
+                       issued == result["event"], use["status"])
+            if profile in self.profiles:
+                continue
+            self.profiles.add(profile)
+            old = [[prefix.value(positions[e], p) for p in row["old"]] for e in row["conflict"]]
+            require(old[0] == old[1] and -1 not in old[0] and row["values"][0] != row["values"][1]
+                    and row["answers"][0] != row["answers"][1], "unproved construction")
+            out.append(dict(program=row, issued=issued, old=old, use=use))
+        return out
+
+    def orders(self, prefix, issue):
+        """Retain support columns for a representative of each observed preorder pair."""
+        examples = []
+        ports = issue["order"]["ports"]
+        for edge in issue["order"]["edges"]:
+            kinds = [edge[k]["status"] for k in ("forward", "reverse")]
+            profile = ("order", *kinds)
+            if profile in self.profiles:
+                continue
+            self.profiles.add(profile)
+            a, b = [ports[edge[k]-1] for k in ("fine", "coarse")]
+            columns = [list(prefix.column(tuple(p))[:-1]) for p in (a, b)]
+            examples.append(dict(ports=[a, b], support=[s.event for s in prefix.samples],
+                                 readings=columns, forward=edge["forward"], reverse=edge["reverse"]))
+        return examples
 
     def reset(self):
         self.samples.clear()
@@ -743,6 +788,7 @@ class GeneratedReadAudit:
         carry = revisit(prefix, self.waiting, issue)
         predictions = prefix.predictions()
         impacts = prefix.impacts(issue)
+        orders = self.orders(prefix, issue)
         announced = feedback_plan(prefix, self.feedback)
         require(announced == issue["feedback"], "changed correction or suppressed notice")
         # The current response is not used before all predictions are reconstructed.
@@ -801,4 +847,4 @@ class GeneratedReadAudit:
                       revised_loss=sum(t["regressed"] for t in feedback["reused"]))
         return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
                     changes=changes, feedback=feedback, impacts=impacts, window_loss=phase_evidence,
-                    registered=len(self.registered))
+                    registered=len(self.registered), examples=self.examples(prefix, issue, result), orders=orders)

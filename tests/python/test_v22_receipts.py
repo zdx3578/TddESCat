@@ -15,6 +15,41 @@ def interval(seq, start, duration, stage="ready", command="a", generation="first
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_reader_commitment_covers_five_ordered_original_files(self):
+        from hashlib import sha256
+        from tempfile import TemporaryDirectory
+
+        from scripts.v22_operational import digest
+        from scripts.v22_receipts import receipt_evidence, save_read_evidence
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+            file = root/"sample.json"
+            save_read_evidence(file, {"反例": 1, "reads": ["b", "a"]})
+            original = file.read_bytes()
+            save_read_evidence(file, {"reads": ["b", "a"], "反例": 1})
+            self.assertEqual(original, file.read_bytes())
+            save_read_evidence(file, {"reads": ["a", "b"], "反例": 1})
+            self.assertNotEqual(original, file.read_bytes())
+            parts = []
+            for i, name in enumerate(names):
+                data = json.dumps([i]).encode()
+                (root/name).write_bytes(data)
+                parts.append([name, sha256(data).hexdigest()])
+            expected = receipt_evidence(root)
+            self.assertEqual(expected, digest(parts))
+            self.assertNotEqual(expected, digest(parts[::-1]))
+            for name in names:
+                source = root/name
+                data = source.read_bytes()
+                source.write_bytes(data+b" ")
+                self.assertNotEqual(expected, receipt_evidence(root))
+                source.unlink()
+                self.assertRaises(FileNotFoundError, receipt_evidence, root)
+                source.write_bytes(data)
+            self.assertEqual(expected, receipt_evidence(root))
+
     def test_position_provenance(self):
         fixture = Path(__file__).resolve().parents[1]/"fixtures/v22_position_recovery.json"
         case = json.loads(fixture.read_bytes())

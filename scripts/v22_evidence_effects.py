@@ -16,7 +16,7 @@ from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
 from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group
 from scripts.v14_public_prefix import (
     VERDICT_INPUTS, check_event_names, checked_payment_index, checked_payment_seal,
-    committed_action_verdicts, confirmed_public_response, coverage_triples,
+    VerifiedRevisionHeader, committed_action_verdicts, confirmed_public_response, coverage_triples,
     expand_public_decision, ordered_event_paths, public_blob, read_public_check,
     read_public_file, read_public_prediction,
 )
@@ -65,6 +65,17 @@ def scope_for(prior):
     # Explicit revisits can bridge a RESET only under the original comparable input.
     return identity([prior[k] for k in ("game_id", "guid", "levels_completed", "state")]
                     + [sorted(prior["available_actions"]), prior["frame"][-1]])
+
+
+def _headers(check):
+    return [i for i, row in enumerate((check or {}).get("revisions", ())) if type(row) is VerifiedRevisionHeader]
+
+
+def original_check(public, name, raw, check):
+    """Reopen every original term and ordinal, requiring the same verified projection on both sides."""
+    indices = _headers(check)
+    original = read_public_check(public, name, raw=raw, revision_headers=bool(indices))
+    return original == check and _headers(original) == indices
 
 
 class Confirmations:
@@ -506,7 +517,9 @@ class EvidenceEffects:
         ref = event["event_id"]
         try:
             check_event_names(event)
-            if not self.groups.first(event, identity([event, decision, check, prior, data])):
+            # A compact row still carries both independently rebuilt meaning
+            # digests. Retain its ordinal and type on duplicate imports.
+            if not self.groups.first(event, identity([event, decision, check, prior, data, _headers(check)])):
                 return
             self._check(event, decision, check, prior, data, ledger)
         except (KeyError, IndexError, TypeError, ValueError, AssertionError, OSError) as error:
@@ -599,7 +612,7 @@ class EvidenceEffects:
                 "02 decision, coordinates or supplier changed")
         raw, _ = read_public_file(public, Path("checks")/name)
         digest = sha256(raw).hexdigest()
-        require(read_public_check(public, name, raw=raw) == check and check["event_ref"] == ref
+        require(original_check(public, name, raw, check) and check["event_ref"] == ref
                 and check["action"] == event["action"], "05 different event or check")
         checked_payment_seal(public, self.session, decision, event, seal["decision_sha256"], digest)
         expanded = expand_public_decision(public, decision)
@@ -741,7 +754,7 @@ def replay_evidence(public, summary, width=5):
         decision = check = None
         if event["action"]["id"]:
             decision = read(public, Path("decisions")/name)
-            check = read_public_check(public, name)
+            check = read_public_check(public, name, revision_headers=True)
         audit.check(event, decision, check, prior, data, None)
         prior = data
     return audit.finish(summary)

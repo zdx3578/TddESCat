@@ -1249,7 +1249,7 @@ def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
-    from scripts.v22_receipts import batch_horizon, inspect
+    from scripts.v22_receipts import batch_horizon, inspect, receipt_evidence
     from scripts import v22_reflection
     from scripts import v22_health_review
 
@@ -1272,6 +1272,7 @@ def public_batch(root, kind, status, record, destination):
     reviewed, ledgers, usages, histories = [], [], [], []
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
+    sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     observed = version is not None and b'launch["step_health_version"]' in git(
         "show", launch["commit"]+":scripts/v22_acceptance.py")
@@ -1333,6 +1334,13 @@ def public_batch(root, kind, status, record, destination):
             require(verified == row["health"] ==
                     json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
         saved = json.loads((out/"summary.json").read_bytes())
+        if sealed_readers:
+            original = root/"checks"/game/"receipts"
+            require(saved["receipt_evidence"] == receipt_evidence(original)
+                    and json.loads(evidence_file(original, "summary.json")[1]) == row["receipts"],
+                    "changed observation, use, withdrawal, history or handoff receipts")
+        else:
+            saved.pop("receipt_evidence", None)
         if not has_traffic:
             saved.pop("native_traffic", None)
         require(saved == row["receipts"] and actual["game"] == game and actual["actions"] > 0 and

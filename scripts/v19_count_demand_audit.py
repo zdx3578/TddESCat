@@ -808,7 +808,7 @@ def audit_dispatch(view, event, decision, forecasts, frame, *, public, earlier, 
     require(sha256(prediction).hexdigest() == event["dispatch"]["prediction_sha256"], "Unsealed count prediction")
     check = json.loads(read_public_file(public, Path("checks") / filename)[0])
     declarations = list(effect_declaration_rows(public, decision))
-    check = expand_effect_verdicts(check, declarations, event["dispatch"]["decision_sha256"])
+    check = expand_effect_verdicts(check, declarations, event["dispatch"]["decision_sha256"], revision_headers=True)
     actual = check["effect_query_checks"]
     chosen = {entry[0]["version"]: [] for entry in plan["planned"]}
     verdicts = {}
