@@ -498,6 +498,8 @@ class RouteReview:
                 sources.update(offer["plan"]["sources"])
             if offer["opened"]:
                 sources.add(offer["opened"])
+            if offer.get("trial"):
+                sources.update(offer["trial"]["events"])
             proposal = dict(program=offer["effect"]["id"], proof=offer["proof"], sources=sorted(sources),
                             opened=offer["opened"], revisions=revisions)
         end = used = None
@@ -509,7 +511,9 @@ class RouteReview:
                 first = reused[0]
                 k = first["key"]
                 current = next(r for r in readings if r["key"] == k)
-                used = end = dict(first, program=previous[k]["program"], current_program=current["id"])
+                used = dict(first, program=previous[k]["program"], current_program=current["id"])
+                if k == end["key"]:
+                    end = used
         return dict(proposal=proposal, closed=end, reused=used)
 
     def verify(self, event, decision, check, prior, data, boundary, samples, step, prefix):
@@ -577,6 +581,8 @@ class RouteReview:
         evidence["answered"] = next(iter(issue.get("answered", ())), None)
         if withdrawn:
             self.retired[paid["scope"]] = dict(event=event_id, proof=withdrawn)
+        elif paid and not cut:
+            self.retired.pop(paid["scope"], None)
         if cut:
             self.reset()
         progress = data["levels_completed"]-prior["levels_completed"]
@@ -595,6 +601,8 @@ class RouteReview:
                    pair=plan and plan["id"], mode=plan and plan["mode"],
                    offered=issue["offer"] and issue["offer"]["command"], boundary=boundary,
                    pending_by_action=Counter(r["command"][0] for r in self.pending.values()),
+                   closed_by_action=Counter(previous[k]["command"][0] for k in closed),
+                   answered_by_action=Counter(r["command"][0] for r in issue.get("answered", ())),
                    withdrawn=withdrawn, menu=prior["available_actions"], evidence=evidence,
                    answered=len(issue.get("answered", ())), version=issue["version"])
         self.issued.append(row)
@@ -655,6 +663,7 @@ def paired_request(event, issue, frame, projections, step, prefix):
 
 
 def summary(rows):
+    rows = list(rows)
     observations = [r["generated_route"] for r in rows if r.get("generated_route")]
     counts = Counter(reviewed=len(observations))
     for r in observations:
@@ -672,7 +681,7 @@ def summary(rows):
         if r["handoff"]:
             counts["handoff_"+r["handoff"]] += 1
     if observations:
-        counts["pending_at_end"] = observations[-1]["pending"]
+        counts["pending_at_end"] = (rows[-1].get("generated_route") or {}).get("pending", 0)
     return counts
 
 
@@ -684,7 +693,7 @@ def by_action(rows):
                     and row["generated_route"]["selected"][0] == code]
         scores = summary(selected)
         for key in list(scores):
-            if key.startswith("offered_"):
+            if key.startswith("offered_") or key in ("closed", "answered"):
                 del scores[key]
         scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
                       no_answer=0, incomparable=0, declined=0, excluded=0)
@@ -695,6 +704,14 @@ def by_action(rows):
             continue
         for code in audit["menu"]:
             results[code].update(menus=1, excluded=int(code == 7))
+        # A missing command can close a previous experiment. A confirmed
+        # inverse can release an unrelated command. Attribute both to the
+        # original question even if a different command won this round.
+        for key in ("answered", "closed"):
+            owners = audit.get(key+"_by_action", {audit["selected"][0]: audit.get(key, 0)})
+            require(sum(owners.values()) == audit.get(key, 0), "lost source of a closed question")
+            for code, n in owners.items():
+                results[int(code)][key] += n
         if audit["offered"]:
             results[audit["offered"][0]].update(offers=1, declined=int(not audit["served"]),
                                                 **{"offered_"+audit["kind"]: 1})
@@ -703,7 +720,8 @@ def by_action(rows):
             no_answer=int(not boundary and audit["checks"] == audit["unread"]))
     last = (rows[-1].get("generated_route") or {}) if rows else {}
     for code, counts in results.items():
-        counts["pending_at_end"] = last.get("pending_by_action", {}).get(code, 0)
+        waiting = last.get("pending_by_action", {})
+        counts["pending_at_end"] = waiting.get(code, waiting.get(str(code), 0))
     return results
 
 

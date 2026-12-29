@@ -190,6 +190,13 @@ class GeneratedPairs(unittest.TestCase):
         self.assertEqual((scores[2]["offers"], scores[2]["issued"]), (1, 0))
         self.assertEqual((scores[7]["menus"], scores[7]["excluded"]), (1, 1))
         self.assertEqual(scores[5]["menus"], 0)
+        held = dict(active, answered=3, answered_by_action={2: 3}, closed=2, closed_by_action={2: 2})
+        by_owner = by_action([dict(generated_route=held)])
+        self.assertEqual((by_owner[1]["answered"], by_owner[2]["answered"]), (0, 3))
+        self.assertEqual((by_owner[1]["closed"], by_owner[2]["closed"]), (0, 2))
+        self.assertEqual(summary([dict(generated_route=held)])["closed"], 2)
+        awaiting = dict(active, pending=2)
+        self.assertEqual(summary([dict(generated_route=awaiting), dict(action=[7, -1, -1])])["pending_at_end"], 0)
 
     def test_reuse_only_complete_pair(self):
         from scripts.v22_generated_forks import requests
