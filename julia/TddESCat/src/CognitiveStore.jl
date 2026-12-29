@@ -404,6 +404,20 @@ function restore_private_answers(snapshot,unpack)
     answers
 end
 
+# Assemble each proof in one call with concrete port, guard and suffix
+# types. Keep the wire field order and the original answer object.
+function restore_scalar_claim!(table,program,ports,guard,code,suffix,answers)
+    haskey(suffix,:contrast_only) && !isempty(guard) && error("Contrast belongs to an unguarded term")
+    proof=get(suffix,:numeric_cover,nothing)
+    if !isnothing(proof)
+        hasproperty(proof,:expression) && error("Duplicate scalar expression")
+        expression=(;code,ports,guard)
+        suffix=merge(suffix,(numeric_cover=merge((;expression),proof),))
+    end
+    table[(program,guard)]=merge((;answers),suffix)
+    nothing
+end
+
 function restore_scalar_claims(entry,unpack,retain=false)
     length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
@@ -413,8 +427,6 @@ function restore_scalar_claims(entry,unpack,retain=false)
         all(v->v isa Tuple{Vararg{NumericAtom}},columns[2]) &&
         all(valid_scalar_suffix,columns[3]) || error("Invalid scalar claim palette")
     codes=[string(v.code) for v in columns[1]]
-    used=zeros(Int,3)
-    table=ScalarClaimTable()
     private=Dict{String,Symbol}[]
     if length(entry)==7
         isempty(entry[7]) && error("Empty private answer palette")
@@ -422,42 +434,51 @@ function restore_scalar_claims(entry,unpack,retain=false)
             push!(private,restore_private_answers(snapshot,unpack))
         end
     end
-    last_private=0
     compact=retain && !(entry[5] isa Vector{NTuple{3,Int}})
     slots=compact ? NTuple{3,Int}[] : nothing
     compact && sizehint!(slots,n)
-    for (indices,ref) in zip(entry[5],entry[6])
+    table=restore_scalar_rows(entry[5],entry[6],columns,codes,private,slots,unpack)
+    compact && (entry[5]=slots)
+    return table
+end
+
+# Keep first-use validation in row order. Publish a compact slot vector
+# only after the entire table, including private answer usage, validates.
+function restore_scalar_rows(rows,refs,columns,codes,private,slots,unpack)
+    n=length(rows)
+    table=ScalarClaimTable()
+    used=zeros(Int,3)
+    last_private=0
+    for (indices,ref) in zip(rows,refs)
         length(indices)==3 || error("Invalid scalar claim row")
-        for j in 1:3
-            k=indices[j]
-            strict_integer(k) && 1<=k<=min(used[j]+1,length(columns[j])) || error("Invalid scalar claim slot")
-            used[j]=max(used[j],k)
-        end
-        compact && push!(slots,(indices[1],indices[2],indices[3]))
+        i=restore_scalar_slot(indices[1],used,1,length(columns[1]))
+        j=restore_scalar_slot(indices[2],used,2,length(columns[2]))
+        k=restore_scalar_slot(indices[3],used,3,length(columns[3]))
+        isnothing(slots) || push!(slots,(i,j,k))
         answers=if strict_integer(ref)
             1<=ref<=min(last_private+1,length(private)) || error("Invalid private answer index")
-            last_private=max(last_private,ref)
-            NumericHistory(private[ref],true)
+            last_private=max(last_private,Int(ref))
+            NumericHistory(private[Int(ref)],true)
         else
             ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" || error("Invalid answer reference")
             unpack(ref)
         end
         answers isa ScalarAnswerMap || error("Invalid scalar answers")
-        key=(columns[1][indices[1]],columns[2][indices[2]])
-        suffix=columns[3][indices[3]]
-        haskey(suffix,:contrast_only) && !isempty(key[2]) && error("Contrast belongs to an unguarded term")
-        proof=get(suffix,:numeric_cover,nothing)
-        if !isnothing(proof)
-            hasproperty(proof,:expression) && error("Duplicate scalar expression")
-            expression=(;code=codes[indices[1]],ports=key[1].ports,guard=key[2])
-            suffix=merge(suffix,(numeric_cover=merge((;expression),proof),))
-        end
-        table[key]=merge((;answers),suffix)
+        program=columns[1][i]::ScalarProgram
+        guard=columns[2][j]
+        suffix=columns[3][k]
+        restore_scalar_claim!(table,program,program.ports,guard,codes[i],suffix,answers)
     end
     length(table)==n && used==length.(columns) && last_private==length(private) ||
         error("Incomplete scalar claim table")
-    compact && (entry[5]=slots)
     return table
+end
+
+function restore_scalar_slot(value,used,j,limit)
+    strict_integer(value) && 1<=value<=min(used[j]+1,limit) || error("Invalid scalar claim slot")
+    slot=Int(value)
+    used[j]=max(used[j],slot)
+    slot
 end
 
 # Compare the complete ordered contents before reusing a palette slot.
