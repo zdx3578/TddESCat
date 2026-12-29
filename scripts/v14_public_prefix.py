@@ -784,8 +784,15 @@ def read_public_decision_and_prediction(public, filename, *, decision_bytes=None
     """Read both logical records while decoding each declaration chunk once."""
     if decision_bytes is None:
         decision_bytes, _ = read_public_file(public, Path("decisions") / filename)
+    return _decision_and_prediction(public, filename, decision_bytes, json.loads(decision_bytes))
+
+
+def _decision_and_prediction(public, filename, decision_bytes, decision, *, forecast_sha=None):
+    """Expand a private decision parse and freshly opened forecast from the same command."""
     raw, _ = read_public_file(public, Path("predictions") / filename)
-    decision, prediction = json.loads(decision_bytes), json.loads(raw)
+    if forecast_sha is not None and hashlib.sha256(raw).hexdigest() != forecast_sha:
+        raise ValueError("Frozen prediction changed on reread")
+    prediction = json.loads(raw)
     from_decision = "effect_claim_view" in prediction
     if from_decision:
         checked_prediction_decision(public, filename, raw, prediction, decision_bytes, decision)
