@@ -261,7 +261,32 @@ def summarize_laws(report, audited):
     return dict(shared_laws=shared["shared"], shared_observations=shared["opportunities"])
 
 
-def public(context, seal):
+def launch_schedule(work, history):
+    """只用独立启动器的起止时间排队。求解器接收原始任务，不接收旧时长或历史目录。"""
+    games = [task[0] for task in work]
+    require(len(games) == len(set(games)) and games, "Missing or repeated dispatch task")
+    if history is None:
+        return work, None
+    elapsed = {}
+    for game in games:
+        path = history/game/"diagnostic.command.json"
+        meta = json.loads(path.read_bytes())
+        start, end = meta["start_ns"], meta["end_ns"]
+        require(type(start) is type(end) is int and 0 < start < end, "Invalid prior dispatch interval")
+        elapsed[game] = end - start
+    ordered = sorted(work, key=lambda task: -elapsed[task[0]])
+    return ordered, dict(policy="longest_processing_time_first", source=str(history.resolve()),
+                         elapsed_ns=elapsed, order=[task[0] for task in ordered])
+
+
+def collection_order(games, responses):
+    by_game = {row["game"]: row for row in responses}
+    require(len(responses) == len(by_game) == len(games) and set(by_game) == set(games),
+            "Missing, foreign or repeated dispatch result")
+    return [by_game[game] for game in games]
+
+
+def public(context, seal, dispatch_history=None):
     directory = context.output/"captures"
     report = context.output/"checks"
     directory.mkdir()
@@ -271,8 +296,12 @@ def public(context, seal):
 
     work = [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
             for game in context.games]
+    ordered, schedule = launch_schedule(work, dispatch_history)
+    if schedule is not None:
+        save(report/"schedule.json", schedule)
     with collectors(context.jobs) as pool:
-        rows = dispatch_public(pool, work, context.jobs, context.config["resources"], report/"dispatch.json")
+        completed = dispatch_public(pool, ordered, context.jobs, context.config["resources"], report/"dispatch.json")
+    rows = collection_order(context.games, completed)
     save(report/"collection.json", rows)
     closing = context.identity()["launch"]
     save(directory/"collection-end.json", dict(ending=closing, rows=rows))
@@ -328,7 +357,9 @@ def run(args):
         identity = context.identity(probe=True)
         save(output/"manifest.json", identity)
         if args.stage in PUBLIC:
-            result = public(context, identity["launch"])
+            result = public(context, identity["launch"], getattr(args, "dispatch_history", None))
+            if getattr(args, "dispatch_history", None) is not None:
+                result["schedule"] = file_digest(output/"checks"/"schedule.json")
         elif args.stage in ("readers", "derived"):
             from scripts.v22_fresh_readers import execute
             result = execute(context)
@@ -368,7 +399,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path)
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--source", type=Path, help="Sealed upstream evidence directory for the selected stage")
+    parser.add_argument("--dispatch-history", type=Path, help="Previous checks directory, launcher timings only")
     args = parser.parse_args()
+    if args.dispatch_history is not None and args.stage not in PUBLIC:
+        parser.error("--dispatch-history only applies to public50 and public300")
     if args.source is not None and args.stage not in ("intervention", "constructions", "refine", "transfer"):
         parser.error("This stage takes no upstream evidence")
     if args.source is None and args.stage in ("constructions", "refine"):

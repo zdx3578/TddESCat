@@ -1245,6 +1245,20 @@ def action_coverage(ledgers, uses, histories=()):
             for a, c in counters.items()}
 
 
+def verify_launch_schedule(root, games, stamp):
+    address, raw = evidence_file(root, "checks/schedule.json", stamp)
+    plan = json.loads(raw)
+    elapsed = plan["elapsed_ns"]
+    require(address == stamp and plan["policy"] == "longest_processing_time_first"
+            and set(elapsed) == set(games) and all(type(t) is int and t > 0 for t in elapsed.values()),
+            "unbound launch durations")
+    expected = sorted(games, key=lambda g: -elapsed[g])
+    dispatch = json.loads(evidence_file(root, "checks/dispatch.json")[1])
+    actual = [game for step in dispatch["decisions"] for game in step["start"]]
+    require(expected == plan["order"] == actual and sorted(dispatch["completed"]) == sorted(games),
+            "changed dispatch order or incomplete collection")
+
+
 def public_batch(root, kind, status, record, destination):
     """Inspect every original action again, with the active verifier suite."""
     import sys
@@ -1259,6 +1273,8 @@ def public_batch(root, kind, status, record, destination):
     launch = manifest["launch"]
     budget = int(kind.removeprefix("public"))
     summary = status["summary"]
+    if "schedule" in summary or (root/"checks/schedule.json").exists():
+        verify_launch_schedule(root, games, summary.get("schedule"))
     require(len(set(games)) == len(games) == summary["games"] == 25 and
             launch["commit"] == manifest["verifier"]["commit"] and launch["budget"] == budget and
             summary["planned_actions"] == 25*budget, "incorrect public coverage")
@@ -1336,7 +1352,7 @@ def public_batch(root, kind, status, record, destination):
         saved = json.loads((out/"summary.json").read_bytes())
         if sealed_readers:
             original = root/"checks"/game/"receipts"
-            require(saved["receipt_evidence"] == receipt_evidence(original)
+            require(saved.get("receipt_evidence") == receipt_evidence(original)
                     and json.loads(evidence_file(original, "summary.json")[1]) == row["receipts"],
                     "changed observation, use, withdrawal, history or handoff receipts")
         else:
