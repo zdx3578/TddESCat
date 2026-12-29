@@ -3,7 +3,7 @@ from collections import Counter
 from unittest import TestCase
 
 from scripts.v22_generated_methods import table
-from tests.bench.v22_binding_order import alternatives, resolve
+from tests.bench.v22_binding_order import alternatives, references, compare_fill, resolve
 
 
 def subject(name, rows, target, ports, keep=()):
@@ -12,6 +12,21 @@ def subject(name, rows, target, ports, keep=()):
 
 
 class BindingOrderTests(TestCase):
+    def test_retry_and_simple_baselines_have_identical_population(self):
+        missing = {"later": (0, "R", [2])}
+        both = {"live": (1, "R", [1]), **missing}
+        image = [[3, 4]]
+        predictions = references({("terminal", 3, 1): missing, ("reuse", 4, 1): missing,
+                                  ("reuse", 4, 2): both, ("protection", 4, 2): {}}, image)
+        self.assertEqual(predictions, {("terminal", 3, 1): (0, 3, 3), ("reuse", 4, 1): (0, 0, 1)})
+        scores = Counter()
+        compare_fill(scores, predictions["terminal", 3, 1], 3)
+        compare_fill(scores, predictions["reuse", 4, 1], 0)
+        compare_fill(scores, predictions["reuse", 4, 1], None)
+        self.assertEqual((scores["eligible"], scores["unknown"]), (3, 1))
+        self.assertEqual((scores["later_supported"], scores["still_supported"], scores["retain_supported"]), (1, 2, 1))
+        self.assertEqual((scores["retain_regression"], scores["retain_recovery"]), (1, 1))
+
     def test_direct_local_search_recovers_specific_projection_after_first_miss(self):
         row = subject("R", [[3, 1, 3, 6], [3, 1, 3, 1], [3, 5, 4, 1]], [3, 4, 3], [3, 2], [3])
         work = Counter()
