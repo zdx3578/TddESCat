@@ -24,6 +24,7 @@ from scripts.v18_resume_settlement import settled_counts
 from scripts.v21_scoped_claims import receipt_root
 from scripts.v22_authority import AuthorityAudit
 from scripts.v22_commitment import audit_unsent, failure_rows
+from scripts.v22_effect_metrics import EVIDENCE as METRICS
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_operational import action
 from scripts.v22_step_readings import boundary
@@ -32,7 +33,6 @@ from tests.bench.v21_common_replay import edits, grade
 
 
 VERSION = 1
-from scripts.v22_effect_metrics import EVIDENCE as METRICS
 SOURCES = {
     "02": ["learning/authority/issued", "commands", "learning/authority/closed"],
     "03": ["events", "learning/paid-checks", "effect-confirmations"],
@@ -200,6 +200,15 @@ def port_obligations(decision, prediction, check, event):
                 "05 unobserved verdict "+ref)
         state = {"unknown": "incomplete", "inapplicable": "unavailable"}.get(status, "checked")
         yield dict(item, state=state, reason=result["observation_reason"], verdict=status)
+
+
+def pending_delivery(previous, settlement):
+    """Only a paid ordinary action can replace the pending queue, including across RESET."""
+    require(len(settlement["before"]) == len(previous) and set(settlement["before"]) == previous,
+            "05 pending delivery lost")
+    pending = set(settlement["after"])
+    require(len(pending) == len(settlement["after"]), "05 duplicated pending question")
+    return pending
 
 
 def question_obligations(decision, prediction, check, event):
@@ -557,7 +566,7 @@ class EvidenceEffects:
                         and reset["full_reset"] == data["full_reset"], "06 changed reset handoff")
             self.segment += 1
             self.reset_count += 1
-            self.questions.clear()
+            # RESET cuts observation ancestry. Only a service settlement changes the pending queue.
             if self.lineage is not None:
                 self.lineage.reset()
             row.update(step=self.count, segment=self.segment, boundary="reset")
@@ -629,13 +638,12 @@ class EvidenceEffects:
         row["pending_before"] = identity(sorted(self.questions))
         settlement = check.get("question_settlement")
         if settlement:
-            require(set(settlement["before"]) == self.questions, "05 pending delivery lost")
+            pending = pending_delivery(self.questions, settlement)
             row["recovered"] = recovered_questions(self.open_questions, settlement, ref, self.count, self.segment)
             for d in duties:
                 if d["kind"] == "question" and d["state"] == "not_due":
                     self.open_questions[self.segment, ref, d["key"]] = self.count
-            self.questions = set(settlement["after"])
-            require(len(self.questions) == len(settlement["after"]), "05 duplicated pending question")
+            self.questions = pending
         if label != "continuous":
             self.segment += 1
 

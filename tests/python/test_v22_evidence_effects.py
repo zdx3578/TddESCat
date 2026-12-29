@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from scripts.v22_evidence_effects import (
     Confirmations, EvidenceEffects, attempt_identity, authority_index, checkpoint, evidence_batch, forecast_obligations,
-    identity, populations, port_obligations, question_obligations, raw_journal, recovered_questions,
+    identity, pending_delivery, populations, port_obligations, question_obligations, raw_journal, recovered_questions,
     retry_receipts, revision_evidence, summarize, timing_obligations, verified_build, verify_batch_charges, verify_collection,
     verify_source_tree, withdrawals,
 )
@@ -57,6 +57,13 @@ class EvidenceTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.public = Path(directory.name)
         self.groups = Confirmations(dict(confirmation_source_version=2, action_object_stability_version=1))
+
+    def test_pending_queue_preserves_exact_membership_and_multiplicity(self):
+        queue = pending_delivery(set(), dict(before=[], after=["a", "b"]))
+        self.assertEqual(pending_delivery(queue, dict(before=["b", "a"], after=["b"])), {"b"})
+        for before, after in (([], []), (["b", "c"], []), (["a", "a", "b"], []), (["b", "a"], ["b", "b"])):
+            with self.assertRaisesRegex(ValueError, "pending"):
+                pending_delivery(queue, dict(before=before, after=after))
 
     def test_legacy_does_not_acquire_native_credit(self):
         write(self.public/"learning/session.json", {})
