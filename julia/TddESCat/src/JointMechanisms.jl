@@ -857,10 +857,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
                     channel=effect_channel(model.family,operand.instance),operand.capacity)
             end
             spellings=numeric_cache isa RelationNumericInputs ? numeric_cache.spellings : nothing
-            images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance,spellings)
+            blocks,images = numeric_image_batch(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance,spellings)
             definition=model.family==:count ? COUNT_DIMENSION : METER_DIMENSION
             reading=evaluate_dimension(definition,images)
-            reads = sort!(unique!([r for image in images for r in image.reads]))
+            reads = numeric_image_reads(blocks)
             return (;images,reading.expected,reads,numeric_obligations=obligations)
         end
         result = if isnothing(numeric_cache)
