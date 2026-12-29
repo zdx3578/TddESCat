@@ -120,8 +120,15 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
                 [(v["member"], v["expected"], v["actual"], v["status"], v["fresh"])
                  for v in paid.get("visible", {}).get("results", ())])
 
+    def ordered(issue, paid):
+        return ([tuple(c[k] for k in ("member", "expected")) for label in ("probes", "choices")
+                 for c in issue.get("ordered", {}).get(label, ())],
+                [c["program"] for c in paid.get("ordered", {}).get("derived", ())],
+                [(c["member"], c["expected"], c["actual"], c["probe"], c["status"])
+                 for c in paid.get("ordered", {}).get("results", ())])
+
     def outputs(issue, paid):
-        return (maps(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
+        return (maps(issue, paid), ordered(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
                  for c in issue["calls"]],
                 [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
                 [(x["generation"], x["status"]) for x in paid["publications"]],
@@ -134,7 +141,7 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
 def replay_game(game, source, transact, trace, *, version=4):
     ledger, renamed = MethodReview(version), MethodReview(version)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
-    reads, finite = GeneratedReadAudit(), FiniteAudit()
+    reads, finite = GeneratedReadAudit(strict_regions=True), FiniteAudit()
     readings = []
     costs = Counter()
     peak = dict(snapshots=0, pixels=0, pending=0)
@@ -246,12 +253,12 @@ def replay_game(game, source, transact, trace, *, version=4):
 
 
 def revision_trials(ctx, pop, *, version=4):
-    require(type(version) is int and version in (4, 5, 6), "invalid study method protocol")
+    require(type(version) is int and version in (4, 5, 6, 7), "invalid study method protocol")
     root = ctx.output/"revisions"
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
-    registration = dict(command=command, method_protocol=version, captures=cases, source=pop["archive"], scope="paid_receipts_only",
+    registration = dict(command=command, phase_region_version=1, method_protocol=version, captures=cases, source=pop["archive"], scope="paid_receipts_only",
                         answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
                         reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
                         ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")

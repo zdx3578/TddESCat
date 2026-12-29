@@ -161,7 +161,7 @@ class VisibleMaps:
             if not fresh:
                 continue
             require(lo <= actual <= hi, "unreachable actual count")
-            observed = dict(event=event, before=before, group=group, row=q, observed=actual)
+            observed = dict(event=event, before=before, group=group, row=q, observed=actual, at=2*seq+1)
             records.append(observed)
             valid = independent_search(records, guarded=self.guarded)
             for k, t in sorted(list(previous.items())):

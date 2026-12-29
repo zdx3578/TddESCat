@@ -49,7 +49,10 @@ function measure_dispatch(writer,dir,snapshot,epoch,id,data,event)
             @test recorded["event"]==data["event"] && recorded["response"]==data["response"]
             @test recorded["cognitive_progress"]==data["cognitive_progress"]
             @test recorded["source_watermarks"]==data["source_watermarks"]
-            @test recorded["knowledge_release"]==data["knowledge_release"]
+            # The pinned writer always inlined cursors. Authenticate every
+            # physical owner before comparing the complete scientific release.
+            recorded["knowledge_release"]=T.read_construction_cursors(store,recorded["knowledge_release"])
+            @test recorded["knowledge_release"]==T.read_construction_cursors(store,data["knowledge_release"])
             if round==1
                 @test recorded["parent"]==id
             else

@@ -209,6 +209,39 @@ class MotionVotes(TestCase):
         check["evidence"]["public_delta"]["response_trace"][1]["changed_pixels"] = 3
         return check, base, result
 
+    def returning_with_copy(self):
+        # A unique sibling stays measurable. The second support disappears,
+        # returns at the old location and has another copy at the end.
+        check, base, result = self.partial()
+        base["frame"][0][0][5] = 0
+        result["frame"][0][0][3] = 0
+        result["frame"][-1][0][3] = 2
+        for transition, count in zip(check["evidence"]["public_delta"]["response_trace"], (6, 1), strict=True):
+            transition["changed_pixels"] = count
+        return check, base, result
+
+    def test_reappearing_component_and_extra_copy_do_not_identify_a_departure(self):
+        check, base, result = self.returning_with_copy()
+        self.assertEqual(self.partial_votes((check, base, result)), {"n": "unknown", "p": "unknown"})
+        # The same endpoints but an invalid intermediate frame cannot pay.
+        broken = deepcopy(result)
+        broken["frame"][0][0][3] = 2
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, broken))
+        # A new copy is not an observation of where the original went.
+        self.rows[1].update(observable=True, observation_reason="observed", actual=[2, 0],
+                            raw_value=[2, 0], raw_effect=False)
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, result))
+
+    def test_unchanged_origin_cannot_certify_a_logged_displacement_to_a_new_copy(self):
+        check, base, result = self.returning_with_copy()
+        check["evidence"]["effects"].append(dict(family="translation", before=[[3, 0, 2]], after=[[5, 0, 2]],
+                                                 context=dict(unmatched_before=1, stationary=0),
+                                                 changed=[[3, 0], [5, 0]], values=[2, 0]))
+        with self.assertRaises(ValueError):
+            self.partial_votes((check, base, result))
+
     def test_competing_sources_allow_no_member_credit(self):
         check, base, result = self.ambiguous()
         self.assertEqual(self.partial_votes((check, base, result)), {"n": "unknown", "p": "unknown"})

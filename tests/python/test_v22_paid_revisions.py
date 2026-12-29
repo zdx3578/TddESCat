@@ -45,9 +45,9 @@ class CorrectedPayments(TestCase):
             with self.assertRaises(ValueError):
                 dropped_input(old, current, failure, 2, version=version)
         result = dropped_input(old, current, failure, 2, version=4)
-        for version in (5, 6):
+        for version in (5, 6, 7):
             self.assertEqual(dropped_input(old, current, failure, 2, version=version), result)
-        for version in (None, 6.0, True, 7):
+        for version in (None, 6.0, True, 7.0, 8):
             with self.assertRaises(ValueError):
                 dropped_input(old, current, failure, 2, version=version)
         self.assertIsNone(result["method"])
@@ -158,11 +158,11 @@ class CorrectedPayments(TestCase):
 
 class RemovalOfFailure(TestCase):
     @staticmethod
-    def replay(seed, steps=30):
+    def replay(seed, steps=30, version=4):
         from random import Random
         from scripts.v22_generated_methods import MethodReview
         rng = Random(seed)
-        ledger, audit = MethodReview(4), Revisions("new", 4)
+        ledger, audit = MethodReview(version), Revisions("new", version)
         frame = [[0, 0, 0]]
         for i in range(1, steps+1):
             after = [[rng.randrange(2) for _ in range(3)]]
@@ -173,6 +173,16 @@ class RemovalOfFailure(TestCase):
             assert (plan, paid) == sealed
             frame = after
         return audit
+
+    def test_ordered_ledger_keeps_ordinary_receipts_separate(self):
+        earlier = self.replay(0).report()
+        updated = self.replay(0, version=7).report()
+        self.assertGreater(updated["repayments"]["used"], 0)
+        self.assertEqual(earlier["repayments"], updated["repayments"])
+        self.assertNotIn("order_revisions", earlier)
+        self.assertEqual(updated["order_revisions"]["counts"]["events"], 30)
+        self.assertEqual(updated["order_revisions"]["chains"], [])
+        self.assertNotIn("used", updated["order_revisions"]["counts"])
 
     def test_one_reader_at_one_event_keeps_the_original_withdrawal(self):
         state = Revisions("demo", 2)

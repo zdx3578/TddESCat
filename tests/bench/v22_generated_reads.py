@@ -100,7 +100,7 @@ def windows(rows):
                    generated_reads=counts)
 
 
-def replay(info, folder, out):
+def replay(info, folder, out, *, strict_regions=True):
     source = SOURCE/info["source"]
     require(source.parent == SOURCE and source.is_file() and not source.is_symlink() and
             checksum(source) == info["digest"], "detached public archive")
@@ -111,7 +111,9 @@ def replay(info, folder, out):
     rows, examples, sample_numbers = [], [], {}
     total, counts = Counter(), Counter()
     previous = prior = None
-    verifier = GeneratedReadAudit()
+    from scripts.v22_phase_contract import verify_version
+    verify_version(info, strict_regions, field="phase_version")
+    verifier = GeneratedReadAudit(strict_regions=strict_regions)
     clock = perf_counter_ns()
     with gzip.open(source, "rb") as archive, gzip.open(trace, "rb") as tickets:
         for raw in archive:
@@ -158,12 +160,14 @@ def replay(info, folder, out):
     return result
 
 
-def run(manifest, out):
+def run(manifest, out, *, producer=None):
+    from scripts.v22_phase_contract import contract_at
+    strict = True if producer is None else contract_at(producer)
     records = json.loads(manifest.read_bytes())["results"]
     require(records and len({r["source"] for r in records}) == len(records), "empty or repeated archive")
     totals = Counter()
     for info in records:
-        row = replay(info, manifest.parent, out)
+        row = replay(info, manifest.parent, out, strict_regions=strict)
         totals.update(row["counts"])
         print(json.dumps(dict(game=row["game"], actions=row["actions"], elapsed_ns=row["elapsed_ns"],
                               commitments=row["commitments"])), flush=True)
@@ -174,5 +178,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("manifest", type=Path)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--producer", help="原始签发构建的完整 Git 提交，省略时强制新版")
     options = cli.parse_args()
-    run(options.manifest, options.output)
+    run(options.manifest, options.output, producer=options.producer)

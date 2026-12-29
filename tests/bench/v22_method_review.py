@@ -168,7 +168,9 @@ def check(folder):
     if current:
         directory = folder/"revisions"
         require(published["report"] == file_digest(directory/"report.json"), "changed revision report")
-        checked = review_revisions(directory, pop, Path(manifest["build_root"]))
+        from scripts.v22_phase_contract import contract_at
+        checked = review_revisions(directory, pop, Path(manifest["build_root"]),
+                                   strict_regions=contract_at(verifier["commit"], manifest.get("source_sha256")))
         require(digest(checked) == digest(published), "wrong observed revision results")
     require(load(folder, "status.json") == status and file_digest(folder/"manifest.json") == status["manifest"],
             "trial changed during review")
