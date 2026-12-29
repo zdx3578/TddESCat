@@ -216,6 +216,7 @@ class SealedGuards:
                                                  for g, row in self.cases.items()), "changed guard summaries")
         self.consumed = set()
         self.measurements = {}
+        self.signals = None
 
     def read(self, code, rows=None):
         require(code not in self.consumed, "repeated guard cohort member")
@@ -244,6 +245,8 @@ class SealedGuards:
                 "unrelated guard source or trial cohort")
         result = self.read(code, rows)
         ledger.evidence.guard_observations(result)
+        if self.signals is not None:
+            ledger.evidence.guard_feedback(self.signals.read(code, rows))
 
     def finish(self):
         require(self.cases.keys() == self.consumed and stamp(self.folder/"summary.json") == self.expected,
@@ -251,5 +254,8 @@ class SealedGuards:
         combined = Counter()
         for row in self.measurements.values():
             combined.update(row["counts"])
-        return dict(summary=self.expected, cohort=self.study["case"], measurements=combined,
-                    games=self.measurements)
+        record = dict(summary=self.expected, cohort=self.study["case"], measurements=combined,
+                      games=self.measurements)
+        if self.signals is not None:
+            record["signals"] = self.signals.finish()
+        return record

@@ -7,7 +7,7 @@ import numpy as np
 
 from scripts.v22_generated_reads import Prefix, original
 from scripts.v22_guard_objects import ObjectReview
-from test_v22_guard_orders import setup
+from tests.python.test_v22_guard_orders import setup
 
 
 def response(prefix, number, a, b):
