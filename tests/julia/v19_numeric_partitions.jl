@@ -302,6 +302,46 @@ end
     @test length(entry(raw))==7 && length(entry(raw)[7])==1
     @test count(T.strict_integer,entry(raw)[6])==length(table)-3
     @test length(epoch.objects)<2length(table)
+    # Both the wire and the retained slot vectors must preserve order.
+    unpackref=ref->epoch.by_slot[ref[2]]
+    for I in (UInt,BigInt)
+        block=deepcopy(entry(raw))
+        block[5]=[I.(row) for row in block[5]]
+        block[6]=Any[T.strict_integer(ref) ? I(ref) : ref for ref in block[6]]
+        before=T.restore_scalar_claims(block,unpackref)
+        @test eltype(first(block[5]))===I
+        retained=T.restore_scalar_claims(block,unpackref,true)
+        positions=block[5]
+        @test positions isa Vector{NTuple{3,Int}}
+        after=T.restore_scalar_claims(block,unpackref,true)
+        @test positions===block[5]
+        @test before==retained==after==table
+        @test collect(keys(before))==collect(keys(retained))==collect(keys(after))
+        @test retained[key(1,1)].answers===after[key(1,2)].answers===shared
+        @test before[key(1,4)].answers!==after[key(1,4)].answers
+        @test after[key(1,4)].numeric_cover.evidence===evidence
+    end
+    for j in 1:3, bad in (false,1.0,-1,0,2,big(typemax(UInt))+2)
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        rows[1][j]=bad
+        @test_throws ErrorException T.restore_scalar_claims(block,unpackref,true)
+        @test rows===block[5]
+    end
+    for bad in (true,0,big(typemax(UInt))+2)
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        block[6][end]=bad
+        @test_throws ErrorException T.restore_scalar_claims(block,unpackref,true)
+        @test rows===block[5]
+    end
+    for suffix in ((contrast_only=7,),(numeric_cover=(expression=nothing,),))
+        block=deepcopy(entry(raw))
+        rows=block[5]
+        decode=ref->ref===block[4][1] ? suffix : unpackref(ref)
+        @test_throws ErrorException T.restore_scalar_claims(block,decode,true)
+        @test rows===block[5]
+    end
     restored_epoch=T.CognitiveEpoch()
     # A live writer owns its decoded node vector. Keep the original wire image separate.
     r=T.unpack_cognition(deepcopy(raw);epoch=restored_epoch)
