@@ -1890,6 +1890,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Generated relation comparison changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
+            get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
+                get(record,"generated_reads",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_reads",nothing))) ||
+                error("Generated readers changed after dispatch")
             get(record,"regulation_experiment_version",0)===get(ticket.decision_record,"regulation_experiment_version",0) &&
                 get(record,"regulation_research",nothing)==parse_json(JSON.json(get(ticket.decision_record,"regulation_research",nothing))) ||
                 error("Regulation experiment changed after dispatch")
