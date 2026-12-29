@@ -210,6 +210,10 @@ def check(root, source=None):
             and plan["horizon"] == launch["budget"] == pin["config"]["stages"]["transfer"]
             and ledger["schedule"] == report["schedule"] and len(ledger["pairs"]) == len(games) == 25
             and [r["game"] for r in priors] == games == upstream_pin["games"], "incorrect deployment or chronology")
+    methods = None
+    if pin["config"]["solver_protocol"] >= 57:
+        from tests.bench.v22_method_cohort import MethodCohort, recheck_methods
+        methods = MethodCohort(games)
     paths = {}
     for row, capture in zip(priors, rows, strict=True):
         game = row["game"]
@@ -229,6 +233,8 @@ def check(root, source=None):
                 and row["original"] == digest(capture["original"]) and row["prefix"] == receipts["last_prefix"]
                 and row["commitments"] == receipts["commitments"] and row["actions"] == receipts["actions"]
                 == case["actions"] and paid == charges["charged_actions"] == row["paid"], "incorrect source cut")
+        if methods:
+            methods.add("source", game, recheck_methods(path, source/checks, receipts), row)
         paths[game] = path
     review = verify_frozen(root/"sources", plan["publication"], games, games,
                            read=lambda game: public_rows(game, paths[game]))
@@ -294,6 +300,8 @@ def check(root, source=None):
                     and seal["agent"] == case["template"] and audit["terminal"] == case["state"]
                     and audit["counts"]["actions"] == case["actions"] == receipts["actions"],
                     "incorrect transfer reports")
+            if methods:
+                methods.add(arm, game, recheck_methods(public, checks, receipts), target)
             costs[arm].update(accounting)
             wins[arm] += case["win"]
             total[arm].update(audit["counts"])
@@ -326,6 +334,7 @@ def check(root, source=None):
                                                   actual=costs[a]["charged_actions"], selected=total[a]["actions"],
                                                   wins=wins[a]) for a in total), "altered totals")
     return dict(games=len(games), commit=launch["commit"], actions={k: c["actions"] for k, c in total.items()},
+                generated_methods=methods.verify(report) if methods else None,
                 transfer_effects=report.get("transfer_effects"),
                 aligned=aligned, counts=total, forecast_change=improvements, unmatched=unmatched)
 
