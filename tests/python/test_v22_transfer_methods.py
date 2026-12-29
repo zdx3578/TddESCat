@@ -187,7 +187,8 @@ class MethodReview(unittest.TestCase):
         from scripts.v22_receipts import observation, digest
         from tests.bench.v22_method_cohort import recheck_methods
         from unittest.mock import patch
-        with TemporaryDirectory() as tmp, patch("scripts.v22_phase_contract.public_contract", return_value=True) as producer:
+        with TemporaryDirectory() as tmp, patch(
+                "scripts.v22_phase_contract.public_contracts", return_value=(True, True)) as producer:
             root = Path(tmp)
             def save(name, data):
                 target = root/name

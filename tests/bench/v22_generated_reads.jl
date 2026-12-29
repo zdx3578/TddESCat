@@ -121,7 +121,7 @@ function replay(path,trace=nothing;limit=typemax(Int))
         end
     end
     digest==T.content_hash_file(path) || error("Archive changed during replay")
-    (;source=basename(path),digest,counts,examples,elapsed_ns=Int(time_ns()-start),phase_version=1)
+    (;source=basename(path),digest,counts,examples,elapsed_ns=Int(time_ns()-start),phase_version=1,phase_projection_version=1)
 end
 
 function traced_replay(path,out)

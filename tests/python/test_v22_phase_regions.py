@@ -72,7 +72,7 @@ class PhaseRegionTests(unittest.TestCase):
         decision = dict(generated_reads=issue, generated_read_version=1, adjacent_effect=dict(version=57))
 
         def inspect(strict):
-            audit = GeneratedReadAudit(strict_regions=strict)
+            audit = GeneratedReadAudit(strict_regions=strict, strict_projection=False)
             audit.samples = list(prefix.samples)
             return audit.verify(event, decision, dict(generated_reads=settlement), prior, data, "continuous")
 

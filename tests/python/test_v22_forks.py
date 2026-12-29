@@ -54,13 +54,14 @@ class Forks(unittest.TestCase):
             with (patch("scripts.v21_capture_identity.original_case", return_value=case),
                   patch("scripts.v21_capture_identity.require_original"), patch("scripts.v22_window_archive.verify"),
                   patch("scripts.v22_phase_contract.contract_for_launch", return_value=True),
+                  patch("scripts.v22_phase_contract.projection_for_launch", return_value=False),
                   patch("scripts.v22_receipts.Receipts", return_value=ledger) as receipt,
                   patch("scripts.v22_receipts.audit", return_value=verified),
                   patch("scripts.v22_generated_routes.summary", return_value=report)):
                 for version in (2, 3, 4):
                     ledger.route_review.version = version
                     self.assertEqual(select(folder, {"budget": 5}, row), (target, ledger))
-                    receipt.assert_called_with(strict_regions=True)
+                    receipt.assert_called_with(strict_regions=True, strict_projection=False)
                     corrupt = deepcopy(row)
                     corrupt["receipts"]["generated_route"]["changed"] = 0
                     with self.subTest(version=version), self.assertRaisesRegex(ValueError, "experiment counts"):
