@@ -45,21 +45,27 @@ def minimal_keys(edges):
     return keys
 
 
-def validate_conditions(proof, bad):
+def obstructions(bad):
     minimum = {}
     for row, edge in bad.items():
         if any(other <= edge for other in minimum.values()):
             continue
         minimum = {i: x for i, x in minimum.items() if not edge <= x}
         minimum[row] = edge
-    require(proof["rows"] == list(minimum), "changed joint obstruction")
+    return minimum
+
+
+def validate_conditions(proof, bad, *, originals=None):
+    minimum = obstructions(bad)
+    require(proof["rows"] == list(minimum if originals is None else originals), "changed joint obstruction")
     sets = {frozenset(key) for key in proof["keys"]}
     require(len(sets) == len(proof["keys"]) == len(proof["witnesses"]), "repeated or missing joint proof")
     if proof["status"] == "limited":
         cursor = proof["cursor"]
         require(cursor and cursor["seal"] == digest(cursor["body"]), "missing search continuation")
     else:
-        require(proof["status"] in ("complete", "missing_read") and proof["cursor"] is None and
+        required = "missing_read" if any(not edge for edge in bad.values()) else "complete"
+        require(proof["status"] == required and proof["cursor"] is None and
                 sets == minimal_keys(minimum.values()), "incomplete minimal covers")
     for key, copied in zip(proof["keys"], proof["witnesses"], strict=True):
         require(sorted(set(key)) == key and all(set(key) & edge for edge in bad.values()), "insufficient condition")
@@ -271,20 +277,34 @@ class Prefix:
         for *_, alternatives in steps:
             allowed.update(dict.fromkeys(alternatives))
         groups = defaultdict(list)
+        unknown = set()
         for port in allowed:
             col = self.column(port)
             if col[-1] == -1 or not all(col[i] == col[-1] for i in active):
                 continue
-            hits = tuple(i for i in dissent if col[i] != col[-1])
+            unknown.update(i+1 for i in dissent if col[i] == -1)
+            hits = tuple(i for i in dissent if col[i] not in (-1, col[-1]))
             if hits:
                 groups[hits].append([*port, col[-1]])
-        aliases = list(groups.values())
+        original = {i+1: {j for j, edge in enumerate(groups, 1) if i in edge} for i in dissent}
+        minimal = obstructions(original)
+        if all(minimal.values()):
+            essential = defaultdict(list)
+            for hits, ports in groups.items():
+                restricted = tuple(i for i in hits if i+1 in minimal)
+                if restricted:
+                    essential[restricted].extend(ports)
+            aliases = list(essential.values())
+        else:
+            aliases = list(groups.values())
         guards = [group[0] for group in aliases]
-        missing = [i+1 for i in dissent if any(self.column((a, b))[i] == -1 for a, b, _ in guards)]
+        missing = sorted(unknown)
         require(proof and proof["guards"] == guards and proof["aliases"] == aliases and proof["missing"] == missing,
                 "reader substitution or changed domain")
-        bad = {i+1: {j for j, edge in enumerate(groups, 1) if i in edge} for i in dissent}
-        validate_conditions(proof, bad)
+        bad = {i+1: {j for j, (a, b, value) in enumerate(guards, 1)
+                     if self.column((a, b))[i] not in (-1, value)} for i in dissent}
+        validate_conditions(proof, bad, originals=minimal)
+        return proof["status"]
 
     def repairs(self, steps, values, sites):
         old = []
@@ -336,6 +356,17 @@ class Prefix:
                 else:
                     value = t % 256 if t else prior
             ports.update((a, b) for a, b, _ in path)
+            proof = row["conditions"]
+            if status == "known":
+                coverage = self.validate_guards(proof, values, path, support, steps)
+                if coverage != "complete":
+                    status, value = coverage, None
+                counts["joint"] += int(any(len(key) > 1 for key in proof["keys"]))
+                counts["alternatives"] += int(len(proof["keys"]) > 1)
+                counts["deletions"] += sum(map(len, proof["witnesses"]))
+                counts["missing"] += len(proof["missing"])
+            else:
+                require(proof is None, "published unknown read")
             expected = dict(sites=sites, id=digest([sites, 0, prior, value]), prior=prior, value=value,
                             status=status, path=path, support=[i+1 for i in support], conflict=conflict,
                             causes=[r["id"] for r in created], projection=self.projection(values, prior))
@@ -343,15 +374,6 @@ class Prefix:
             if expected["projection"]:
                 for i in sites:
                     self.plain[i-1] = expected["projection"]["value"]
-            proof = row["conditions"]
-            if status == "known":
-                self.validate_guards(proof, values, path, support, steps)
-                counts["joint"] += int(any(len(key) > 1 for key in proof["keys"]))
-                counts["alternatives"] += int(len(proof["keys"]) > 1)
-                counts["deletions"] += sum(map(len, proof["witnesses"]))
-                counts["missing"] += len(proof["missing"])
-            else:
-                require(proof is None, "published unknown read")
             counts[status] += 1
         require(repairs == issue["repairs"] and self.current.size-touched == issue["untouched"] and
                 list(self.phases()) == issue["phases"], "wrong repair, member or phase")
@@ -413,7 +435,7 @@ def revisit(prefix, waiting, issue):
     return carry
 
 
-def settle_trials(issue, sample, carry, failures, width):
+def settle_trials(issue, sample, carry, failures, width, waiting, received):
     closed = []
     for t in issue["trials"]:
         full, reduced, other = (t["value"] if t[k] else t["prior"] for k in ("full", "reduced", "other"))
@@ -421,6 +443,11 @@ def settle_trials(issue, sample, carry, failures, width):
         lost = [i for i, v in zip(t["sites"], actual, strict=True) if v == full and v != reduced]
         if lost:
             scope = "generated-scope/" + digest([t["id"], issue["command"], lost])
+            original = next(item for item in waiting if item["id"] == t["id"])
+            notice = "generated-feedback/"+digest([scope, sample.event])
+            received.append(dict(id=notice, source=t["source"], loss=sample.event, scope=scope, sites=lost,
+                                 command=sample.command, prior=t["prior"], value=t["value"],
+                                 short=original["short"], removed=original["removed"]))
             failures.append(dict(id=scope, expected=reduced, actual=full, members=points(width, lost),
                                  scope="reduced", reason="lost_guard"))
         closed.append(dict(id=t["id"], source=t["source"], sites=t["sites"], complete=t["complete"],
@@ -434,11 +461,61 @@ def settle_trials(issue, sample, carry, failures, width):
     return closed
 
 
+def feedback_plan(prefix, pending):
+    """Repair by the first *observed* difference between both unaltered inputs."""
+    positions = {s.event: i for i, s in enumerate(prefix.samples)}
+    process, use = [], []
+    for notice, rule in pending:
+        identity = notice["id"]
+        loss = notice["loss"]
+        if rule is None:
+            i = positions[notice["source"]]
+            j = positions[loss]
+            require(i < j, "late feedback")
+            for guard in notice["removed"]:
+                a, b, expected = guard
+                col = prefix.column((a, b))
+                if col[i] == expected and col[j] not in (-1, expected):
+                    process.append(dict(notice=identity, loss=loss, guard=guard,
+                                        revision="generated-correction/"+digest([identity, guard])))
+                    break
+        elif notice["command"] == prefix.command:
+            a, b, expected = rule["guard"]
+            if (prefix.column((a, b))[-1] != expected and
+                    all(prefix.column((a, b))[-1] == expected for a, b, expected in notice["short"]) and
+                    all(prefix.current[k-1] == notice["prior"] for k in notice["sites"])):
+                use.append(dict(notice=identity, loss=loss, revision=rule["revision"], processed=rule["processed"],
+                                sites=notice["sites"], without=notice["value"], predicted=notice["prior"]))
+    return dict(process=process, use=use)
+
+
+def feedback_result(plan, pending, received, event, observed):
+    processed, reused, queue = [], [], []
+    if observed is not None:
+        edits = {r["notice"]: r for r in plan["process"]}
+        trials = {t["notice"]: t for t in plan["use"]}
+        for notice, rule in pending:
+            key = notice["id"]
+            if key in trials:
+                t = trials[key]
+                actual = [int(observed[i-1]) for i in t["sites"]]
+                reused.append(dict(t, event=event, actual=actual, improved=actual.count(t["predicted"]),
+                                   regressed=actual.count(t["without"])))
+                continue
+            if key in edits:
+                rule = dict(edits[key], processed=event)
+                processed.append(rule)
+            queue.append((notice, rule))
+        queue.extend((m, None) for m in received)
+    return dict(processed=processed, reused=reused, received=received, waiting=len(queue)), queue
+
+
 class GeneratedReadAudit:
     def __init__(self):
         self.samples = []
         self.seen = set()
         self.waiting = []
+        self.feedback = []
         self.registered = set()
         self.predictions = None
 
@@ -446,6 +523,7 @@ class GeneratedReadAudit:
         self.samples.clear()
         self.predictions = None
         self.waiting.clear()
+        self.feedback.clear()
 
     def verify(self, event, decision, check, prior, data, boundary):
         self.predictions = None
@@ -487,6 +565,7 @@ class GeneratedReadAudit:
             if lost:
                 del self.samples[:lost]
                 self.waiting.clear()
+                self.feedback.clear()
         ids = [s.before for s in self.samples]+[before]
         require(issue["reads"] == ids and issue["anchor"] == ids[0] and
                 issue["status"] == ("frozen" if self.samples else "no_samples"), "disconnected or late discovery evidence")
@@ -495,16 +574,20 @@ class GeneratedReadAudit:
         repairs = prefix.verify_rows(issue, counts)
         carry = revisit(prefix, self.waiting, issue)
         predictions = prefix.predictions()
+        announced = feedback_plan(prefix, self.feedback)
+        require(announced == issue["feedback"], "changed correction or suppressed notice")
         # The current response is not used before all predictions are reconstructed.
         active = boundary == "continuous"
         expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
                         repairs=[], uses=[], failures=[], omissions=[], candidates=[], trials=[], waiting=0, dropped=[])
+        received = []
         if active:
             sample = original(event, command, frame.ravel(),
                               [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]])
             expected["omissions"], expected["candidates"] = resulting(sample, prefix.width)
             expected["uses"], expected["failures"] = uses_and_failures(issue, sample, prefix.width)
-            expected["trials"] = settle_trials(issue, sample, carry, expected["failures"], prefix.width)
+            expected["trials"] = settle_trials(issue, sample, carry, expected["failures"], prefix.width,
+                                               self.waiting, received)
             expected["waiting"] = sum(len(t["sites"]) for t in carry)
             for r in repairs:
                 if r["id"] not in self.registered:
@@ -514,6 +597,8 @@ class GeneratedReadAudit:
             self.waiting = carry
         else:
             self.reset()
+        expected["feedback"], self.feedback = feedback_result(
+            announced, self.feedback, received, ref, sample.windows[-1] if active else None)
         self.predictions = predictions
         require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
         for field, expected_value in expected.items():
@@ -535,5 +620,10 @@ class GeneratedReadAudit:
         counts["reused"] = len(paid.intersection(self.registered) - {r["id"] for r in result["repairs"]})
         changes = [dict(id=r["id"], conflict=r["conflict"], added=r["added"], consumed=r["id"] in paid)
                    for r in result["repairs"]]
+        feedback = expected["feedback"]
+        counts.update(received=len(feedback["received"]), processed=len(feedback["processed"]),
+                      used_again=len(feedback["reused"]), pending_feedback=feedback["waiting"],
+                      revised_gain=sum(t["improved"] for t in feedback["reused"]),
+                      revised_loss=sum(t["regressed"] for t in feedback["reused"]))
         return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
-                    changes=changes, registered=len(self.registered))
+                    changes=changes, feedback=feedback, registered=len(self.registered))

@@ -150,4 +150,69 @@ end
     @test G.factor_read([1,1,2],[2,2,-1]).status=="partial"
 end
 
+@testset "压缩读法跨命令失败，撤局部、接收、重做与新前缀再用" begin
+    function cycle(suppress)
+        d=G.History()
+        index=T.DependencyIndex()
+        current=obs([UInt8[1 0]],0)
+        G.begin!(d,"e0",last(current.frames))
+        out=NamedTuple[]
+        for (n,(cmd,x,y)) in enumerate([(1,2,1),(2,1,1),(1,1,0),(1,2,1),(2,1,0),
+                                          (3,1,0),(1,2,1),(2,1,0),(3,1,0)])
+            r=turn!(d,index,n,current,[UInt8[x y]],cmd)
+            push!(out,r)
+            current=r.after
+            if n==6
+                notice=first(r.result.feedback.received)
+                @test notice.scope in index.invalid && haskey(index.owners,notice.scope)
+                @test notice.id ∉ index.invalid && notice.source ∉ index.invalid
+                @test notice.loss=="e6"
+                suppress && T.invalidate_dependents!(index,[notice.id])
+            end
+        end
+        out
+    end
+    rows=cycle(false)
+    notice=first(rows[6].result.feedback.received)
+    modified=only(filter(r->r.notice==notice.id,rows[7].result.feedback.processed))
+    @test modified.guard==(0,0,G.code((1,-1,-1)))
+    trial=only(filter(r->r.notice==notice.id,rows[9].result.feedback.reused))
+    @test trial.revision==modified.revision
+    @test trial.without==2 && trial.predicted==1 && trial.actual==[1] && trial.improved==1
+    @test trial.loss=="e6" && trial.processed=="e7" && trial.event=="e9"
+    deleted=cycle(true)
+    @test all(r->r.notice!=notice.id,deleted[7].result.feedback.processed)
+    @test all(r->r.notice!=notice.id,deleted[9].result.feedback.reused)
+    @test deleted[9].issue.image==rows[9].issue.image
+    @test deleted[9].issue.command==rows[9].issue.command
+end
+
+@testset "缺失不是反例，联合删除只有真实异答才给资格" begin
+    d=G.History()
+    G.begin!(d,"e0",fill(UInt8(1),1,1))
+    for n in 1:3
+        G.advance!(d,A.action_frame_diff("e$n","e$(n-1)",(min(n,2),-1,-1),copy(d.frame),[copy(d.frame)]))
+    end
+    q=(;value=1,path=[(1,0,G.code((2,-1,-1)))],active=[3],steps=NamedTuple[])
+    c=G.joint_conditions(d,(1,-1,-1),[2,2,1],q)
+    @test c.status=="missing_read" && c.missing==[1] && isempty(c.keys)
+end
+
+@testset "准备动作保留真实外部端口，不把同色误当已经可用" begin
+    d=G.History()
+    G.begin!(d,"e0",UInt8[1 3 0])
+    frames=[UInt8[1 2 0],UInt8[4 2 0]]
+    for i in 1:2
+        G.advance!(d,A.action_frame_diff("e$i","e$(i-1)",(1,-1,-1),copy(d.frame),[frames[i]]))
+    end
+    action=only(T.discovery_requirements(d,obs([d.frame],1),"e2"))
+    effect=only(filter(r->r.value==4,action.effects))
+    @test Set(effect.guards)==Set([(0,0,1),(1,0,2)])
+    @test effect.sources==["e2"]
+    @test only(effect.guard_witnesses).counterexample=="e1"
+    @test only(effect.guard_witnesses).guard==(1,0,2)
+    G.advance!(d,A.action_frame_diff("e3","e2",(1,-1,-1),copy(d.frame),[UInt8[4 3 0]]))
+    @test all(r->all(e->e.value!=4,r.effects),T.discovery_requirements(d,obs([d.frame],1),"e3"))
+end
+
 end
