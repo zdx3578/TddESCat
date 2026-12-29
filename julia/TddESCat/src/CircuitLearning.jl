@@ -164,6 +164,18 @@ end
 
 response_field(row,key,default=nothing) = row isa AbstractDict ? get(row,string(key),default) : get(row,key,default)
 
+# Only the predicate and guard can affect a frozen input. Repeating the
+# same value is idempotent even after a conflict, since a conflict stays
+# unknown. A branch overriding the guard always needs its own observation.
+function response_alias_observation(branch,body,definition,previous,slot)
+    id=haskey(branch,:predicate) ? branch.predicate : get(body,:predicate,definition)
+    if !haskey(branch,:guard) && id isa String
+        previous[slot]===id && return nothing
+        previous[slot]=id
+    end
+    return string(id),haskey(branch,:guard) ? branch.guard : get(body,:guard,nothing)
+end
+
 function frozen_response_features(event,declarations,checks;predicates=nothing)
     pre = Dict{String,Union{Nothing,Int}}()
     post = Dict{String,Union{Nothing,String}}()
@@ -189,19 +201,28 @@ function frozen_response_features(event,declarations,checks;predicates=nothing)
             for recipe in pending_count_recipes(claims)
                 union!(reads,recipe.reads)
             end
+            # A single frozen source vector can serve many different
+            # predicates. Keep sharing local to this projection and call.
+            seen=IdDict{Vector{String},Nothing}()
+            previous=Vector{Union{String,Nothing}}(nothing,length(claims.bodies))
             for i in eachindex(claims.slots)
-                body=claims.bodies[claims.slots[i]]
+                slot=claims.slots[i]
+                body=claims.bodies[slot]
                 alias=claims.aliases[i]
                 if isnothing(alias)
                     union!(reads,get(body,:reads,()))
                     observe(string(get(body,:predicate,get(body,:definition,nothing))),get(body,:guard,nothing))
                 else
-                    union!(reads,alias.reads)
-                    # Rebinding can replace the predicate or guard. Reading
-                    # these columns never has to finish either identity hash.
+                    refs=alias.reads
+                    if !(refs isa Vector{String} && haskey(seen,refs))
+                        union!(reads,refs)
+                        refs isa Vector{String} && (seen[refs]=nothing)
+                    end
+                    # Always collect evidence before folding observations.
+                    # Neither operation needs to finish either identity hash.
                     branch=something(alias.branch,NamedTuple())
-                    id=get(branch,:predicate,get(body,:predicate,alias.definition))
-                    observe(string(id),get(branch,:guard,get(body,:guard,nothing)))
+                    observation=response_alias_observation(branch,body,alias.definition,previous,slot)
+                    isnothing(observation) || observe(observation[1],observation[2])
                 end
             end
             continue
