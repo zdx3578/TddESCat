@@ -123,3 +123,25 @@ class ScopeEvidence(unittest.TestCase):
             save(consumer, "status", dict(stage="constructions", started_ns=6))
             save(source, "status", dict(seal, complete=False))
             self.assertRaises(ValueError, source_binding, source, consumer, "constructions")
+
+    def test_later_intervention_can_only_use_training_branches(self):
+        from scripts.v22_reader_isolation import chronological
+        self.assertEqual(chronological([(9,12), (14,17)], [(20,24), (25,28)]), dict(train_end=17, test_start=20))
+        for test in ([(14,22)], [(18,16)], []):
+            self.assertRaises(ValueError, chronological, [(11,17)], test)
+
+    def test_withdrawn_support_may_have_a_real_substitute_on_another_panel(self):
+        from scripts.v22_reader_isolation import deletion
+
+        panel = dict(frame=[[2, 2, 0, 2, 2]], arms=[
+            dict(command=[6,0,0], frames=[[[1,1,0,2,2]]]),
+            dict(command=[6,3,0], frames=[[[2,2,0,1,1]]])])
+        target = dict(frame=[[0,2,2,0,0]], commands=[[6,1,0]], menu=[6])
+        unique = deletion([panel], target, 0)
+        self.assertEqual(unique["status"], "lost")
+        self.assertEqual(unique["members"], [[1,0], [2,0]])
+        alternative = dict(frame=[[2,2,0,0,2,2]], arms=[
+            dict(command=[6,0,0], frames=[[[1,1,0,0,2,2]]]),
+            dict(command=[6,4,0], frames=[[[2,2,0,0,1,1]]])])
+        self.assertEqual(deletion([panel, alternative], target, 0)["status"], "substitute")
+        self.assertEqual(deletion([panel, panel], target, 0)["status"], "lost")
