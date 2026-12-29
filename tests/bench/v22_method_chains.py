@@ -172,10 +172,12 @@ class History:
 
 def aggregate(rows, omit=None):
     def summarize(selected):
-        control = Counter()
+        control, notices = Counter(), Counter()
         for k in selected:
+            notices.update(rows[k].get("notifications", {}).get("counts", {}))
             control.update(rows[k].get("binding_controls", {}).get("counts", {}))
         return dict(games=len(selected), binding_controls=dict(control),
+                    notifications=dict(notices),
                     repayments=dict(sum((Counter(rows[k].get("repayments", {})) for k in selected), Counter())),
                     shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
                     **{name: dict(sum((Counter(rows[k][name]) for k in selected), Counter()))

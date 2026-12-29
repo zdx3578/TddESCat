@@ -7,6 +7,7 @@ from collections import Counter
 
 from scripts.v22_capabilities import require
 from scripts.v22_generated_methods import project, table
+from scripts.v22_feedback_removal import FeedbackRemoval, linked_notice
 from tests.bench.v21_common_online import binding, classify
 
 
@@ -82,6 +83,7 @@ class Revisions:
         self.game = game
         self.history = History(version)
         self.pending = {}
+        self.removal = FeedbackRemoval()
         self.withdrawals = set()
         self.counts, self.examples = Counter(), {}
         self.windows = []
@@ -98,6 +100,7 @@ class Revisions:
 
     def observe(self, step, args, plan, paid, *, entry=None):
         require(step == self.history.proofs.counts["events"]+1, "missing or repeated payment")
+        self.removal.advance(self.history.ledger, args, plan, paid)
         prior = self.history.metrics.copy()
         self.history.observe(args, plan, paid, entry=entry)
         delta = self.history.metrics-prior
@@ -126,7 +129,11 @@ class Revisions:
                     channel = {1: "improved", -1: "regressed", 0: "equal"}[paid_use["avoided"]]
                     self.counts["comparable"] += 1
                 self.counts[channel] += 1
+                state = self.removal.settled(key, paid_use)
                 self.examples.setdefault(channel, paid_use)
+                if state:
+                    label = "blocked_"+state+("_recovered" if paid_use["recovered"] else "_changed")
+                    self.examples.setdefault(label, dict(paid_use, notification=state))
         removed = {(r["id"], n) for r in paid["withdrawn"] for n in r["members"]}
         self.withdrawals.update((paid["event"], r["id"], n) for r in paid["withdrawn"]
                                 if r["cause"] == "refutation" for n in r["members"])
@@ -134,6 +141,7 @@ class Revisions:
         for key in removed:
             if key in self.pending:
                 self.counts["retired_before_answer"] += 1
+                self.removal.retired(key)
                 del self.pending[key]
         for item in paid["repairs"]:
             if not item.get("failure"):
@@ -148,6 +156,7 @@ class Revisions:
                         "reader had no actual withdrawal")
                 self.pending[item["id"], site] = dropped_input(
                     original, repaired, failure, site, version=self.history.ledger.version)
+                self.removal.corrected(self.pending[item["id"], site], history.readers)
                 self.counts["repairs"] += 1
 
     def report(self):
@@ -159,7 +168,8 @@ class Revisions:
                 c["comparable"] == c["improved"]+c["regressed"]+c["equal"] and
                 sum(self.windows, Counter()) == Counter(result["comparisons"]),
                 "lost corrected reader, use or counterfactual")
-        return dict(result, repayments=c, examples=self.examples, comparisons_by_window=self.windows)
+        return dict(result, repayments=c, examples=self.examples, comparisons_by_window=self.windows,
+                    notifications=self.removal.report())
 
 
 def summarize(games, ledger):
@@ -169,7 +179,12 @@ def summarize(games, ledger):
         for payment in report["examples"].values():
             evidence = dict(game=game, later=payment["event"], correction=payment)
             same = payment["recovered"] and payment["group"] is not None
-            grade = "equivalent" if same else "partial"
+            comparison = linked_notice(payment, report["notifications"]["experiments"])
+            if comparison:
+                evidence["without_notification"] = comparison
+            removed = (comparison and not comparison["revision"]["also_revised"]
+                       and payment["notification"] in ("missing", "different"))
+            grade = "equivalent" if same and removed else "partial"
             ledger.observe(evidence, "反馈闭合", status=grade)
             ledger.edge(("知识维护", "反馈闭合"), grade, evidence)
             ledger.edge(("学习规则", "属性生成"), grade, evidence, feedback=True)
