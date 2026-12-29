@@ -1,0 +1,1712 @@
+{
+  "scope": "archive_reinspection_only",
+  "formal_acceptance": false,
+  "source": "public50-10",
+  "archived_commit": "a281f00b12f1786bd2fded3bb063b4dcebb18a67",
+  "review_base": "50cef03e7fe0daa6f7ccb7ed71ad5357ca828415",
+  "review_overlay": "65848be65bad305a6606704c42eb3f19bb901428",
+  "followup_overlay": "d1d9957ca2f364f93cb8be3c58db905b927479be",
+  "build": "bf9d2779988f4e241cabc4d8d9531877b3a25efe9719ee71165a2de48d8dd6b4",
+  "files_sha256": {
+    "source-bench-r4.sha256": "3b471759e6c5bd5f35ff327d7065fac0f4bcb84a3a9ad5481fbfbace93329847",
+    "archive-inputs.json": "2bfc7df52202379d71fb87629f4c7c6ab03673530bbf1c74800b60f8c4d823d2",
+    "archive-review.json": "f9d0fbc3917518aeeb678d2eedaa8e41153fd02390c8e6ff80be99a4fe909eda",
+    "parallel-r1/summary.json": "3ebb73ae5e9412025e260564e1ab2a1f6d8f80f8c4d8a2715358f763c0576a61",
+    "parallel-r1/native-review.json": "ef638a1b42bac2fd3824b4e8e08e9fc8e82bbf752ae2041713a18f0f5840df22",
+    "follow-r4/out/summary.json": "c27e67043e5a488e15476a2dd391782ac2742f3474368a9b67a52015e0dbb704",
+    "follow-r4/sources.sha256": "35b7ad587d53bc9d8ce4cf818f12c304d50117e322df0d7e9d672c9d468f478b",
+    "follow-r3/sim.py": "d02224dea5cb7b6f1b9499c4f4f732b21da680a5bd4880c1bf27b047718aad66",
+    "triad/original-r1.json": "e9706239f9a5457119671a6caf2d2794bbe72c5d7d6e26272f00411053a6ff83"
+  },
+  "source_files": {
+    "scripts/v19_count_demand_audit.py": "f354af6fc13a9a3ac8beba19c7aaf4a349894cec0be4efb401f0bbec275944cb",
+    "scripts/v21_question_readings.py": "d0768199a293c315e03ad23d43f5cb6d43ccefefe223ac263d024b9d996364e4",
+    "scripts/v22_construct_effects.py": "84e599c922d231d45eb3676e6e9e626507bfad1c901e17541267ebf2838fb182",
+    "scripts/v22_evidence_effects.py": "e6db74e082bd7afe0a3638b7342fa1f017bba256464a8afb23c7b450adaca961",
+    "scripts/v22_feedback_effects.py": "52e37e0793dfb8c64ad0cd93ebe68eb6163d93aa87eb940ef075483fca43633c",
+    "scripts/v22_frame_sources.py": "09458052d1d0cbd8946bb55ba3e840bcc1dde4dce173cdb5f20b5ec65ebaec6c",
+    "scripts/v22_growth_readers.py": "f8c22055b687be7824c0717f3b3573c44463f501c12eb86196b5aed40c4a70f2",
+    "scripts/v22_incremental_counts.py": "c06f26285a4e7d6114bc80225ad82b0caea5bc7ace67c1f608d98fe77f30422e",
+    "scripts/v22_incremental_effects.py": "5c82c56401a696fde28b818958c5973a5a8344c6d94f89ccf37df0a3632fd71d",
+    "scripts/v22_joint_settlement.py": "87e49c3f01679096bc3be99ed5b16cd50f40c6fd14904a811f7fcf4db6aeda62",
+    "scripts/v22_numeric_effects.py": "9e36b3dedf47809aa5cbf62f7d7caf98f91beb79f9e8953784d0b595cc1af1a5",
+    "scripts/v22_numeric_expressions.py": "4ad0a0e1a31bbf85a80862ba9087c3f70bc641960e9bb7d267c6499da3ac19d3",
+    "scripts/v22_numeric_guards.py": "1dd4c37b5e2abacff9ec69ba3f69db2b5b9c626eea35824f3a75eb7578bfdbcc",
+    "scripts/v22_policy_snapshots.py": "0b4a4da710fe97feeb21b896572b67c4df66c4a6639e47d3ec99de85804deea3",
+    "tests/bench/v22_archive_review.py": "1604f9da88dd539b96451cf92e2fec0258507f2d51e4ce21ac259039083a495b",
+    "tests/bench/v22_guard_images.py": "f03516073b5bea5d911b6694b0c8ca0bf43e20981b022be747a8b0bc532680c1",
+    "tests/python/test_v19_count_demand_audit.py": "b1ea43e35bddaa444c4f300f43290cff80b4b17713fa6b96bb3f6029fe9fd284",
+    "tests/python/test_v22_archive_review.py": "1f8887c9db206d165399ddb427d571c1e789665e2f3a0e46b3d7e467c2e45f0e",
+    "tests/python/test_v22_evidence_effects.py": "832579cb5a4a3301004577018d2248258f0c88d986aee266029a85c71dbbfcfa",
+    "tests/python/test_v22_feedback_effects.py": "3366f4c169acf68ce4c951eb69dbed531f909fa0027a8fbe5ffd04336ba61b5a",
+    "tests/python/test_v22_frame_sources.py": "c621b17fe85d4ca95c74e7b54e5328e35c56088df1b02768d93dd11f3877be41",
+    "tests/python/test_v22_joint_settlement.py": "c17c5ef7b601dafcbc143a179f56f5bca081d494ad2d09164e38042edbf5c3ba",
+    "tests/python/test_v22_motion_votes.py": "8701a2ad91965359fd58436b97c009b64eb5996b70435c058337870869490321",
+    "tests/python/test_v22_policy_snapshots.py": "9bb1c921e0be1fe6be5fe127f8e88b9a065a50d6586fd782d38eb3f1228668bf"
+  },
+  "followup_files": {
+    "tests/bench/v22_unread_review.py": "80e5c5777f2fd7e4edfc407ed2d4ba4efb12cc0edf4791aad32f18e6369f3e6b",
+    "scripts/v19_checkpoint_pressure.py": "43fbfb0e215449cc83d04441fadf049554cc6b4b158ad006224d1e14147b8a5b",
+    "python/src/tddesc_tools/deep_review.py": "afc1373f71cd449a4dc33f79f21ed5331ef856f1045cd81f2a9e5d80efcc501a",
+    "python/src/tddesc_tools/review_service.py": "926a204d087dcbb881ff80b0a9b3454a0f411c821de7ad66b1b85bdd5cac42dd",
+    "python/src/tddesc_tools/review_consumers.py": "21406abb4259669e7da29eca5850b3f9e3ec09b9256cffe0dccea02ca759cf90",
+    "scripts/v21_review_delivery.py": "c29594c65600408ab04b87001bdd32e858b4666e2ac2fce457fc2fc2aed425bc",
+    "scripts/v19_reflection_audit.py": "e2a7780aad841a2c386dce8b41d7f40969088560c0935c6a37c7ce6be48c8cdd"
+  },
+  "original": {
+    "collection": "7f6e5aea830b71f46e0f8435a0006cfd0257ab66d3688ddacca2c564c957dc03",
+    "closing": "0dc9203a664e1669b9c3fcb57726bbb8df5fdd852442b66df2fb117bab2f36c4"
+  },
+  "original_errors": {
+    "reflection_error": 4,
+    "receipt_error": 10
+  },
+  "collector_files": {
+    "receipts/summary.json": {
+      "identical": 16,
+      "absent": 9
+    },
+    "reflection.json": {
+      "absent": 13,
+      "identical": 12
+    },
+    "health.json": {
+      "normalized": 15,
+      "absent": 10
+    }
+  },
+  "review_files": {
+    "health.json canonical": 25,
+    "reflection.json identical": 25,
+    "receipts/summary.json identical": 25
+  },
+  "census": {
+    "verified": 25,
+    "charged_actions": 1250,
+    "actions": 1250,
+    "earlier_charges": 0,
+    "retry_games": 0,
+    "resets": 29,
+    "windows": 250,
+    "peak_levels": 3,
+    "wins": 0
+  },
+  "windows": {
+    "games": 25,
+    "counts": {
+      "actions": 1250,
+      "windows": 250,
+      "tails": 0,
+      "computed": 250,
+      "recommendations": 241,
+      "physical_rechecks": 239,
+      "advanced_rechecks": 235,
+      "attempts": 7634,
+      "replies": 7634,
+      "effective": 2794,
+      "first_reads": 2750,
+      "unread": 44,
+      "active_unread": 44,
+      "unread_reset_dispatches": 29,
+      "terminal_pending": 0,
+      "missing_windows": 0
+    },
+    "outcomes": {
+      "rechecked": 239,
+      "not_requested": 9,
+      "closed_before_rotation": 2
+    },
+    "statuses": {
+      "verified": 25
+    },
+    "controls": {
+      "requests": 194,
+      "unconfirmed": 164,
+      "first_followup_changes": 20,
+      "computation": 30,
+      "resumed": 0,
+      "reset_retirements": 3,
+      "superseded": 3,
+      "slice_first_publication": 1,
+      "awaiting_first_use": 1
+    }
+  },
+  "original_first_reads_changed": false,
+  "independent_uses": {
+    "reset_boundary": 29,
+    "owner_followup": 15
+  },
+  "owner_proofs": {
+    "struct -> array": 11,
+    "struct -> tuple": 1,
+    "named -> array": 1,
+    "array -> tuple": 1,
+    "named -> read_column": 1
+  },
+  "simulated_reviewer_only": {
+    "attempts": 73,
+    "first_reads": 73,
+    "consumers": 44
+  },
+  "total_phase_wall_seconds": {
+    "native": 23081.82,
+    "receipts": 9557.09,
+    "health": 1886.13,
+    "attempt_reflection": 5584.49,
+    "final": 4.25
+  },
+  "native_cpu_ns": 21541816613224,
+  "attempt_cpu_ns": 1260876513805,
+  "independent_review_resources": {
+    "samples": 84,
+    "missing_samples": 0,
+    "peak_rss_bytes": 433233920,
+    "review_elapsed_ns": 165922805657
+  },
+  "samples": {
+    "bench-r4": {
+      "samples": 6725,
+      "gaps": {
+        "process_tree_partial": 1,
+        "task_io_partial": 1
+      },
+      "missing_samples": 1,
+      "partial": 0,
+      "peak": {
+        "tree.rss_bytes": 15762124800,
+        "tree.cpu_percent": 829.93,
+        "tree.read_bps": 24602693.48,
+        "tree.write_bps": 11441428.89,
+        "host.tx_bps": 31394100.98,
+        "host.rx_bps": 2721494.37,
+        "tree.threads": 579
+      },
+      "end": "end",
+      "elapsed_s": 13449.230665653
+    },
+    "parallel-r1": {
+      "samples": 2703,
+      "gaps": {
+        "process_tree_partial": 1,
+        "task_io_partial": 1
+      },
+      "missing_samples": 1,
+      "partial": 0,
+      "peak": {
+        "tree.rss_bytes": 13796810752,
+        "tree.cpu_percent": 796.32,
+        "tree.read_bps": 45182005.69,
+        "tree.write_bps": 122876820.22,
+        "host.tx_bps": 31141329.22,
+        "host.rx_bps": 614579.64,
+        "tree.threads": 12
+      },
+      "end": "end",
+      "elapsed_s": 5405.467231198
+    }
+  },
+  "games": {
+    "ar25-e3c63847": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "reflection_error"
+      ],
+      "attempts": 281,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798429956837026956,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578344378971409,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 31
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 456.52,
+        "receipts": 133.69,
+        "health": 43.5,
+        "attempt_reflection": 30.57,
+        "final": 0.14
+      },
+      "native_cpu_ns": 348460867273,
+      "attempt_cpu_ns": 14362012073,
+      "independent_review_sha256": "b432ebdfa27dbe0e60d8a069f56eb41b68260354ead234cd7c25066a0eeef7ae",
+      "native_canonical_sha256": "bc98a44a60ee33442d25905cc369e96b141c724306017c08ec534ba792cebbe4",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "db36d68ca4d1aaef51c2614e8fb0e462f211059b672f44435e48df7c2453019c"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "f93502786e37f58cd8dc82d6a9130600c0186409f9230fccfef7a671c2cbd4a7"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "8a86d2d3ba1c896af2d10320b92514e5592b233be87c47160ad3c3ebe823b79b",
+          "canonical_sha256": "d726bb4a2c418dc76ee74be0c010952532a2bee9ab0d4debfd34958a217af5b4"
+        }
+      }
+    },
+    "bp35-0a0ad940": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "reflection_error"
+      ],
+      "attempts": 299,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798430456558580242,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578345215225975,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 32
+        },
+        {
+          "attempt": 254,
+          "consumer": "owner_followup",
+          "closed_ns": 1798430456558580242,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578345249117061,
+          "command": "c000000044",
+          "owner": "struct -> array",
+          "step": 42,
+          "target": 229273,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 787.35,
+        "receipts": 234.66,
+        "health": 53.78,
+        "attempt_reflection": 55.14,
+        "final": 0.16
+      },
+      "native_cpu_ns": 792689556342,
+      "attempt_cpu_ns": 21725351608,
+      "independent_review_sha256": "f8254c2a3ee3eac15ec36a63dcdadd0445e6c541854bc869005de1c476e2dcb2",
+      "native_canonical_sha256": "78c1a9bc06cb57c16a5252214c49bd11b544cfc88645fa55068f81a4b22809af",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "7b0f706eb4839838957215472aef271665c66bb2f4621eaeb1ffa8e5709001f5"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "4568253389ca56c2026ccb9aa1e952bccfb0d4124acbe953abbc96e24d2f9829"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "a9f85d2254f68975e181c06cadaa5057f7352c2cf580698447b346513c8cf468",
+          "canonical_sha256": "4d4e5239531d17af1c2d51d42500a30bc3112f95155cc4ac4b239e062d9e7a1e"
+        }
+      }
+    },
+    "cd82-fb555c5d": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 282,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798429973561645170,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578353463804941,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 31
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 400.99,
+        "receipts": 455.93,
+        "health": 81.22,
+        "attempt_reflection": 30.34,
+        "final": 0.17
+      },
+      "native_cpu_ns": 394497951512,
+      "attempt_cpu_ns": 13077508518,
+      "independent_review_sha256": "5d834796c5197c10385d42ae103da65c4e994d77b2c855727e76df6e148fb5c4",
+      "native_canonical_sha256": "52ba181dc97f7dc7a31fd0b83210f5268118b16b9ef87bef12ee7e63b439cfff",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "e67fdb9e6485aac6b87fa3025615515ce617e5231b6d6b80e132c07ea4dfc0d4"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "b527838b33313d334749b111a9f8d5dc29c6c1b3fa0b697b74321026c2a6981a"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "66b28f137552ad0174692fea25b3140ff7d48718db21dc1321102eb5415a29c5",
+          "canonical_sha256": "1ef54495f1da40d03754febc3f1ce01a66aeffd455c107ada44ed4ed1c4f1393"
+        }
+      }
+    },
+    "cn04-65d47d14": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 275,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798429774858347357,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578353970466260,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 31
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 399.84,
+        "receipts": 119.42,
+        "health": 44.43,
+        "attempt_reflection": 34.41,
+        "final": 0.2
+      },
+      "native_cpu_ns": 399525743502,
+      "attempt_cpu_ns": 13903590893,
+      "independent_review_sha256": "fc5a699e4f3ac09b920da402fec15354c17742ecedb6149836bdf697953d37fd",
+      "native_canonical_sha256": "a36bba7eac31798ab0a582a3fdfa50a1d38a8fd071b506659f090fe9c06ece48",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "a75e21cc17dd7f009e96400dcf068dce26094c3fb03fa398f303fcb2d1571563"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "6f59ff51f1feae6a3c1e959050f7afa51d4453b1d16e4d601b4343436b3be79e"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "08be24400f51219b06485f2c3183bfad3935b0bd6a7c5f4bb82c4987362c9a48",
+          "canonical_sha256": "3ccc69792442b4fb6cfa1207777ca3abc6462a537e1e9324ae0b2e0ee7fa7d3a"
+        }
+      }
+    },
+    "dc22-4c9bff3e": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 275,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798429752048541179,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578354216221095,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 31
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 177.57,
+        "receipts": 61.92,
+        "health": 17.72,
+        "attempt_reflection": 13.12,
+        "final": 0.16
+      },
+      "native_cpu_ns": 168102159685,
+      "attempt_cpu_ns": 5014725315,
+      "independent_review_sha256": "e19e68add63d99a66137dda1bf8a483824d0b7369760731a81766774a6917c9e",
+      "native_canonical_sha256": "567a6b786c7d996e6213e656c7803d58fe1ebded54ce2f17e9e0159ed2c217a9",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "ef0b25d0fd79c03d87c40a008fa1e5c0cca90353cee4c0f2328c360042451974"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "6262044373e0f98da28c0848128d8ccf22ac5f2cda288e03cd940520b51dd900"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "e8935f705c0272109f0eb8aff2b3af2d82a8d0a904992ea93bc1e69c93c0d082",
+          "canonical_sha256": "57b47f976c102cc6a7ce74d9767a4cbf085255c0b32f9949e4e7ca7686075070"
+        }
+      }
+    },
+    "ft09-0d8bbf25": {
+      "actions": 50,
+      "resets": 2,
+      "peak": 1,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 298,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798430459734724545,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578354385042886,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 31
+        },
+        {
+          "attempt": 267,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798430459734724545,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578354409757571,
+          "command": "c000000048",
+          "boundary": "restart",
+          "successor_attempt": 271
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 653.71,
+        "receipts": 96.01,
+        "health": 34.24,
+        "attempt_reflection": 95.3,
+        "final": 0.18
+      },
+      "native_cpu_ns": 536288259357,
+      "attempt_cpu_ns": 36365193098,
+      "independent_review_sha256": "85093e0d060314a04940d69a579f9ee3460605e382d4e5135709168a6d47c6db",
+      "native_canonical_sha256": "5281e75ee0cabab67a9a03012dc1fe53cf5c40d5f25270cf3a876cbdc5ff23ae",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "0acc9574e6b73d86933efad2f623e0d0b9a336fe7cc68c2b9fe73e662bd228b7"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "9371bc50df031424daf6b14a09ce6bc6ca032cdaa1f36b829fcd9afdb9497fe2"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "efb6872892c8824373f1008149be3d7b0b8860ed27ec7a93503b4fbf6571d046",
+          "canonical_sha256": "5d29fd2b1cb64dca31a7607532ab6d3b2bb2313b09ada9c8cc597d95cb24c328"
+        }
+      }
+    },
+    "g50t-5849a774": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 322,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798436387368873600,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578354880035895,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        },
+        {
+          "attempt": 168,
+          "consumer": "owner_followup",
+          "closed_ns": 1798436387368873600,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578354892009465,
+          "command": "c000000022",
+          "owner": "struct -> array",
+          "step": 20,
+          "target": 1,
+          "owners": [
+            4
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 562.27,
+        "receipts": 138.91,
+        "health": 70.13,
+        "attempt_reflection": 63.08,
+        "final": 0.18
+      },
+      "native_cpu_ns": 537894028313,
+      "attempt_cpu_ns": 23311584206,
+      "independent_review_sha256": "bbd4cdd6d890a8db7591278123e5f038f522d0e2b853adaf429bad0db65a66a1",
+      "native_canonical_sha256": "b87183b6c0ae7ac4ac0eeaa8035141e6814bd61a0614f8e279c460e808e31561",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "a2b56396863c35ff280e3f52ec7f1daa4fd36c967274cf57c1fb3d2009d0274f"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "f8eb64488098524b47f35de14fc53d152371833af4b07a52a001a4916e398fec"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "f4608eca906a11d6c07372dda5d4d1192fbefb17121355a7a0c94e8fbb7c5e67",
+          "canonical_sha256": "770b67a1e1cd0ae0cc3ee347523f67a3e86d32b86e18166d7abe8f992fafef07"
+        }
+      }
+    },
+    "ka59-9f096b4a": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 286,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798435728187298910,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578362730327942,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        },
+        {
+          "attempt": 237,
+          "consumer": "owner_followup",
+          "closed_ns": 1798435728187298910,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578362742753867,
+          "command": "c000000042",
+          "owner": "struct -> array",
+          "step": 40,
+          "target": 60695,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 464.57,
+        "receipts": 63.93,
+        "health": 117.81,
+        "attempt_reflection": 18.32,
+        "final": 0.16
+      },
+      "native_cpu_ns": 439680549538,
+      "attempt_cpu_ns": 6420730055,
+      "independent_review_sha256": "d01bb41090aedab48976e61182c9652bb90b227d97cd40c565d80adfa0ab5dc1",
+      "native_canonical_sha256": "4ecc8605e10d40e2c9ed1d4c31893b87412d33782e284d96535149dd70f54833",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "e79100cbf4a042c516a6367d009bd5791c2ccba249c60e216559efabbf3398fa"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "e5b305b696be85dfb45ea43ccc9229e37109423f82d5ed0d8bfa1b490e007a4b"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "8f82439635096e2a3cf6719bf3b74cfbfb956d3a88c203b19b3eeb0dfc878248",
+          "canonical_sha256": "0e3d5dda1e61f7dcfaef024329bc4adab53094aed30998a693787afb3416d4e3"
+        }
+      }
+    },
+    "lf52-271a04aa": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "reflection_error"
+      ],
+      "attempts": 237,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798434332543730484,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578365063330030,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 194.89,
+        "receipts": 58.89,
+        "health": 15.1,
+        "attempt_reflection": 14.8,
+        "final": 0.16
+      },
+      "native_cpu_ns": 181542140174,
+      "attempt_cpu_ns": 5552714294,
+      "independent_review_sha256": "d12ef5041a1556dd82338b472f48baaec756c7aa55404cfe57f500e6a0458d49",
+      "native_canonical_sha256": "5f4568202baabd53a6d4723017133db40b2fc04a09898953b226ccde480cada4",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "053839deff6dd64ce38662125028e4c679fcdfcecd49759e9f7b016a8373a97e"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "bab06b9775dd4eb8f5c72ad70f8033adcbf7f3d327544afefa2d72ea69669114"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "0656a2036c4e9c9c98125718cd8b45354882fa93d5d62d1d54747b294a54d48a",
+          "canonical_sha256": "bbf74a7e0d476b99a769b3fe466662bf4b3cf765affa4e67a7fb8f3b6c01e722"
+        }
+      }
+    },
+    "lp85-305b61c3": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 1,
+      "win": false,
+      "original_errors": [],
+      "attempts": 225,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798434419564487225,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578365286440845,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 29
+        },
+        {
+          "attempt": 86,
+          "consumer": "owner_followup",
+          "closed_ns": 1798434419564487225,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578365299975775,
+          "command": "c000000012",
+          "owner": "struct -> tuple",
+          "step": 10,
+          "target": 22,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 390.85,
+        "receipts": 57.24,
+        "health": 12.8,
+        "attempt_reflection": 16.38,
+        "final": 0.15
+      },
+      "native_cpu_ns": 359571322762,
+      "attempt_cpu_ns": 3460680616,
+      "independent_review_sha256": "6bb425a6a4ce8c5dfe14aeffcf7ebbcdd565c64a2d724029b1eb076dfbd98847",
+      "native_canonical_sha256": "cb77a46402077ebda4d1e7e7ad2191395f71e9eb29afb4e459249f9ac271c38e",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "1468566d5824d15e1c2fb4f9412967671e51fb35b0d1f614612fdc406f466571"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "c74387fde0c8efd7d8f8af9769f27bea361c822d3a5a045374ee3671aacebf6b"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "71c89e54f7253d57a629f14e7adbe253acfea39157ad2da0da0c5ab145ced4dc",
+          "canonical_sha256": "6581c9d4576366f8ded31ade5a8a60c8cf003ca27ea55e7710725ba845c09253"
+        }
+      }
+    },
+    "ls20-9607627b": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 1,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 392,
+      "effective": 113,
+      "first_reads": 110,
+      "active_unread": 3,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798440065882300895,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578365748638113,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        },
+        {
+          "attempt": 316,
+          "consumer": "owner_followup",
+          "closed_ns": 1798440065882300895,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578365760279453,
+          "command": "c000000039",
+          "owner": "struct -> array",
+          "step": 37,
+          "target": 395687,
+          "owners": [
+            6
+          ]
+        },
+        {
+          "attempt": 383,
+          "consumer": "owner_followup",
+          "closed_ns": 1798440065882300895,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578381382496199,
+          "command": "c000000051",
+          "owner": "struct -> array",
+          "step": 49,
+          "target": 583445,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 2837.75,
+        "receipts": 626.83,
+        "health": 204.34,
+        "attempt_reflection": 480.99,
+        "final": 0.17
+      },
+      "native_cpu_ns": 2599133532036,
+      "attempt_cpu_ns": 163472610936,
+      "independent_review_sha256": "aabd06569a93bfff9d13d88dd476ba9fab2e0804358c1886f3e630e215b05fe2",
+      "native_canonical_sha256": "c2f9aafd5b37391e9f5e9e8af71c1144976683396c0e1ac71fdefbb45c7cffb9",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "081156add5a3041d4b66fa9e5b1a33bb2ff89ab63ce79f563f7f42b3ed332085"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "f85896db68aa79dfdf6ab8a5737a300f379cf59618388dc2be04e5210e3a3c15"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "abf904d35f83d4a3ca889dbd53cb4dd3067d7e1ce14138a044b1793887870d1b",
+          "canonical_sha256": "5b65956bfe3913a981d60f5ef239cfed1481e5876022309af032234a6117c824"
+        }
+      }
+    },
+    "m0r0-dadda488": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 251,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798436049644364357,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578406175601229,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 216.06,
+        "receipts": 64.46,
+        "health": 34.09,
+        "attempt_reflection": 12.26,
+        "final": 0.16
+      },
+      "native_cpu_ns": 202163202829,
+      "attempt_cpu_ns": 4013131665,
+      "independent_review_sha256": "df2baffb6c3812ae25a8fe9f822f1cee0786fd7b10ddaee969129b4b2a71dde8",
+      "native_canonical_sha256": "64ad61f3ec9e1f347c9a55fa6cc7236045b7b49e89d6d19816d6273d727073fd",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "12114e8febe98dda807867c6c84bf942ab5f23a02eda733763d03e6d4ef65bbc"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "18489e5043a58937289f8065cbad04ec7b6d39a799b599689e0f9c3032f4c528"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "c160ed6af725183992d1f3c6787d0263d0b4abcf2e04f4f9cd7812d8712355a6",
+          "canonical_sha256": "f26d6efda6c5291e05ba9b9379b4ee71a2f01a08b71d5ffc06c70dd6113552ba"
+        }
+      }
+    },
+    "r11l-aa269680": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 288,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798438247064051920,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578407361191500,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 1213.42,
+        "receipts": 388.14,
+        "health": 43.96,
+        "attempt_reflection": 78.6,
+        "final": 0.19
+      },
+      "native_cpu_ns": 1191411693907,
+      "attempt_cpu_ns": 30069751293,
+      "independent_review_sha256": "3c26b8c2741d76b72af9721a168a2f2e67dc1b2cb728cb4d344038565336b982",
+      "native_canonical_sha256": "56c3e6221466e288be79cc3f153b78ed96860f1eb730e28c830b2baaa68c3599",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "91d741a4c27373215090e0c87177e93ee338dd74a9052a7e975983b7c3e826f9"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "fd88063474fb5978cf7f3e03d61b5954b1729463f33a359e264287790d76d7bf"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "66bd52366a945faa1d7d9e2ae88a8b3646515e4d2b1957ff7477d20d2f612e8b",
+          "canonical_sha256": "cdd29c4a66e5a6c2949faa1ef505a96db5de222ccac8fee9e18b0b60c35ed9c3"
+        }
+      }
+    },
+    "re86-4e57566e": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 272,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798438009681883405,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578407891903743,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        },
+        {
+          "attempt": 233,
+          "consumer": "owner_followup",
+          "closed_ns": 1798438009681883405,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578407904934727,
+          "command": "c000000045",
+          "owner": "named -> array",
+          "step": 43,
+          "target": 13986,
+          "owners": [
+            4
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 402.68,
+        "receipts": 80.18,
+        "health": 47.03,
+        "attempt_reflection": 15.92,
+        "final": 0.17
+      },
+      "native_cpu_ns": 383027709490,
+      "attempt_cpu_ns": 4860175312,
+      "independent_review_sha256": "d95f4ecdd1f0fd392c570255b0965f169c5e69db31f9c561394c2ebad7d6fc6b",
+      "native_canonical_sha256": "8460a5f1d01cd0b66641610243f0d897b96d34cf6291788e997b28cd0c074eac",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "bbd3511d1b6b850ef7a1348d16ef7e07c39cff9aa1f5931233402947055ea735"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "4222422926ab2f5320f9245cf0a3a337bceb521889744b17aab150121d6ea427"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "5cc6dffffa69cee5b9e2eca6e0d6ba846e706279967e6502b15448d063d525f7",
+          "canonical_sha256": "37b9e3a54503feede56103f050500cb470b49cc7e941035fb1b6164ee9c05973"
+        }
+      }
+    },
+    "s5i5-a48e4b1d": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 215,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798438924079111267,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578412065021336,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        },
+        {
+          "attempt": 188,
+          "consumer": "owner_followup",
+          "closed_ns": 1798438924079111267,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578412078262877,
+          "command": "c000000043",
+          "owner": "array -> tuple",
+          "step": 41,
+          "target": 4053,
+          "owners": [
+            1
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 157.81,
+        "receipts": 27.48,
+        "health": 10.65,
+        "attempt_reflection": 11.87,
+        "final": 0.16
+      },
+      "native_cpu_ns": 151190843837,
+      "attempt_cpu_ns": 3984960695,
+      "independent_review_sha256": "cd8ec6260663dd890ccc503bb2386ca00fa4d4e0adc402cb029fcf88641480e9",
+      "native_canonical_sha256": "0e0e1ace496e230567516895878348992c6398bf672e5e0e726761e2e244562e",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "9a32914a909d8a144b5e9cbfb8fcfe29eb33128549d2419502c333b9ad32411f"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "b29186721dbc96c0ae4ebd4d9b611c1da8a3113a2d5ce1d46a850b3ebcc22a93"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "cd2c4b73ef0aa513675344195192146abe79c544ccb6dc68cf3d7e6b5c6cc04c",
+          "canonical_sha256": "15bd444ce8ad76bb922f90bdf4e95e0d1aa333f9dea0f3521fcb5c246bf0f005"
+        }
+      }
+    },
+    "sb26-7fbdac44": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 192,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798438496038319359,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578413543946192,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 144.64,
+        "receipts": 76.54,
+        "health": 14.81,
+        "attempt_reflection": 32.98,
+        "final": 0.17
+      },
+      "native_cpu_ns": 140720144710,
+      "attempt_cpu_ns": 3520811958,
+      "independent_review_sha256": "ef37d615deff112fa36c025a3baba1bfc202bea4a9a0847102696df2ad26c45d",
+      "native_canonical_sha256": "3e5b23cd6276c245512e462483d125f6cace5172f33d84a9e00f96471a15f5b4",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "fd39488460de850570030b038393209a6d74138991a236700997cccb723aa7a6"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "7198dbd5812b7de96d759947e6c6487dc99e89c46a8072d11fb2d338884228c8"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "4478e571b21fb90b4b7989d2829089f27f63c836a553bf106ed6001dd5f11242",
+          "canonical_sha256": "05f570122743bbf8e7d1e58b5a5d86287cc09d3614e1bc59a0a0b55c63958143"
+        }
+      }
+    },
+    "sc25-f9b21a2f": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 262,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798441039675873932,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578413803364830,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 490.66,
+        "receipts": 132.5,
+        "health": 48.52,
+        "attempt_reflection": 66.2,
+        "final": 0.17
+      },
+      "native_cpu_ns": 481600487938,
+      "attempt_cpu_ns": 22066858755,
+      "independent_review_sha256": "073ae0bfd4a91d20644f2fdff8b6a2f6d875996a92830f8ac7243ef5476dc5a4",
+      "native_canonical_sha256": "97e20cc44ec85dc5094dfb84c334ffb8741a6cba2254d8360d55653f4300f324",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "0cca3d59b3a448a43dd709810dabf7430971b542fd36507bc227502f0baa1f44"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "4de0c22f83d03388d8a599eb8cd76e97fd33af91f7e63ec4cfe9931ef2157e5b"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "63aefc7727da244ab4b598eff7da161693fa4d93e3ab7cb60395faeb6e700ea6",
+          "canonical_sha256": "eac570a2d955ac3b4d07ea74750b1a39f3c00ae51750e7904d52bc3e737a738e"
+        }
+      }
+    },
+    "sk48-41055498": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 248,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798441517162437184,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578414004630142,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 355.81,
+        "receipts": 123.29,
+        "health": 41.0,
+        "attempt_reflection": 43.0,
+        "final": 0.17
+      },
+      "native_cpu_ns": 366563565222,
+      "attempt_cpu_ns": 11664254062,
+      "independent_review_sha256": "b3c487d9d2f64017186ab0b64a5f02c57b9a3ff2bca3b7853ef763dde9f5b41f",
+      "native_canonical_sha256": "b2e7bbdf5fab44515c162567427175ef7dd4fa0b5363e20f84554bef3acde65e",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "fcaaccc495496c83d50e11b966b26e1e27e68017e06a61f6d6757ab537fde33e"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "16eca6e99c37c0d85c657b255646938e4ced242d5df8eb97400b2da545d0cc50"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "2564b883a59156c1508ff1b2dcf84a0d0af568ce35c894ff14ecb45259588333",
+          "canonical_sha256": "1baae2a9ec3349b2e394a983ffe69e254f539e407e54ec596e7043f51ff10c9e"
+        }
+      }
+    },
+    "sp80-0ee2d095": {
+      "actions": 50,
+      "resets": 3,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 286,
+      "effective": 114,
+      "first_reads": 110,
+      "active_unread": 4,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798443550837692139,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578414158708975,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        },
+        {
+          "attempt": 190,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798443550837692139,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578414171100178,
+          "command": "c000000033",
+          "boundary": "restart",
+          "successor_attempt": 194
+        },
+        {
+          "attempt": 254,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798443550837692139,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578414263999638,
+          "command": "c000000048",
+          "boundary": "restart",
+          "successor_attempt": 256
+        },
+        {
+          "attempt": 269,
+          "consumer": "owner_followup",
+          "closed_ns": 1798443550837692139,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578414379595439,
+          "command": "c000000051",
+          "owner": "struct -> array",
+          "step": 47,
+          "target": 189027,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 643.19,
+        "receipts": 171.07,
+        "health": 123.99,
+        "attempt_reflection": 78.2,
+        "final": 0.15
+      },
+      "native_cpu_ns": 652914382582,
+      "attempt_cpu_ns": 27255896263,
+      "independent_review_sha256": "165f1e75e89741bb8e58d92a24e115d426217da01031e08862738a272062f0a6",
+      "native_canonical_sha256": "a499207bf496261e4c7bde6e0c00bd562f5d20e486809a16713bdf35f46db14f",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "11c0780ec853996afe0ffa1672506c43dc5215147dc7e73767d320e41110b4b8"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "0e8b0836e3bb341165c5c2ed88e96031f72cca6a02536586d710412f5ff4ffee"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "0b39b898a69a790a3c0d81152d5e1dc342093df418e076a1ef5e7575b2101280",
+          "canonical_sha256": "6632dd058a8acbb5741466d655a8b9628acee02d1dddc10680cd8c4aad3d0347"
+        }
+      }
+    },
+    "su15-4c352900": {
+      "actions": 50,
+      "resets": 2,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 373,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798446468219654099,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578430727335415,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        },
+        {
+          "attempt": 265,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798446468219654099,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578430754043823,
+          "command": "c000000037",
+          "boundary": "restart",
+          "successor_attempt": 271
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 2392.17,
+        "receipts": 812.01,
+        "health": 87.46,
+        "attempt_reflection": 117.99,
+        "final": 0.19
+      },
+      "native_cpu_ns": 2392327179141,
+      "attempt_cpu_ns": 49482263560,
+      "independent_review_sha256": "8d7794a7d87b971f5ed594108735fcaaa77d595c5326ae3a4540ba3b475eee5a",
+      "native_canonical_sha256": "bc7138dac106d2d7a104508882fa69ac9adaef4a656df7518d2cfec788972f0a",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "66adb9f937beecd23a36d7c5facbb26194c83d0c5dda7188e21d16d7d88f0830"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "4d0b635a0b384d8d537fbc68c50ff22b822ab979627f39a859b948d2cdc5d320"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "0e50298c28d976bf8c3cdeaeece3d89c797cd00d6d56f7f7e4d918f18da8507b",
+          "canonical_sha256": "a892997d2945b3adf322f6f889268fc0ac68827a7f06164cb4a0a88398328245"
+        }
+      }
+    },
+    "tn36-ab4f63cc": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 794,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798460053861380591,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578432104049795,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 5302.53,
+        "receipts": 4219.91,
+        "health": 195.16,
+        "attempt_reflection": 3635.36,
+        "final": 0.18
+      },
+      "native_cpu_ns": 4560356011833,
+      "attempt_cpu_ns": 498419610474,
+      "independent_review_sha256": "1ac6849c1a8f2d90b6c937abae3417828fc317f05f5e8cbf285d163c964071ad",
+      "native_canonical_sha256": "4133c7635ce5daf0e0dd3d62886bd5d7aba930b7bb4ca99fc86e9c9be0af41b3",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "6b71427f28e6d80c70e2e2df9d6c06bd521f739733475c4f3024f860321d65a8"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "425ea65060aaaf27ffefd475b8049a425f7576e69e9b2136abef30a706dd702d"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "a2c8d3bada06bf624ebb04819bbec9ba2b67029423abae655a3a5b8d6c8eed0f",
+          "canonical_sha256": "970180de05898e98c028e70bbb5c31f5964da37ed8c280d37619bbfc282197ac"
+        }
+      }
+    },
+    "tr87-cd924810": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error",
+        "reflection_error"
+      ],
+      "attempts": 372,
+      "effective": 116,
+      "first_reads": 110,
+      "active_unread": 6,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578432391736211,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        },
+        {
+          "attempt": 222,
+          "consumer": "owner_followup",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578432403480833,
+          "command": "c000000032",
+          "owner": "struct -> array",
+          "step": 30,
+          "target": 216172,
+          "owners": [
+            6
+          ]
+        },
+        {
+          "attempt": 248,
+          "consumer": "owner_followup",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578438528520163,
+          "command": "c000000036",
+          "owner": "struct -> array",
+          "step": 34,
+          "target": 362895,
+          "owners": [
+            6
+          ]
+        },
+        {
+          "attempt": 273,
+          "consumer": "owner_followup",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578447125103530,
+          "command": "c000000039",
+          "owner": "struct -> array",
+          "step": 37,
+          "target": 362895,
+          "owners": [
+            6
+          ]
+        },
+        {
+          "attempt": 304,
+          "consumer": "owner_followup",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578458129210730,
+          "command": "c000000043",
+          "owner": "struct -> array",
+          "step": 41,
+          "target": 362895,
+          "owners": [
+            6
+          ]
+        },
+        {
+          "attempt": 341,
+          "consumer": "owner_followup",
+          "closed_ns": 1798447888327390308,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578472310450346,
+          "command": "c000000048",
+          "owner": "struct -> array",
+          "step": 46,
+          "target": 623170,
+          "owners": [
+            6
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 1351.86,
+        "receipts": 200.63,
+        "health": 122.28,
+        "attempt_reflection": 250.6,
+        "final": 0.2
+      },
+      "native_cpu_ns": 1278824063613,
+      "attempt_cpu_ns": 65769892104,
+      "independent_review_sha256": "78a00639954254ec5cd496b63aecc996748d6f6583d1c439a5c3691d1149c115",
+      "native_canonical_sha256": "eb5c405f8e239121777feba0b4b2a954e89dc52d2d4a7bed25ac58e64bf8ba41",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "ddbe2499927edd74221cd1dc6398a961333d8d3163cb94ce3bebcc0e28d68ab4"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "370fa5516120b09e33c213467c3b7c382a2e9d0b3a40b180b93c9a9c15fdc8e2"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "80d3331c0138eff90ee6db29e58bc7687f643d24a3659d2504acf2f58a6d4ce8",
+          "canonical_sha256": "640f3793dbdcc12b6ed226722f217ff5fdecf152feead6efe79e0878c27d94a9"
+        }
+      }
+    },
+    "tu93-2b534c15": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 343,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798448871285476116,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578487921288471,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 1224.42,
+        "receipts": 199.95,
+        "health": 263.05,
+        "attempt_reflection": 59.16,
+        "final": 0.18
+      },
+      "native_cpu_ns": 1197111571642,
+      "attempt_cpu_ns": 30353564384,
+      "independent_review_sha256": "5b94c0a60e8799db90ad7d7160db16a7e095c0b4b520287a98bdcbd4af41a483",
+      "native_canonical_sha256": "5aea44faaa14f05f09ca1bb024e28fbabf90f3c637d652a6cf544816f68a67c5",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "0434ba0952aeaed29b1406d7ce86c0e7f6d4fedbe7a5d305943b1e15dee48029"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "081fa08343075b330e0c9229767b551e6256a569b655136051350d5740e35188"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "6fe2ce42b4bf1bc49514ebca49d9b68c6d44b2365e5becc9a396c4b7a6bf02fd",
+          "canonical_sha256": "12fd3c74202d152a3d38b53a67e2665bd2abc586cc576c1e8b40854e7faf2103"
+        }
+      }
+    },
+    "vc33-9851e02b": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [],
+      "attempts": 246,
+      "effective": 111,
+      "first_reads": 110,
+      "active_unread": 1,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798446402433994290,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578488376362832,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 28
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 335.74,
+        "receipts": 177.68,
+        "health": 30.7,
+        "attempt_reflection": 19.66,
+        "final": 0.17
+      },
+      "native_cpu_ns": 320153049660,
+      "attempt_cpu_ns": 8582591320,
+      "independent_review_sha256": "03f508b809be2838bd846cf3b58e43b0edd92f72723d7ae08335eb17c0116d6f",
+      "native_canonical_sha256": "6c572f03620ad5f43bbf5ccef7f48a56e5e42544dec4167057424a28d9df3a82",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "identical",
+          "review_sha256": "28945d84d3de4b3da666f73d1cfa04ea7ca95f289f5e0ab998e2aaf268f574d8"
+        },
+        "reflection.json": {
+          "collected": "identical",
+          "review_sha256": "b14e23a9e7e8b3dac8a096ea8e8f192fb1661ebf68eb9e07990224d67d515f34"
+        },
+        "health.json": {
+          "collected": "normalized",
+          "review_sha256": "ea39374741feab4a25d91d145bfbabfe8b2527ef2de01ef6f4947769ad3b8105",
+          "canonical_sha256": "6202e666d20fce87230792e713496ab72b721a286ff1f4448278ba651de137e3"
+        }
+      }
+    },
+    "wa30-ee6fef47": {
+      "actions": 50,
+      "resets": 1,
+      "peak": 0,
+      "win": false,
+      "original_errors": [
+        "receipt_error"
+      ],
+      "attempts": 320,
+      "effective": 112,
+      "first_reads": 110,
+      "active_unread": 2,
+      "independent_uses": [
+        {
+          "attempt": 1,
+          "consumer": "reset_boundary",
+          "closed_ns": 1798448826716934047,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578488641064038,
+          "command": "c000000002",
+          "boundary": "initial",
+          "successor_attempt": 27
+        },
+        {
+          "attempt": 234,
+          "consumer": "owner_followup",
+          "closed_ns": 1798448826716934047,
+          "original_read_ns": null,
+          "first_independent_use_ns": 1798578488652947276,
+          "command": "c000000037",
+          "owner": "named -> read_column",
+          "step": 35,
+          "target": 40624,
+          "owners": [
+            40612
+          ]
+        }
+      ],
+      "phase_wall_seconds": {
+        "native": 1524.52,
+        "receipts": 835.82,
+        "health": 128.36,
+        "attempt_reflection": 310.24,
+        "final": 0.16
+      },
+      "native_cpu_ns": 1466066596326,
+      "attempt_cpu_ns": 194166050348,
+      "independent_review_sha256": "58ec81a55dccd00b6bdbac578af267b2f0c9a898b6d04210bebce71226b4c780",
+      "native_canonical_sha256": "9c4fd80d861ba27038be2f5fea10fb4b3cef1947e8d10cce2883dbdee67259d7",
+      "files": {
+        "receipts/summary.json": {
+          "collected": "absent",
+          "review_sha256": "7dba066ff7601a5fa8ac3c0df7e0da8a3a871992077dfe2f9fe4a9bc98882547"
+        },
+        "reflection.json": {
+          "collected": "absent",
+          "review_sha256": "2907ec61d416cb87503ab93e391e5469010996ee195f44ff23261744d4d21111"
+        },
+        "health.json": {
+          "collected": "absent",
+          "review_sha256": "cd40ea9bcabd3e6c72e9641fb06a4dd24b47cdaf4a80465b20c4a8f82564d389",
+          "canonical_sha256": "0461002c8580a26b944e36de4b6a42121c80308abbca0a8cefdb960ff986b61d"
+        }
+      }
+    }
+  }
+}

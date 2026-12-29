@@ -352,7 +352,7 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def trajectories(directory, *, preview=False):
+def trajectories(directory, *, preview=False, guards=None):
     """Freeze each source identity before opening any descriptive reference."""
     files = []
     seen = set()
@@ -421,6 +421,8 @@ def trajectories(directory, *, preview=False):
                     "missing paid object history")
             ledger.evidence.objects(game, rows, *(json.loads(auxiliary[name].read_bytes())
                                     for name in ("uses", "deletions", "law_history", "handoffs")))
+        if guards is not None:
+            guards.attach(ledger, totals, hashes[1], rows)
         require(hashes == [digest(path), digest(summary)] and
                 checksums == {name: digest(p) for name, p in auxiliary.items()},
                 "audit source changed while scanning")
@@ -502,13 +504,20 @@ def report(ledger, reference, layers, modes):
                               completed=len(ledger.completed)))
 
 
-def review(directory, reference, layers, *, preview=False):
-    ledger, files = trajectories(directory, preview=preview)
+def review(directory, reference, layers, *, preview=False, guards=None, guard_sha256=None):
+    require((guards is None) == (guard_sha256 is None), "guard receipt directory and frozen digest required together")
+    if guards is not None:
+        from scripts.v22_guard_blind import SealedGuards
+        guards = SealedGuards(guards, guard_sha256)
+    ledger, files = trajectories(directory, preview=preview, guards=guards)
+    observations = guards.finish() if guards is not None else None
     # Load the human checklist only after all measured traces have been reduced.
     source = {str(p): digest(p) for p in (reference, layers)}
     table = parse_table(reference.read_text(encoding="utf-8"))
     levels, schemes = parse_layers(layers.read_text(encoding="utf-8"))
     result = report(ledger, table, levels, schemes)
+    if observations is not None:
+        result["guard_observations"] = observations
     require(all(v == digest(Path(p)) for p, v in source.items()), "reference changed while scanning")
     return dict(audits=files, reference=source, preview=preview,
                 complete_capture=not preview and all(not f["partial"] for f in files),
@@ -522,9 +531,12 @@ if __name__ == "__main__":
     parser.add_argument("--layers", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--preview", action="store_true", help="允许未完前缀，仅供诊断")
+    parser.add_argument("--guards", type=Path, help="已独立重放的逐条件删项与成员复访")
+    parser.add_argument("--guard-sha256", help="在本次盲验前已经封存的删项汇总 SHA-256")
     args = parser.parse_args()
     output = review(args.directory.resolve(strict=True), args.reference.resolve(strict=True),
-                    args.layers.resolve(strict=True), preview=args.preview)
+                    args.layers.resolve(strict=True), preview=args.preview, guards=args.guards,
+                    guard_sha256=args.guard_sha256)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(output, handle, ensure_ascii=False, indent=2, sort_keys=True)
     print(json.dumps(dict(**output["counts"], unresolved=output["unresolved"]["counts"]), ensure_ascii=False))

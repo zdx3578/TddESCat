@@ -254,6 +254,43 @@ class PaidEvidence:
             self.record(order+"_order", example)
             self.ledger.totals["observed_"+order+"_orders"] += 1
 
+    def guard_observations(self, observations):
+        """Use only observed, paid counterexamples tied to the same signed programs."""
+        examples = observations["examples"]
+        for k, v in observations["counts"].items():
+            self.ledger.totals["erasure."+k] += v
+        for key, value in examples.items():
+            self.record("guard_"+key, value)
+        for name, label in (("pixel", "属性生成"), ("command", "动作落实"), ("history", "状态记忆")):
+            case = examples.get(name)
+            if case is not None:
+                self.edge(label, "转移语义", case, "equivalent")
+                self.ledger.observe(case, "转移语义", status="equivalent")
+        if item := examples.get("joint"):
+            self.edge("抽象粗细", "结构保持", item, "equivalent")
+            self.edge("关系结构", "转移语义", item, "equivalent")
+        if item := examples.get("temporal"):
+            self.edge("时序与相位", "组成尺度", item, "equivalent")
+            self.edge("时序与相位", "转移语义", item, "equivalent")
+            self.ledger.observe(item, "角色绑定", "转移语义", status="equivalent")
+        if item := examples.get("partition"):
+            # A single uniform answer provably cannot serve this component.
+            # The finer, paid reading is bound to the earlier failed event.
+            self.edge("角色绑定", "转移语义", item, "equivalent")
+            self.edge("组成尺度", "关系结构", item, "equivalent")
+            # Removing a guard does not itself withhold the earlier notice.
+            self.edge("转移语义", "角色绑定", item, feedback=True)
+            self.edge("组成尺度", "属性生成", item, feedback=True)
+            self.ledger.observe(item, "角色绑定", "转移语义", "独立对照", status="equivalent")
+        for name in ("uniform_gain", "split_gain"):
+            if item := examples.get(name):
+                self.edge("实际结果", "修订对象", item, "equivalent")
+                self.edge("实际结果", "独立对照", item, "equivalent")
+                self.edge("实际结果", "转移语义", item, feedback=True)
+                self.edge("判断状态", "构造问题", item)
+                self.ledger.observe(item, "相对新颖性", "学习规则", "改善归因", "反馈闭合")
+                self.ledger.observe(item, "实际结果", status="equivalent")
+
     def finite(self, row, item, where):
         event, game = where["event"], where["game"]
         require((item["event"], item["before"]) == (event, where["before"]) and

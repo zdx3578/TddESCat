@@ -1,0 +1,23 @@
+{
+  "scope": "82 上 phase-combined03 已有五文件回执的三份历史普通主路，截止 2026-12-30 05:58 台北时间",
+  "cases": [
+    {
+      "batch": "pilot03",
+      "game": "su15-4c352900",
+      "review": "m1/phase-combined03/whole-pilot03-su15-4c352900-01",
+      "summary": "716d42c698f2f8feee326c95da9b65ffb223933f6a117c16e906a6c6126d12bc"
+    },
+    {
+      "batch": "pilot03",
+      "game": "wa30-ee6fef47",
+      "review": "m1/phase-combined03/whole-pilot03-wa30-ee6fef47-01",
+      "summary": "c240e09805161688eac8f0cb6a7f633540ab9d8a01a0ae262f639af1ec303df3"
+    },
+    {
+      "batch": "pilot04",
+      "game": "tr87-cd924810",
+      "review": "m1/phase-combined03/whole-pilot04-tr87-cd924810-01",
+      "summary": "cfa4563795fcba64e48f55e677b2054d9920dd0aac0a8d99d4fa0a7a00d147dd"
+    }
+  ]
+}

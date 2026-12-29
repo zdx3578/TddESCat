@@ -161,6 +161,110 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.write(f"commands/{ref}.json", command)
         return event
 
+    def test_query_history_reuses_two_decodes_but_reopens_predecessors_each_time(self):
+        from scripts.v21_queries import _query_receipts
+
+        a, b = self.before["event_id"], self.after["event_id"]
+        history = _query_receipts(self.public)
+        first = history(a)
+        second = history(b)
+        self.assertEqual(history(a), first)
+        self.assertEqual(history(b), second)
+        first[1]["frame"][0][0][0] = 99
+        first[1]["action_input"].clear()
+        first[1]["available_actions"].clear()
+        self.assertEqual(history(a), _query_receipts(self.public)(a))
+        self.assertEqual(history(a)[1]["frame"][0][0][0], 1)
+        self.assertEqual(history(a)[1]["action_input"]["id"], 0)
+        self.assertEqual(history(a)[1]["available_actions"], [1])
+        body = self.public / "blobs" / self.before["response_blob"]
+        body.write_bytes(body.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "Public blob changed"):
+            history(a)
+        self.write(f"events/{a}.json", dict(self.before, response_blob=self.after["response_blob"]))
+        self.assertEqual(history(a)[1], second[1])
+        (self.public / f"events/{a}.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            history(a)
+
+    def test_query_batch_cannot_use_a_disappeared_or_replaced_dispatch(self):
+        from scripts.check_v13_process import check_command_binding
+        from scripts.v21_queries import audit
+
+        self.write("learning/session.json", dict(unified_cognition_version=1, frozen=True))
+        name = self.after["command_ref"] + ".json"
+        path = self.public / "decisions" / name
+        decision = dict(json.loads(path.read_bytes()), unified_cognition_version=1)
+        signature = self.write(path, decision)
+        command = json.loads((self.public / "commands" / name).read_bytes())
+        command["dispatch"]["decision_sha256"] = signature
+        self.after["dispatch"]["decision_sha256"] = signature
+        self.write("commands/" + name, command)
+        self.write("events/" + self.after["event_id"] + ".json", self.after)
+        self.assertIsNone(check_command_binding(self.public, self.after, "game"))
+        read_again = check_command_binding(self.public, self.after, "game", reopen=True)
+        chosen, identity = read_again(self.public, self.after)
+        self.assertEqual((chosen, identity), (decision, signature))
+        chosen["action"]["id"] = 99
+        with self.assertRaisesRegex(ValueError, "already consumed"):
+            read_again(self.public, self.after)
+        self.assertEqual(audit(self.public)["actions"], 0)
+
+        def replace(*args, **kwargs):
+            chosen = check_command_binding(*args, **kwargs)
+            if chosen is not None:
+                path.write_bytes(path.read_bytes() + b" ")
+            return chosen
+
+        with patch("scripts.v21_queries.check_command_binding", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "Changed dispatch"):
+                audit(self.public)
+        self.write(path, decision)
+        read_again = check_command_binding(self.public, self.after, "game", reopen=True)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            read_again(self.public, self.after)
+
+    def test_dispatch_reopening_is_bound_to_the_original_event_directory_and_forecast(self):
+        from scripts.check_v13_process import check_command_binding
+
+        def reader():
+            return check_command_binding(self.public, self.after, "game", reopen=True)
+
+        for root, event in ((self.public.parent, self.after), (self.public, self.before),
+                            (self.public, dict(self.after, action={"id": True})),
+                            (self.public, dict(self.after, before_ref="foreign"))):
+            read_again = reader()
+            with self.assertRaisesRegex(ValueError, "Foreign dispatch"):
+                read_again(root, event)
+            with self.assertRaisesRegex(ValueError, "already consumed"):
+                read_again(self.public, self.after)
+        read_again = reader()
+        self.after["action"]["id"] = 2
+        with self.assertRaisesRegex(ValueError, "Foreign dispatch"):
+            read_again(self.public, self.after)
+        self.after["action"]["id"] = 1
+        name = self.after["command_ref"] + ".json"
+        expected = read_public_decision_and_prediction(self.public, name)
+        self.assertEqual(reader()(self.public, self.after, prediction=True)[:2], expected)
+        read_again = reader()
+        path = self.public / "predictions" / name
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "Frozen prediction"):
+            read_again(self.public, self.after, prediction=True)
+
+    def test_preseal_decisions_are_read_from_disk_without_reusing_an_unsigned_choice(self):
+        from scripts.check_v13_process import check_command_binding
+        name = self.after["command_ref"] + ".json"
+        path = self.public / "commands" / name
+        command = json.loads(path.read_bytes())
+        del command["dispatch"], self.after["dispatch"]
+        self.write(path, command)
+        read_again = check_command_binding(self.public, self.after, "game", reopen=True)
+        replacement = dict(version=1, after="legacy")
+        digest = self.write("decisions/" + name, replacement)
+        self.assertEqual(read_again(self.public, self.after), (replacement, digest))
+
     def test_effect_declaration_storage_preserves_dispatch_and_prefix(self):
         filename = self.after["command_ref"] + ".json"
         decision = json.loads((self.public / "decisions" / filename).read_bytes())

@@ -803,10 +803,15 @@ def assignment_sums(torch, net, plan, full):
     return cells, torch.logsumexp(masses[bases], dim=0).item()
 
 
+def factor_large_domain(dims, fixed, full):
+    cardinality = math.prod(d for d, v in zip(dims, fixed, strict=True) if full or v is None)
+    return cardinality > 16384 or cardinality * len(dims) > 2097152
+
+
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
                alternative_quotients=(), coordinate_projections=(), query_fibres=(), event_cells=None,
                repeat_prediction=False, qualify_queries=False):
-    """Evaluate complete assignments only. Sum and condition outside the model API."""
+    """Sum all complete assignments, factoring large domains outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
     torch.set_num_threads(1)
@@ -819,13 +824,18 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     draws = [d for c in chain["chains"] for d in c["draws"]] if chain and chain["chains"] else [None]
     log_means, log_weights = [], []
     supported=[False]*math.prod(shape)
-    params = dict(model.compiled.named_parameters()) if model.compiled is not None else {}
-    plan = assignment_plan(torch, model, artifact, evidence, targets, fixed, verify_full_mass) if len(draws) > 1 else None
-    if plan is not None:
-        supported = plan[-1]
-    for draw in draws:
+    factored = plan = None
+    if model.compiled is not None and factor_large_domain(dims, fixed, verify_full_mass):
+        from tests.bench.v14_circuit_sums import finite_sums
+        supported, factored = finite_sums(torch, model, chain, draws, evidence, targets, fixed, admitted)
+    else:
+        params = dict(model.compiled.named_parameters()) if model.compiled is not None else {}
+        plan = assignment_plan(torch, model, artifact, evidence, targets, fixed, verify_full_mass) if len(draws) > 1 else None
+        if plan is not None:
+            supported = plan[-1]
+    for index_draw, draw in enumerate(draws):
         with torch.no_grad():
-            if draw is not None:
+            if factored is None and draw is not None:
                 at = 0
                 for item in chain["layout"]:
                     dest = params[item["parameter"]]
@@ -835,7 +845,9 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
                     dest[..., -1] = 0
                     at += size
                 insist(at == len(draw), "A shared parameter was counted twice")
-            if plan is not None:
+            if factored is not None:
+                cells, base = factored[index_draw]
+            elif plan is not None:
                 cells, base = assignment_sums(torch, model.compiled, plan, verify_full_mass)
             else:
                 cells, base, all_mass = [-math.inf]*len(supported), -math.inf, 0.0

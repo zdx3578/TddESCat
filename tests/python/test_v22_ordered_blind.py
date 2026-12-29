@@ -8,6 +8,24 @@ from tests.python.test_v22_ordered_revisions import material
 
 
 class BlindTests(unittest.TestCase):
+    def test_indirect_pending_reader_keeps_ancestry_across_a_second_gap(self):
+        ledger = MethodReview(7)
+        ledger.library.methods["rule"] = dict(parent=None, definition="join", arity=1)
+        pending = ledger.library.delayed
+        pending.parents = {"first": "rule", "second": None, "unused": "other"}
+        pending.gaps["second"] = dict(parent=None, dependencies=["first"], events=["a"])
+        pending.close({}, "b", True)
+        self.assertEqual(pending.parents, {"first": "rule", "second": None})
+        cut, _ = withdrawn_copy(ledger, "rule")
+        self.assertNotIn("second", cut.library.delayed.gaps)
+        pending.gaps.clear()
+        ledger.active["literal"] = dict(method=None, events=["a"], sensors=[1, 4],
+                                        dependencies=["first", "second"])
+        pending.close(ledger.active, "b", True)
+        cut, _ = withdrawn_copy(ledger, "rule")
+        self.assertNotIn("literal", cut.active)
+        self.assertIn("literal", ledger.active)
+
     def test_ancestor_erasure_includes_dependent_pending_and_confirmed_programs(self):
         a, b, d = material()
         old = MethodReview(7)

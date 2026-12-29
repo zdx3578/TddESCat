@@ -137,3 +137,69 @@ class PendingProgramPort(unittest.TestCase):
                 decision["effect_declarations"][0]["query_ref"] = "new"
             with self.subTest(case=case), self.assertRaises(ValueError):
                 self.read(args)
+
+    def companion(self):
+        args = self.example()
+        contract, decision = args[:2]
+        task = decision["task_arbitration"]
+        plan = dict(task["choice"], ready=True, unit="controlled_contrast",
+                    planning_service=dict(linked=False, binding=False))
+        leader = dict(source="endpoint", question="leader", reason="test_endpoint_transform",
+                      action=deepcopy(contract["action"]), ready=True)
+        both = sorted([leader["question"], plan["question"]])
+        task.update(choice=deepcopy(leader), candidates=[leader, plan], ready=both.copy(),
+                    served=both.copy(), ranking_ready=both.copy(), goal_ticket_question=plan["question"])
+        return args
+
+    def test_joint_read_identifies_the_served_question_without_awarding_control(self):
+        args = self.companion()
+        self.assertEqual(self.read(args), ("pending", "needs_observation"))
+        task = args[1]["task_arbitration"]
+        task["choice"]["source"] = task["candidates"][0]["source"] = "relation"
+        self.assertEqual(self.read(args), ("pending", "needs_observation"))
+
+    def test_joint_read_requires_the_exact_compatible_plan(self):
+        for case in ("ticket", "owner", "duplicate", "missing", "leader", "payment", "not_ready", "ranking",
+                     "linked", "binding", "role", "retarget", "control", "changed", "receipt", "stronger"):
+            args = self.companion()
+            contract, decision = args[:2]
+            task = decision["task_arbitration"]
+            leader, plan = task["candidates"]
+            if case == "ticket":
+                del task["goal_ticket_question"]
+            elif case == "owner":
+                task["goal_ticket_question"] = "leader"
+            elif case == "duplicate":
+                task["candidates"].append(deepcopy(plan))
+            elif case == "missing":
+                task["candidates"].pop()
+            elif case == "leader":
+                task["choice"]["question"] = "elsewhere"
+            elif case == "payment":
+                task["served"].remove("leader")
+            elif case == "not_ready":
+                plan["ready"] = False
+            elif case == "ranking":
+                task["ranking_ready"].remove(plan["question"])
+            elif case == "linked":
+                plan["planning_service"]["linked"] = True
+            elif case == "binding":
+                plan["planning_service"]["binding"] = True
+            elif case == "role":
+                plan["program_binding_scope"] = "new"
+            elif case == "retarget":
+                plan["action"] = dict(id=6, x=2, y=5)
+            elif case == "control":
+                plan["control"] = True
+            elif case == "changed":
+                leader["reason"] = "other"
+            elif case == "receipt":
+                leader["receipt_goal"] = task["choice"]["receipt_goal"] = {}
+            elif case == "stronger":
+                other = dict(plan, question="stronger", unit="nats", information=1.0)
+                task["candidates"].append(other)
+                for field in ("ranking_ready", "ready"):
+                    task[field] = sorted([*task[field], other["question"]])
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError):
+                    self.read(args)
