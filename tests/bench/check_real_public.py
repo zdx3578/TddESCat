@@ -1061,7 +1061,8 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
                     if tests:
                         experiment = "common_probe", "common_experiment"
                     else:
-                        tests = [p for p in eligible_round if "endpoint_repetition" in p]
+                        tests = [p for p in eligible_round if "endpoint_repetition" in p
+                                 or (p.get("generated_probe") or {}).get("fresh") is True]
                 if not tests and prefer_permutation:
                     tests = [p for p in eligible_round if "permutation_probe" in p]
                     if tests:

@@ -34,6 +34,7 @@ def project_exploration(offers, priority, ready, arbitration):
     def retained(p):
         return (command(p) not in resolved or p["control"] or p["source"] == "repeat_confirmation"
                 or pending_history(p)
+                or (p.get("generated_probe") or {}).get("fresh") is True
                 or any(k in p for k in ("common_probe", "endpoint_repetition", "permutation_probe",
                                         "goal_continuation", "visual_continuation")))
 

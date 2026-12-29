@@ -696,6 +696,18 @@ class Authority(unittest.TestCase):
         self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
         self.assertEqual(self.ask(3, *VALID)[0], 0)
 
+    def test_generated_source_retraction(self):
+        self.start()
+        expired = [5, 1, 172, 173, 0, 0, 0]
+        self.assertEqual(self.ask(2, TICKET), [1, 3, 0])
+        for i, bad in ((0, 6), (1, 2), (3, 0), (4, 1), (6, 1)):
+            self.assertEqual(self.ask(3, changed(expired, i, bad))[0], 0)
+        self.assertEqual(self.ask(3, *VALID, expired), [3, 3, 4])
+        self.assertEqual(self.ask(4, ISSUE)[0], 0)
+        self.assertEqual(self.ask(2, [3, 11, 12, 48, 1]+TICKET[5:]), [1, 3, 1])
+        self.assertEqual(self.ask(3, changed(expired, 3, 172))[0], 0)
+        self.assertEqual(self.ask(3, *VALID, changed(expired, 2, 173)), [2, 3, 0])
+
     def test_transfer_retraction(self):
         self.start()
         lost = [4, 1, 172, 173, 0, 0, 0]
@@ -737,6 +749,15 @@ class Authority(unittest.TestCase):
 
 
 class QualificationAudit(unittest.TestCase):
+    def test_generated_read_right(self):
+        route = dict(reads=["a", "b"], scope=digest(["a", "b"]))
+        ticket = dict(task_arbitration={}, generated_route=route)
+        self.assertEqual(rights(ticket), [dict(kind=5, scope=None, version=route["scope"], count=0)])
+        for reads in (["b"], ["b", "a"], ["a", "b", "b"]):
+            route["reads"] = reads
+            with self.assertRaises(ValueError):
+                rights(ticket)
+
     def test_transfer_right(self):
         transfer = dict(version=2, active="active", archived=["a", "b"])
         ticket = dict(task_arbitration={}, adjacent_effect=dict(transport=transfer))

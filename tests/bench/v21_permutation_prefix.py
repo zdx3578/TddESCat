@@ -48,7 +48,8 @@ def census(public):
                                and p["root_consequence"]["guaranteed"] < arb["remaining_actions"])
             if not branches and not any(p["question"] in independent and
                                         (p["control"] or p["source"] == "repeat_confirmation") for p in offers):
-                independent.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
+                independent.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p
+                            or (p.get("generated_probe") or {}).get("fresh") is True)
                 independent.update(p["question"] for p in offers if "operational_probe" in p
                                 and p["operational_probe"]["priority"][0] == 1)
             else:

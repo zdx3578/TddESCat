@@ -83,7 +83,7 @@ function frozen_front(admissible,priority,service_ready,offers,grouped,compariso
                     tests=filter(p->hasproperty(p,:common_probe),eligible_round)
                     common_experiment=!isempty(tests)
                 end
-                isempty(tests) && (tests=filter(p->hasproperty(p,:endpoint_repetition),eligible_round))
+                isempty(tests) && (tests=filter(fresh_measurement,eligible_round))
                 if isempty(tests) && get(comparison_inputs,:permutation_experiments,true)
                     tests=filter(p->hasproperty(p,:permutation_probe),eligible_round)
                     permutation_experiment=!isempty(tests)

@@ -17,7 +17,7 @@ const COGNITIVE_TYPES = let
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
-        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal InterventionMemory RelationSample RelationAgenda RelationProducer
+        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal GeneratedRouteJournal InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch SlotSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
@@ -1847,6 +1847,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
+            haskey(record,"generated_route")==haskey(ticket.decision_record,"generated_route") &&
+                get(record,"generated_route",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_route",nothing))) ||
+                error("Changed frozen generated route")
             haskey(record,"adjacent_effect")==haskey(ticket.decision_record,"adjacent_effect") &&
                 get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket.decision_record,"adjacent_effect",nothing))) ||
                 error("Changed frozen adjacent public effect")
