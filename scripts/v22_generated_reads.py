@@ -349,6 +349,41 @@ class Prefix:
                     yield dict(id=digest([sites, phase, prior, value]), phase=phase, members=points(self.width, sites),
                                prior=prior, value=value, sources=sorted(self.samples[i].event for i in active))
 
+    def impacts(self, issue):
+        """Delete one actual guard and re-enable every admissible alias and key.
+
+        Store one raw witness per observed outcome class, with a multiplicity.
+        Every individual deletion is retained in the signed source row.
+        """
+        witnesses = {}
+        for ordinal, row in enumerate(issue["rows"], 1):
+            proof = row["conditions"]
+            if row["status"] != "known" or not proof["keys"]:
+                continue
+            primary = proof["keys"][0]
+            left = self.samples[row["support"][0]-1]
+            for guard, old in proof["witnesses"][0]:
+                lag, slot, value = proof["guards"][guard-1]
+                right = self.samples[old-1]
+                site = row["sites"][0]
+                a, b = left.edits.get(site, 0), right.edits.get(site, 0)
+                require(guard in primary and a != b, "missing deletion conflict")
+                aliases = proof["aliases"][guard-1]
+                substitute = next((k for k in proof["keys"] if guard not in k), None)
+                alternative = "alias" if len(aliases) > 1 else "key" if substitute is not None else None
+                difference = "domain" if left.prior[site-1] != right.prior[site-1] else "output"
+                direct_collision = left.command == right.command and np.array_equal(left.prior, right.prior)
+                kind = "command" if not slot else "pixel" if slot > 0 else "ordered"
+                profile = (kind, lag, alternative, difference, direct_collision)
+                if profile not in witnesses:
+                    witnesses[profile] = dict(row=ordinal, guard=guard, id=row["id"], kind=kind, lag=lag,
+                                              value=value, slot=slot, source=left.event, conflict=right.event,
+                                              replacement=alternative, alternative=substitute,
+                                              alias=aliases[1] if len(aliases) > 1 else None,
+                                              loss=difference, direct_collision=direct_collision, count=0)
+                witnesses[profile]["count"] += 1
+        return list(witnesses.values())
+
     def verify_rows(self, issue, counts):
         repairs, ports, touched = [], set(), 0
         groups = list(self.groups())
@@ -586,6 +621,7 @@ class GeneratedReadAudit:
         repairs = prefix.verify_rows(issue, counts)
         carry = revisit(prefix, self.waiting, issue)
         predictions = prefix.predictions()
+        impacts = prefix.impacts(issue)
         announced = feedback_plan(prefix, self.feedback)
         require(announced == issue["feedback"], "changed correction or suppressed notice")
         # The current response is not used before all predictions are reconstructed.
@@ -633,9 +669,11 @@ class GeneratedReadAudit:
         changes = [dict(id=r["id"], conflict=r["conflict"], added=r["added"], consumed=r["id"] in paid)
                    for r in result["repairs"]]
         feedback = expected["feedback"]
-        counts.update(received=len(feedback["received"]), processed=len(feedback["processed"]),
+        counts.update(essential=sum(i["count"] for i in impacts if i["replacement"] is None),
+                      replaced=sum(i["count"] for i in impacts if i["replacement"] is not None),
+                      received=len(feedback["received"]), processed=len(feedback["processed"]),
                       used_again=len(feedback["reused"]), pending_feedback=feedback["waiting"],
                       revised_gain=sum(t["improved"] for t in feedback["reused"]),
                       revised_loss=sum(t["regressed"] for t in feedback["reused"]))
         return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
-                    changes=changes, feedback=feedback, registered=len(self.registered))
+                    changes=changes, feedback=feedback, impacts=impacts, registered=len(self.registered))
