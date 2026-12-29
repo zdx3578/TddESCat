@@ -11,7 +11,7 @@ from struct import iter_unpack
 
 from scripts.v14_public_prefix import committed_action_verdicts, inspect_ledger_work, public_blob
 from scripts.v18_numeric_cover import require, required_singletons, singleton_guard_columns, term_proofs
-from scripts.v19_cognitive_pages import decoded_page
+from scripts.v19_cognitive_pages import IndexedPage, decoded_page
 from tests.bench.v14_numeric_process import digest
 
 
@@ -49,8 +49,9 @@ def digest_column(owner, n, blob):
 
 class DispatchGraph:
     """Read just the supported scalar data shapes. Never restore or execute Julia objects."""
-    def __init__(self, graph, blob):
+    def __init__(self, graph, blob, *, indexed=False):
         self.blob = blob
+        self.indexed = indexed
         self.root, self.size, self.width = graph["root"], graph["nodes"], graph["page_size"]
         self.directory = graph["pages"]
         require(type(self.size) is int and self.size > 0 and self.width in (128, 1024) and
@@ -73,8 +74,8 @@ class DispatchGraph:
         number = ref[1]
         page, slot = divmod(number - 1, self.width)
         if page not in self.pages:
-            rows = decoded_page(self.directory[page], self.blob, self.blocks)
-            require(isinstance(rows, list) and len(rows) == min(self.width, self.size - page * self.width),
+            rows = decoded_page(self.directory[page], self.blob, self.blocks, indexed=self.indexed)
+            require(isinstance(rows, (list, IndexedPage)) and len(rows) == min(self.width, self.size - page * self.width),
                     "Wrong dispatch page length")
             self.pages[page] = rows
             self.visited.add(page)
