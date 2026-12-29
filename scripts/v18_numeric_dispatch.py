@@ -127,14 +127,23 @@ class DispatchGraph:
         require(isinstance(items, list) and dims == [len(items)], "Expected a dispatch vector")
         return items
 
-    def named(self, ref):
-        _, keys, items = self.node(ref, "named")
+    def _field_names(self, keys):
         if len(keys) == 2 and keys[0] == "ref" and type(keys[1]) is int:
             names = self.node(keys, "tuple")[1]
             require(all(v[0] == "symbol" for v in names), "Invalid dispatch field names")
-            keys = [v[1] for v in names]
-        require(len(keys) == len(items) == len(set(keys)) and all(isinstance(k, str) for k in keys),
+            keys = tuple(v[1] for v in names)
+        require(len(keys) == len(set(keys)) and all(isinstance(k, str) for k in keys),
                 "Changed named tuple in dispatch")
+        return keys
+
+    def _named_columns(self, ref):
+        _, keys, items = self.node(ref, "named")
+        keys = self._field_names(keys)
+        require(len(keys) == len(items), "Changed named tuple in dispatch")
+        return keys, items
+
+    def named(self, ref):
+        keys, items = self._named_columns(ref)
         return dict(zip(keys, items, strict=True))
 
     def mapping(self, ref):
@@ -236,7 +245,10 @@ class DispatchGraph:
             self.struct(term, "ScalarProgram", 2)
         for guard in guards:
             self.node(guard, "tuple")
-        used = [0, 0, 0]
+        # The first appearance of an ordinal can extend its column by
+        # exactly one. Check all three ordinals before reading any cell.
+        n_programs, n_guards, n_suffixes = len(programs), len(guards), len(suffixes)
+        used_programs = used_guards = used_suffixes = 0
         seen = set()
         for slots, answer in zip(indices, answers, strict=True):
             if type(answer) is int:
@@ -247,17 +259,25 @@ class DispatchGraph:
                 require(isinstance(answer, list) and len(answer) == 2 and answer[0] == "ref"
                         and type(answer[1]) is int and 0 < answer[1] <= self.size, "Invalid answer reference")
             require(isinstance(slots, list) and len(slots) == 3, "Invalid scalar claim row")
-            for j, k in enumerate(slots):
-                require(type(k) is int and 1 <= k <= min(used[j] + 1, len(block[j + 1])),
-                        "Invalid scalar claim index")
-                used[j] = max(k, used[j])
             i, j, k = slots
+            require(type(i) is type(j) is type(k) is int
+                    and 1 <= i <= n_programs and i <= used_programs + 1
+                    and 1 <= j <= n_guards and j <= used_guards + 1
+                    and 1 <= k <= n_suffixes and k <= used_suffixes + 1,
+                    "Invalid scalar claim index")
+            if i > used_programs:
+                used_programs = i
+            if j > used_guards:
+                used_guards = j
+            if k > used_suffixes:
+                used_suffixes = k
             term, guard = programs[i - 1], guards[j - 1]
             key = (term[1], guard[1])
             require(key not in seen, "Repeated scalar claim")
             seen.add(key)
             yield term, guard, dict(answers=answer, **suffixes[k - 1])
-        require(used == list(map(len, block[1:4])) and last == len(private), "Unused scalar claim column")
+        require(used_programs == n_programs and used_guards == n_guards and used_suffixes == n_suffixes
+                and last == len(private), "Unused scalar claim column")
 
     def digest_pairs(self, ref):
         """Yield dictionary keys and value references without restoring Julia objects."""
@@ -432,11 +452,11 @@ class _GuardCovers:
     def observe(self, term, guard, claim, owner=None, identity=None):
         view = self.view
         if claim.get("numeric_cover") is not None:
-            proof = view.named(claim["numeric_cover"])
+            fields, values = view._named_columns(claim["numeric_cover"])
             if owner is None:
                 owner, identity = view.scalar_expression(term, guard, identify=self.factored)
-            require(("expression" in proof) != self.factored, "Unexpected expression layout")
-            expr = owner if self.factored else view.value(proof["expression"])
+            require(("expression" in fields) != self.factored, "Unexpected expression layout")
+            expr = owner if self.factored else view.value(dict(zip(fields, values, strict=True))["expression"])
             if not self.factored:
                 identity = digest(expr)
             if identity in self.wanted:
@@ -704,6 +724,16 @@ class _DispatchValues(DispatchGraph):
         self._scalars = {}
         self._terms = {}
         self._identities = {}
+        self._names = {}
+
+    def _field_names(self, keys):
+        # Only the immutable header of this graph is shared. Arity, layout
+        # and all applicable values are still checked for each named row.
+        if type(keys) is list and len(keys) == 2 and keys[0] == "ref" and type(keys[1]) is int:
+            if keys[1] not in self._names:
+                self._names[keys[1]] = super()._field_names(keys)
+            return self._names[keys[1]]
+        return super()._field_names(keys)
 
     def scalar_expression(self, term, guard, *, identify=True):
         # A factored claim and a count portfolio can reference the same
