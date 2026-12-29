@@ -13,6 +13,7 @@ sys.path[:0] = [str(ROOT), str(ROOT/"python/src"), str(ROOT/"scripts")]
 from scripts.v21_collect import plan, save  # noqa: E402
 from scripts.v22_forks import capture_arm, file_digest, official, read, read_arm  # noqa: E402
 from scripts.v22_generated_forks import run  # noqa: E402
+from scripts.v22_generated_routes import effect_binding as binding  # noqa: E402
 from scripts.v22_generated_routes import frozen_effects, verify_subgoal  # noqa: E402
 from scripts.v22_operational import require  # noqa: E402
 from scripts.v22_route_scope import totals  # noqa: E402
@@ -52,21 +53,6 @@ def projection(history, i, anchor, cmd):
     samples = raw_samples(history[start:i])
     frame = np.asarray(history[i-1]["response"]["frame"][-1], dtype=np.uint8)
     return samples, frame, frozen_effects(samples, frame, cmd)
-
-
-def binding(offer, table):
-    """Compare all generators on exactly the same prior, sites, phase and outcome."""
-    a = offer["effect"]
-    for b in table.values():
-        if a["phase"] != b["phase"] or a["members"] != b["members"]:
-            continue
-        errors = []
-        for slot, key in ((2, "prior"), (4, "value")):
-            if a[key] != b[key]:
-                errors.extend([slot, j, 1, 2] for j in range(1, len(a["members"])+1))
-        return dict(status="natural" if a["id"] == b["id"] and not errors else "rejected",
-                    failures=errors, missing=[])
-    return dict(status="missing")
 
 
 def assignment(seed, archive):

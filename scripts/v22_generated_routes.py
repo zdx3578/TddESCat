@@ -298,6 +298,38 @@ def inverse_image(plan, effect, frame, samples, commands, projections, prefix):
             "changed command domain, partial witnesses or preimage")
 
 
+def effect_binding(offer, table):
+    """Compare all generators on exactly the same prior, sites, phase and outcome."""
+    a = offer["effect"]
+    for b in table.values():
+        if a["phase"] != b["phase"] or a["members"] != b["members"]:
+            continue
+        errors = []
+        for slot, key in ((2, "prior"), (4, "value")):
+            if a[key] != b[key]:
+                errors.extend([slot, j, 1, 2] for j in range(1, len(a["members"])+1))
+        return dict(status="natural" if a["id"] == b["id"] and not errors else "rejected",
+                    failures=errors, missing=[])
+    return dict(status="missing")
+
+
+def binding_proof(live, before, reads, caller_admitted, frame, forecast):
+    """Recompute a binding even if a different program won the current round."""
+    if live is None:
+        return dict(status="absent")
+    past = live["event"]
+    if past != before:
+        return dict(status="expired", event=past)
+    if not set(live["sources"]) <= reads:
+        return dict(status="withdrawn", event=past)
+    if not caller_admitted:
+        return dict(status="unavailable", event=past)
+    plan = live["plan"]
+    if any(frame[y, x] != v for x, y, v in plan["wanted"]+plan["holds"]):
+        return dict(status="lost", event=past)
+    return dict(effect_binding(live, forecast()), event=past)
+
+
 class RouteReview:
     """An independent state machine. Only verified, issued events enter its history."""
 
@@ -387,6 +419,23 @@ class RouteReview:
             require(actual == expected and len(actual) == len(row["effects"]), "changed member prediction or evidence")
             projections[tuple(c)] = expected
         reads = set(decision["generated_reads"]["reads"])
+        if self.live is None:
+            require(issue.get("rebind") == {"status": "absent"}, "unopened successor binding")
+        else:
+            caller = self.live["plan"]["caller"]
+            admitted = legal(caller, frame, menu) and any(action(r["action"]) == tuple(caller)
+                                                          for r in decision["candidates"])
+
+            def projection():
+                if tuple(caller) in projections:
+                    return projections[tuple(caller)]
+                # A rejected continuation need not appear among the selected
+                # action, its removal contrast or the next proposed action.
+                focus = {x+1+y*frame.shape[1] for x, y in self.live["effect"]["members"]}
+                return frozen_effects(samples, frame, caller, prefix=prefix, focus=focus)
+
+            proof = binding_proof(self.live, before, reads, admitted, frame, projection)
+            require(issue.get("rebind") == proof, "different successor binding or omitted failed generator")
         if self.version == 2:
             self.resolutions(issue, decision, frame, samples, projections, prefix, reads)
         if offer:
@@ -579,7 +628,7 @@ class RouteReview:
                     met = all(frames[-1][y, x] == a for x, y, a in p["wanted"])
                     status = "violated" if damage else "ready" if met else "refuted"
                     if status == "ready":
-                        self.live = dict(event=event_id, sources=sorted({event_id, *p["sources"]}),
+                        self.live = dict(event=event_id, effect=paid["effect"], sources=sorted({event_id, *p["sources"]}),
                                          plan=p, target=paid["effect"]["id"], command=selected,
                                          leg=self.confirmed(issue, checks))
             if paid["kind"] == "continue":
