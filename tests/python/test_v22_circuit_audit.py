@@ -101,8 +101,67 @@ for full in (False,True):
             expected=enumerated(*args,**kw)
         actual=enumerated(*args,**kw)
         compare(actual,expected)
-# An impossible indicator cell still has a checked numeric value.
+        with (patch.object(audit,"factor_large_domain",return_value=True),
+              patch.object(Mixture,"integrated",side_effect=AssertionError("unexpected solver marginal"))):
+            compare(enumerated(*args,**kw),expected)
+# The exact distributive calculation also supplies event updates and
+# repeated predictions, even if some outcomes are structurally impossible.
+post["policy"]=dict(min_ess=1,max_probability_mcse=1.,max_rhat=20.)
+for obs in ([4,2,0,None,None],[None,7,None,None,None]):
+    args=art,post,obs,[4,3],[1]
+    for observed in ([2,4],[0]):
+        options=dict(event_cells=observed,repeat_prediction=True,verify_full_mass=True)
+        baseline=enumerated(*args,**options)
+        with patch.object(audit,"factor_large_domain",return_value=True):
+            compare(enumerated(*args,**options),baseline)
+# With 2^39 assignments, an unobserved independent axis has total mass 1.
+# The last physical input is fixed by an indicator, rather than by the
+# solver's reported support. Two targets in reverse order, one shared
+# family, and two competing product terms exercise both circuit laws.
+wide=[2]*40
+shared=dict(kind="shared",id="context",child=seq(*[atom(i) for i in range(1,39)]))
+shape=add(seq(atom(0),shared,point(39,0)),seq(atom(0),shared,point(39,0)))
+m=Mixture(wide,2,shape)
+table=m.artifact()
+layout=[]
+size=0
+for name,t in m.compiled.named_parameters():
+    if t.requires_grad:
+        size+=t[..., :-1].numel()
+        layout.append(dict(parameter=name,reference=t.shape[-1]-1,shape=list(t.shape)))
+widepost=dict(layout=layout,chains=[dict(draws=[[0.]*size for _ in range(n)]) for n in (3,4)])
+args=table,widepost,[1]+[None]*39,[39,1],[0]
+with (patch.object(Mixture,"log_mass",side_effect=AssertionError("expanded complete product")),
+      patch.object(Mixture,"integrated",side_effect=AssertionError("called production integral"))):
+    row=enumerated(*args,verify_full_mass=True)
+    compare(row[0],[.5,.5,0.,0.])
+    compare(row[1],0.)
+    compare(row[2],-math.log(2))
+    assert row[4]==[True,True,False,False]
+    for mutation in ("size","alias","shape","reference","omit","nan","zero"):
+        invalid=copy.deepcopy(widepost)
+        if mutation=="alias":invalid["layout"][1]=invalid["layout"][0].copy()
+        if mutation=="size":invalid["chains"][1]["draws"][0].append(0.)
+        if mutation=="shape":invalid["layout"][1]["shape"]=[2]
+        if mutation=="reference":invalid["layout"][1]["reference"]=True
+        if mutation=="omit":invalid["layout"].pop()
+        if mutation=="nan":invalid["chains"][0]["draws"][1][0]=math.nan
+        if mutation=="zero":invalid["chains"][0]["draws"][1][0]=-10000.
+        try:
+            enumerated(table,invalid,*args[2:])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted broken sample "+mutation)
+# A large uniform joint also admits an analytic conditioning check without
+# posterior draws. Both categories remain possible for every unbound axis.
 import torch
+base=Mixture([2]*20,1)
+with torch.no_grad():
+    for param in base.compiled.parameters():
+        if param.requires_grad:param.fill_(0.)
+compare(enumerated(base.artifact(),None,[None]*20,[4,2],[],verify_full_mass=True)[0],[.25]*4)
+# An impossible indicator cell still has a checked numeric value.
 x,support=audit.assignment_inputs(torch,model,art,[[1,1,0,0,1]])
 assert not support.any()
 try:
