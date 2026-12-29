@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -257,7 +257,8 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? union([before],get(get(record,"adjacent_effect",(;)),:reads,String[]),
-                get(get(record,"generated_route",(;)),:reads,String[])) :
+                get(get(record,"generated_route",(;)),:reads,String[]),
+                get(get(record,"generated_reads",(;)),:reads,String[])) :
                 prediction.payload["event_reads"],
             choice=chosen,window_history_request,window_history_wait)
 end
@@ -1614,6 +1615,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             followup=get(check_record,"control_followup",nothing),before=obs,after=resulting.observation,
             adjacent=adjacent_verdict,invention,withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
+    if haskey(decision_record,"generated_reads")
+        frozen && error("Generated reader in frozen evaluation")
+        check_record["generated_reads"]=settle_generated_reads!(knowledge.dependencies,obs,resulting.observation,
+            event,decision_record["generated_reads"])
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
+    end
     if observe_omissions
         check_record["unclaimed"]=close_observations!(knowledge,obs,resulting.observation,event,effects,
             observation_readings,decision_record,check_record)
@@ -2191,6 +2199,11 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     check_effect_permissions(index,record,action,before;context)
     check_motion_priority(index,record,withhold_priority)
     check_member_permissions(index,record,action,before;obs,known)
+    if haskey(record,"generated_reads") || haskey(record,"generated_read_version")
+        get(record,"generated_read_version",0)===GeneratedReads.VERSION &&
+            GeneratedReads.permissions(index,obs,before,action,record["generated_reads"]) ||
+            error("Missing generated reader permission")
+    end
     check_exact_permissions(index,obs,before,action,record)
     check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
 end
