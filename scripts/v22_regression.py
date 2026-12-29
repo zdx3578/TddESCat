@@ -67,7 +67,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_phase_opening.", "test_v22_phase_recovery.", "test_v22_ordered_blind.",
           "test_v22_phase_menu.", "test_v22_phase_menu_review.", "test_v22_phase_holdout.",
           "test_v22_phase_native.", "test_v22_phase_projection.", "test_v22_projection_contract.",
-          "test_v22_projection_receipts.", "test_v22_ordered_query.", "test_v22_unpaid_questions.",
+          "test_v22_projection_receipts.", "test_v22_ordered_query.", "test_v22_unpaid_questions.", "test_v22_unpaid_extension.",
           "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
           "test_v22_relation_review.", "test_v19_action_category.", "test_v22_read_applications.",

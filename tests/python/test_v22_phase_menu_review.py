@@ -3,7 +3,7 @@ from copy import deepcopy
 from unittest import TestCase
 
 from scripts.v22_phase_projection import audit_projection, settle_projection
-from tests.bench.v22_phase_menu_review import enroll, verify_claim, verify_payment
+from tests.bench.v22_phase_menu_review import enroll, example, verify_claim, verify_payment
 from tests.bench.v22_phase_projection import prepare, settle
 from tests.python.test_v22_projection_receipts import fixture, sample
 
@@ -40,3 +40,19 @@ class MenuReview(TestCase):
         paid["cells"]["raw"]["right_missing"] += 1
         self.assertRaises(ValueError, verify_payment, expected, paid)
         self.assertRaises(ValueError, verify_payment, expected, None)
+
+    def test_tuple_difference_does_not_count_unchanged_sites_or_charge_absent_frames(self):
+        prefix, original = fixture()
+        plan = prepare(prefix, original["phases"])
+        first, second = sorted(plan["rows"], key=lambda r: r["phase"])
+        first["candidate"] = first["raw"] = [5, 2]
+        second["candidate"] = second["raw"] = [5, 3]
+        event = dict(event_id="e2", before_ref="e1")
+        cases = {}
+        result = example(plan, 2, event, [[[5, 2]]], True, cases)
+        self.assertEqual(result, dict(fixed=1, unknown=1))
+        self.assertEqual(cases["fixed"]["actual"], 5)
+        self.assertIsNone(cases["unknown"]["actual"])
+        self.assertEqual(example(plan, 2, event, [[[1, 2]], [[3, 3]]], True, {}),
+                         dict(both_wrong=1, added=1))
+        self.assertEqual(example(plan, 2, event, [[[5, 2]]], False, {}), dict(boundary=2))
