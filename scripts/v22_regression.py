@@ -287,7 +287,7 @@ class Checks:
             ("v18_preservation",), ("v21_placement_effects",), ("v21_operator_monitor",), ("v22_ties",),
             ("v22_service_agenda",), ("v22_front",), ("v22_round_service",), ("v22_live_round", out/"live-round.json"),
             ("v19_cognitive_pages",), ("v19_trial_programs",),
-            ("v22_query_branches",), ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_recovery_tuples",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
+            ("v22_finite_resume",), ("v22_query_branches",), ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_recovery_tuples",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
             ("competitive_role_binding",), ("role_boundary_contrasts",),
             ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
             ("v22_commitment", out/"commitment.json", out/"unsent"),

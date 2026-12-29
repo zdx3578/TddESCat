@@ -126,6 +126,79 @@ function finite_slice(nodes,roots)
     (;code,roots=[renumber[k] for k in roots])
 end
 
+# GAP owns at most one frontier in each of the slots of ACFiniteTerms.
+# A token names a consumable native object. It is never the durable identity
+# of a search. An exact prefix can be rebuilt after a fork, eviction or restart.
+const FINITE_HOT_SLOTS=16
+finite_slot(token)=mod1(token,FINITE_HOT_SLOTS)
+finite_counts(x)=(x.total,x.covered,x.examined,x.routes,x.visited,x.attempts)
+finite_stamp(c)=response_digest((c.session,c.key,c.token,finite_counts(c)))
+
+function finite_page!(worker,sig,rows,key,work,cursor)
+    function request(token,budget)
+        budget>0 || error("Invalid finite page budget")
+        message=IOBuffer()
+        println(message,length(rows))
+        println(message,join((length(sig.sizes),length(sig.inputs),length(sig.outputs),length(sig.operations),token,budget),' '))
+        for values in (sig.sizes,sig.inputs,sig.outputs)
+            println(message,join(values,' '))
+        end
+        for op in sig.operations
+            println(message,length(op))
+            println(message,join(op,' '))
+        end
+        for row in rows
+            println(message,join(row,' '))
+        end
+        raw=NativeActionCategory.exchange(worker,message,"finite_terms")
+        length(raw)>=8 && raw[1]==1 || error("Missing finite synthesis envelope")
+        # Issuing a new handle replaces a slot even if later checks reject
+        # this response. A sibling must not forward the evicted token.
+        raw[2]>0 && delete!(worker.finite_leases,finite_slot(raw[2]))
+        raw
+    end
+
+    lock(worker.kernel.guard) do
+        session=worker.kernel.session
+        leases=worker.finite_leases
+        token=prior=0
+        if !isnothing(cursor)
+            cursor.status==:pending && cursor.key==key && cursor.token isa Int && cursor.token>0 &&
+                hasproperty(cursor,:stamp) && all(n->n isa Int && n>=0,finite_counts(cursor)) &&
+                cursor.total>=max(1,cursor.covered) && cursor.examined>=cursor.visited &&
+                cursor.stamp==finite_stamp(cursor) ||
+                error("Changed finite frontier")
+            prior=Base.Checked.checked_add(cursor.total,cursor.visited)
+            slot=finite_slot(cursor.token)
+            if cursor.session==session && get(leases,slot,nothing)==cursor.stamp
+                token=cursor.token
+                delete!(leases,slot)
+            else
+                # A domain representative and an expanded node each cost one
+                # unit. Replaying them is a distinct, metered native exchange.
+                page=request(0,prior)
+                length(page)==8 && page[2]>0 && Tuple(page[3:8])==finite_counts(cursor) ||
+                    error("Could not reproduce the frozen finite frontier")
+                token=page[2]
+            end
+        end
+        raw=request(token,work)
+        _,token,total,covered,examined,routes,visited,attempts=raw
+        total>0 && 0<=covered<=total && 0<=visited<=examined && routes>=0 && attempts>=0 ||
+            error("Inconsistent finite counts")
+        if token>0
+            length(raw)==8 && (covered==0 || visited<examined) &&
+                Base.Checked.checked_add(total,visited)==Base.Checked.checked_add(prior,work) ||
+                error("Inconsistent finite progress")
+            c=(;status=:pending,token,session,key,total,covered,examined,routes,visited,attempts)
+            stamp=finite_stamp(c)
+            leases[finite_slot(token)]=stamp
+            return (;c...,stamp)
+        end
+        raw
+    end
+end
+
 function finite_synthesis(sig,rows;work=128,cursor=nothing)
     !isempty(rows) && work isa Int && work>0 || throw(ArgumentError("Missing finite examples or work"))
     sig==finite_signature(sig.sizes,sig.inputs,sig.outputs,sig.operations;sig.available,sig.phase) ||
@@ -134,35 +207,9 @@ function finite_synthesis(sig,rows;work=128,cursor=nothing)
     foreach(r->finite_arguments(sig,r,width),rows)
     worker=NativeActionCategory.CHANNEL[]
     isnothing(worker) && error("Finite synthesis requires the live CAP process")
-    session=worker.kernel.session
-    key=response_digest((sig,rows))
-    token=0
-    if !isnothing(cursor)
-        cursor.status==:pending && cursor.session==session && cursor.key==key || error("Changed finite frontier")
-        token=cursor.token
-    end
-    request=IOBuffer()
-    println(request,length(rows))
-    println(request,join((length(sig.sizes),length(sig.inputs),length(sig.outputs),length(sig.operations),token,work),' '))
-    for values in (sig.sizes,sig.inputs,sig.outputs)
-        println(request,join(values,' '))
-    end
-    for op in sig.operations
-        println(request,length(op))
-        println(request,join(op,' '))
-    end
-    for row in rows
-        println(request,join(row,' '))
-    end
-    raw=NativeActionCategory.exchange(worker,request,"finite_terms")
-    length(raw)>=8 && raw[1]==1 || error("Missing finite synthesis envelope")
+    raw=finite_page!(worker,sig,rows,response_digest((sig,rows)),work,cursor)
+    raw isa NamedTuple && return raw
     _,token,total,covered,examined,routes,visited,attempts=raw
-    total>0 && 0<=covered<=total && 0<=visited<=examined && routes>=0 && attempts>=0 ||
-        error("Inconsistent finite counts")
-    if token>0
-        length(raw)==8 && (covered==0 || visited<examined) || error("Incomplete program released early")
-        return (;status=:pending,token,session,key,total,covered,examined,visited,attempts)
-    end
     p=length(sig.inputs)
     token==0 && covered>0 && examined==visited &&
         length(raw)==8+length(rows)+total*p+4*(examined+routes+length(sig.outputs)) ||
@@ -364,9 +411,10 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
         finite_proofs!(knowledge,id,prior.program,witnesses)
         return (;status=:reused,definition=id,question=request.question)
     end
-    session=NativeActionCategory.CHANNEL[]
+    # An older checkpoint with only a process-local token is restarted
+    # from its receipts. Never forward that token to a different CAP worker.
     prior=get(request,:pending,nothing)
-    cursor=!isnothing(prior) && !isnothing(session) && prior.session==session.kernel.session &&
+    cursor=!isnothing(prior) && hasproperty(prior,:stamp) &&
         prior.key==response_digest((sig,rows)) ? prior : nothing
     result=finite_synthesis(sig,rows;work,cursor)
     if result.status==:pending
