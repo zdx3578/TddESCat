@@ -24,6 +24,36 @@ using Test,TddESCat
         T.advance_numeric!(f,12)
         compare(f)
         snapshot=deepcopy(f)
+        @test any(c->!isnothing(get(c,:numeric_cover,nothing)),values(f.claims))
+        trial(id,output)=(;sample=(event_id=id,),effects=output)
+        backfill=Set(["align"])
+        for pending in (trial("missing",nothing),trial("p",()),trial("align",()))
+            withdraw=T.appending_numeric_row(f,pending,backfill)
+            @test !withdraw
+            @test T.refit_numeric_frontier(f;withdraw).claims==snapshot.claims
+        end
+        withdraw=T.appending_numeric_row(f,trial("extra",()),backfill)
+        @test withdraw
+        for y in (0,nothing), instance in ("g","other")
+            prior=T.refit_numeric_frontier(f)
+            early=T.refit_numeric_frontier(f;withdraw)
+            @test collect(keys(early.claims))==collect(keys(prior.claims))
+            for (k,c) in early.claims
+                @test c==T.withdraw_numeric_cover(prior.claims[k])
+                @test c.answers!==f.claims[k].answers
+            end
+            @test f.claims==snapshot.claims
+            observe(early,"extra",2,y,0,1;inst=instance)
+            observe(prior,"extra",2,y,0,1;inst=instance)
+            @test collect(early.claims)==collect(prior.claims)
+            @test early.work==prior.work && early.rows==prior.rows
+            @test f.claims==snapshot.claims && f.rows==snapshot.rows && f.work==snapshot.work
+        end
+        # An interrupted private fork has no authority to change the issuer.
+        failed=T.refit_numeric_frontier(f;withdraw)
+        first(values(failed.claims)).answers["p"]=:counterexample
+        @test_throws ArgumentError T.advance_numeric!(failed,-1)
+        @test f.claims==snapshot.claims && f.rows==snapshot.rows && f.work==snapshot.work
         fork=T.refit_numeric_frontier(f)
         @test fork.claims==f.claims
         @test all(q->fork.claims[q].answers!==f.claims[q].answers,keys(f.claims))

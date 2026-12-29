@@ -3,11 +3,13 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import unittest
+from unittest.mock import patch
 import zlib
 
 from scripts.v18_numeric_cover import term_proofs
-from scripts.v18_numeric_dispatch import (DispatchGraph, check_envelope, check_frontier, count_image_reads,
-                                         decoded_page, expected_proofs, frontier_proofs)
+from scripts.v18_numeric_dispatch import (DispatchGraph, _DispatchValues, _checked_frontier, check_count_sources,
+                                         check_envelope, check_frontier, count_image_reads, decoded_page,
+                                         expected_proofs, frontier_proofs)
 from tests.bench.v14_numeric_process import digest
 
 
@@ -117,7 +119,7 @@ class ContrastEligibility(unittest.TestCase):
     """The unconditional assessment may follow the guarded child in either encoding."""
 
     @staticmethod
-    def case(*, factored=True, marked=True, reason=None, basis=0):
+    def case(*, factored=True, marked=True, reason=None, basis=0, reader=DispatchGraph):
         nodes = []
 
         def put(row):
@@ -172,7 +174,71 @@ class ContrastEligibility(unittest.TestCase):
         types = [["type", t] for t in ("ScalarProgram", "BigInt", "ScalarFrontier", "Dict")]
         storage = {"types": json.dumps(types).encode(), "page": json.dumps(nodes).encode()}
         graph = dict(root=claims, nodes=len(nodes), page_size=1024, types="types", pages=["page"])
-        return DispatchGraph(graph, storage.__getitem__), effect, fragment, [item], scope
+        return reader(graph, storage.__getitem__), effect, fragment, [item], scope
+
+    def test_sealed_and_plain_claims_reconstruct_the_same_receipts(self):
+        for factored in (True, False):
+            for reason in (None, "incomplete_training", "shifted_visibility"):
+                with self.subTest(factored=factored, reason=reason):
+                    plain = self.case(factored=factored, reason=reason, marked=False)
+                    bound = self.case(factored=factored, reason=reason, marked=False, reader=_DispatchValues)
+                    self.assertEqual(count_image_reads(*plain[:3]), count_image_reads(*bound[:3]))
+                    self.assertEqual(check_frontier(*plain), check_frontier(*bound))
+                    for check, limit in ((check_frontier, 5), (count_image_reads, 3)):
+                        altered = self.case(factored=factored, reason=reason, reader=_DispatchValues)
+                        with self.assertRaisesRegex(ValueError, "contrast-only"):
+                            check(*altered[:limit])
+
+    def counted(self, **options):
+        args = self.case(reader=_DispatchValues, **options)
+        args[3][0].update(predicate="predicate", reads=["p", "x"], relation_reads=[])
+        sources = dict(training="p", bases=[dict(predicate="predicate", reads=["p"])])
+        return args, sources
+
+    def test_count_and_cover_observe_every_claim_in_one_expansion(self):
+        for factored in (True, False):
+            for reason in (None, "incomplete_training", "shifted_visibility"):
+                for direct in (False, True):
+                    with self.subTest(factored=factored, reason=reason, direct=direct):
+                        args, source = self.counted(factored=factored, reason=reason, marked=False)
+                        isolated = {} if direct else None
+                        portfolio, images = count_image_reads(*args[:3], singletons=isolated)
+                        count = check_count_sources("p", source["bases"], args[3], portfolio, images,
+                                                    singletons=isolated)
+                        expected = (*check_frontier(*args), count)
+                        fresh, _ = self.counted(factored=factored, reason=reason, marked=False)
+                        view = fresh[0]
+                        with patch.object(view, "scalar_claims", wraps=view.scalar_claims) as walk:
+                            result = _checked_frontier(*fresh, source_version=direct, **source)
+                        self.assertEqual(result, expected)
+                        self.assertEqual(walk.call_count, 1)
+
+    def test_combined_reader_cannot_omit_sources_late_columns_or_an_unvoted_parent(self):
+        for factored in (True, False):
+            args, source = self.counted(factored=factored, marked=False)
+            args[3][0]["reads"].pop()
+            with self.assertRaisesRegex(ValueError, "frozen predicate"):
+                _checked_frontier(*args, **source)
+            args, source = self.counted(factored=factored)
+            with self.assertRaisesRegex(ValueError, "contrast-only"):
+                _checked_frontier(*args, **source)
+            args, source = self.counted(factored=factored, marked=False)
+            args[4]["guard_covers"]["proofs"].clear()
+            with self.assertRaisesRegex(ValueError, "envelope"):
+                _checked_frontier(*args, **source)
+        args, source = self.counted(marked=False)
+        view = args[0]
+        table = view.node(view.root)
+        table[2].append(table[2][-1])
+        with self.assertRaisesRegex(ValueError, "Unused scalar claim"):
+            _checked_frontier(*args, **source)
+        self.assertFalse(view.contrasts)
+        args, source = self.counted(marked=False)
+        view = args[0]
+        table = view.node(view.root)
+        table[5][-1] = table[5][0]
+        with self.assertRaisesRegex(ValueError, "classification"):
+            _checked_frontier(*args, **source)
 
     def test_guard_does_not_bypass_parent_contrast(self):
         for factored in (True, False):
@@ -190,6 +256,81 @@ class ContrastEligibility(unittest.TestCase):
 
 
 class DispatchPageMath(unittest.TestCase):
+    def test_named_headers_are_graph_local_and_never_replace_a_row_check(self):
+        fields = ["ref", 1]
+        rows = [["tuple", [["symbol", "left"], ["symbol", "right"]]],
+                ["named", fields, [1, 2]], ["named", fields, [3, 4]],
+                ["named", fields, [5]], ["named", fields, [6, 7, 8]],
+                ["named", ["ref", True], [9, 10]], ["named", ["ref", 1.0], [11, 12]]]
+        graph = dict(root=["ref", 2], nodes=len(rows), page_size=128, types="types", pages=["page"])
+
+        def open_graph():
+            data = {"page": json.dumps(rows).encode(), "types": b"[]"}
+            return _DispatchValues(graph, data.__getitem__)
+
+        reader = open_graph()
+        first = reader.named(["ref", 2])
+        self.assertEqual(first, dict(left=1, right=2))
+        first.clear()
+        self.assertEqual(reader.named(["ref", 3]), dict(left=3, right=4))
+        self.assertEqual(reader.named(["ref", 2]), dict(left=1, right=2))
+        self.assertEqual(reader._names, {1: ("left", "right")})
+        for pos in range(4, 8):
+            with self.assertRaises(ValueError):
+                reader.named(["ref", pos])
+        rows[0][1].reverse()
+        self.assertEqual(open_graph().named(["ref", 2]), dict(right=1, left=2))
+        for invalid in (["symbol", "right"], ["symbol", 0], ["text", "left"]):
+            rows[0][1][1] = invalid
+            broken = open_graph()
+            with self.assertRaises(ValueError):
+                broken.named(["ref", 2])
+            self.assertEqual(broken._names, {})
+
+    def test_scalar_claims_check_all_ordinals_and_first_appearance_before_publishing(self):
+        def ref(i):
+            return ["ref", i]
+
+        slots = [[i, j, min(i, 3)] for i in range(1, 9) for j in range(1, 5)]
+        block = ["scalar_claims", list(map(ref, range(2, 10))), list(map(ref, range(10, 14))),
+                 list(map(ref, range(14, 17))), slots, [ref(17)] * len(slots)]
+        rows = [block] + [["struct", 1, [str(i), ref(10)]] for i in range(8)]
+        rows += [["tuple", [i]] for i in range(4)]
+        rows += [["named", [], []], ["named", ["cover_only"], [True]],
+                 ["named", ["cover_only"], [False]], ["answer_map", ref(10)]]
+        graph = dict(root=ref(1), nodes=len(rows), page_size=128, types="types", pages=["p"])
+
+        def open_graph(table, reader=_DispatchValues):
+            data = {"p": json.dumps([table, *rows[1:]]).encode(), "types": b'[["type","ScalarProgram"]]'}
+            return reader(graph, data.__getitem__)
+
+        expected = list(open_graph(block, DispatchGraph).scalar_claims(ref(1)))
+        self.assertEqual(len(expected), 32)
+        self.assertEqual(expected, list(open_graph(block).scalar_claims(ref(1))))
+        for pos in (0, 15, 31):
+            for col in range(3):
+                for invalid in (False, True, float(slots[pos][col]), 0, -1, len(block[col + 1]) + 1):
+                    bad = deepcopy(block)
+                    bad[4][pos][col] = invalid
+                    view = open_graph(bad)
+                    with self.subTest(pos=pos, column=col, value=invalid), self.assertRaisesRegex(
+                            ValueError, "Invalid scalar claim index"):
+                        list(view.scalar_claims(ref(1)))
+                    self.assertNotIn(1, view.contrasts)
+        for col in range(3):
+            jump = deepcopy(block)
+            jump[4][0][col] = 2
+            with self.assertRaisesRegex(ValueError, "Invalid scalar claim index"):
+                list(open_graph(jump).scalar_claims(ref(1)))
+            unused = deepcopy(block)
+            unused[col + 1].append(unused[col + 1][0])
+            with self.assertRaisesRegex(ValueError, "Unused scalar claim column"):
+                list(open_graph(unused).scalar_claims(ref(1)))
+        duplicate = deepcopy(block)
+        duplicate[4][-1] = slots[0]
+        with self.assertRaisesRegex(ValueError, "Repeated scalar claim"):
+            list(open_graph(duplicate).scalar_claims(ref(1)))
+
     def test_scalar_claim_palettes_and_answer_identity(self):
         def view(rows):
             storage = {"types": b'[["type","ScalarProgram"],["type","BigInt"]]', "page": json.dumps(rows).encode()}
@@ -338,6 +479,73 @@ class DispatchPageMath(unittest.TestCase):
         for bad in (0, True, -1, 130):
             with self.assertRaises(ValueError):
                 reader.node(["ref", bad])
+
+    def test_private_scalar_values_bind_one_graph_and_depth_without_shared_exports(self):
+        from scripts.v14_public_prefix import _copy_json_tree
+
+        root = ["ref", 2]
+        child = ["ref", 1]
+        nodes = [["tuple", [7, ["symbol", "before"]]], ["named", ["left", "right"], [child, child]]]
+        graph = dict(root=root, nodes=len(nodes), page_size=128, types="types", pages=["part"])
+        storage = {"types": b"[]", "part": json.dumps(nodes).encode()}
+        original = DispatchGraph(graph, storage.__getitem__)
+        bound = _DispatchValues(graph, storage.__getitem__)
+        value = bound.value(root)
+        self.assertEqual(value, original.value(root))
+        self.assertIs(value["left"], value["right"])
+        self.assertEqual(len(bound._scalars), 2)
+        # One row may cite the same datum in two positions, or a second
+        # scope may cite the first row. Every exported occurrence is fresh.
+        first, second = _copy_json_tree([value, value])
+        first["left"].append("changed")
+        self.assertEqual(first["right"], [7, "before"])
+        self.assertEqual(second, value)
+        self.assertEqual(bound.value(root), original.value(root))
+        for atom in (["ref", True], ["ref", 1.0], ["ref", 1, 2], ["foreign", 1]):
+            with self.assertRaises(ValueError):
+                bound.value(atom, 1)
+        with self.assertRaisesRegex(ValueError, "Invalid nested"):
+            bound.value(root, 23)
+        storage["part"] = json.dumps([["tuple", [8]], nodes[1]]).encode()
+        self.assertEqual(_DispatchValues(graph, storage.__getitem__).value(root)["left"], [8])
+        del storage["part"]
+        with self.assertRaises(KeyError):
+            _DispatchValues(graph, storage.__getitem__).value(root)
+
+    def test_recursive_failure_cannot_publish_a_partial_scalar(self):
+        graph = dict(root=["ref", 1], nodes=1, page_size=128, types="types", pages=["loop"])
+        data = {"types": b"[]", "loop": b'[["tuple",[["ref",1]]]]'}
+        reader = _DispatchValues(graph, data.__getitem__)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "Invalid nested"):
+                reader.value(graph["root"])
+        self.assertEqual(reader._scalars, {})
+
+    def test_identity_reuses_only_equal_program_syntax_and_one_frozen_guard(self):
+        def ref(i):
+            return ["ref", i]
+
+        nodes = [["tuple", ["x", "y"]], ["tuple", ["y", "x"]], ["tuple", [True]], ["tuple", [1]],
+                 ["tuple", [ref(3)]], ["tuple", [ref(4)]]]
+        for p in (1, 1, 2, 3, 4):
+            nodes.append(["struct", 1, [0, ref(p)]])
+        graph = dict(root=ref(7), nodes=len(nodes), page_size=128, types="types", pages=["part"])
+        data = {"types": b'[["type","ScalarProgram"]]', "part": json.dumps(nodes).encode()}
+        reader = _DispatchValues(graph, data.__getitem__)
+        expected = DispatchGraph(graph, data.__getitem__)
+        keys = []
+        for t, g in [(7, 5), (8, 5), (9, 5), (7, 6), (10, 5), (11, 5)]:
+            owner, key = reader.scalar_expression(ref(t), ref(g))
+            self.assertEqual((owner, key), expected.scalar_expression(ref(t), ref(g)))
+            self.assertEqual(key, digest(owner))
+            keys.append(key)
+        self.assertEqual(keys[0], keys[1])
+        self.assertEqual(len(set(keys)), 5)
+        self.assertEqual(len(reader._identities), 3)
+        self.assertIsNone(reader.scalar_expression(ref(7), ref(5), identify=False)[1])
+        for term, guard in [(ref(7.0), ref(5)), (ref(7), ref(5.0)), (ref(7), ["other", 5])]:
+            with self.assertRaises(ValueError):
+                reader.scalar_expression(term, guard)
 
     def test_mixed_chunks_are_bound_to_their_exact_page(self):
         left, right = b'[["tuple",', b'[1,2,3]]]'

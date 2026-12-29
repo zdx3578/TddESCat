@@ -137,8 +137,17 @@ def _repeated(item):
     return rf"\[{item}(?:,{item})*+\]"
 
 
+# The legacy row stores one reference vector. In a factored row the first
+# three vectors describe programs, guards and suffixes, followed by index
+# triples, answers and an optional private answer table. Syntax only: the
+# dispatch reader still checks every referenced column and ordinal on use.
+_REFS = _repeated(_REFERENCE)
+_ORDINALS = _repeated(rf"\[{_POSITIVE},{_POSITIVE},{_POSITIVE}\]")
+_ANSWERS = _repeated(rf"(?:{_POSITIVE}|{_REFERENCE})")
+_CLAIMS = rf'\["scalar_claims",{_REFS}(?:,{_REFS},{_REFS},{_ORDINALS},{_ANSWERS}(?:,{_REFS})?)?\]'
+
 _PACKED = re.compile(
-    r'\["scalar_claims",' + _repeated(_REFERENCE) + r'\]|'
+    _CLAIMS + r'|'
     r'\["scalar_work",' + _repeated(rf"\[{_REFERENCE},{_REFERENCE}\]") + r'\]|'
     rf'\["dict",{_POSITIVE},' + _repeated(rf"\[{_ASCII},{_REFERENCE}\]") + r'\]'
 )

@@ -134,19 +134,36 @@ def numeric_port_role(scope, frame, groups):
     return dict(kind=family,instance=scope["instance"],support=support,template=template)
 
 
-def numeric_role_template(name, role):
+class RoleTemplateDigests:
+    """Reuse only exact integer triples and their port within one numerical dispatch."""
+
+    def __init__(self):
+        self._keys = {}
+
+    def identity(self, port, template):
+        if type(port) is not int or not all(len(cell) == 3 and type(cell[0]) is type(cell[1]) is
+                                             type(cell[2]) is int for cell in template):
+            return digest([port, template])
+        key = port, template
+        if key not in self._keys:
+            self._keys[key] = digest([port, template])
+        return self._keys[key]
+
+
+def numeric_role_template(name, role, *, digests=None):
     if (not isinstance(role, dict) or "members" in role or not isinstance(role.get("parent"), str)
             or not role["parent"] or type(role.get("port")) is not int or role["port"] < 1
             or not role.get("template")):
         raise ValueError("Numeric input lacks a published whole-component role")
     template = tuple(map(tuple, role["template"]))
-    expected = "definition-role/" + role["parent"] + "/" + digest([role["port"], template])
+    key = digest([role["port"], template]) if digests is None else digests.identity(role["port"], template)
+    expected = "definition-role/" + role["parent"] + "/" + key
     if name != expected:
         raise ValueError("Published source role refers to different geometry")
     return template
 
 
-def read_state(scope, frame, groups, action, previous_action):
+def read_state(scope, frame, groups, action, previous_action, *, role_digests=None):
     v, members = scoped_read(scope, frame, groups)
     features = {"command": action["id"], "role-members": len(members)}
     slots = {}
@@ -182,7 +199,7 @@ def read_state(scope, frame, groups, action, previous_action):
     if language and not isinstance(groups, ComponentIndex):
         groups = ComponentIndex(groups)
     for name, role in language.items():
-        template = numeric_role_template(name, role)
+        template = numeric_role_template(name, role, digests=role_digests)
         features[name] = len(groups.matching(template))
         if scope["family"] == "count":
             slots[name] = features[name]

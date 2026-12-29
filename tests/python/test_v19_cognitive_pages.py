@@ -148,14 +148,22 @@ class CognitivePages(unittest.TestCase):
                     decoded_page(page, {"bad": invalid}.__getitem__, indexed=indexed)
 
     def test_indexed_compact_grammar_matches_full_decoder_on_single_byte_mutations(self):
+        from scripts.v19_cognitive_pages import _PACKED
+
+        refs = [["ref", 1]]
+        block = ["scalar_claims", refs, refs, refs, [[1, 1, 1], [2, 3, 4]]]
         rows = [["scalar_claims", [["ref", 22], ["ref", 14]]],
+                [*block, [*refs, *refs]],
+                [*block, [1, *refs], refs],
                 ["scalar_work", [[["ref", 1], ["ref", 7]]]],
                 ["dict", 3, [["k", ["ref", 200]]]]]
+        for row in rows:
+            self.assertIsNotNone(_PACKED.fullmatch(json.dumps(row, separators=(",", ":"))))
         raw = json.dumps(rows, separators=(",", ":")).encode()
         for i in range(len(raw)):
             for byte in b'0-,"\\[]\x01':
                 damaged = raw[:i]+bytes([byte])+raw[i+1:]
-                page = dict(codec=CODEC, bytes=len(damaged), rows=3, offset=0, chunks=["x"],
+                page = dict(codec=CODEC, bytes=len(damaged), rows=len(rows), offset=0, chunks=["x"],
                             raw_chunks=[1], sha256=sha256(damaged).hexdigest())
                 read = {"x": damaged}.__getitem__
                 try:

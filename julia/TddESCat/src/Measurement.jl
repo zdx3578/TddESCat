@@ -29,30 +29,37 @@ function scalar_children(payload)
     return diagonal-second,second
 end
 
-function scalar_value(program::ScalarProgram,x,slots=())
-    port = 0
-    function run(code)
-        if iszero(code)
-            port += 1
-            name = port <= length(program.ports) ? program.ports[port] : ""
-            value = isempty(name) ? x : slots===() ? nothing : get(slots,name,nothing)
-            return isnothing(value) ? nothing : big(value)
-        end
-        payload,tag = divrem(code-1,8)
-        tag == 0 && return iseven(payload) ? payload÷2 : -(payload÷2+1)
-        if tag <= 2
-            v = run(payload)
-            return isnothing(v) ? nothing : tag == 1 ? -v : abs(v)
-        end
-        left,right = scalar_children(payload)
-        a,b = run(left),run(right)
-        (isnothing(a) || isnothing(b)) && return nothing
-        tag == 3 && return a+b
-        tag == 4 && return a-b
-        tag == 5 && return a*b
-        return tag == 6 ? min(a,b) : max(a,b)
+# For a nonnegative code fitting Int, the largest decode payload is
+# (typemax(Int)-1)÷8. Both 8payload+1 and the triangle product in
+# scalar_children fit Int. This bound concerns only the node descriptors;
+# constants, inputs and all arithmetic results keep arbitrary precision.
+function scalar_node(program,x,slots,code,port)
+    if iszero(code)
+        port+=1
+        name=port<=length(program.ports) ? program.ports[port] : ""
+        value=isempty(name) ? x : slots===() ? nothing : get(slots,name,nothing)
+        return (isnothing(value) ? nothing : big(value),port)
     end
-    return run(program.code)
+    payload,tag=divrem(code-1,8)
+    tag==0 && return (big(iseven(payload) ? payload÷2 : -(payload÷2+1)),port)
+    if tag<=2
+        v,port=scalar_node(program,x,slots,payload,port)
+        return (isnothing(v) ? nothing : tag==1 ? -v : abs(v),port)
+    end
+    left,right=scalar_children(payload)
+    a,port=scalar_node(program,x,slots,left,port)
+    b,port=scalar_node(program,x,slots,right,port)
+    (isnothing(a) || isnothing(b)) && return (nothing,port)
+    value=tag==3 ? a+b : tag==4 ? a-b : tag==5 ? a*b : tag==6 ? min(a,b) : max(a,b)
+    return (value,port)
+end
+
+function scalar_value(program::ScalarProgram,x,slots=())
+    code=program.code
+    if 0<=code<=typemax(Int)
+        return first(scalar_node(program,x,slots,Int(code),0))
+    end
+    first(scalar_node(program,x,slots,code,0))
 end
 
 scalar_constant(n) = 1+8*(n >= 0 ? 2big(n) : -2big(n)-1)
@@ -1177,13 +1184,17 @@ end
 # claims without hashing the large program/guard keys again for assignment.
 withdraw_numeric_cover(c)=isnothing(get(c,:numeric_cover,nothing)) ? c : merge(c,(;numeric_cover=nothing))
 detach_numeric_answers(c)=merge(c,(answers=copy(c.answers),))
+detach_withdrawn_answers(c)=detach_numeric_answers(withdraw_numeric_cover(c))
 
 # Continue on a new owner just like advanced_numeric_frontier. A refit
 # can write every old answer, so detach all answer maps up front. Old
 # observations, syntax and published proofs are only read or replaced.
-function refit_numeric_frontier(source)
+# A guaranteed first append invalidates every old partition on this
+# private fork. Avoid copying the proof just to replace it with nothing.
+# The observation still performs its own withdrawal before evaluation.
+function refit_numeric_frontier(source;withdraw=false)
     f=advanced_numeric_frontier(source,0)
-    map!(detach_numeric_answers,values(f.claims))
+    map!(withdraw ? detach_withdrawn_answers : detach_numeric_answers,values(f.claims))
     return f
 end
 
