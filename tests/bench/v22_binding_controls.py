@@ -1,7 +1,8 @@
 """Offline binding controls over the same visible obligations, without dispatch authority."""
 from collections import Counter
 
-from scripts.v22_generated_methods import MethodReview, Publications, table
+from scripts.v22_generated_methods import MethodReview, Publications, observed_row, project, table
+from scripts.v22_method_clients import clients
 from scripts.v22_operational import require
 from scripts.v22_revision_gaps import Delayed, conflict_pairs, discriminate
 from tests.bench.v22_method_ancestry import answered, demand, compare
@@ -103,8 +104,8 @@ class Concrete(Immediate):
 
 class Unrestricted(MethodReview):
     """Apply the same projection extension to *every* failed direct program."""
-    def __init__(self):
-        super().__init__(2)
+    def __init__(self, version=2):
+        super().__init__(version)
         self.library = Concrete()
 
     def can_correct(self, item):
@@ -114,22 +115,28 @@ class Unrestricted(MethodReview):
 class BindingControls:
     def __init__(self, ledger):
         self.live = ledger
-        self.neutral = MethodReview(3)
-        self.neutral.library = Neutral(3)
+        self.neutral = MethodReview(ledger.version)
+        self.neutral.library = Neutral(ledger.version)
         self.live.library.probe_meter = Counter()
         self.neutral.library.probe_meter = Counter()
-        self.delayed = {label: Counter() for label in ("live", "neutral", "legacy", "eager", "concrete")}
-        self.concrete = Unrestricted()
-        self.legacy = MethodReview(2)
-        self.eager = MethodReview(2)
+        self.delayed = {k: Counter() for k in ("live", "direct", "neutral", "legacy", "eager", "concrete")}
+        version = 4 if ledger.version >= 4 else 2
+        self.concrete = Unrestricted(version)
+        self.legacy = MethodReview(ledger.version-1)
+        self.legacy.library.probe_meter = Counter()
+        self.eager = MethodReview(version)
         self.eager.library = Immediate()
+        if version >= 4:
+            self.eager.library.delayed = AllPreimages()
         self.counts = Counter()
         self.differences = {}
+        self.match = None
 
     def record(self, args, live, paid, readers):
         for label, alternative in (("legacy", self.legacy), ("eager", self.eager),
                                    ("neutral", self.neutral), ("concrete", self.concrete)):
             old = dict(alternative.active)
+            prior_frame = alternative.previous
             # Reuse pre-action image bytes before a replacement or deletion can retire them.
             gaps = dict(alternative.library.delayed.gaps)
             images = dict(alternative.library.delayed.history)
@@ -142,7 +149,14 @@ class BindingControls:
                 raw = [images[e][1] for e in gap["events"]]
                 scan_cost(raw, gap, wake["positions"], self.delayed[label])
             compared = answered(actual["uses"], old)
+            if label == "neutral":
+                self.match = compared
             c = self.counts
+            if self.live.version >= 4:
+                c[label+"_proposed"] += sum(len(t["members"]) for t in plan["calls"])
+                c[label+"_unknown"] += plan["unknown"]
+                c[label+"_shadowed"] += plan.get("skipped", 0)
+                c[label+"_competing"] += sum(len(p) > 1 for p, _ in compared.values())
             c[label+"_obligations"] += len(compared)
             c[label+"_supported"] += sum(p == {t} for p, t in compared.values())
             c[label+"_only"] += len(compared.keys()-live.keys())
@@ -154,6 +168,9 @@ class BindingControls:
                 previous, observed = compared[k]
                 require(observed == outcome, "control crossed a target payment")
                 c[label+"_changed"] += int(insist != previous)
+                if self.live.version >= 4 and insist != previous:
+                    c[label+("_improved" if insist == {outcome} else "_lost" if previous == {outcome}
+                            else "_both_wrong")] += 1
             for u in paid["uses"]:
                 if u["status"] == "unknown" or not u["method"]:
                     continue
@@ -167,10 +184,27 @@ class BindingControls:
                         witness = dict(event=args[2], sequence=args[0], member=member, id=r["id"], scope=r["scope"],
                                        purpose=r["purpose"], ports=r["ports"], events=r["events"], search=r["search"],
                                        expected=u["expected"], actual=u["actual"])
+                        if label == "neutral" and self.live.version >= 4 and r["changed"] and not r["search"]["site"]:
+                            # Change only the selected argument on the identical local conflict.
+                            # Use the real visible input, not the prediction or any new verdict.
+                            retained = (r["failure"] or {}).get("ports", [])
+                            plain = next(([*retained, pos] for pos in range(1, len(r["rows"][0]))
+                                if pos not in retained and table(r["rows"], r["target"], [*retained, pos]) is not None), None)
+                            if plain is not None:
+                                _, profile = clients(args[8], args[1], args[4], args[5])
+                                query = observed_row(args[5], member, args[4], prior_frame["command"], r, profile)
+                                original = table(r["rows"], r["target"], r["ports"])[project(query, r["ports"])]
+                                other = table(r["rows"], r["target"], plain).get(project(query, plain))
+                                require(original == u["expected"], "changed forecast on the same input")
+                                if other != original:
+                                    sign = "right" if original == u["actual"] else "wrong"
+                                    c["local_change_"+sign] += 1
+                                    witness.update(local_control=dict(ports=plain, query=query, expected=other,
+                                        rows=r["rows"], target=r["target"], generation=r["generation"]))
                         self.differences.setdefault(label+"_"+change, witness)
 
     def report(self):
         return dict(counts=dict(self.counts), immediate_work=dict(self.eager.library.work),
-                    concrete_work=dict(self.concrete.library.work),
+                    concrete_work=dict(self.concrete.library.work), legacy_work=dict(self.legacy.library.probe_meter),
                     live_work=dict(self.live.library.probe_meter), neutral_work=dict(self.neutral.library.probe_meter),
                     delayed_work={k: dict(v) for k, v in self.delayed.items()}, changes=self.differences)

@@ -114,11 +114,11 @@ function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pur
         roots=sort!(unique(String[request.events;request.groups;request.dependencies]))
         events==roots && allunique(request.groups) &&
             length(request.events)==length(request.rows)==length(request.groups) || return (;status=:missing_source)
-        if isnothing(t.parent)
-            isnothing(request.failure) || return (;status=:unbound)
+        if isnothing(request.failure)
+            isnothing(t.parent) || return (;status=:unbound)
         else
-            !isnothing(request.failure) && request.failure.parent==tasks[t.parent].definition &&
-                request.failure.program==term_shape(revision_term(old,request.ports)) || return (;status=:unbound)
+            ref=isnothing(t.parent) ? nothing : tasks[t.parent].definition
+            request.failure.parent==ref && valid_repair(request) || return (;status=:unbound)
         end
         binding=discover_arguments(revision_history(knowledge),r.body.discovery,request,frame;expand)
         isnothing(binding) && return (;status=:underdetermined)

@@ -28,9 +28,9 @@ class RevisionLinks:
                     "incorrect or simultaneous witness")
             outcome = dict(sequence=seq, event=event, inputs=inputs, expected=expected, actual=u["actual"],
                            status=u["status"], member=u["members"][0], command=plan["command"])
-            if u["status"] == "refuted" and u["method"]:
+            if u["status"] == "refuted" and (u["method"] or plan["version"] >= 4):
                 for site in u["members"]:
-                    self.refutations[event, u["method"], u["purpose"], site] = (reader, outcome)
+                    self.refutations[event, u["method"], u["purpose"], tuple(reader["events"]), site] = (reader, outcome)
             if u["status"] == "supported" and not u["method"]:
                 scope = digest(dict(reader=reader["scope"], site=outcome["member"]))
                 self.teachers.setdefault(scope, dict(reader=reader, use=outcome))
@@ -60,7 +60,7 @@ class RevisionLinks:
             if item["failure"]:
                 f = item["failure"]
                 site = item["members"][0]
-                source, old = self.refutations[f["event"], item["parent"], item["purpose"], site]
+                source, old = self.refutations[f["event"], item["parent"], item["purpose"], tuple(item["events"][:-1]), site]
                 require(source["events"] == item["events"][:-1] and f["program"] == source["program"]
                         and f["event"] == old["event"] and f["expected"] == old["expected"] != old["actual"],
                         "lost counterexample to parent")

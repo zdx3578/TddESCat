@@ -155,6 +155,9 @@ class Ancestry:
             for site in r["members"]:
                 self.resolve_failure(row, site)
             self.counts["changed_readers"] += 1
+            if review.version >= 4 and r["failure"]["parent"] is None:
+                self.counts["from_direct_failure"] += 1
+                self.counts["bound_after_direct_failure"] += int(bool(r["method"]))
         question = (r["purpose"], tuple(r["ports"]), tuple(r.get("sensors", ())))
         row["first_syntax"] = self.first_syntax.setdefault(question, seq) == seq
         if not r["method"]:
@@ -228,7 +231,7 @@ class Ancestry:
     def remember(self, label, use):
         self.witnesses.setdefault(label, use)
 
-    def outcome(self, r, u, restored):
+    def outcome(self, r, u, restored, neutral):
         c = self.counts
         self.paid_methods.add(r["method"])
         c["used"] += 1
@@ -243,6 +246,10 @@ class Ancestry:
         key = demand(r, u["member"])
         change = u["direct"]
         c["direct_"+change] += 1
+        if neutral is not None:
+            u["neutral"] = compare(neutral, key, u)
+            if u["neutral"] != "same":
+                self.remember("search_"+u["neutral"], u)
         if restored is not None:
             u["alternative"] = compare(restored, key, u)
             c["alternative_"+u["alternative"]] += 1
@@ -272,6 +279,10 @@ class Ancestry:
         c["after_third_new_case"] += int(r["rebound"] and u["first_member"])
         c["after_third_"+u["status"]] += 1
         c["after_third_direct_"+change] += 1
+        if neutral is not None:
+            c["after_third_neutral_"+u["neutral"]] += 1
+            if u["neutral"] != "same":
+                self.remember("after_third_search_"+u["neutral"], u)
         actual = [x for x in p["counterexamples"] if self.readers[x["id"]]["third"]]
         first = [x for x in actual if self.readers[x["id"]]["first_role"]]
         fresh = [x for x in actual if x["first_member"]]
@@ -288,7 +299,7 @@ class Ancestry:
             c["strict_first_role"] += int(bool(first))
             c["strict_renewed_role"] += int(r["third"])
 
-    def note(self, review, plan, paid, direct, restored=None):
+    def note(self, review, plan, paid, direct, restored=None, *, neutral=None):
         seq, event = plan["sequence"], paid["event"]
         self.sequence[event] = seq
         self.counts["events"] += 1
@@ -319,12 +330,12 @@ class Ancestry:
                          first_member=self.first_member[r["purpose"], site] == self.sequence[r["events"][1]])
                 if use["status"] == "supported":
                     self.first_payment.setdefault(rid, u)
-                elif r["method"]:
+                elif r["method"] or review.version >= 4:
                     key = event, r["method"], r["purpose"], tuple(r["events"]), site
                     require(key not in self.failures, "ambiguous counterexample attribution")
                     self.failures[key] = u
                 if r["method"]:
-                    self.outcome(r, u, restored)
+                    self.outcome(r, u, restored, neutral)
         require(not calls, "unsettled pre-action call")
         for p in paid["publications"]:
             self.publication(review, p, seq)

@@ -30,7 +30,7 @@ function witness_revision!(knowledge,history,receipt,item,plan,event,group,query
 end
 
 function revision_refutation!(knowledge,history,receipt,item,plan,event,group,query,actual,expected,members,frame)
-    isnothing(item.method) && return
+    plan.version<4 && isnothing(item.method) && return
     prior=item.ports
     failure=(;parent=item.definition,issued=2plan.sequence,settled=2plan.sequence+1,
         row=length(item.rows)+1,event,expected,ports=prior,program=term_shape(item.new))
@@ -100,11 +100,12 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
     end
 end
 
-function discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta)
+function discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta,issued=nothing)
     prev=history.previous
     prev.group==group && return
     blocked=Set{Tuple{Int,Int}}()
     for item in values(history.active),n in item.members
+        !isnothing(issued) && item.at<2plan.sequence+1 && (item.id,n) ∉ issued && continue
         item.purpose===:terminal && push!(blocked,(n,first(first(item.rows))))
     end
     clashes=Dict{Tuple,Vector{Int}}()
@@ -175,8 +176,11 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
             value==revision_at(after,n) || (delta[n]=value)
         end
         if continuous && independent && !isnothing(prev.group)
-            discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta)
-            prev.group==group || client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile)
+            # A live program whose key was unavailable cannot suppress a new
+            # obligation. Keep the old domain but reopen the uncovered one.
+            issued=plan.version>=4 ? Set((c.id,n) for c in plan.calls for n in c.members) : nothing
+            discover_revision_requests!(knowledge,history,receipt,plan,frame,after,event,group,delta,issued)
+            prev.group==group || client_requests!(knowledge,history,receipt,plan,frame,event,group,answers,profile,issued)
         end
         earlier=continuous ? prev.command : nothing
         previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers,profile)
@@ -209,6 +213,7 @@ function verify_revision_history(k,history)
             entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
             0<t.at==first(t.order)<=2history.sequence+1 && last(t.order)>0 && t.functor==method_functor(t.new,length(first(t.rows))) ||
             error("Corrupt revision reader")
+        revision_version(history)>=4 && !isnothing(t.failure) && !valid_repair(t) && error("Lost correction premise")
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)
             call=get(index.owners,t.invocation,nothing)

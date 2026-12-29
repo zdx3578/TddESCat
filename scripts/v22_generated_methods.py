@@ -102,7 +102,7 @@ def invocation(method, depth, at, reader, ports, width, result, roots, question=
 class Publications:
     def __init__(self, version=2):
         self.version = version
-        self.delayed = Delayed() if version >= 2 else None
+        self.delayed = Delayed(repair_all=version >= 4) if version >= 2 else None
         self.methods = {}
         self.pending = defaultdict(list)
         self.probe_meter = None
@@ -158,6 +158,15 @@ class Publications:
                     require(ancestor == f["parent"] and f["expected"] != a["target"][j] and
                             ref[project(a["rows"][j], f["ports"])] == f["expected"],
                             "unverified parent counterexample")
+            if self.version >= 4 and parent is None:
+                for a in (other, current):
+                    f = a["failure"]
+                    if f:
+                        ref = table(a["rows"][:-1], a["target"][:-1], f["ports"])
+                        require(f["parent"] is None and f["event"] == a["events"][-1] and
+                                f["row"] == len(a["rows"]) and f["program"] == syntax(f["ports"]) and
+                                ref[project(a["rows"][-1], f["ports"])] == f["expected"] != a["target"][-1],
+                                "unverified concrete counterexample")
             discovery = None
             if self.version >= 3:
                 discovery = binding_search.learn(other, current)
@@ -281,7 +290,7 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2, 3), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3, 4), "unsupported method protocol")
         self.version = version
         self.evidence = None
         self.checked_readers = set()
@@ -294,6 +303,7 @@ class MethodReview:
         p = self.previous
         ready = p and self.sequence+1 == sequence and p["event"] == before and cmd[0] not in (0, 7)
         calls, reads, unknown = [], set(), 0
+        occupied, skipped = set(), 0
         # Python preserves insertion order. A digest of an event or an
         # output identifier must never break a tie between demonstrations.
         for key in self.active if ready else []:
@@ -304,6 +314,10 @@ class MethodReview:
             for n in t["members"]:
                 if t["purpose"] != "terminal" and n not in (requests or {}).get((t["purpose"], t["rows"][0][0]), ()):
                     continue
+                role = (t["purpose"], t["rows"][0][0], n)
+                if self.version >= 4 and role in occupied:
+                    skipped += 1
+                    continue
                 row = observed_row(frame, n, cmd, p["command"], t, profile)
                 v = project(row, t["ports"])
                 answer = t["reference"].get(v)
@@ -311,11 +325,15 @@ class MethodReview:
                     unknown += 1
                 else:
                     cases[v].append(n)
+                    if self.version >= 4:
+                        occupied.add(role)
             for v, sites in sorted(cases.items()):
                 calls.append(dict(id=key, method=t["method"], generation=t["generation"], purpose=t["purpose"],
                                   inputs=list(v), expected=t["reference"][v], members=sites))
                 reads.update(t["events"])
         body = dict(version=self.version, before=before, command=cmd, sequence=sequence, calls=calls, unknown=unknown)
+        if self.version >= 4:
+            body["skipped"] = skipped
         if self.library.delayed:
             body["wakes"] = self.library.delayed.wake(requests, profile) if ready else []
             for w in body["wakes"]:
@@ -326,7 +344,7 @@ class MethodReview:
         return dict(body, seal=digest(body))
 
     def can_correct(self, item):
-        return bool(item["method"])
+        return self.version >= 4 or bool(item["method"])
 
     def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous, decision=None, check=None):
         require(self.sequence < sequence, "duplicate method settlement")
@@ -399,8 +417,11 @@ class MethodReview:
                 paid["withdrawn"].append(dict(id=key, members=t["members"], closed=True, cause="discontinuity"))
             self.active.clear()
         elif group and p["group"] and p["group"] != group:
+            issued_set = ({(x["id"], n) for x in plan["calls"] for n in x["members"]}
+                          if self.version >= 4 else None)
             blocked = {(n, t["rows"][0][0]) for t in self.active.values()
-                       if t["purpose"] == "terminal" for n in t["members"]}
+                       if t["purpose"] == "terminal" for n in t["members"]
+                       if issued_set is None or t["at"] == settled or (t["id"], n) in issued_set}
             clashes = defaultdict(list)
             for y, (a, b, d) in enumerate(zip(p["frame"], frame, after, strict=True)):
                 for x, (old, prior, value) in enumerate(zip(a, b, d, strict=True)):
@@ -420,7 +441,7 @@ class MethodReview:
                 def observe(n, purpose, value):
                     return (client_row(p["frame"], n, p["command"], p["earlier"], purpose, value, p["profile"]),
                             client_row(frame, n, cmd, p["command"], purpose, value, profile))
-                client.conflicts(self.library, self.active, p, answers, observe, profile, event, group, settled, paid)
+                client.conflicts(self.library, self.active, p, answers, observe, profile, event, group, settled, paid, issued_set)
         if delayed:
             delayed.close(self.active, event, eligible)
             paid["pending"] = len(delayed.gaps)

@@ -30,8 +30,10 @@ function ablate(k,frame,plan,ticket,minimum_generation)
     T.check_method_permission(probe.dependencies,new,plan.before,plan.command)
     blocked=probe.dependencies.invalid
     expected=filter(x->x.id ∉ blocked,plan.calls)
+    entries(rows)=Set((r.id,n,Tuple(r.inputs),r.expected) for r in rows for n in r.members)
+    preserved=plan.version>=4 ? issubset(entries(expected),entries(new.calls)) : new.calls==expected
     previous in blocked && child in blocked && call.id in blocked &&
-        new.calls==expected && length(expected)<length(plan.calls) ||
+        preserved && length(expected)<length(plan.calls) ||
         error("Incomplete or too broad method withdrawal")
     # Old applications do not return when an equivalent method is rebuilt.
     history=T.revision_history(probe)
@@ -39,6 +41,10 @@ function ablate(k,frame,plan,ticket,minimum_generation)
     haskey(history,:gaps) && filter!(p->first(p) ∉ blocked,history.gaps)
     summary=(;disabled,child,reader=call.id,removed=length(plan.calls)-length(expected),
         retained=length(expected),before=plan.seal,after=new.seal)
+    if plan.version>=4
+        replacements=length(setdiff(entries(new.calls),entries(expected)))
+        summary=merge(summary,(;replacements))
+    end
     (;summary,probe,plan=new)
 end
 
