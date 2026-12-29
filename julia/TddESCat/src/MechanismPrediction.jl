@@ -1693,11 +1693,11 @@ end
 # because guards, calibration and the fitted numeric frontier can change.
 const MechanismIdentityTable=ScopedReuse{ActiveMechanism,Tuple{String,String}}
 
-function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:reuse)
+function mechanism_names!(table::MechanismIdentityTable,knowledge,model;mode=:reuse,reader=nothing)
     require_scope(table)
     table.work.requests==0 && (table.binding=knowledge)
     reuse_value!(table,model;binding=knowledge,mode) do
-        (active_id(model),mechanism_digest(model))
+        ranking_names!(mode===:reuse ? reader : nothing,model)
     end
 end
 
@@ -1845,8 +1845,15 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         pending_effect_choices(knowledge.dependencies,context) : nothing
     revision_inputs=isnothing(committed_effect_refits) ? nothing : (;knowledge.query_feedback,committed=committed_effect_refits)
     versions = Dict{String,String}()
-    version(model) = get!(() -> active_id(model),versions,model.rule.id)
     digests = Dict{String,String}()
+    function version(model,reader=nothing)
+        get!(versions,model.rule.id) do
+            isnothing(reader) && return active_id(model)
+            name,meaning=ranking_names!(reader,model)
+            digests[model.rule.id]=meaning
+            name
+        end
+    end
     digest(model) = get!(() -> mechanism_digest(model),digests,model.rule.id)
     click_roles = Dict{String,NamedTuple}()
     click_bindings = IdDict{Vector{ColorCell},NamedTuple}()
@@ -1875,7 +1882,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
     function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
                              guard_components=frame_regions,identity_table=nothing,diagrams=nothing,
-                             relation_leaves=relation_leaf_cache())
+                             relation_leaves=relation_leaf_cache(),name_reader=nothing)
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
@@ -1906,7 +1913,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         for model in models
             if !isnothing(identity_table) && !haskey(versions,model.rule.id)
                 versions[model.rule.id],digests[model.rule.id]=
-                    mechanism_names!(identity_table,knowledge,model;mode=identity_mode)
+                    mechanism_names!(identity_table,knowledge,model;mode=identity_mode,reader=name_reader)
             end
             scope = model.rule.click
             trained_click = isnothing(scope) ? nothing : get!(
@@ -1914,7 +1921,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             # Only the ordinary candidate uses this meter. Hypothetical and
             # deferred evaluations keep their separate original read paths.
             cache=isnothing(shared_work) ? numeric_cache :
-                (;profiles=numeric_cache,work=shared_work,version=version(model))
+                (;profiles=numeric_cache,work=shared_work,version=version(model,name_reader))
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source,components=guard_components,numeric_cache=cache,guard_leaves_cache=relation_leaves)
@@ -1944,7 +1951,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
-                version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
+                version=version(model,name_reader),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
                 typed_control_sources=!isnothing(confirmation_groups),prediction_training,
                 project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work,required)
             isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
@@ -2110,7 +2117,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     judged = try
         diagrams=PublicSourceDiagram()
         leaves=relation_leaf_cache()
-        [project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves) for action in values.actions]
+        reader=ranking_name_inputs()
+        rows=[project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves,reader) for action in values.actions]
+        report_ranking_names!(reader)
+        rows
     finally
         partition isa GuardPartition && close(partition)
     end
