@@ -291,6 +291,22 @@ class PaidEvidence:
                 self.ledger.observe(item, "相对新颖性", "学习规则", "改善归因", "反馈闭合")
                 self.ledger.observe(item, "实际结果", status="equivalent")
 
+    def guard_feedback(self, record):
+        """Only the outcome-to-reader channel was cut. Membership was frozen."""
+        for k, v in record["counts"].items():
+            self.ledger.totals["withheld."+k] += v
+        for kind, example in record["examples"].items():
+            self.record(kind, example)
+            self.edge("实际结果", "转移语义", example, "equivalent", feedback=True)
+            self.edge("修订对象", "学习规则", example, "equivalent")
+            self.edge("知识维护", "反馈闭合", example, "equivalent")
+            self.ledger.observe(example, "反馈闭合", status="equivalent")
+            if kind.endswith("_restored"):
+                # Following fresh use the former cause has an independent
+                # substitute. Revoking either alone no longer forces failure.
+                self.edge("实际结果", "证据来源", example, "equivalent", feedback=True)
+                self.edge("证据来源", "知识维护", example, "equivalent")
+
     def finite(self, row, item, where):
         event, game = where["event"], where["game"]
         require((item["event"], item["before"]) == (event, where["before"]) and

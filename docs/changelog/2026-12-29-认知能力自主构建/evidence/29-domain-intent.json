@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "registered": "2026-12-30T06:30:25+08:00",
+  "trigger": "29-guard-signals.json",
+  "trigger_sha256": "02b3e120011b02e437f2c3e772e082e3e6e2ffbecfeb2b9f0f917d43ddf9b076",
+  "hypothesis": "A paid old conflict can be local to a different pre-action domain. It must remain a veto on that domain.",
+  "eligibility": [
+    "only a signed previously inseparable terminal reader",
+    "derive the requested position group from that caller alone",
+    "freeze the complete current command and pre-colour of every original member",
+    "both conflicting historical occurrences must fall outside that domain",
+    "at least two distinct paid matching events in one uninterrupted prefix",
+    "all events in the domain agree on every requested terminal output",
+    "unknown, ineligible, withdrawn, split or boundary never promoted to confirmed"
+  ],
+  "role": "separate prediction with no control, phase, arbitration or identity authority",
+  "masks": [
+    "retain every paid row, compare every sufficient observational subset of the two input predicates",
+    "remove each singleton while allowing all other legal proofs",
+    "withhold supporting event, return to veto domain, omit member and forge agreement",
+    "the typed eligibility contract remains mandatory even if some observational guards are redundant"
+  ],
+  "archive": {
+    "source": "V21 third published trajectory replayed with 590eab061e01505d169aa9bd96d38c8927b66ed0",
+    "game": "g50t",
+    "source_sha256": "2742bcac9cd213fdba83ccf77a855ac9337083bb5ce3099c17a89a2eaa7b4adc",
+    "signed_sha256": "a05b470eaca0f2fc2580c1db0366dd7c49372ba81955429476511d11060f31e5",
+    "diagnostic_end": 271,
+    "sequential_holdout": [272, 300],
+    "known_before": "The full archive was already audited for absence and the cause of the common conflict. Only domain-specific forecasts and their comparison are withheld.",
+    "prospective": false
+  },
+  "sdk": {
+    "game": "g50t-5849a774",
+    "new_sessions": 1,
+    "budget": 50,
+    "reset_counts": false,
+    "only_public": true,
+    "no_history_input": true,
+    "policy": "first two calls repeat the smallest shared legal direct command when possible, then minimize issued count followed by the complete lexicographic command in the current public menu",
+    "eligible_actions": [1, 2, 3, 4, 5],
+    "stop": ["terminal", "no_eligible_action", "budget"],
+    "precommit": "freeze executable before first new SDK reset, issue before response, classify and publish every attempted step",
+    "ordinary_credit": false,
+    "uses_R11_campaign": false
+  },
+  "measure": [
+    "declared groups and unique terminal positions by session",
+    "correct, incorrect, unavailable, veto, no opportunity and pending separately",
+    "same actual position versus prior-colour hold, no-response kept separate",
+    "source inspections, guard comparisons, proof size, incremental time, allocations and peak RSS"
+  ]
+}
