@@ -9,6 +9,21 @@ from tests.bench.v18_checkpoint_costs import checked_pages
 
 
 class CognitivePages(unittest.TestCase):
+    def test_an_unpaged_input_and_a_checkpoint_page_cannot_be_interchanged(self):
+        from scripts.v19_cognitive_pages import decoded_document
+
+        for data in ({"schema_version": 1, "nodes": [["named", [], []]]}, [["named", [], []]]):
+            raw = json.dumps(data).encode()
+            parts = {"a": zlib.compress(raw)}
+            for codec in ("gear-v2", "zlib-gear-v1"):
+                manifest = dict(codec=codec, chunks=["a"], bytes=len(raw), sha256=sha256(raw).hexdigest())
+                yes, no = ((decoded_document, decoded_page) if isinstance(data, dict)
+                           else (decoded_page, decoded_document))
+                self.assertEqual(yes(manifest, parts.get), data)
+                self.assertRaises(ValueError, no, manifest, parts.get)
+                self.assertRaises(ValueError, yes, dict(manifest, sha256="0"*64), parts.get)
+        self.assertRaises(ValueError, decoded_document, self.first, self.blocks.get)
+
     def setUp(self):
         self.blocks = {}
         self.reads = 0

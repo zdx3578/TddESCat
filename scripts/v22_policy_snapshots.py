@@ -2,7 +2,7 @@
 import json
 
 from scripts.v14_public_prefix import public_blob, read_public_file
-from scripts.v19_cognitive_pages import decoded_page
+from scripts.v19_cognitive_pages import decoded_document
 from scripts.v21_member_checkpoints import NamedGraph
 from scripts.v22_evidence_effects import checkpoint
 from scripts.v22_health import require
@@ -35,7 +35,7 @@ def frozen_input(public, sequence, snapshot):
     require(snapshot in sequence, "foreign policy snapshot")
     path = f"learning/policy-inputs/{snapshot}.json"
     descriptor = json.loads(read_public_file(public, path)[0])
-    source = _Input(decoded_page(descriptor, lambda ref: public_blob(public, ref)))
+    source = _Input(decoded_document(descriptor, lambda ref: public_blob(public, ref)))
     root = source.graph["root"]
     require(source.field(root, "snapshot") == snapshot, "substituted policy input")
     _, tag, agenda = source.row(source.field(root, "agenda"), "struct")

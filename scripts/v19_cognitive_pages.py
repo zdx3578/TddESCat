@@ -54,10 +54,8 @@ def restore_page_columns(rows):
     return rows
 
 
-def decoded_page(descriptor, blob, blocks=None):
-    """Cache compressed spans only within the reader of one committed graph."""
-    if isinstance(descriptor, str):
-        return restore_page_columns(json.loads(blob(descriptor)))
+def verified_payload(descriptor, blob, blocks=None):
+    """Authenticate a span before interpreting either the checkpoint or document grammar."""
     codec, parts = descriptor["codec"], descriptor["chunks"]
     raw = descriptor.get("raw_chunks", [])
     require(codec in ("gear-v2", "zlib-gear-v1", CODEC) and (not raw or codec != "zlib-gear-v1") and
@@ -80,9 +78,26 @@ def decoded_page(descriptor, blob, blocks=None):
         data = b"".join(chunk(blob, ref, i in plain) for i, ref in enumerate(parts, 1))
     require(len(data) == size and sha256(data).hexdigest() == descriptor["sha256"],
             "Cognitive dispatch page changed")
-    rows = json.loads(data)
-    if codec != CODEC:
+    return json.loads(data)
+
+
+def decoded_document(descriptor, blob):
+    """Policy inputs are whole graphs. Page columns and sparse replacements do not apply."""
+    require(isinstance(descriptor, dict) and descriptor.get("codec") in ("gear-v2", "zlib-gear-v1")
+            and "base" not in descriptor, "Invalid unpaged document descriptor")
+    document = verified_payload(descriptor, blob)
+    require(isinstance(document, dict), "Invalid unpaged document")
+    return document
+
+
+def decoded_page(descriptor, blob, blocks=None):
+    """Cache compressed spans only within the reader of one committed graph."""
+    if isinstance(descriptor, str):
+        return restore_page_columns(json.loads(blob(descriptor)))
+    rows = verified_payload(descriptor, blob, blocks)
+    if descriptor["codec"] != CODEC:
         return restore_page_columns(rows)
+    count = descriptor["rows"]
     require(isinstance(rows, list), "Invalid cognitive payload")
     if "base" not in descriptor:
         require(len(rows) == count, "Incomplete cognitive page")
