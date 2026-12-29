@@ -409,6 +409,8 @@ mutable struct RelationConstructionBank
     capabilities::Dict{String,NamedTuple}
     capability_uses::Dict{String,NamedTuple}
     capability_history::Dict{String,NamedTuple}
+    # Proven generators and their pending applications have no enumeration cursor.
+    method_tasks::Dict{String,NamedTuple}
 end
 RelationConstructionBank()=RelationConstructionBank(ntuple(
     i->fieldtype(RelationConstructionBank,i)(),Val(fieldcount(RelationConstructionBank)))...)

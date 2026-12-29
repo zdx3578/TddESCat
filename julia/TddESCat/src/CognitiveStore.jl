@@ -1137,7 +1137,11 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11)
+            elseif T===RelationConstructionBank && length(fields)==12
+                # The generator branch appended method_tasks directly after effect_failures.
+                RelationConstructionBank((unpack(v) for v in fields[1:11])...,
+                    (Dict() for _ in 1:4)...,unpack(fields[12]))
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -1844,6 +1848,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            haskey(record,"generated_methods")==haskey(ticket.decision_record,"generated_methods") &&
+                get(record,"generated_methods",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_methods",nothing))) ||
+                error("Changed frozen method applications")
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
@@ -2185,6 +2192,9 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:motion_priority_version,0)===get(expected,:motion_priority_version,0) &&
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
+    if hasproperty(run.state,:knowledge) && hasproperty(run.state.knowledge,:constructions)
+        verify_revision_tasks(run.state.knowledge)
+    end
     journal=get(run.state,:read_generation,nothing)
     get(run,:join_pair_version,0)===get(expected,:join_pair_version,0) ||
         error("Changed binary join checkpoint")

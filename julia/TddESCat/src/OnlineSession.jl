@@ -224,7 +224,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "generated_route", "self_application", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "generated_route", "self_application", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "generated_methods", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -1646,6 +1646,15 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             mark_cognitive_write!(:relations)
         end
     end
+    if haskey(decision_record,"generated_methods")
+        methods=decision_record["generated_methods"]
+        !frozen && methods.command==action_key(event["action"]) && methods.before==event["before_ref"] &&
+            methods.sequence==event["sequence"] || error("Mismatched revision receipt")
+        check_record["generated_methods"]=settle_generated_methods!(knowledge,methods,last(obs.frames),
+            last(resulting.observation.frames),event["event_id"],confirmation_group(confirmations.seen,event["event_id"]);
+            boundary=boundary.history,generated_reads=get(check_record,"generated_reads",nothing),
+            generated_route=get(check_record,"generated_route",nothing))
+    end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
@@ -2198,6 +2207,14 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
     get(record,"unclaimed_version",0)>=4 && check_role_permissions(index,arbitration.contracts)
     check_effect_permissions(index,record,action,before;context)
     check_motion_priority(index,record,withhold_priority)
+    if haskey(record,"generated_methods")
+        methods=record["generated_methods"]
+        check_method_permission(index,methods,before,action_key(action))
+        if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
+            methods==freeze_generated_methods(context.knowledge,last(obs.frames),before,methods.command,
+                methods.sequence) || error("Revision reads no longer authorized")
+        end
+    end
     check_member_permissions(index,record,action,before;obs,known)
     if haskey(record,"generated_reads") || haskey(record,"generated_read_version")
         get(record,"generated_read_version",0)===GeneratedReads.VERSION &&

@@ -1,0 +1,160 @@
+# An enduring definition and a revocable publication have different keys.
+# The same syntax learned again after losing its last proof receives a new
+# source identity. No old child or dispatch is revived by that publication.
+const REVISION_REQUIREMENTS=(:visible,:separate,:replayed)
+const REVISION_INPUTS=(:old_key,:permitted_projections)
+const REVISION_OUTPUT=:read_program
+
+function revision_article(rule,parent)
+    parents=isnothing(parent) ? String[] : [parent]
+    declare_knowledge(:program,"revision/"*rule.claim,rule.generation,rule.through,rule.definition;
+        premises=REVISION_REQUIREMENTS,inputs=REVISION_INPUTS,output=REVISION_OUTPUT,parents)
+end
+
+# Re-prove the ancestor path too. Its earliest proof may be gone even
+# when the declaration still has another independent proof. Use the new
+# evidence time; never backdate the replacement into an earlier decision.
+function revision_proof(tasks,t,invalid,events,at)
+    reason=:withdrawn
+    t.article.id in invalid && return (;status=reason)
+    for p in t.proofs
+        isdisjoint(p.support,invalid) || continue
+        if p.rule.through>=at
+            reason===:withdrawn && (reason=:chronology)
+            continue
+        elseif !isdisjoint(p.support,events)
+            reason=:overlap
+            continue
+        end
+        isnothing(t.parent) && return (;status=:live,proof=p)
+        prior=tasks[t.parent]
+        prior.article.body.acquired<t.article.body.acquired || error("Circular revision parent")
+        a=revision_proof(tasks,prior,invalid,union(events,p.support),at)
+        if a.status!==:live
+            reason=a.status
+            continue
+        end
+        r=p.rule
+        ref=a.proof.rule
+        roots=sort!(union(ref.roots,p.support))
+        through=max(ref.through,r.through)
+        claim=response_digest((;r.definition,roots,through,r.parent,r.generation))
+        rule=merge(r,(;roots,through,claim))
+        return (;status=:live,proof=merge(p,(;rule)))
+    end
+    (;status=reason)
+end
+
+function revision_publications(knowledge)
+    tasks=knowledge.constructions.method_tasks
+    invalid=knowledge.dependencies.invalid
+    list=String[id for (id,t) in tasks if t.kind===:revision_method && id ∉ invalid]
+    sort!(list;by=id->(tasks[id].article.body.acquired,id))
+end
+
+function publish_revision!(knowledge,a,b;parent=nothing)
+    index=knowledge.dependencies
+    tasks=knowledge.constructions.method_tasks
+    support=sort!(union(revision_roots_for(a),revision_roots_for(b)))
+    isdisjoint(support,index.invalid) || return (;status=:withdrawn)
+    predecessor=nothing
+    if !isnothing(parent)
+        haskey(tasks,parent) && parent ∉ index.invalid || return (;status=:withdrawn)
+        basis=revision_proof(tasks,tasks[parent],index.invalid,support,min(a.at,b.at))
+        basis.status===:live || return (;status=basis.status)
+        predecessor=basis.proof.rule
+    end
+    rule=discover_revision_method(a,b;parent=predecessor)
+    rule.status===:generated || return (;status=rule.status)
+    definition=rule.definition
+    definition in index.invalid && return (;status=:withdrawn)
+    proof=(;a,b,rule,predecessor,support)
+    live=revision_publications(knowledge)
+    prior=findfirst(id->tasks[id].definition==definition && tasks[id].parent==parent,live)
+    if isnothing(prior)
+        article=revision_article(rule,parent)
+        article.id in index.invalid && return (;status=:withdrawn)
+        id=install_knowledge!(KnowledgeAdmissions(index),article)
+        proofs=NamedTuple[proof]
+        status=:published
+    else
+        id=live[prior]
+        article=tasks[id].article
+        proofs=tasks[id].proofs
+        any(p->p.support==support,proofs) && return (;status=:duplicate,id,definition)
+        proofs=NamedTuple[proofs;proof]
+        status=:reproved
+    end
+    origin=(;kind=:knowledge_source,article,proof_paths=[p.support for p in proofs])
+    register_consumer!(index,id,origin;reads=article.body.parents)
+    id ∉ index.invalid || error("Circular revision publication")
+    tasks[id]=(;kind=:revision_method,parent,article,definition,proofs)
+    (;status,id,definition,parent,rule.generation,support,rule.claim)
+end
+
+function use_revision!(knowledge,id,old,ports,width,reader,at,events;effect=:pure)
+    tasks=knowledge.constructions.method_tasks
+    index=knowledge.dependencies
+    effect===:pure || return (;status=:unsafe)
+    !isempty(events) && allunique(events) || return (;status=:missing_source)
+    haskey(tasks,id) && id ∉ index.invalid && haskey(index.owners,id) &&
+        isdisjoint(events,index.invalid) || return (;status=:withdrawn)
+    t=tasks[id]
+    t.kind===:revision_method && t.article==index.owners[id].origin.article &&
+        t.definition ∉ index.invalid || return (;status=:withdrawn)
+    basis=revision_proof(tasks,t,index.invalid,events,at)
+    basis.status===:live || return (;status=basis.status)
+    r=basis.proof.rule
+    generated=materialize_revision(r,old,ports,width;events,withdrawn=index.invalid,at)
+    generated.status===:generated || return (;status=generated.status)
+    book=KnowledgeAdmissions(index)
+    article=t.article
+    book.latest[(:program,article.body.locator)]=article
+    query=(;old=term_shape(old),ports,width)
+    verify(q)=(;visible=body_before(r.body),separate=isdisjoint(r.roots,events),
+                replayed=t.definition==revision_definition(r.body) && verify_method_functor(generated.functor))
+    call=read_knowledge!(book,article,revision_material(r.body),query;purpose=:computation,reader,at,
+            inputs=REVISION_INPUTS,output=REVISION_OUTPUT,verify,reads=events) do _
+        term_shape(generated.term)
+    end
+    call.status===:read || return (;status=call.status)
+    (;generated...,call.receipt,claim=r.claim,definition=r.definition,generation=r.generation)
+end
+
+body_before(body)=body.phase===:before && body.effect===:pure
+
+# Restore only data. Recompute both original proofs, the parent diagnosis,
+# and the emitted syntax. A saved method never authorizes a new observation.
+function verify_revision_tasks(knowledge)
+    index=knowledge.dependencies
+    tasks=knowledge.constructions.method_tasks
+    for (id,t) in tasks
+        if t.kind===:revision_history
+            id==REVISION_HISTORY || error("Foreign revision history")
+            verify_revision_history(knowledge,t)
+            continue
+        end
+        t.kind===:revision_method || error("Unknown revision task")
+        haskey(index.owners,id) && !isempty(t.proofs) && id==t.article.id &&
+            t.article==revision_article(first(t.proofs).rule,t.parent) ||
+            error("Missing revision declaration")
+        orig=index.owners[id].origin
+        orig.kind===:knowledge_source && orig.article==t.article &&
+            orig.proof_paths==[p.support for p in t.proofs] &&
+            orig.required_reads==collect(t.article.body.parents) || error("Changed revision supports")
+        for p in t.proofs
+            if isnothing(t.parent)
+                isnothing(p.predecessor) || error("Unbound revision ancestor")
+            else
+                haskey(tasks,t.parent) && any(a->a.rule.claim==p.predecessor.claim,tasks[t.parent].proofs) &&
+                    p.predecessor.through<t.article.body.acquired || error("Lost revision ancestor")
+            end
+            r=discover_revision_method(p.a,p.b;parent=p.predecessor)
+            r.status===:generated && r.definition==t.definition==revision_definition(p.rule.body) &&
+                r.claim==p.rule.claim && p.rule.roots==r.roots &&
+                p.support==sort!(union(revision_roots_for(p.a),revision_roots_for(p.b))) ||
+                error("Unreproducible revision proof")
+        end
+    end
+    true
+end
