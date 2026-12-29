@@ -63,15 +63,21 @@ def totals(rows):
     return dict(counts=results, suppliers=dict(suppliers))
 
 
+def diagnostic_basis(public):
+    """Locate the parent game's independent report; keep all raw reads on the selected attempt."""
+    return public.parents[1]/"public" if public.parent.name == "transport-retry" else public
+
+
 def rounds(public, build, *, official=False, observer=None):
     """Reopen immutable choices. Ordinary receipts, RESET and boundaries remain separate."""
     public_contract(public, build)
     session = json.loads(read_public_file(public, "learning/session.json")[0])
-    version, game = session["common_action_version"], public.parent.name
+    basis = diagnostic_basis(public)
+    version, game = session["common_action_version"], basis.parent.name
     require(version in (56, 57) and (observer is not None) == (version == 57), "wrong signed dispatch contract")
     authority = AuthorityAudit(public) if version == 57 else None
-    diagnostic = diagnostic_report_path(public.parents[1])
-    independent = CompareMenus(public) if diagnostic.is_file() else None
+    diagnostic = diagnostic_report_path(basis.parents[1])
+    independent = CompareMenus(basis) if diagnostic.is_file() else None
     require(not official or independent, "missing independent round verification")
     service, evidence = Fairness(), Evidence()
     groups, events, resets, rows = confirmation_groups(session), {}, [], []
