@@ -96,3 +96,20 @@ using ..PhaseStreamTests: P,T,G,A,N
     end
 end
 end
+
+module PhaseRenewalTests
+using Test
+using ..PhaseStreamTests: P,G
+
+@testset "仅在已核无合法提问后回到新画面取样" begin
+    commands=Set{G.Command}([(6,2,2)])
+    pending=(;command=(6,2,3),before="origin")
+    @test P.accept_offer(pending,(6,2,3),"origin",true,false,commands)
+    @test !P.accept_offer(pending,(6,2,3),"different",true,false,commands)
+    @test !P.accept_offer(pending,(6,1,1),"origin",true,false,commands)
+    @test !P.accept_offer(nothing,(6,1,1),"origin",true,false,commands)
+    @test !P.accept_offer(nothing,(6,1,1),"origin",false,true,commands)
+    @test !P.accept_offer(nothing,(6,2,2),"origin",true,true,commands)
+    @test P.accept_offer(nothing,(6,1,1),"origin",true,true,commands)
+end
+end

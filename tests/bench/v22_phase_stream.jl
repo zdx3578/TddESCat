@@ -58,13 +58,19 @@ function probe(k,deltas,obs,ticket,receipt,event)
     (;id=r.id,owner.origin.qualified,changes)
 end
 
+function accept_offer(pending,c,before,adaptive,waiting,paid)
+    c in paid && return false
+    isnothing(pending) && return adaptive && waiting
+    pending.command==c && pending.before==before
+end
+
 function serve(native)
     knowledge=history=obs=ticket=nothing
     deltas=A.ActionFrameDiff[]
     sequence=0
     paid=Set{G.Command}()
     seeds=pending=removed=nothing
-    exhausted=false
+    exhausted=adaptive=waiting=false
     for raw in eachline(stdin)
         q=T.parse_json(raw)
         if q["op"]=="open"
@@ -74,15 +80,21 @@ function serve(native)
             obs,_=response(q["visible"],Dict("id"=>0))
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
-        elseif q["op"]=="discover"
+        elseif q["op"] in ("discover","consider")
             matching(q,("op","step"))
             isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
-                isnothing(pending) && !exhausted || error("Unpaid or repeated proposal")
-            isnothing(seeds) && (seeds=Set(s.event for s in history.samples))
+                isnothing(pending) && !exhausted && !waiting || error("Unpaid or repeated proposal")
+            if isnothing(seeds)
+                adaptive=q["op"]=="consider"
+                !adaptive || sequence==0 || error("Only a fresh reset can enter active sampling")
+                seeds=Set{String}(s.event for s in history.samples)
+            end
+            adaptive==(q["op"]=="consider") || error("Changed sampling contract")
             if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
                 pending=discover(history,paid,seeds)
             end
-            exhausted=isnothing(pending)
+            exhausted=isnothing(pending) && !adaptive
+            waiting=isnothing(pending) && adaptive
             emit((;proposal=pending))
         elseif q["op"]=="ask"
             matching(q,("op","step","command"))
@@ -90,9 +102,10 @@ function serve(native)
             isnothing(ticket) && !isnothing(history) && G.legal(c) && q["step"]==sequence+1 ||
                 error("Unordered or unbound command")
             if !isnothing(seeds)
-                !isnothing(pending) && pending.command==c && pending.before==history.before ||
+                accept_offer(pending,c,history.before,adaptive,waiting,paid) ||
                     error("Fixed or altered command after autonomous issue")
             end
+            waiting=false
             sequence+=1
             N.begin_dispatch!()
             ticket=obligations(knowledge,history,obs,c,sequence)
@@ -112,6 +125,7 @@ function serve(native)
             result=payment!(knowledge,history,obs,after,entry,ticket)
             withdrawal=probe(knowledge,deltas,obs,ticket,result.check["generated_reads"],event)
             extra=if isnothing(pending)
+                adaptive && push!(seeds,event)
                 (;)
             else
                 group=challenge_group(knowledge,deltas,obs,ticket,result.check["generated_reads"],removed)

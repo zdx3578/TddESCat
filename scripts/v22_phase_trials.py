@@ -144,14 +144,33 @@ def opening(frame, menu, budget):
     return dict(components=basis["components"], ports=len(basis["commands"]), commands=selected)
 
 
-def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0):
+def refresh(frame, menu, paid, here):
+    """A new observation may need different evidence. Never repeat an old command."""
+    if 6 not in menu:
+        return None
+    from scripts.v22_fresh_regions import seed
+    basis = seed(frame, menu)
+    remaining = set(map(tuple, basis["commands"]))-paid
+    if not remaining:
+        return None
+
+    def ranking(c):
+        distance = min(((x-c[1])**2+(y-c[2])**2 for a, x, y in here if a == 6), default=0)
+        return -distance, c
+
+    chosen = min(remaining, key=ranking)
+    return dict(components=basis["components"], ports=len(basis["commands"]), pool=len(remaining),
+                same_input=len(here), command=list(chosen))
+
+
+def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0, adaptive=False):
     fresh = log.fresh
     reads = GeneratedReadAudit(strict_regions=True)
     finite, totals, examples = FiniteAudit(), Counter(), []
     prior = state = anchor = None
     history, seeds, completed = set(), None, 0
     for n in range(1+(reset_budget or len(program))+questions):
-        if n > len(program)+questions:
+        if (adaptive and totals["autonomous"] == questions) or (not adaptive and n > len(program)+questions):
             break
         if reset_budget and 0 < n <= len(program) and (state.current[0] != "NOT_FINISHED" or 6 not in state.menu):
             totals["opening_blocked"] += 1
@@ -160,18 +179,30 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
         if n > len(program):
             if seeds is None:
                 seeds = {s.event for s in reads.samples}
-            proposed = worker(op="discover", step=n) if fresh else None
+            proposed = worker(op="consider" if adaptive else "discover", step=n) if fresh else None
             proposal = log.record(n, "proposal", proposed)["proposal"]
             expected_choice = None
             if 6 in state.menu and state.current[0] == "NOT_FINISHED":
                 expected_choice = discover(reads.samples, np.asarray(prior["frame"][-1], dtype=np.uint8),
                                            history, seeds)
             require(digest(proposal) == digest(expected_choice), "invented question, cause or ranking")
-            if proposal is None:
+            if proposal is not None:
+                cmd = proposal["command"]
+                require(tuple(cmd) not in history and proposal["before"] == anchor, "reused or late command")
+            elif adaptive and len(seeds) < reset_budget and state.current[0] == "NOT_FINISHED":
+                frame = prior["frame"][-1]
+                current = np.asarray(frame, dtype=np.uint8).ravel()
+                here = {tuple(s.command) for s in reads.samples if np.array_equal(s.prior, current)}
+                sample = refresh(frame, state.menu, history, here)
+                require(digest(log.record(n, "sample", sample)) == digest(sample), "changed sampling opportunity")
+                if not sample:
+                    totals["no_port"] += 1
+                    break
+                cmd = sample["command"]
+                totals["resampled" if totals["autonomous"] else "initial"] += 1
+            else:
                 totals["exhausted"] += 1
                 break
-            cmd = proposal["command"]
-            require(tuple(cmd) not in history and proposal["before"] == anchor, "reused or late command")
         else:
             cmd = program[n-1] if n else list(RESET)
         question = Issue(n, tuple(cmd), {})
@@ -210,7 +241,7 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
         visible = dict(game_id="anonymous", guid="episode", **reply)
         if not n:
             require(row == dict(anchor=ref, native=initial), "changed native contract")
-            if reset_budget:
+            if reset_budget and not adaptive:
                 sample = opening(reply["frame"][-1], state.menu, reset_budget)
                 require(digest(log.record(n, "sample", sample)) == digest(sample), "unbound opening schedule")
                 program = sample["commands"]
@@ -226,6 +257,8 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
                           finite_uses=len(capability["uses"]), legacy_uses=result["counts"]["uses"])
             totals.update({k: v for k, v in result["counts"].items() if k.startswith("region_")})
             challenge(prefix, plan, check["generated_reads"], row["withdrawal"], totals)
+            if adaptive and proposal is None:
+                seeds.add(ref)
             history.add(tuple(cmd))
             completed += 1
             require(("group" in row) == bool(proposal), "missing or extra class withdrawal")
@@ -274,13 +307,16 @@ def stimulus(game, through, questions, prefix_ticket):
     return prefix_ticket, seed["commands"], dict(questions=questions, proposal_version=1)
 
 
-def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None, from_reset=False):
+def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None, from_reset=False,
+            adaptive=False):
+    require(not adaptive or from_reset, "adaptive sampling must start at reset")
     fresh = worker is not None
     if from_reset:
         require(type(through) is int and through > 0 and type(questions) is int and questions > 0 and
                 prefix_ticket is None, "historical stimulus or missing reset budget")
         source, program = None, []
-        extension = dict(questions=questions, proposal_version=1, opening_version=1, opening_budget=through)
+        extension = dict(questions=questions, proposal_version=1, opening_version=2 if adaptive else 1,
+                         opening_budget=through)
     else:
         source, program, extension = stimulus(game, through, questions, prefix_ticket)
     manifest = out/"intent.json"
@@ -295,7 +331,7 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
     path = out/"paid.jsonl.gz"
     with gzip.open(path, "xb" if fresh else "rb", compresslevel=3) as raw:
         summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions,
-                       reset_budget=through if from_reset else 0)
+                       reset_budget=through if from_reset else 0, adaptive=adaptive)
     require(file_digest(manifest) == stamp and (not source or file_digest(source) == intent["source"]),
             "changed fixed stimulus")
     result = dict(producer=producer, game=game, authority=False, ordinary_credit=False, intent=stamp,
@@ -304,7 +340,7 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
     return result
 
 
-def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False):
+def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False, adaptive=False):
     from scripts.v22_acceptance import plan, verify_bundle
     games, bundle = plan()
     verify_bundle(bundle, games)
@@ -313,7 +349,7 @@ def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False
     out.mkdir(parents=True)
     with native(out) as worker:
         return collect(game, through, out, worker, PublicSDK(bundle, out/"sdk"),
-                       questions=questions, prefix_ticket=prefix_ticket, from_reset=from_reset)
+                       questions=questions, prefix_ticket=prefix_ticket, from_reset=from_reset, adaptive=adaptive)
 
 
 if __name__ == "__main__":
@@ -324,9 +360,10 @@ if __name__ == "__main__":
     parser.add_argument("--questions", type=int, default=0)
     parser.add_argument("--prefix-ticket", type=Path)
     parser.add_argument("--from-reset", action="store_true", help="derive initial commands from the public opening")
+    parser.add_argument("--adaptive", action="store_true", help="take a new sample only when no question is open")
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args()
     operation = collect if args.inspect else run
     result = operation(args.game, args.through, args.output, questions=args.questions,
-                       prefix_ticket=args.prefix_ticket, from_reset=args.from_reset)
+                       prefix_ticket=args.prefix_ticket, from_reset=args.from_reset, adaptive=args.adaptive)
     print(json.dumps(result["totals"], ensure_ascii=False, sort_keys=True))
