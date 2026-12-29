@@ -31,6 +31,7 @@ function joint_conditions(d,c,answers,q)
     aliases=Vector{Guard}[]
     groups=Dict{BitSet,Int}()
     seen=Set{Port}()
+    unknown=BitSet()
     for port in Iterators.flatten((get_port.(q.path),Iterators.flatten(s.alternatives for s in q.steps)))
         port in seen && continue
         push!(seen,port)
@@ -38,7 +39,8 @@ function joint_conditions(d,c,answers,q)
         value==OMIT && continue
         col=column(d,port)
         all(i->col[i]==value,q.active) || continue
-        different=BitSet(i for i in bad if col[i]!=value)
+        union!(unknown,(i for i in bad if col[i]==OMIT))
+        different=BitSet(i for i in bad if col[i]!=OMIT && col[i]!=value)
         isempty(different) && continue
         g=(port...,value)
         id=get!(groups,different) do
@@ -52,11 +54,18 @@ function joint_conditions(d,c,answers,q)
     # row even when several observations impose the same obstruction.
     rows=Int[]
     conflicts=Vector{Int}[]
-    missing=Int[]
+    missing=collect(unknown)
+    function separates(i,g)
+        value=column(d,get_port(g))[i]
+        value!=OMIT && value!=last(g)
+    end
     for i in bad
-        edges=findall(g->!observed(d,i,g),guards)
-        isempty(edges) && error("No separable bad fiber")
-        any(g->column(d,get_port(g))[i]==OMIT,guards) && push!(missing,i)
+        edges=findall(g->separates(i,g),guards)
+        if isempty(edges)
+            i in unknown || error("No separable bad fiber")
+            return (;status="missing_read",guards,aliases,keys=Vector{Int}[],
+                witnesses=Vector{Point}[],cursor=nothing,rows=[i],missing)
+        end
         any(e->issubset(e,edges),conflicts) && continue
         supersets=findall(e->issubset(edges,e),conflicts)
         deleteat!(conflicts,supersets)
@@ -64,19 +73,45 @@ function joint_conditions(d,c,answers,q)
         push!(conflicts,edges)
         push!(rows,i)
     end
-    columns=[Int[1;[Int(j ∉ edge) for edge in conflicts]] for j in eachindex(guards)]
+    # Only minimal obstructions can force another coordinate. Equal
+    # columns on this reduced system are exchangeable in every minimal
+    # key. Keep the original addresses for substitution and retraction.
+    columns=Vector{Int}[]
+    cuts=Dict{Vector{Int},Int}()
+    alternatives=Vector{Guard}[]
+    for j in eachindex(guards)
+        hits=Int[1;[Int(j ∉ edge) for edge in conflicts]]
+        all(isone,hits) && continue
+        id=get!(cuts,hits) do
+            push!(columns,hits)
+            push!(alternatives,Guard[])
+            length(columns)
+        end
+        append!(alternatives[id],aliases[j])
+    end
+    aliases=alternatives
+    guards=first.(aliases)
+    conflicts=[findall(col->col[i+1]==0,columns) for i in eachindex(rows)]
     proof=get!(d.cuts,columns) do
         choices=[Set([1]);[Set([0]) for _ in rows]]
-        joint_reads(columns,choices,string.(eachindex(choices));limit=1024)
+        raw=joint_reads(columns,choices,string.(eachindex(choices));limit=1024)
+        # Advance only the suspended finite obstruction. Identical cuts can
+        # share a proof, while each question rebinds actual witnesses below.
+        while raw.status=="limited"
+            next=joint_reads(columns,choices,string.(eachindex(choices));limit=1024,resume=raw.cursor)
+            next.checked>raw.checked || error("Stalled joint search")
+            raw=next
+        end
+        raw
     end
-    proof.status in ("complete","limited") || error("Native solver lost a successful read")
+    proof.status=="complete" || error("Native solver lost a successful read")
     witnesses=Vector{Point}[]
     for key in proof.minimal
         all(e->!isdisjoint(e,key),conflicts) || error("Incomplete native condition cover")
         checks=Point[]
         for k in key
-            row=findfirst(i->all(j->j==k || observed(d,i,guards[j]),key),bad)
-            !isnothing(row) && !observed(d,bad[row],guards[k]) || error("No actual deletion witness")
+            row=findfirst(i->all(j->j==k || !separates(i,guards[j]),key),bad)
+            !isnothing(row) && separates(bad[row],guards[k]) || error("No actual deletion witness")
             push!(checks,(k,bad[row]))
         end
         push!(witnesses,checks)
@@ -237,6 +272,57 @@ function forecasts(d,obs,before,commands)
     rows
 end
 
+# Hold the command and the actual input colour fixed. Only an observed
+# dissent at that same interface can require preserving an external port.
+# Return the counterexample admitted by deleting each surviving guard.
+function preparation_context(d,b,c,prior,value,positive)
+    bad=Int[i for i in eachindex(d.samples) if d.samples[i].command==c &&
+        ink(d.samples[i].frame,first(b.sites))==prior &&
+        paint(b.answers[i],prior)!=value]
+    if isempty(bad)
+        return (;sites=Guard[],witnesses=NamedTuple[],support=positive)
+    end
+    width=size(d.frame,2)
+    for source in Iterators.reverse(positive)
+        remaining=copy(bad)
+        path=Guard[]
+        while !isempty(remaining)
+            best=0
+            selected=nothing
+            for port in distinguishing_ports(d,source,first(remaining))
+                lag,k=port
+                lag==0 && k>0 || continue
+                col=column(d,port)
+                ink(d.frame,k)==col[source] || continue
+                gain=count(i->col[i]!=col[source],remaining)
+                if gain>best
+                    best=gain
+                    selected=(lag,k,col[source])
+                    best==length(remaining) && break
+                end
+            end
+            isnothing(selected) && break
+            push!(path,selected)
+            filter!(i->observed(d,i,selected),remaining)
+        end
+        isempty(remaining) || continue
+        for k in reverse(eachindex(path))
+            any(i->all(j->k==j || observed(d,i,path[j]),eachindex(path)),bad) || deleteat!(path,k)
+        end
+        sites=Guard[(point(width,k)...,x) for (_,k,x) in path]
+        witnesses=NamedTuple[]
+        for (k,g) in pairs(path)
+            row=findfirst(i->all(j->k==j || observed(d,i,path[j]),eachindex(path)),bad)
+            !isnothing(row) && !observed(d,bad[row],g) || error("Redundant preparation condition")
+            push!(witnesses,(;guard=sites[k],source=d.samples[source].event,counterexample=d.samples[bad[row]].event))
+        end
+        support=filter(i->all(g->observed(d,i,g),path),positive)
+        return (;sites,witnesses,support)
+    end
+    # This command has known rivals but no transferable binding here.
+    nothing
+end
+
 # An unmet input to an observed edit, not a request to change an arbitrary
 # pixel. A prefix-local preimage has no authority to send a command.
 function requirements(d,obs,before)
@@ -245,19 +331,23 @@ function requirements(d,obs,before)
     reads=source_ids(d)
     width=size(d.frame,2)
     for b in d.groups
-        by_effect=Dict{Tuple{Command,Int},Vector{String}}()
+        by_effect=Dict{Tuple{Command,Int},Vector{Int}}()
         for (i,t) in pairs(b.answers)
             t==0 && continue
             a=d.samples[i]
             first(a.command) in obs.available_actions || continue
-            push!(get!(Vector{String},by_effect,(a.command,t)),a.event)
+            push!(get!(Vector{Int},by_effect,(a.command,t)),i)
         end
-        for ((c,t),events) in sort!(collect(by_effect);by=first)
+        for ((c,t),positive) in sort!(collect(by_effect);by=first)
             prior,value=ends(t)
             missing=Guard[(point(width,i)...,prior) for i in b.sites if ink(d.frame,i)!=prior]
             isempty(missing) && continue
+            context=preparation_context(d,b,c,prior,value,positive)
+            isnothing(context) && continue
+            events=String[d.samples[i].event for i in context.support]
             effect=effect_row(d,b.sites,0,prior,value,Guard[],Dict(value=>events))
-            push!(get!(Vector{NamedTuple},results,c),merge(effect,(;guards=missing)))
+            guards=append!(missing,context.sites)
+            push!(get!(Vector{NamedTuple},results,c),merge(effect,(;guards,guard_witnesses=context.witnesses)))
         end
     end
     [(;command=c,before,reads,effects) for (c,effects) in sort!(collect(results);by=first)]

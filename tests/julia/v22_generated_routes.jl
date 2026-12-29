@@ -129,6 +129,23 @@ function test_routes()
         @test only(receipt.reused).avoided==2 && isempty(book.pending)
         @test only(values(book.stats)).used==1
     end
+    @testset "准备请求再多也不能挤掉需要分辨的实测冲突" begin
+        book=G.Memory()
+        cases=[row(arm,clash)]
+        # Both uses compete at the very same visible state.
+        option=prepare(book,cases,[row(role,r)])
+        @test length(option.plans)==length(option.experiments)==1
+        @test option.offer.kind=="experiment"
+        order=freeze(option)
+        paid=G.settle!(book,order,entry(obs(),"before"),next(obs(;command=arm)))
+        @test !only(paid.checks).matched && book.paid["experiment"]==1
+        rival=effect("another",4,8,"u";members=[(0,1),(1,1)],other=2)
+        second=prepare(book,[row(arm,clash,rival)],[row(role,r)])
+        @test !isempty(second.experiments) && second.offer.kind=="prepare"
+        @test length(second.offers)==1
+        action7=(;choice=(;action=Dict("id"=>7)))
+        @test isnothing(G.freeze(second,action7))
+    end
     @testset "目标原像不混配无共同来源的成员，保留平行准备命令和保护域" begin
         book=G.Memory()
         need=[row(role,r)]

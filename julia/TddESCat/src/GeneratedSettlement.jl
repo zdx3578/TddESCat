@@ -63,7 +63,7 @@ end
 
 function clear!(book)
     book.live=nothing
-    for table in (book.pending,book.stats,book.failed,book.attempted)
+    for table in (book.pending,book.stats,book.failed,book.attempted,book.paid)
         empty!(table)
     end
 end
@@ -127,6 +127,7 @@ function settle!(book,order,before,resulting)
     end
     if !isnothing(p)
         book.attempted[p.scope]=get(book.attempted,p.scope,0)+1
+        book.paid[p.kind]=get(book.paid,p.kind,0)+1
         if p.kind=="prepare"
             status=boundary ? "boundary" : !isempty(damage) ? "violated" :
                 all(c->visible(last_frame,c),p.plan.wanted) ? "ready" : "refuted"

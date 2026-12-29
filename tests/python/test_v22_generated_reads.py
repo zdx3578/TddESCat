@@ -14,13 +14,13 @@ def first_public():
     data = dict(frame=[[[2, 2, 3], [0, 0, 0]], [[2, 2, 1], [0, 0, 0]]])
     issue = dict(version=1, status="no_samples", anchor="e0", before="e0", command=[1, -1, -1], extent=[2, 3],
                  image=sha256(bytes((1, 0, 1, 0, 1, 0))).hexdigest(), reads=["e0"], rows=[], phases=[], repairs=[],
-                 trials=[], dropped=[], untouched=6, order=dict(ports=[], edges=[]))
+                 trials=[], dropped=[], untouched=6, feedback=dict(process=[], use=[]), order=dict(ports=[], edges=[]))
     issue["seal"] = digest(issue)
     decision = dict(generated_reads=issue, generated_read_version=1, adjacent_effect={"version": 57})
     result = dict(status="settled", event="e1", source=issue["seal"], repairs=[], uses=[], failures=[],
                   omissions=[[2, 0, 1, 3, 1]], candidates=[dict(members=[[0, 0], [1, 0]], word=[[1, 1, 2]],
                                                            identity=False, control=False)],
-                  trials=[], waiting=0, dropped=[])
+                  trials=[], waiting=0, dropped=[], feedback=dict(processed=[], received=[], reused=[], waiting=0))
     return dict(event=event, decision=decision, check=dict(generated_reads=result), prior=prior, data=data,
                 boundary="continuous")
 

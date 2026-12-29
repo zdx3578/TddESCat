@@ -1,10 +1,13 @@
 """Stream, fingerprint and replay the full public window report without expanding it in RAM."""
+from array import array
 import gzip
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import stat
+import struct
+import zlib
 from tempfile import NamedTemporaryFile
 
 FORMAT = "json-gzip-v1"
@@ -99,12 +102,65 @@ class _Column:
         yield b"[" + prefix
         separator = b"," + prefix
         for start in range(0, len(self.slots), 512):
-            if start:
-                yield separator
             part = self.slots[start:start+512]
             require(all(type(i) is int and 1 <= i <= len(vocabulary) for i in part), "bad revision page ordinal")
-            yield separator.join(vocabulary[i-1] for i in part)
+            block = separator.join(vocabulary[i-1] for i in part)
+            if start:
+                block = separator + block
+            if len(block) >= 65536:
+                # A key is meaningful only within this exact depth-specific
+                # vocabulary. Every occurrence is still read and hashed.
+                block = _TermBlock(block)
+                block.vocabulary = vocabulary
+                block.key = (bool(start), array("Q", part).tobytes())
+            yield block
         yield b"\n" + b" " * depth + b"]"
+
+
+class _TermBlock(bytes):
+    """A full JSON fragment plus its private, ordered spelling in this page."""
+
+
+def write_gzip(stream, source, *, cache_bytes=96 << 20):
+    """Write one ordinary gzip member with independent, reusable deflate spans.
+
+    Z_FULL_FLUSH ends a sequence at a byte boundary and resets its history.
+    A span can therefore be inserted after any other flushed span. Only the
+    final ordinary compressor emits BFINAL. CRC, length and the caller's SHA
+    cover *every* byte in the original order, including duplicate columns.
+    """
+    stream.write(struct.pack("<BBBBIBB", 31, 139, 8, 0, 0, 0, 255))
+    ordinary = zlib.compressobj(3, wbits=-15)
+    terms = zlib.compressobj(8, wbits=-15)
+    vocabulary = None
+    blocks = {}
+    dirty = False
+    size = crc = used = 0
+    for block in source:
+        size += len(block)
+        crc = zlib.crc32(block, crc)
+        if not isinstance(block, _TermBlock):
+            stream.write(ordinary.compress(block))
+            dirty = True
+            continue
+        if dirty:
+            stream.write(ordinary.flush(zlib.Z_FULL_FLUSH))
+            dirty = False
+        if block.vocabulary is not vocabulary:
+            blocks.clear()
+            used = 0
+            vocabulary = block.vocabulary
+        compressed = blocks.get(block.key)
+        if compressed is None:
+            compressed = terms.compress(block) + terms.flush(zlib.Z_FULL_FLUSH)
+            # Bound deflated payloads, compact exact slot keys and table entries.
+            charge = len(compressed) + 512 + len(block.key[1])
+            if used + charge <= cache_bytes:
+                blocks[block.key] = compressed
+                used += charge
+        stream.write(compressed)
+    stream.write(ordinary.flush())
+    stream.write(struct.pack("<II", crc, size & 0xffffffff))
 
 
 def _indented(value, base):

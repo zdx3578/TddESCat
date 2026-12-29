@@ -53,10 +53,9 @@ mutable struct History
     columns::Dict{Port,Vector{Int}}
     pairs::Dict{Point,Vector{Port}}
     cuts::Dict{Vector{Vector{Int}},NamedTuple}
-    pending::Vector{NamedTuple}
 end
 History()=History("","",zeros(UInt8,0,0),Sample[],Fiber[],Fiber[],Word[],
-    Dict(),Dict(),Dict(),Dict(),NamedTuple[])
+    Dict(),Dict(),Dict(),Dict())
 
 function begin!(d,anchor,frame)
     !isempty(anchor) && !isempty(frame) || error("Missing public predecessor")
@@ -65,7 +64,7 @@ function begin!(d,anchor,frame)
     initial=Fiber(collect(1:length(frame)),Int[])
     d.groups=[initial]
     d.paths=[initial]
-    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.pending)
+    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts)
         empty!(field)
     end
     d
@@ -174,7 +173,7 @@ function advance!(d,delta::A.ActionFrameDiff)
 end
 
 function source_ids(d)
-    isempty(d.samples) ? String[d.before] : String[d.anchor;(s.event for s in d.samples)...]
+    isempty(d.samples) ? String[d.before] : String[d.anchor;String[s.event for s in d.samples]]
 end
 
 # A partial history has no value on the missing prefix. A port with depth
@@ -359,6 +358,7 @@ function prediction_pair(d,before,action)
 end
 
 include("GeneratedConditions.jl")
+include("GeneratedFeedback.jl")
 include("GeneratedReadSettlement.jl")
 
 end

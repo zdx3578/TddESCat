@@ -79,7 +79,10 @@ def publish_diagnostic(path, chunks):
     try:
         with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".diagnostic-", delete=False) as stream:
             temporary = Path(stream.name)
-            if path.suffix == ".gz":
+            if path.name == "windows.json.gz":
+                from scripts.v22_window_archive import write_gzip
+                write_gzip(stream, chunks)
+            elif path.suffix == ".gz":
                 with gzip.GzipFile(filename="", fileobj=stream, mode="wb", compresslevel=3, mtime=0) as zipped:
                     zipped.writelines(chunks)
             else:

@@ -103,7 +103,12 @@ function freeze(d,index,obs,before,action;isolated=false)
         status=q.status=="known" && q.value!=0 && q.value÷256!=prior ? "inapplicable" : q.status
         if status=="known"
             conditions=joint_conditions(d,c,block.answers,q)
-            value=paint(q.value,prior)
+            if conditions.status=="complete"
+                value=paint(q.value,prior)
+            else
+                status=conditions.status
+                value=nothing
+            end
         else
             conditions=nothing
             value=nothing
@@ -120,8 +125,9 @@ function freeze(d,index,obs,before,action;isolated=false)
     end
     status=isempty(d.samples) ? "no_samples" : "frozen"
     (;trials,dropped)=revisit(d,index,c)
+    feedback=feedback_plan(d,index,c)
     body=(;version=VERSION,status,d.anchor,before,command=c,extent=size(d.frame),image=screen(d.frame),
-        reads,rows,phases,repairs,trials,dropped,untouched,order=recovery_order(d,paths))
+        reads,rows,phases,repairs,trials,dropped,untouched,feedback,order=recovery_order(d,paths))
     (;body...,seal=semantic_hash(body))
 end
 
@@ -132,6 +138,8 @@ function permissions(index,obs,before,action,plan)
         allunique(plan.reads) && first(plan.reads)==plan.anchor && last(plan.reads)==before &&
         isdisjoint(plan.reads,index.invalid) &&
         all(p->p.id ∉ index.invalid,plan.trials) &&
+        all(p->p.notice ∉ index.invalid,plan.feedback.process) &&
+        all(p->isdisjoint((p.notice,p.revision),index.invalid),plan.feedback.use) &&
         semantic_hash(Base.structdiff(plan,(;seal=nothing)))==plan.seal ||
         error("Changed, withdrawn or late generated reader")
     true
@@ -195,7 +203,7 @@ function uses!(uses,failures,plan,after)
     end
 end
 
-function close_trials!(index,plan,event,after,failures)
+function close_trials!(index,plan,event,after,failures,received)
     closed=NamedTuple[]
     width=last(plan.extent)
     for t in plan.trials
@@ -207,8 +215,7 @@ function close_trials!(index,plan,event,after,failures)
         if !isempty(broken)
             # Only the cross-context simplification lost its witness.
             # The full recipe and the original raw action remain available.
-            scope="generated-scope/"*semantic_hash((t.id,plan.command,t.sites[broken]))
-            invalidate_dependents!(index,(scope,))
+            scope=report_loss!(index,received,plan,t,t.sites[broken],event["event_id"])
             push!(failures,(;id=scope,expected=reduced,actual=full,
                 members=point.(width,t.sites[broken]),scope="reduced",reason="lost_guard"))
         end
@@ -260,6 +267,7 @@ function settle!(index,before,after,event,plan)
     repairs=NamedTuple[]
     uses=NamedTuple[]
     failures=NamedTuple[]
+    received=NamedTuple[]
     omissions=NTuple{5,Int}[]
     candidates=NamedTuple[]
     closed=NamedTuple[]
@@ -276,12 +284,13 @@ function settle!(index,before,after,event,plan)
             end
         end
         uses!(uses,failures,plan,after)
-        (;closed,queue)=close_trials!(index,plan,event,after,failures)
+        (;closed,queue)=close_trials!(index,plan,event,after,failures,received)
     end
-    result=(;status,event=ref,source=plan.seal,repairs,uses,failures,omissions,candidates,
+    followup=settle_feedback!(index,plan,received,after,ref,active)
+    result=(;status,event=ref,source=plan.seal,repairs,uses,failures,omissions,candidates,feedback=followup.result,
         trials=closed,waiting=sum(p->length(p.sites),queue;init=0),dropped=plan.dropped)
     cursor=(;kind=:generated_read_cursor,event=ref,sequence=event["sequence"],digest,
-        anchor=plan.anchor,pending=queue,result)
+        anchor=plan.anchor,pending=queue,result,feedback=followup.queue)
     register_consumer!(index,CURSOR,cursor)
     result
 end

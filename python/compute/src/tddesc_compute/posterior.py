@@ -76,6 +76,7 @@ class CircuitTarget:
         ]
         self.layout = [{"parameter": n, "shape": list(p.shape), "reference": p.shape[-1]-1} for n,p in self.params]
         self.dimension = sum(p.numel() - p.numel()//p.shape[-1] for _,p in self.params)
+        self.permutation = self.mass_plans = None
         self.sigma = prior_scale
         self.data = []
         self.designs = []
@@ -92,7 +93,15 @@ class CircuitTarget:
             self.designs.append(fixed)
             self.observed_events.append(event)
 
+    def prepare_sampling(self):
+        from .posterior_execution import MassPlan, folded_coordinates
+        self.params, self.permutation = folded_coordinates(self.model, self.params, self.dimension)
+        self.mass_plans = MassPlan(self.model, self.data), MassPlan(self.model, self.designs)
+
     def conditional_log_masses(self):
+        if self.mass_plans is not None:
+            data, designs = self.mass_plans
+            return data() - designs()
         return self.model.log_mass(self.data) - self.model.log_mass(self.designs)
 
     def check_targets(self, targets):
@@ -110,6 +119,10 @@ class CircuitTarget:
             raise ValueError("Additional evidence must name distinct observed before variables")
 
     def set_position(self, position):
+        if self.permutation is not None:
+            if position.numel() != self.dimension:
+                raise ValueError("Posterior parameter layout changed")
+            position = position.index_select(0, self.permutation[0])
         at = 0
         with torch.no_grad():
             for _, parameter in self.params:
@@ -129,6 +142,8 @@ class CircuitTarget:
             raise ArithmeticError("nonfinite_conditional_log_mass")
         gradients = torch.autograd.grad(log_likelihood, [p for _,p in self.params], allow_unused=True)
         grad = torch.cat([(torch.zeros_like(p) if g is None else g)[..., :-1].reshape(-1) for (_,p),g in zip(self.params,gradients,strict=True)])
+        if self.permutation is not None:
+            grad = grad.index_select(0, self.permutation[1])
         grad = grad.detach()-position/self.sigma**2
         if not torch.isfinite(grad).all():
             raise ArithmeticError("nonfinite_conditional_gradient")
@@ -270,11 +285,16 @@ def check_progress(state, base, dimension):
         raise ValueError("Posterior lacks its qualified diagnostic window")
 
 
-def hmc_move(target, position, epsilon, policy, rng):
-    try:
-        logp, grad = target.potential(position)
-    except ArithmeticError as error:
-        return position,0.0,str(error),True
+def hmc_move(target, position, epsilon, policy, rng, current=None):
+    # The endpoint of one transition is exactly the start of the next,
+    # including rejections. Carry only its detached value and gradient within
+    # this chain. The momentum, proposed trajectory and diagnostics stay fresh.
+    if current is None:
+        try:
+            current = target.potential(position)
+        except ArithmeticError as error:
+            return position,0.0,str(error),True,None
+    logp, grad = current
     mom = torch.randn(position.shape,dtype=torch.float64,generator=rng)*math.sqrt(policy["mass"])
     q,p = position.clone(),mom.clone()
     accept,reason = 0.0,None
@@ -294,8 +314,8 @@ def hmc_move(target, position, epsilon, policy, rng):
     except ArithmeticError as error:
         reason = str(error)
     if float(torch.rand((),generator=rng)) < accept:
-        position = q
-    return position,accept,reason,False
+        position, current = q, (proposed, grad)
+    return position,accept,reason,False,current
 
 
 def continue_chain(target, saved, index, policy):
@@ -305,9 +325,9 @@ def continue_chain(target, saved, index, policy):
     rows,pred = list(saved["draws"]),list(saved["predictive"])
     divergent,warmup_divergent = saved["divergences"],saved["warmup_divergences"]
     limit = min(count+policy["transitions_per_slice"],policy["max_transitions_per_generation"])
-    failure = None
+    failure = current = None
     while count<limit:
-        pos,accept,reason,invalid_position = hmc_move(target,pos,epsilon,policy,rng)
+        pos,accept,reason,invalid_position,current = hmc_move(target,pos,epsilon,policy,rng,current)
         count += 1
         warmup = count<=policy["warmup"]
         if warmup:
@@ -367,6 +387,7 @@ def sample(payload):
         return {**record,"status":"conflict","reason":"outside_structural_support"}
     if not target.dimension:
         return {**record,"status":"qualified","reason":"no_free_coordinates"}
+    target.prepare_sampling()
     chains = [fresh_chain(target,strategy,i) for i in range(policy["chains"])] if state is None else list(state["chains"])
     for index, chain in enumerate(chains):
         chains[index],failure = continue_chain(target,chain,index,policy)
