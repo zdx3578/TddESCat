@@ -1247,18 +1247,27 @@ struct TrialProgramIndex
     contrast::Dict{Int,BitSet}
 end
 
+# Read a heterogeneous claim once at the dispatch boundary. Validate
+# each claim in its own frontier before grouping. Keep the first eligible
+# occurrence of every program and the original order within each group.
+function trial_program_claim!(groups,ids,programs,histories,f,key,claim)
+    valid_numeric_claim(f,claim,histories) || return nothing
+    term,guard=key
+    id=get!(ids,term) do
+        push!(programs,term)
+        length(programs)
+    end
+    push!(get!(BitSet,groups,(guard,get(claim,:cover_only,false))),id)
+    nothing
+end
+
 function TrialProgramIndex(f::ScalarFrontier)
     programs=ScalarProgram[]
     ids=Dict{ScalarProgram,Int}()
     groups=Dict{Tuple{Tuple,Bool},BitSet}()
     histories=IdDict{Dict{String,Symbol},Bool}()
-    for ((term,guard),claim) in numeric_claims(f,histories)
-        id=get!(ids,term) do
-            push!(programs,term)
-            length(programs)
-        end
-        key=(guard,get(claim,:cover_only,false))
-        push!(get!(BitSet,groups,key),id)
+    for (key,claim) in f.claims
+        trial_program_claim!(groups,ids,programs,histories,f,key,claim)
     end
     contrast=Dict{Int,BitSet}()
     for (id,term) in pairs(programs)
