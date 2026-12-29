@@ -129,8 +129,9 @@ class Measurements:
             self.observe(example, "属性生成", "抽象粗细", status="equivalent")
         if record["lag"] > 0:
             self.observe(example, "时序与相位", "状态记忆")
-            require(record["direct_collision"], "history used before a direct input collision")
-            if unique:
+            origin = record.get("lag_origin")
+            require(origin and len(set(origin)) == 2, "history used before a direct input collision")
+            if unique and record["direct_collision"]:
                 self.observe(example, "状态记忆", status="equivalent")
                 register(self.dependencies, ("时序与相位", "状态记忆"), "equivalent", example)
                 register(self.dependencies, ("时序与相位", "属性生成"), "equivalent", example)
@@ -284,7 +285,7 @@ def trajectories(directory):
                     (first, last, last-first+1, last-first < 4), "missing actions in audit window")
             actual = Counter()
             for row in rows[first-1:last]:
-                actual.update(row.get("generated_reads", {}).get("counts", {}))
+                actual.update((row.get("generated_reads") or {}).get("counts", {}))
             require(actual == Counter(w.get("generated_reads", {})), "lost window evidence")
             where = dict(game=game, first=first, last=last)
             ledger.observe(where, "监控时机", "执行调度")
@@ -294,7 +295,8 @@ def trajectories(directory):
         for row in rows:
             read = row.get("generated_reads") or {}
             for item in read.get("impacts", ()):
-                require({item["source"], item["conflict"]} <= known, "future or absent source")
+                origins = set(item.get("lag_origin") or ())
+                require({item["source"], item["conflict"]} | origins <= known, "future or absent source")
             ledger.consume(game, row)
             known.add(row["event"])
         require(hashes == [digest(path), digest(summary)], "audit source changed while scanning")

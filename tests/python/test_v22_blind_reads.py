@@ -47,6 +47,17 @@ class BlindExperiments(unittest.TestCase):
         self.assertEqual(resolution(ledger.dependencies, key)["status"], "equivalent")
         self.assertEqual(resolution(ledger.dependencies, key)["example"]["event"], "f")
 
+    def test_distinguish_collision_trigger_from_key_deletion(self):
+        ledger = Measurements()
+        site = dict(kind="pixel", lag=1, replacement=None, direct_collision=False, loss="output", source="p",
+                    conflict="q", id="claim", count=1, lag_origin=["first", "second"])
+        where = {"game": "g", "event": "later"}
+        ledger.impact(site, where)
+        self.assertEqual(resolution(ledger.dimensions, "状态记忆")["status"], "partial")
+        self.assertRaises(ValueError, ledger.impact, dict(site, lag_origin=None), where)
+        ledger.impact(dict(site, direct_collision=True), where)
+        self.assertEqual(resolution(ledger.dimensions, "状态记忆")["status"], "equivalent")
+
     def test_notification_needs_processing_and_later_use_at_another_prefix(self):
         feedback = dict(received=[dict(id="r", source="a", loss="b", scope="s", sites=[1])], processed=[], reused=[])
         revision = dict(received=[], processed=[dict(notice="r", loss="b", revision="v", processed="c",
