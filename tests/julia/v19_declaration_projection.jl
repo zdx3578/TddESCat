@@ -215,3 +215,53 @@ end
         end
     end
 end
+
+@testset "同一计数端口按位置核对输入并保留每个条件的可变证据" begin
+    batch=T.CountReadBatch(3)
+    base=["origin","guard","origin"]
+    a=["one","origin","two"]
+    b=copy(a)
+    c=["two","one"]
+    T.bind_count_reads!(batch,base,true)
+    first=T.count_position_reads!(batch,1,a)
+    @test first==union(base,a)
+    @test T.count_position_reads!(batch,2,b)===first
+    @test T.count_position_reads!(batch,3,c)==union(base,c)
+    @test (batch.lookups,batch.hits,batch.unions,batch.outputs)==(3,0,2,2)
+    # Neither a consumer's write nor a later mutation to a source vector
+    # may change an already frozen formula or a sibling's fresh evidence.
+    first[2]="repaired"
+    T.bind_count_reads!(batch,copy(base),true)
+    second=T.count_position_reads!(batch,1,a)
+    @test second!==first && second==union(base,a)
+    @test T.count_position_reads!(batch,2,b)===second
+    @test (batch.lookups,batch.hits,batch.unions,batch.outputs)==(3,2,2,3)
+    reverse!(a)
+    T.bind_count_reads!(batch,base,true)
+    @test T.count_position_reads!(batch,1,a)==union(base,a)
+    @test T.count_position_reads!(batch,2,b)==union(base,b)
+    @test batch.lookups==4 && batch.hits==3 && batch.unions==3
+    base[1]="replacement"
+    T.bind_count_reads!(batch,base,true)
+    @test T.count_position_reads!(batch,1,a)==union(base,a)
+    @test batch.lookups==5 && batch.unions==4
+    T.bind_count_reads!(batch,base,false)
+    @test T.count_position_reads!(batch,2,a)==union(base,a)
+    @test batch.lookups==6 && batch.unions==5
+    @test first[2]=="repaired" && second==["origin","guard","one","two"]
+    # Vary ordering, duplicates, mode, arity and sparsity. Within one
+    # predicate, preserve exactly the previous Dictionary's sharing groups.
+    for depth in 1:30
+        input=depth%3==0 ? ["a","b","a"] : ["b","a"]
+        columns=Dict{Vector{String},Vector{String}}()
+        outputs=Dict{Vector{String},Vector{String}}()
+        T.bind_count_reads!(batch,input,depth%4!=0)
+        for slot in (isodd(depth) ? (3,1) : (2,1,3))
+            formula=fill(string(mod(slot+depth,2)),mod(depth,6))
+            expected=get!(() -> union(input,formula),columns,formula)
+            result=T.count_position_reads!(batch,slot,formula)
+            @test expected==result
+            @test get!(outputs,formula,result)===result
+        end
+    end
+end
