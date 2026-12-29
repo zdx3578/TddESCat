@@ -1,5 +1,7 @@
 """Lossless, read-only Public25 evidence transport. No solver writes or acceptance decisions."""
 import argparse
+from contextlib import nullcontext
+from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -15,10 +17,14 @@ if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT/"python/src"), str(ROOT/"scripts")]
 
 from scripts import v14_public_prefix as prefix
+from scripts import v22_archive_codecs as codecs
 from scripts.v22_window_archive import CHUNK, opened, write_gzip
 
 FORMAT = "public-files/gzip-v1"
+ZSTD_FORMAT = "public-files/zstd-v1"
+ZSTD_BLOCK = 1 << 20
 DATA = "records.gz"
+PAYLOAD = {FORMAT: DATA, ZSTD_FORMAT: "records.zst"}
 INDEX = "records.seal.json"
 FULL = "finished_public"
 PAID = "paid_action_files"
@@ -195,7 +201,7 @@ class _Member:
         self.output.write(part)
 
 
-def append(stream, public, name, original, expected):
+def append(stream, public, name, original, expected, encoder):
     with prefix.open_public_file(public, name) as (raw, info):
         require(stamp(info) == original, "changed source: " + name)
         start, member, h = stream.tell(), _Member(stream), sha256()
@@ -205,26 +211,46 @@ def append(stream, public, name, original, expected):
                 h.update(part)
                 yield part
 
-        write_gzip(member, chunks())
+        extra = {}
+        if isinstance(encoder, codecs.Zstd):
+            frames = []
+            while raw.tell() < info.st_size or not frames:
+                size = min(ZSTD_BLOCK, info.st_size - raw.tell())
+                data = raw.read(size)
+                require(len(data) == size, "short original: " + name)
+                h.update(data)
+                frame = encoder.encode(data)
+                frames.append(len(frame))
+                member.write(frame)
+            extra["frames"] = frames
+        elif encoder is not None and info.st_size <= codecs.GZIP_LIMIT:
+            data = raw.read(info.st_size)
+            h.update(data)
+            member.write(encoder(data))
+        else:
+            write_gzip(member, chunks())
         require(raw.tell() == info.st_size and stamp(os.fstat(raw.fileno())) == original,
                 "source changed during read: " + name)
         if name.startswith("blobs/"):
             expected = name.removeprefix("blobs/")
         require(expected is None or h.hexdigest() == expected, "unbound contents: " + name)
         return dict(path=name, offset=start, packed=stream.tell() - start, packed_sha256=member.sha.hexdigest(),
-                    size=info.st_size, sha256=h.hexdigest(), **attributes(info))
+                    size=info.st_size, sha256=h.hexdigest(), **attributes(info), **extra)
 
 
-def pack(public, destination, *, paid=None):
+def pack(public, destination, *, paid=None, codec="gzip"):
     """Write only a new archive. Publish the external index last, after another source inventory."""
+    require(codec in ("gzip", "libdeflate", "zstd"), "unknown codec")
+    fmt = ZSTD_FORMAT if codec == "zstd" else FORMAT
+    writer = codecs.deflater() if codec == "libdeflate" else nullcontext(codecs.Zstd() if codec == "zstd" else None)
     public = directory(public)
     selection = select(public, paid)
     source, dirs, files, expected = selection
-    dest = fresh(destination, public)
     items = []
-    with (dest/DATA).open("xb") as stream:
+    dest = fresh(destination, public)
+    with writer as encoder, (dest/PAYLOAD[fmt]).open("xb") as stream:
         for name in sorted(files):
-            items.append(append(stream, public, name, files[name], expected.get(name)))
+            items.append(append(stream, public, name, files[name], expected.get(name), encoder))
         length = stream.tell()
         stream.flush()
         os.fsync(stream.fileno())
@@ -235,7 +261,7 @@ def pack(public, destination, *, paid=None):
         key, info = prefix.read_public_file(public, name, digest=True)
         require(stamp(info) == files[name] and key == entry["sha256"], "source changed: " + name)
     require(select(public, paid) == selection, "source changed before sealing")
-    data = encode(dict(format=FORMAT, public=str(public), source=source, directories=dirs, entries=items, bytes=length))
+    data = encode(dict(format=fmt, public=str(public), source=source, directories=dirs, entries=items, bytes=length))
     with (dest/INDEX).open("xb") as stream:
         stream.write(data)
         stream.flush()
@@ -248,10 +274,10 @@ def checked_attributes(row):
             "invalid file attributes")
 
 
-def validate(index):
+def validate(index, zstd=None):
     source = index["source"]
     require(set(index) == {"format", "public", "source", "directories", "entries", "bytes"}
-            and index["format"] == FORMAT and source["scope"] in (PAID, FULL)
+            and index["format"] in PAYLOAD and source["scope"] in (PAID, FULL)
             and Path(index["public"]).is_absolute() and type(index["bytes"]) is int
             and type(index["directories"]) is dict and type(index["entries"]) is list and index["entries"],
             "invalid index")
@@ -267,8 +293,12 @@ def validate(index):
         safe_name(name)
         require("/" not in name or name.rsplit("/", 1)[0] in dirs, "missing directory")
         checked_attributes(row)
+    fields = {"path", "offset", "size", "packed", "sha256", "packed_sha256", "mode", "mtime_ns"}
+    if zstd is not None:
+        fields.add("frames")
     at, previous, paths = 0, "", {}
     for row in index["entries"]:
+        require(type(row) is dict and row.keys() == fields, "invalid member fields")
         name = safe_name(row["path"])
         checked_attributes(row)
         require(name > previous and name not in dirs and type(row["offset"]) is int and row["offset"] == at
@@ -278,18 +308,20 @@ def validate(index):
                 else not any(p.as_posix() in paths for p in Path(name).parents)), "conflicting paths")
         if name.startswith("blobs/"):
             require(row["sha256"] == name.removeprefix("blobs/"), "changed content identifier")
+        if zstd is not None:
+            frames = row["frames"]
+            require(type(frames) is list and len(frames) == max(1, (row["size"] + ZSTD_BLOCK - 1) // ZSTD_BLOCK)
+                    and all(type(n) is int and 0 < n <= zstd.bound(min(ZSTD_BLOCK, row["size"] - i * ZSTD_BLOCK))
+                            for i, n in enumerate(frames)) and sum(frames) == row["packed"],
+                    "invalid Zstd frame boundaries")
         previous, paths[name] = name, row
         at += row["packed"]
     require(at == index["bytes"], "wrong payload length")
     return paths
 
 
-def decode(stream, entry, sink):
-    """Consume exactly one member; a second empty member or trailing garbage is invalid."""
-    start = entry["offset"]
-    stream.seek(start)
+def gzip_blocks(stream, entry, packed):
     left, size = entry["packed"], 0
-    raw, packed = sha256(), sha256()
     decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
     while left:
         part = stream.read(min(left, CHUNK))
@@ -305,10 +337,30 @@ def decode(stream, entry, sink):
             part = decoder.unconsumed_tail
             size += len(block)
             require(size <= entry["size"], "excess member output")
-            raw.update(block)
-            if sink is not None:
-                sink.write(block)
-    require(decoder.eof and size == entry["size"] and raw.hexdigest() == entry["sha256"]
+            yield block
+    require(decoder.eof, "incomplete gzip member")
+
+
+def zstd_blocks(stream, entry, packed, zstd):
+    for i, length in enumerate(entry["frames"]):
+        part = stream.read(length)
+        require(len(part) == length, "short Zstd frame")
+        packed.update(part)
+        yield zstd.decode(part, min(ZSTD_BLOCK, entry["size"] - i * ZSTD_BLOCK))
+
+
+def decode(stream, entry, sink, zstd=None):
+    """Consume exactly one indexed member, checking compressed and original byte streams."""
+    stream.seek(entry["offset"])
+    raw, packed = sha256(), sha256()
+    size = 0
+    blocks = zstd_blocks(stream, entry, packed, zstd) if zstd is not None else gzip_blocks(stream, entry, packed)
+    for block in blocks:
+        size += len(block)
+        raw.update(block)
+        if sink is not None:
+            sink.write(block)
+    require(size == entry["size"] and raw.hexdigest() == entry["sha256"]
             and packed.hexdigest() == entry["packed_sha256"], "original or packed digest changed")
 
 
@@ -327,11 +379,15 @@ class PublicArchive:
         require(sha256(raw).hexdigest() == index_sha256, "changed index")
         self._index = json.loads(raw)
         require(encode(self._index) == raw, "ambiguous index")
-        self._entries = validate(self._index)
+        self._zstd = codecs.Zstd() if self._index["format"] == ZSTD_FORMAT else None
+        self._entries = validate(self._index, self._zstd)
+        self._payload = PAYLOAD[self._index["format"]]
         self._seal = index_sha256
 
     def _open(self):
-        stream = opened(self.folder/DATA)
+        require(not any(os.path.lexists(self.folder/name) for name in PAYLOAD.values() if name != self._payload),
+                "ambiguous archive payload")
+        stream = opened(self.folder/self._payload)
         if os.fstat(stream.fileno()).st_size != self._index["bytes"]:
             stream.close()
             raise ValueError("public archive: changed payload length")
@@ -346,7 +402,7 @@ class PublicArchive:
         entry = self._entries[safe_name(str(name))]
         out = None if digest_only else BytesIO()
         with self._open() as stream:
-            decode(stream, entry, out)
+            decode(stream, entry, out, self._zstd)
         return entry["sha256"] if digest_only else out.getvalue()
 
     def verify(self, *, public=None):
@@ -362,7 +418,7 @@ class PublicArchive:
         with self._open() as stream:
             before = stamp(os.fstat(stream.fileno()))
             for name, entry in self._entries.items():
-                decode(stream, entry, None)
+                decode(stream, entry, None, self._zstd)
                 if public is not None:
                     key, info = prefix.read_public_file(public, name, digest=True)
                     require(key == entry["sha256"] and stamp(info) == files[name]
@@ -371,7 +427,7 @@ class PublicArchive:
         if public is not None:
             require(selection == select(public, source.get("paid")), "source changed during verification")
         self._check_index()
-        return dict(format=FORMAT, source=source, index_sha256=self._seal, files=len(self._entries),
+        return dict(format=self._index["format"], source=deepcopy(source), index_sha256=self._seal, files=len(self._entries),
                     original_bytes=sum(x["size"] for x in self._entries.values()), packed_bytes=self._index["bytes"],
                     verified_against_original=public is not None, formal_acceptance=False)
 
@@ -391,7 +447,7 @@ class PublicArchive:
                 if not dirs:
                     target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open("xb") as sink:
-                    decode(stream, entry, sink)
+                    decode(stream, entry, sink, self._zstd)
                 set_attributes(target, entry)
             require(before == stamp(os.fstat(stream.fileno())), "payload changed during restoration")
         for name in sorted(dirs, reverse=True):
@@ -412,6 +468,8 @@ def main():
     create.add_argument("public", type=Path)
     create.add_argument("destination", type=Path)
     create.add_argument("--paid", type=int, help="only this many confirmed paid actions and their listed files")
+    create.add_argument("--codec", choices=("gzip", "libdeflate", "zstd"), default="gzip",
+                        help="libdeflate produces standard gzip. Zstd uses a distinct block index and libzstd.")
     for op in ("verify", "restore"):
         reader = sub.add_parser(op)
         reader.add_argument("archive", type=Path)
@@ -422,7 +480,7 @@ def main():
             reader.add_argument("destination", type=Path)
     args = parser.parse_args()
     if args.command == "pack":
-        report = pack(args.public, args.destination, paid=args.paid)
+        report = pack(args.public, args.destination, paid=args.paid, codec=args.codec)
     else:
         archive = PublicArchive(args.archive, args.index_sha256)
         if args.command == "restore":
