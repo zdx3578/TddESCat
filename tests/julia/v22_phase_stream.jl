@@ -113,3 +113,43 @@ using ..PhaseStreamTests: P,G
     @test P.accept_offer(nothing,(6,1,1),"origin",true,true,commands)
 end
 end
+
+module PhaseFailureTests
+using Test
+using ..PhaseStreamTests: P,T,G,A,N
+
+@testset "只有实际已付且被推翻的单一预测才能激活下一轮" begin
+    prior=zeros(UInt8,4,4)
+    edited=copy(prior)
+    edited[1,3]=4
+    frames=[prior,edited,prior]
+    obs=T.PublicObservation("unknown","unknown",[prior],"NOT_FINISHED",0,2,Dict("id"=>0),[6],false)
+    N.with_backend(N.contract()) do
+        d=G.begin!(G.History(),"e0",prior)
+        k=T.OnlineKnowledge()
+        for (i,cmd) in enumerate([(6,0,0),(6,3,3),(6,1,1),(6,1,2)])
+            before=d.before
+            ref="e$i"
+            N.begin_dispatch!()
+            ticket=P.obligations(k,d,obs,cmd,i)
+            binding=ticket["action"]
+            after=T.PublicObservation("unknown","unknown",i==4 ? [edited] : frames,
+                "NOT_FINISHED",0,2,binding,[6],false)
+            event=Dict{String,Any}("event_id"=>ref,"sequence"=>i,"action"=>binding,"before_ref"=>before,
+                "completion"=>"confirmed","response_blob"=>"public$i")
+            result=P.payment!(k,d,obs,after,event,ticket)
+            receipt=result.check["generated_reads"]
+            cause=P.paid_loss(k,ticket,receipt,ref)
+            if i<4
+                @test isnothing(cause)
+            else
+                @test cause.event==ref && cause.before=="e3" && cause.command==cmd
+                @test cause.id==receipt.region.id && cause.mismatch.site==3 && cause.mismatch.phase==1
+                @test !k.dependencies.owners[cause.id].origin.qualified
+                @test_throws ErrorException P.paid_loss(k,ticket,receipt,"e3")
+                @test_throws ErrorException P.paid_loss(k,ticket,merge(receipt,(;source="wrong")),ref)
+            end
+        end
+    end
+end
+end

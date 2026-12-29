@@ -163,12 +163,26 @@ def refresh(frame, menu, paid, here):
                 same_input=len(here), command=list(chosen))
 
 
-def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0, adaptive=False):
+def paid_loss(plan, settlement, event):
+    answer = settlement.get("region")
+    if not answer or answer["status"] != "refuted":
+        return None
+    require(plan["region"]["status"] == "issued" and settlement["status"] == "settled" and
+            answer["id"] == plan["region"]["id"] and settlement["source"] == plan["seal"] and
+            event == settlement["event"] and len(answer["outcomes"]) == 1 and
+            answer["outcomes"][0]["complete"] is False and answer["outcomes"][0]["mismatch"] is not None,
+            "unpaid or ambiguous failure cannot wake a new experiment")
+    return dict(id=answer["id"], event=event, before=plan["before"], command=plan["command"],
+                mismatch=answer["outcomes"][0]["mismatch"])
+
+
+def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0, adaptive=False, recover=False):
     fresh = log.fresh
     reads = GeneratedReadAudit(strict_regions=True)
     finite, totals, examples = FiniteAudit(), Counter(), []
     prior = state = anchor = None
     history, seeds, completed = set(), None, 0
+    trigger = None
     for n in range(1+(reset_budget or len(program))+questions):
         if (adaptive and totals["autonomous"] == questions) or (not adaptive and n > len(program)+questions):
             break
@@ -177,6 +191,9 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
             break
         proposal = None
         if n > len(program):
+            if recover and not adaptive:
+                totals["no_refutation"] += 1
+                break
             if seeds is None:
                 seeds = {s.event for s in reads.samples}
             proposed = worker(op="consider" if adaptive else "discover", step=n) if fresh else None
@@ -283,10 +300,23 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
                         require(row["group"] is None, "an unresolved trial acquired an answer")
                         cuts = None
                     examples[-1].update(proposal=proposal, cuts=cuts)
+            if recover and not adaptive:
+                cause = paid_loss(plan, check["generated_reads"], ref)
+                if cause is not None:
+                    received = worker(op="recover", step=n+1) if fresh else None
+                    require(log.record(n, "recovery", received) == dict(cause=cause), "unbound recovery switch")
+                    totals["recovered_after_step"] = n
+                    totals["cancelled"] = len(program)-n
+                    trigger = dict(cause=cause, next_fixed=program[n] if n < len(program) else None)
+                    adaptive = True
+                    program = program[:n]
         prior, anchor = visible, ref
     if fresh:
         require(worker(op="done", steps=completed) == dict(steps=completed, last=anchor), "incomplete closure")
-    return dict(totals=dict(totals), examples=examples, last=anchor, chain=log.finish())
+    output = dict(totals=dict(totals), examples=examples, last=anchor, chain=log.finish())
+    if recover:
+        output["trigger"] = trigger
+    return output
 
 
 def stimulus(game, through, questions, prefix_ticket):
@@ -308,14 +338,15 @@ def stimulus(game, through, questions, prefix_ticket):
 
 
 def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ticket=None, from_reset=False,
-            adaptive=False):
-    require(not adaptive or from_reset, "adaptive sampling must start at reset")
+            adaptive=False, recover=False):
+    require(not (adaptive or recover) or from_reset and not (adaptive and recover),
+            "choose only one adaptive sampling mode on a fresh reset")
     fresh = worker is not None
     if from_reset:
         require(type(through) is int and through > 0 and type(questions) is int and questions > 0 and
                 prefix_ticket is None, "historical stimulus or missing reset budget")
         source, program = None, []
-        extension = dict(questions=questions, proposal_version=1, opening_version=2 if adaptive else 1,
+        extension = dict(questions=questions, proposal_version=1, opening_version=3 if recover else 2 if adaptive else 1,
                          opening_budget=through)
     else:
         source, program, extension = stimulus(game, through, questions, prefix_ticket)
@@ -331,7 +362,7 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
     path = out/"paid.jsonl.gz"
     with gzip.open(path, "xb" if fresh else "rb", compresslevel=3) as raw:
         summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions,
-                       reset_budget=through if from_reset else 0, adaptive=adaptive)
+                       reset_budget=through if from_reset else 0, adaptive=adaptive, recover=recover)
     require(file_digest(manifest) == stamp and (not source or file_digest(source) == intent["source"]),
             "changed fixed stimulus")
     result = dict(producer=producer, game=game, authority=False, ordinary_credit=False, intent=stamp,
@@ -340,7 +371,7 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
     return result
 
 
-def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False, adaptive=False):
+def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False, adaptive=False, recover=False):
     from scripts.v22_acceptance import plan, verify_bundle
     games, bundle = plan()
     verify_bundle(bundle, games)
@@ -349,7 +380,8 @@ def run(game, through, out, *, questions=0, prefix_ticket=None, from_reset=False
     out.mkdir(parents=True)
     with native(out) as worker:
         return collect(game, through, out, worker, PublicSDK(bundle, out/"sdk"),
-                       questions=questions, prefix_ticket=prefix_ticket, from_reset=from_reset, adaptive=adaptive)
+                       questions=questions, prefix_ticket=prefix_ticket, from_reset=from_reset,
+                       adaptive=adaptive, recover=recover)
 
 
 if __name__ == "__main__":
@@ -361,9 +393,11 @@ if __name__ == "__main__":
     parser.add_argument("--prefix-ticket", type=Path)
     parser.add_argument("--from-reset", action="store_true", help="derive initial commands from the public opening")
     parser.add_argument("--adaptive", action="store_true", help="take a new sample only when no question is open")
+    parser.add_argument("--recover", action="store_true", help="start active resampling on first paid refutation")
     parser.add_argument("--inspect", action="store_true")
     args = parser.parse_args()
     operation = collect if args.inspect else run
     result = operation(args.game, args.through, args.output, questions=args.questions,
-                       prefix_ticket=args.prefix_ticket, from_reset=args.from_reset, adaptive=args.adaptive)
+                       prefix_ticket=args.prefix_ticket, from_reset=args.from_reset, adaptive=args.adaptive,
+                       recover=args.recover)
     print(json.dumps(result["totals"], ensure_ascii=False, sort_keys=True))

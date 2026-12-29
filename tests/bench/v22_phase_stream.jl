@@ -64,12 +64,25 @@ function accept_offer(pending,c,before,adaptive,waiting,paid)
     pending.command==c && pending.before==before
 end
 
+function paid_loss(k,ticket,receipt,event)
+    hasproperty(receipt,:region) && receipt.region.status=="refuted" || return nothing
+    plan=ticket["generated_reads"]
+    r=receipt.region
+    miss=only(r.outcomes)
+    owner=k.dependencies.owners[r.id].origin
+    receipt.status=="settled" && plan.region.status=="issued" && !miss.complete &&
+        !isnothing(miss.mismatch) && owner.source==receipt.event==event && !owner.qualified &&
+        owner.status=="refuted" && owner.seal==receipt.source==plan.seal && r.id==plan.region.id ||
+        error("Missing paid, refuted issue")
+    (;r.id,event,plan.before,plan.command,miss.mismatch)
+end
+
 function serve(native)
     knowledge=history=obs=ticket=nothing
     deltas=A.ActionFrameDiff[]
     sequence=0
     paid=Set{G.Command}()
-    seeds=pending=removed=nothing
+    seeds=pending=removed=loss=nothing
     exhausted=adaptive=waiting=false
     for raw in eachline(stdin)
         q=T.parse_json(raw)
@@ -80,6 +93,14 @@ function serve(native)
             obs,_=response(q["visible"],Dict("id"=>0))
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
+        elseif q["op"]=="recover"
+            matching(q,("op","step"))
+            isnothing(ticket) && isnothing(seeds) && !isnothing(loss) &&
+                q["step"]==sequence+1 && loss.event==history.before ||
+                error("Recovery requires the immediately preceding refutation")
+            adaptive=true
+            seeds=Set{String}(s.event for s in history.samples)
+            emit((;cause=loss))
         elseif q["op"] in ("discover","consider")
             matching(q,("op","step"))
             isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
@@ -123,7 +144,9 @@ function serve(native)
             entry=Dict{String,Any}("event_id"=>event,"before_ref"=>prior,"sequence"=>sequence,
                 "action"=>cmd,"response_blob"=>blob,"completion"=>"confirmed")
             result=payment!(knowledge,history,obs,after,entry,ticket)
-            withdrawal=probe(knowledge,deltas,obs,ticket,result.check["generated_reads"],event)
+            receipt=result.check["generated_reads"]
+            withdrawal=probe(knowledge,deltas,obs,ticket,receipt,event)
+            loss=paid_loss(knowledge,ticket,receipt,event)
             extra=if isnothing(pending)
                 adaptive && push!(seeds,event)
                 (;)
