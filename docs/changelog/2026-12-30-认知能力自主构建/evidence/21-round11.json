@@ -1,0 +1,1125 @@
+{
+  "build": "6863a8f51db69f175b6e9803cd818c16ac7cc235",
+  "plan": "8feaf9532505f71d498bd326e56950cc66e04844",
+  "stages": {
+    "regression": {
+      "manifest": "94a5f73692a85e7c0e77ffd581b12e44d5d78a7d8eb44e319c71d908be838382",
+      "status": "d4278b27567b0c5cfba519aa8cefd53a693926317e93a118e2eab9505774dc8a",
+      "start": 1798580466308571205,
+      "end": 1798582606597174627,
+      "workers": 25,
+      "seconds": 2140.289
+    },
+    "replay": {
+      "manifest": "f40aaa2eb7919cb58fa787f05d3ebe5e4b51aaa0db0a9dec29c509ef1424ecc2",
+      "status": "2d893963989bccc210a72b4b30c1e89a4799647643ed4b7841dc0a41afab98fe",
+      "start": 1798582621789420309,
+      "end": 1798583635559378619,
+      "workers": 5,
+      "seconds": 1013.77
+    },
+    "readers": {
+      "manifest": "8636f83e91c7e2e4b247430b447969998cb0fb40b71c296e87dc02532570235c",
+      "status": "7aee4624599cba86900da5c7e5463b40ed5f8a0c0bbed7e39c5fade46d786732",
+      "start": 1798583647052544090,
+      "end": 1798583710412758235,
+      "workers": 4,
+      "seconds": 63.36
+    },
+    "derived": {
+      "manifest": "209b24c0dbb36ae615e34087f52497f1e929d89272be82601011e427fec0de3b",
+      "status": "25290d66fc817894087fc8ef2d5bffc404e068ecef096bcaabad5e81376f913e",
+      "start": 1798583720247988317,
+      "end": 1798584001244197826,
+      "workers": 4,
+      "seconds": 280.996
+    },
+    "constructions": {
+      "manifest": "aff60edfbe8040482b477a979d246d85cf61de1f6c7ef7a6945545604b38fde1",
+      "status": "72a228b9c19ee4a552638cfd94ebad44076a461377e188ba8fcb4a3f35c0b721",
+      "start": 1798584022666852223,
+      "end": 1798584114520719435,
+      "workers": 3,
+      "seconds": 91.854
+    },
+    "refine": {
+      "manifest": "e91a70b0bc2e50800c018d9fe6731819486d326b1450b8e4707603504a4e820f",
+      "status": "2e7fc29be72981ff927b242d1df6caabb8e14c5a06fe993397fb22ef2a6cd250",
+      "start": 1798584129066085144,
+      "end": 1798584588128147761,
+      "workers": 3,
+      "seconds": 459.062
+    },
+    "methods": {
+      "manifest": "e20b13fbd32684da4c8acaa09b65aa9f944dec464a7fa0e58b608923306751df",
+      "status": "ea374155dd18b0baa42bd82825a3f16db7575afecd6be8f105d6bf9c3fcb0e63",
+      "start": 1798584609672517424,
+      "end": 1798585438299128648,
+      "workers": 4,
+      "seconds": 828.627
+    }
+  },
+  "regression": {
+    "files": 149,
+    "julia": 200340,
+    "gap": 4369,
+    "python": 2955,
+    "skipped": 187,
+    "supplementary": {
+      "round11/m1/r11-paired/all-receipts.log": {
+        "sha256": "6927d3f899614ad0c055d140a255df5ed7953b4842e82e9191607cc338779af3",
+        "count": 13,
+        "matched": [
+          "test_v21_lift_conflicts.JointLiftTests.test_live_julia_handoff",
+          "test_v21_open_programs.EffectDiagrams.test_protected_answers_and_deletions",
+          "test_v21_order_context.ContextTest.test_counterexample_and_application",
+          "test_v21_process_audit.ProcessTests.test_native_signed_learning",
+          "test_v21_repeated_coverage.RepeatedCoverage.test_reconstruct_unanswered_alternative",
+          "test_v21_role_rebinding.RoleRebindingTests.test_issued_julia_results",
+          "test_v22_incremental_effects.ContinuationTests.test_sealed_julia_stage_order_and_corruption",
+          "test_v22_native_effects.ForecastReceipts.test_held_out_parent_errors",
+          "test_v22_native_effects.SpecialReceipts.test_real_consumer_and_withdrawal",
+          "test_v22_native_effects.SpecialReceipts.test_risk_offer_without_issuance",
+          "test_v22_native_effects.SpecialReceipts.test_role_order_and_slots",
+          "test_v22_rewrite_effects.RewriteEffects.test_native_readers",
+          "test_v22_rewrite_effects.RewriteEffects.test_native_replay"
+        ]
+      },
+      "round11/m1/r11-paired/review01.log": {
+        "sha256": "bed37f04c5a3323a9dc0c15c7ffc55adc1265d418bae4f40d4b9a85b08c82a18",
+        "count": 101,
+        "matched": [
+          "test_v20_joint_role_methods.JointReaderTest.test_native_reader_roundtrip",
+          "test_v21_action_category.NativeTickets.test_gap_proofs",
+          "test_v21_click_grid.ClickGrid.test_julia_dispatch_replays_against_before_only",
+          "test_v21_click_queries.ClickQuery.test_exact_public_support",
+          "test_v21_contact_control.NativeContactReplay.test_cannot_discard_a_branch_or_backfill_its_evidence",
+          "test_v21_contact_control.NativeContactReplay.test_receipts_through_adoption_and_withdrawal",
+          "test_v21_contrast_dimensions.Contrast.test_derived_peer_on_unseen_binding",
+          "test_v21_contrast_origins.OriginTest.test_local_does_not_license_joint",
+          "test_v21_contrast_origins.OriginTest.test_rehashed_counterfeit",
+          "test_v21_contrast_origins.OriginTest.test_reordered_read_origins",
+          "test_v21_control_components.ComponentAudit.test_single_request_comes_from_frozen_use",
+          "test_v21_control_components.ComponentAudit.test_unchanged_sibling_and_unknown_future",
+          "test_v21_count_pairs.DefinitionPairs.test_frozen_prefix_replay",
+          "test_v21_count_pairs.DefinitionPairs.test_negative_controls",
+          "test_v21_count_pairs.DefinitionPairs.test_reader_contracts",
+          "test_v21_cover_generator.CoverGeneratorTest.test_learned_rewrite_and_removal",
+          "test_v21_cover_generator.CoverGeneratorTest.test_replay_and_forgery",
+          "test_v21_cover_generator.CoverGeneratorTest.test_transactions",
+          "test_v21_cover_generator.CoverGeneratorTest.test_window",
+          "test_v21_cover_readers.ReaderRevisionTests.test_rebuild_comparisons_and_real_fit",
+          "test_v21_dispatch_contract.DispatchContract.test_julia_declaration",
+          "test_v21_effect_readers.IntegratedEffectReaders.test_cannot_credit_an_interrupted_or_unread_sample",
+          "test_v21_effect_readers.IntegratedEffectReaders.test_numeric_history_requires_the_previous_receipt",
+          "test_v21_effect_readers.IntegratedEffectReaders.test_projection_and_history",
+          "test_v21_effect_readers.IntegratedEffectReaders.test_public_prefix",
+          "test_v21_effect_readers.IntegratedEffectReaders.test_rechecked_value_is_bound_to_original_public_read",
+          "test_v21_extent_inversion.ExtentTests.test_program_and_witnesses",
+          "test_v21_gap_dimensions.GapReader.test_julia_frozen_threshold",
+          "test_v21_goal_fiber.GoalProjectionTests.test_actual_goal_fiber",
+          "test_v21_goal_probability.PublicPartition.test_every_paid_source_and_only_one_weight_per_group",
+          "test_v21_goal_probability.PublicPartition.test_forgery_after_dispatch_fails_even_with_renormalization",
+          "test_v21_goal_probability.PublicPartition.test_goal_source_and_candidate_agree_before_dispatch",
+          "test_v21_goal_probability.PublicPartition.test_independent_interval_may_veto_equal_aggregate",
+          "test_v21_goal_probability.PublicPartition.test_mixed_group_missing_receipt_or_old_menu",
+          "test_v21_goal_producers.GoalWitnesses.test_consumption_stays_bound_to_the_program_and_vote",
+          "test_v21_goal_producers.GoalWitnesses.test_rule_signatures_actions_and_exclusions",
+          "test_v21_goal_settlements.GoalSettlements.test_reconstruct_julia_goal_steps",
+          "test_v21_guard_readers.GuardReaders.test_independent_source_group_and_withdrawal",
+          "test_v21_hold_audit.Holds.test_julia_hold_uses_a_real_minimal_cut",
+          "test_v21_information_routes.InformationRoutes.test_no_credit_for_a_missing_design",
+          "test_v21_information_routes.InformationRoutes.test_rebuild_all_eight_from_the_same_paid_round",
+          "test_v21_lift_cursor.ContinuedSearch.test_rehashed_cursor_does_not_pass",
+          "test_v21_lift_cursor.ContinuedSearch.test_resume_on_confirmed_prefix",
+          "test_v21_lift_dimensions.JointPartitions.test_julia_bindings_all_minimal_tests_and_failures",
+          "test_v21_lift_dimensions.JointPartitions.test_paired_query_and_data_substitutions",
+          "test_v21_lift_trajectories.JointTrajectories.test_paid_aliases_cannot_swap",
+          "test_v21_lift_trajectories.JointTrajectories.test_refuse_changed_scope_member_and_visit",
+          "test_v21_lift_trajectories.JointTrajectories.test_verified_later_experiment",
+          "test_v21_literal_routes.LiteralRoutes.test_failed_work_is_charged_once_without_a_price_trial",
+          "test_v21_literal_routes.LiteralRoutes.test_native_failure_does_not_select_an_alternative",
+          "test_v21_meter_goal_preparation.MeterGoalReceipts.test_confirmed_shortfall_refutes_only_the_new_goal",
+          "test_v21_meter_goal_preparation.MeterGoalReceipts.test_split_uses_current_sample_and_rejects_tampering",
+          "test_v21_meter_goal_preparation.MeterGoalReceipts.test_stale_goal_or_erased_obligation_detected_after_rehash",
+          "test_v21_metered_motion.MotionTests.test_julia_complete_service",
+          "test_v21_method_factors.MethodFactorTrials.test_cannot_reassign_evidence_or_impute_missing_cells",
+          "test_v21_method_factors.MethodFactorTrials.test_interactions_follow_the_measured_order",
+          "test_v21_method_factors.MethodFactorTrials.test_paired_costs_and_unmatched_arms",
+          "test_v21_method_factors.PendingPool.test_ineligible_earliest_cannot_block_others_or_multiply_payment",
+          "test_v21_method_factors.PendingPool.test_reject_repriced_reassigned_or_unexamined_proof",
+          "test_v21_modifier_publication.ModifierPublicationTests.test_five_real_searches_and_rollback",
+          "test_v21_modifier_publication.ModifierPublicationTests.test_reject_corrupt_proof_and_calls",
+          "test_v21_modifier_publication.ModifierPublicationTests.test_reject_premature_and_changed_ledger",
+          "test_v21_modifier_publication.ModifierPublicationTests.test_selected_unresolved_branch_and_three_generations",
+          "test_v21_motion_experiments.PaidReversal.test_application_rejects_substitution_and_post_selection",
+          "test_v21_motion_experiments.PaidReversal.test_changed_or_repeated_successor_is_settled_per_forecast",
+          "test_v21_motion_experiments.PaidReversal.test_external_restoration_is_required_for_an_adoption",
+          "test_v21_motion_experiments.PaidReversal.test_join_checks_origin_terminal_application_and_selected_method",
+          "test_v21_motion_experiments.PaidReversal.test_missing_or_shared_first_dispatch",
+          "test_v21_motion_experiments.PaidReversal.test_no_detached_or_rewritten_inverse",
+          "test_v21_motion_experiments.PaidReversal.test_no_double_vote_or_displacement_of_obligations",
+          "test_v21_motion_experiments.PaidReversal.test_primary_application_preserves_two_readers_and_one_command",
+          "test_v21_motion_experiments.PaidReversal.test_reset_is_a_terminal_interruption",
+          "test_v21_motion_experiments.PaidReversal.test_three_actual_services_and_distinct_scopes",
+          "test_v21_motion_experiments.PaidReversal.test_wrong_meter_or_rewritten_history_invalidates_paid_restoration",
+          "test_v21_motion_priority.MotionPriorityTests.test_cross_language",
+          "test_v21_motion_support.AlternativeMotionProofs.test_payment_and_replacement_are_different_readers",
+          "test_v21_native_control.NativeBindings.test_real_worker_certificate",
+          "test_v21_native_motion.MotionComparison.test_joined_proof_primary_and_actual_command_split",
+          "test_v21_paid_checks.PaidCheckTest.test_julia",
+          "test_v21_permutation_routes.PermutationRoutes.test_same_frozen_offers",
+          "test_v21_policy_conflicts.ConflictFamilies.test_projection_rebuild_and_mutations",
+          "test_v21_port_conditions.PerPort.test_recorded",
+          "test_v21_preimage_refutation.RealReaders.test_surviving_branch_and_refutation_are_both_required",
+          "test_v21_preimage_refutation.RealReaders.test_temporal_and_command_scope",
+          "test_v21_query_lineage.LineageTests.test_a_frozen_receipt_row_is_not_a_preselection_read",
+          "test_v21_query_lineage.LineageTests.test_julia_reentry_distinguishes_archived_status_and_rechecked_value",
+          "test_v21_receipt_dimensions.Responses.test_frozen_replay",
+          "test_v21_reference_course.ReferenceCourseTests.test_native_course",
+          "test_v21_regulation_experiments.Study.test_cross_language_prior_action_offer_early_removal_and_feedback",
+          "test_v21_response_composites.ResponseComposites.test_julia_members",
+          "test_v21_reuse_analysis.ReuseTests.test_producers_from_native_julia",
+          "test_v21_role_interfaces.RoleResolutionTests.test_independent_role_cases_and_observed_rebinding",
+          "test_v21_scene_dimensions.SceneChoice.test_directional_probe_and_both_public_feedbacks",
+          "test_v21_scene_dimensions.SceneReplay.test_held_out_input_and_proposed_experiment",
+          "test_v21_scene_method.MethodProposal.test_frozen_experiment_and_counterfactual_changes",
+          "test_v21_scene_method.SourceFit.test_frozen_v2_proposal_and_wrong_version",
+          "test_v21_scoped_claims.SettlementTests.test_paired_julia_consumer_evidence",
+          "test_v21_spatial_crossing.ServiceReplay.test_all_receipts",
+          "test_v21_spatial_crossing.ServiceReplay.test_forecast_and_seen_support",
+          "test_v21_timing_effects.TimingEffects.test_public_phase_and_group_reconstruction",
+          "test_v21_viewport_audit.TestRegistration.test_issued_diagram"
+        ]
+      },
+      "round11/m1/r11-paired/gap-history.log": {
+        "sha256": "2bfd0aad60296ab9202a61a9dcd17e3078a5f3f94fb18f70b3b1cdca01a55ca9",
+        "count": 13,
+        "matched": [
+          "test_v21_control_extensions.Origins.test_native_cardinality_pullback_and_equalizer",
+          "test_v21_control_limits.PublicDomain.test_native_truth_table",
+          "test_v21_control_menu.Complement.test_native_folds_only_reduce_one_command_at_a_time",
+          "test_v21_control_preimages.CandidatePreimages.test_native_preimages",
+          "test_v21_control_residual.BoundedReadings.test_native_arity_and_deletion",
+          "test_v21_control_residual.BoundedReadings.test_wide_agreement_does_not_form_the_full_product",
+          "test_v21_history_cap.TestNativeHistory.test_bridge_shapes_and_uncached_quotient",
+          "test_v21_rebound_actions.IndependentCertificates.test_native_split_excludes_formerly_correct_examples",
+          "test_v21_rebound_actions.IndependentCertificates.test_real_quotient_rejects_two_simultaneous_explanations",
+          "test_v21_state_cuts.NativeCuts.test_counterexamples_drive_recurrent_separation",
+          "test_v21_state_cuts.NativeCuts.test_product_and_missing",
+          "test_v21_state_cuts.NativeCuts.test_random_native_diagrams_match_the_independent_cover",
+          "test_v21_target_control.NativePredicates.test_equalizer_and_rival_pullback"
+        ]
+      },
+      "round11/r11-regression/v22_round_audit.log": {
+        "sha256": "ffcb0e907f481615e3a1fbeafe6bb44dcc65e4221192172787d129ba8824051c",
+        "count": 3,
+        "matched": [
+          "test_v21_dispatch_inventory.DispatchInventory.test_rebuild_native_inventories",
+          "test_v21_source_routes.SourceRoutes.test_original_and_removed",
+          "test_v21_source_routes.SourceRoutes.test_phase_routes_and_unsealed_legacy"
+        ]
+      },
+      "r11-local-proof.log": {
+        "sha256": "828806bbcdf0ad674ac704ff5bf6c5479d8785d4912a2cf2bbf9414826ae8f55",
+        "count": 1,
+        "matched": [
+          "test_v22_proof_effects.NativeProofReplay.test_sealed_actions_and_independent_reuse"
+        ]
+      },
+      "r11-local/domain-01.log": {
+        "sha256": "8797ec5ce8da43c7202767cf94286cd476bb2136bedbd3f6cb0d638474797f6b",
+        "count": 1,
+        "matched": [
+          "test_v21_command_domains.Domains.test_original_command_grid_including_the_incomplete_tail"
+        ]
+      },
+      "r11-local/open-02-python.log": {
+        "sha256": "d255062cd4907c6c6a076bef978b652fd5a1146fbbd42d73ed403ee97885cf8c",
+        "count": 1,
+        "matched": [
+          "test_v21_open_programs.EffectDiagrams.test_sources_order_calls_and_identity"
+        ]
+      },
+      "r11-local/effect-01-python.log": {
+        "sha256": "fb4b582c29750cf704806242e52370479d9d37c1982431e7ce98259805e653d6",
+        "count": 1,
+        "matched": [
+          "test_v21_effect_readers.HistoricalEffectReaders.test_rebuild_paid_command_readings"
+        ]
+      },
+      "r11-local/lift01-python.log": {
+        "sha256": "fad973a462f65ec311abf09a384b892fa71a8eb569b137454ae7a937e5336153",
+        "count": 2,
+        "matched": [
+          "test_v21_lift_successors.Successors.test_partial_reply_and_factored_root_reads",
+          "test_v21_lift_successors.Successors.test_verify_control_after_each_observation"
+        ]
+      }
+    },
+    "open": {
+      "test_v18_darwin_service.DarwinService.test_bind_alone_is_not_a_listener": "'Darwin process inspection'",
+      "test_v18_darwin_service.DarwinService.test_generation_credentials_argv_and_bound_socket": "'Darwin process inspection'",
+      "test_v18_darwin_service.DarwinService.test_unrelated_listener_and_wrong_command": "'Darwin process inspection'",
+      "test_v21_click_readers.CampaignReports.test_long_overlap_and_history_leak": "'Optional exported read-only campaign reports'",
+      "test_v21_click_readers.CampaignReports.test_short_denominators_and_disjoint_groups": "'Optional exported read-only campaign reports'",
+      "test_v21_click_readers.CampaignReports.test_trace_totals_build_and_provenance": "'Optional exported read-only campaign reports'",
+      "test_v21_command_windows.OriginalWindows.test_distinct_builds_and_grouped_counts": "'Optional verified command reports'",
+      "test_v21_command_windows.OriginalWindows.test_scope_support_cannot_be_upgraded_to_outside_evidence": "'Optional verified command reports'",
+      "test_v21_command_windows.OriginalWindows.test_short_public_denominators": "'Optional verified command reports'",
+      "test_v21_contrast_revision.ContrastChecks.test_original_receipt_stream": "'set the ordered Julia audit stream'",
+      "test_v21_effect_invention.GeneratedPhaseTests.test_original_does_not_trust_targets": "'Requires original public pixels and phase report'",
+      "test_v21_effect_release.TemporalTests.test_historical_reseal_does_not_manufacture_evidence": "'Needs an original public release trajectory'",
+      "test_v21_effect_transport.TransportTests.test_regenerate_from_receipts_after_resigning": "'Needs public originals and a transport replay'",
+      "test_v21_endpoint_history.EndpointHistory.test_verified_public_endpoints": "'Optional archived AR25 and BP35 receipts'",
+      "test_v21_exact_responses.ExactResponses.test_public_samples_and_changed_input": "'needs ordered response capture'",
+      "test_v21_guard_history.GuardHistory.test_adjacent_isolated_commands_are_unreadable_from_originals": "'Optional archived BP35 receipts'",
+      "test_v21_guard_readers.GuardReaders.test_whole_trajectory": "'independent replay of paid raw edits'",
+      "test_v21_history_questions.MissingHistoryState.test_actual_prefix_and_source_table": "'Requires the original AR25 public input'",
+      "test_v21_interrupted_payment.InterruptedPayment.test_real_recovery_matches_each_public_command_and_price": "'Requires the original and an interrupted native copy'",
+      "test_v21_join_replay.NestedJoin.test_public_pairs_and_live_retractions": "'native two-edge replay not mounted'",
+      "test_v21_member_concepts.Membership.test_every_original_projection_and_group": "'Julia projection on paid public prefixes'",
+      "test_v21_motion_priority.MotionPriorityTests.test_actual_ranking_and_independent_rebuild": "'original arbitration and preceding settlements'",
+      "test_v21_motion_support.AlternativeMotionProofs.test_disjoint_projection_without_changing_historical_adoption": "'Requires a paid application using a member forecast'",
+      "test_v21_motion_support.AlternativeMotionProofs.test_real_first_priority_and_all_retractions": "'Requires the original settled public prefix'",
+      "test_v21_native_priority.PaidPriorityTrial.test_question_partition_matches_with_distinct_originals": "'independent native repeat'",
+      "test_v21_observation_transfer.InputReadings.test_revised_program_with_independent_roots_and_its_removal": "'Reopened public support problems'",
+      "test_v21_order_knowledge.OrderKnowledgeTests.test_cross_language_whole_ledger": "'needs paid order prefixes'",
+      "test_v21_origin_prices.SourcePricing.test_julia_call_stream_and_forgeries": "'Julia source cost windows required'",
+      "test_v21_origin_prices.SourcePricing.test_prices_issued_before_measuring_and_grading": "'Julia cost and confirmation order'",
+      "test_v21_policy_sources.PolicySourceTests.test_recheck_recorded_policy_inputs": "'Frozen policy inputs were not configured'",
+      "test_v21_prefix_isolation.PrefixIsolation.test_reconstruct_original_ar25_comparison_and_refuse_under_current_protocol": "'Optional archived AR25 receipt'",
+      "test_v21_program_applications.OriginalEffectPrograms.test_exact_job_record_includes_worker_metrics_and_frozen_policy": "'Native LS20 effect publication'",
+      "test_v21_program_applications.OriginalEffectPrograms.test_public_meter_cells_not_a_second_vote": "'Native LS20 effect publication'",
+      "test_v21_program_applications.OriginalEffectPrograms.test_rederive_all_occurrences": "'Native LS20 effect publication'",
+      "test_v21_program_applications.OriginalEffectPrograms.test_retract_dispatch_release_and_restore": "'Native LS20 effect publication'",
+      "test_v21_query_lineage.ArchivedRequests.test_original_sessions_and_protocols": "'Original archived reports'",
+      "test_v21_recolored_counts.RecoloredCounts.test_joint_question_still_lacks_all_four_measurements": "'Requires the paid WA30 public prefix'",
+      "test_v21_revision_transfer.SupportTest.test_cost_rotation_uses_the_original_workload": "'Julia timed transfer'",
+      "test_v21_revision_transfer.SupportTest.test_joint_support_replay": "'Julia support replay'",
+      "test_v21_revision_transfer.TransferTest.test_changed_consumer": "'Read-only three-way public transfer'",
+      "test_v21_revision_transfer.TransferTest.test_identical_row_retains_original": "'Read-only three-way public transfer'",
+      "test_v21_revision_transfer.TransferTest.test_no_borrowed_arm": "'Read-only three-way public transfer'",
+      "test_v21_revision_transfer.TransferTest.test_reinduction": "'Read-only three-way public transfer'",
+      "test_v21_role_frontiers.FrontierTests.test_original_confirmations_and_disagreements": "'needs public originals'",
+      "test_v21_role_revisions.RevisionTests.test_reader_and_independent_repayment": "'needs archived action records'",
+      "test_v21_role_transitions.TestTransitionForecasts.test_held_out_forecasts_and_all_their_witnesses": "'needs original transfers'",
+      "test_v21_scene_method.Transfer.test_poisoned_method_or_target": "'set TD_SCENE_METHOD_AUDIT to Julia audit evidence'",
+      "test_v21_scene_method.Transfer.test_rebound_readings": "'set TD_SCENE_METHOD_AUDIT to Julia audit evidence'",
+      "test_v21_temporal_inputs.TemporalInputTests.test_archived_inputs": "'Optional archived native receipts'",
+      "test_v21_timing_origins.InitialConditionTests.test_original_reset_and_ordinary_bindings": "'requires original receipt run and both Julia projections'",
+      "test_v21_typed_joins.TypedJoin.test_original_join_inputs_and_all_projections": "'Requires original typed relation operations'"
+    }
+  },
+  "categories": {
+    "01": {
+      "name": "Free Category（自由范畴）与 Path Composition（路径复合）",
+      "tasks": [
+        7,
+        8,
+        21,
+        29,
+        55
+      ],
+      "check": "先变后复原与全程保持的净结果相同，删去中间帧时过程查询须变未知。重置后不得续接。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "02": {
+      "name": "Product（积）、Pullback（拉回）与 Equalizer（等化子）",
+      "tasks": [
+        7,
+        10,
+        13,
+        28,
+        44
+      ],
+      "check": "交换两条边的端点却保持取值直方图，旧绑定不得签发。恢复后再验同一见证。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 0,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "03": {
+      "name": "Image（像）、Kernel Pair（核对关系）与 Coequalizer（余等化子）",
+      "tasks": [
+        12,
+        17,
+        19,
+        24,
+        59
+      ],
+      "check": "两解训练同答而新点异答时不签。只保留一份证据或调换编号后，逐用途复核未被反例推翻的类。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 4,
+        "intervention": 4,
+        "kernel": 0,
+        "production": 0,
+        "replay": 3,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "04": {
+      "name": "Subobject（子对象）与 Characteristic Morphism（特征态射）",
+      "tasks": [
+        4,
+        24,
+        27,
+        42,
+        69
+      ],
+      "check": "同一联合式一个可见反例、一个端口未读，否定整式且保留缺读。撤最后反证才退回未知。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 5,
+        "specialist_withdrawal": 2,
+        "withdrawal": 0
+      }
+    },
+    "05": {
+      "name": "Category of Relations（关系范畴）与 Relational Residuation（关系剩余）",
+      "tasks": [
+        18,
+        26,
+        28,
+        29,
+        39,
+        54
+      ],
+      "check": "同一命令一条可能后继破坏保持项，强承诺拒绝，探索可保留。空后继或未知不能放行。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 6,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "06": {
+      "name": "Slice Category（切片范畴）与 Base Change（基变换）",
+      "tasks": [
+        6,
+        14,
+        22,
+        34,
+        62
+      ],
+      "check": "换关后只保留相符的角色关系。先换位再缩域与先缩域再换位，对共同已知域作答相同。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 5,
+        "specialist_withdrawal": 1,
+        "withdrawal": 0
+      }
+    },
+    "07": {
+      "name": "Presheaf（预层）、Compatible Family（相容族）与 Gluing（拼合）",
+      "tasks": [
+        12,
+        19,
+        23,
+        24,
+        69
+      ],
+      "check": "三集合两两相交、全交空并有未知点。调序保持结果。撤最后一条冲突支持再补缺读，下一次只恢复相应域。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 3,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 5,
+        "specialist_withdrawal": 1,
+        "withdrawal": 0
+      }
+    },
+    "08": {
+      "name": "Functor Category（函子范畴）与 Natural Transformation（自然变换）",
+      "tasks": [
+        22,
+        34,
+        61,
+        62
+      ],
+      "check": "单步对应而复合顺序不一致，仅撤失败子域，重启后其余映射仍可用。隔离新关再消费。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 0,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 4,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "09": {
+      "name": "Decorated Quiver（带标记有向多重图）",
+      "tasks": [
+        9,
+        10,
+        12,
+        13,
+        36
+      ],
+      "check": "保持格数与度数，反转一条关系、复制同名端口或改时间端点。核验拒绝错误旧解并重建正确绑定。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 2,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "10": {
+      "name": "Yoneda Embedding（米田嵌入）与 Representable Functor（可表函子）",
+      "tasks": [
+        9,
+        16,
+        18,
+        26,
+        55
+      ],
+      "check": "两个对象此前同答，增加能区分的合法动作。证据使其拆分并在后续重绑使用，不能追改此前判断。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 2,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "11": {
+      "name": "Galois Connection（伽罗瓦连接）与 Formal Concept Analysis（形式概念分析）",
+      "tasks": [
+        9,
+        20,
+        45
+      ],
+      "check": "同色不同作用要拆开。缺测成员不能桥接相反回答。验证闭包幂等和撤源后增量等于全量。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 3,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "12": {
+      "name": "Thin Category（薄范畴）与 Partial Order（偏序）",
+      "tasks": [
+        17,
+        33,
+        35,
+        46,
+        67
+      ],
+      "check": "两个不可比较解必须同时保留。更强证据跨窗仍优先，撤独立组后重新计算，重启结果相同。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "13": {
+      "name": "Groupoid（群胚）、Orbit（轨道）与 Stabilizer（稳定子）",
+      "tasks": [
+        10,
+        14,
+        22,
+        34
+      ],
+      "check": "构造对称成员的两个同形候选，点击结果不同时要求辨别。相同时允许共享，但回读要保留两种对应。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 4,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "14": {
+      "name": "Span（跨度图）、Cospan（余跨度图）与 Pushout（推出）",
+      "tasks": [
+        13,
+        21,
+        36,
+        38
+      ],
+      "check": "同名异型拒绝，同型异实体不误合。撤某一输入后只有其依赖失效，代回能恢复两侧端口。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 4,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "15": {
+      "name": "Symmetric Monoidal Category（对称幺半范畴）与 String Diagram（弦图）",
+      "tasks": [
+        21,
+        37,
+        58,
+        59
+      ],
+      "check": "交换独立节点不改输出和证据。重复写、缺前驱、环依赖明确拒绝，真实签发始终一次。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 3,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 1,
+        "specialist": 4,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "16": {
+      "name": "Exponential Object（指数对象）与 Currying（柯里化）",
+      "tasks": [
+        21,
+        49,
+        56,
+        57,
+        71
+      ],
+      "check": "对训练实例逐个代回复原，再在独立对象调用。错误单位和重复变量不一致必须失败。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 3,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "17": {
+      "name": "Arrow Category（箭头范畴）与 Commutative Square（交换方块）",
+      "tasks": [
+        17,
+        22,
+        38,
+        59,
+        62
+      ],
+      "check": "两个输出同值但端口或撤证根不同不能共享授权。只替换失配箭头后验证后续消费者重新取用。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 2,
+        "intervention": 2,
+        "kernel": 0,
+        "production": 0,
+        "replay": 2,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "18": {
+      "name": "Coalgebra（余代数）与 Bisimulation（互模拟）",
+      "tasks": [
+        26,
+        29,
+        48,
+        54,
+        55
+      ],
+      "check": "相同即时画面但下一步菜单不同须拆分。仅有无出口环不能被判成功，真实后继缺失不得借用。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 0,
+        "intervention": 0,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 5,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "19": {
+      "name": "Kan Extension（卡恩扩张）",
+      "tasks": [
+        34,
+        61,
+        62,
+        71
+      ],
+      "check": "用已知映射检查扩张的存在、唯一分解与反例。未见目标取值只能作为候选，独立使用无增益即不引入生产依赖。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 1,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 4,
+        "specialist_withdrawal": 0,
+        "withdrawal": 0
+      }
+    },
+    "20": {
+      "name": "Derivation Graph（推导图）与 Effectful Recursion Schemes（带效应递归模式）",
+      "tasks": [
+        43,
+        58,
+        64,
+        65,
+        70,
+        71,
+        72,
+        73,
+        74
+      ],
+      "check": "无根循环挂起。撤父本，独立根后代保留，依赖后代停止。隔离新任务上两代各自有真实消费及删项差异。",
+      "reported_support": {
+        "dispatch": 0,
+        "independent": 5,
+        "intervention": 1,
+        "kernel": 0,
+        "production": 0,
+        "replay": 0,
+        "specialist": 9,
+        "specialist_withdrawal": 1,
+        "withdrawal": 0
+      }
+    }
+  },
+  "structural": {
+    "constructions": 12,
+    "directions": 10,
+    "operations": 8,
+    "recursion": 9,
+    "representations": 6
+  },
+  "sections": {
+    "assertions": 703,
+    "physical_sections": 30
+  },
+  "counts": {
+    "bridges": 61,
+    "locators": {
+      "changed": 25,
+      "unique": 53
+    },
+    "observed": {
+      "dispatch": 0,
+      "independent": 27,
+      "intervention": 11,
+      "kernel": 0,
+      "production": 0,
+      "replay": 9,
+      "specialist": 78,
+      "specialist_withdrawal": 6,
+      "withdrawal": 0
+    },
+    "owners": {
+      "CAP 构造": 11,
+      "GAP 程序": 49,
+      "专算": 11,
+      "独立边界": 7
+    },
+    "previous": 0
+  },
+  "finite": {
+    "archives": 25,
+    "command": "cc5397f17e71fd1b24a8a126fe042428343eedf2eb0b696004eef1265153d2d7",
+    "digest": "1d2d30feaf61168f29ec5ebb01121a2baa69107e10680414aa36408707351ad2",
+    "full": {
+      "cells": 28483584,
+      "comparable": 6954,
+      "favors_first": 41128,
+      "favors_last": 7411,
+      "gated": 188425,
+      "incomparable": 546,
+      "issued": 7500,
+      "last": 213819,
+      "moving": 5753,
+      "plain": 180102,
+      "questions": 48658,
+      "source": 237899
+    },
+    "functions": 32,
+    "holdout": {
+      "blind": 141744,
+      "both": 141831,
+      "cells": 23699456,
+      "different": 991,
+      "first": 148222,
+      "fresh": 4559,
+      "inspect": 23699456,
+      "questions": 42248,
+      "second": 177601,
+      "selected": 148853,
+      "steps": 5786
+    },
+    "judgments": 3,
+    "new_inputs": 78,
+    "patterns": 5,
+    "result": "e1b95a8fc9d3bd47ad30d081088400e17e9e994e991549dbd83917f69f4d7911",
+    "source": "50cef03e7fe0daa6f7ccb7ed71ad5357ca828415",
+    "traffic": {
+      "received": 90911,
+      "runtime_ns": 238350597,
+      "sent": 21094,
+      "startup_ns": 4980092610
+    },
+    "training": 198
+  },
+  "matching": {
+    "active": 31723,
+    "active_exact": 835,
+    "active_hits": 31288,
+    "actual": 39423,
+    "added": 0,
+    "added_hits": 0,
+    "commands": 1250,
+    "continuous": 1235,
+    "control": 31723,
+    "control_exact": 835,
+    "control_hits": 31288,
+    "gained": 0,
+    "goal_retained": 131,
+    "goal_unique": 0,
+    "goals": 131,
+    "invented": 19,
+    "invented_retained": 18,
+    "lifted": 208,
+    "lost": 0,
+    "nonempty": 1017,
+    "removed": 0,
+    "removed_hits": 0,
+    "retained": 198,
+    "unique": 0
+  },
+  "trials": {
+    "readers": {
+      "scheduled": 11,
+      "tested": 11,
+      "judgments": [
+        {
+          "ambiguous": 0,
+          "commands": 11,
+          "compared": 25,
+          "new": 25,
+          "new_supported": 25,
+          "plans": 1,
+          "refuted": 0,
+          "supported": 25,
+          "unknown": 0,
+          "unmatched": 0
+        }
+      ],
+      "withdrawal": [
+        "lost"
+      ]
+    },
+    "derived": {
+      "scheduled": 253,
+      "tested": 253,
+      "judgments": [
+        {
+          "ambiguous": 0,
+          "commands": 253,
+          "compared": 300,
+          "new": 300,
+          "new_refuted": 102,
+          "new_supported": 198,
+          "plans": 1,
+          "refuted": 102,
+          "supported": 198,
+          "unknown": 0,
+          "unmatched": 0
+        }
+      ],
+      "withdrawal": [
+        "lost"
+      ]
+    },
+    "refine": {
+      "scheduled": 242,
+      "tested": 242,
+      "judgments": [
+        {
+          "ambiguous": 0,
+          "commands": 242,
+          "compared": 289,
+          "new": 289,
+          "new_refuted": 102,
+          "new_supported": 187,
+          "plans": 1,
+          "refuted": 102,
+          "supported": 187,
+          "unknown": 0,
+          "unmatched": 0
+        },
+        {
+          "ambiguous": 0,
+          "commands": 242,
+          "compared": 451,
+          "new": 209,
+          "new_refuted": 107,
+          "new_supported": 102,
+          "plans": 1,
+          "refuted": 107,
+          "supported": 344,
+          "unknown": 0,
+          "unmatched": 0
+        }
+      ],
+      "withdrawal": [
+        "substitute",
+        "substitute"
+      ]
+    }
+  },
+  "refine": {
+    "questions": 242,
+    "recovered": 99,
+    "holds": 143,
+    "both": 143,
+    "changes": 99
+  },
+  "after_third": {
+    "after_third": 319,
+    "after_third_direct_absent": 10,
+    "after_third_direct_different": 1,
+    "after_third_direct_same": 308,
+    "after_third_first_syntax": 59,
+    "after_third_neutral_absent": 10,
+    "after_third_neutral_different": 1,
+    "after_third_neutral_same": 308,
+    "after_third_new_case": 128,
+    "after_third_rebound": 192,
+    "after_third_refuted": 28,
+    "after_third_supported": 291
+  },
+  "withheld": [
+    "public50",
+    "intervention",
+    "public300",
+    "transfer"
+  ],
+  "sources": {
+    "r11-structural-01.json": "3ff917e94ee6361a771b9d0b3c045bac711a0cb40710b090846772b1029ce147",
+    "r11-isolation-01.json": "2c7276ae3b0cf481eb644f03ceec800f660e216ed6dc6dd928e8ecccadc09807",
+    "r11-history-01.json": "6b27d8a40309159ecdb0f77f7606f9c0298b67cb917baacefb910006da1f10fe",
+    "r11-ledger-04/evidence.json": "11fca19ad09cbad0f286d35aba5cb3aa1f29bee51c0bad729fb0a8a876e4c99b",
+    "r11-regression/v22_round_audit.log": "ffcb0e907f481615e3a1fbeafe6bb44dcc65e4221192172787d129ba8824051c",
+    "m1/r11-paired/unittest.log": "d96c41bd0d6098070c9fd01a19c2189ec447e253ad50aa88530d41ebbfd2bd1b",
+    "m1/r11-paired/all-receipts.log": "6927d3f899614ad0c055d140a255df5ed7953b4842e82e9191607cc338779af3",
+    "m1/r11-paired/review01.log": "bed37f04c5a3323a9dc0c15c7ffc55adc1265d418bae4f40d4b9a85b08c82a18",
+    "m1/r11-paired/review01.json": "158a34df8bfcecf59dbe45c76d041dd147026c981db2142dd15ff3fa8891e5a0",
+    "m1/r11-paired/gap-history-summary.json": "566226f771d7fb08bca2d7225cdd587ca39f580ce13674b8af0a4dd18c3da934",
+    "m1/r11-paired/gap-history.log": "2bfd0aad60296ab9202a61a9dcd17e3078a5f3f94fb18f70b3b1cdca01a55ca9",
+    "audit/r11/chain-r4/capabilities.json": "22b10ba3fc24f53a2e2b8f8a06f510b35a7065bcd870ce7efed44f6a9b9f0e6b",
+    "audit/r11/chain-r4/review.json": "1509dc2843d84c84d6b012cd9337b1a5f0c094d98c9328b35dcb878b93fb244b",
+    "r11-regression/status.json": "d4278b27567b0c5cfba519aa8cefd53a693926317e93a118e2eab9505774dc8a",
+    "r11-regression/manifest.json": "94a5f73692a85e7c0e77ffd581b12e44d5d78a7d8eb44e319c71d908be838382",
+    "r11-replay/status.json": "2d893963989bccc210a72b4b30c1e89a4799647643ed4b7841dc0a41afab98fe",
+    "r11-replay/manifest.json": "f40aaa2eb7919cb58fa787f05d3ebe5e4b51aaa0db0a9dec29c509ef1424ecc2",
+    "r11-readers/status.json": "7aee4624599cba86900da5c7e5463b40ed5f8a0c0bbed7e39c5fade46d786732",
+    "r11-readers/manifest.json": "8636f83e91c7e2e4b247430b447969998cb0fb40b71c296e87dc02532570235c",
+    "r11-derived/status.json": "25290d66fc817894087fc8ef2d5bffc404e068ecef096bcaabad5e81376f913e",
+    "r11-derived/manifest.json": "209b24c0dbb36ae615e34087f52497f1e929d89272be82601011e427fec0de3b",
+    "r11-constructions/status.json": "72a228b9c19ee4a552638cfd94ebad44076a461377e188ba8fcb4a3f35c0b721",
+    "r11-constructions/manifest.json": "aff60edfbe8040482b477a979d246d85cf61de1f6c7ef7a6945545604b38fde1",
+    "r11-refine/status.json": "2e7fc29be72981ff927b242d1df6caabb8e14c5a06fe993397fb22ef2a6cd250",
+    "r11-refine/manifest.json": "e91a70b0bc2e50800c018d9fe6731819486d326b1450b8e4707603504a4e820f",
+    "r11-methods/status.json": "ea374155dd18b0baa42bd82825a3f16db7575afecd6be8f105d6bf9c3fcb0e63",
+    "r11-methods/manifest.json": "e20b13fbd32684da4c8acaa09b65aa9f944dec464a7fa0e58b608923306751df"
+  },
+  "unassigned": [
+    {
+      "id": "01",
+      "name": "Public Environment Boundary（公开环境边界）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "02",
+      "name": "Pre-action Commitment（唯一派发与事前封存）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "03",
+      "name": "Single Recording of Confirmed Events（确认组与一次入账）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "05",
+      "name": "Per-action Adjudication（遗漏交接与逐步裁决）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "11",
+      "name": "Numeric Properties and Clearance（数值属性与间距）",
+      "group": "对象与算子"
+    },
+    {
+      "id": "15",
+      "name": "Competing Effects and Residual Abduction（竞争作用与未解释残差）",
+      "group": "对象与算子"
+    },
+    {
+      "id": "25",
+      "name": "Public Action and Parameter Coverage（公开动作与参数覆盖）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "30",
+      "name": "Pending Work and Experiment Reopening（等待任务与实验重开）",
+      "group": "试验与控制"
+    },
+    {
+      "id": "31",
+      "name": "Early Admission and Ranking Priority（提前入列与优先排序）",
+      "group": "试验与控制"
+    },
+    {
+      "id": "32",
+      "name": "Multi-Purpose Arbitration and Dispatch Attribution（多用途仲裁与实发归因）",
+      "group": "试验与控制"
+    },
+    {
+      "id": "40",
+      "name": "Vector Symbolic Architecture（向量符号改绑）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "41",
+      "name": "Vector Function Architecture（相对位置函数）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "47",
+      "name": "Constraint Solving and Guard Synthesis（约束与条件合成）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "50",
+      "name": "Algebraic Tree Decision Diagram（代数树决策图）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "51",
+      "name": "Batched Literal Counting（批量条件计数）",
+      "group": "投影与计算"
+    },
+    {
+      "id": "52",
+      "name": "Probabilistic Circuits（概率电路学习）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "53",
+      "name": "Information Gain and Experiment Selection（信息价值与选路）",
+      "group": "试验与控制"
+    },
+    {
+      "id": "60",
+      "name": "Knowledge Source Admission（知识来源与准入）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "63",
+      "name": "Knowledge and Invention Attribution（知识与发明归属）",
+      "group": "独立归因"
+    },
+    {
+      "id": "66",
+      "name": "Metacognitive Monitoring（预测自己的局限）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "68",
+      "name": "Metacognitive Control（内部调控与行动改变）",
+      "group": "专算与发明"
+    },
+    {
+      "id": "75",
+      "name": "Native Collection and Build Identity（原生采集与构建身份）",
+      "group": "事实与签发"
+    },
+    {
+      "id": "76",
+      "name": "Independent Receipt Audit（独立重读与拒收）",
+      "group": "独立归因"
+    },
+    {
+      "id": "77",
+      "name": "Review Cadence and Use（复核节奏与有效消费）",
+      "group": "独立归因"
+    },
+    {
+      "id": "78",
+      "name": "Causal Attribution at Divergence（实际影响与分叉归因）",
+      "group": "独立归因"
+    }
+  ]
+}
