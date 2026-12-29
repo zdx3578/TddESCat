@@ -134,6 +134,8 @@ function freeze(d,index,obs,before,action;isolated=false)
     feedback=feedback_plan(d,index,c)
     body=(;version=VERSION,status,d.anchor,before,command=c,extent=size(d.frame),image=screen(d.frame),
         reads,rows,phases,repairs,trials,dropped,untouched,feedback,order=recovery_order(d,paths))
+    region=phase_region(d,body,index.invalid)
+    isnothing(region) || (body=merge(body,(;region,)))
     (;body...,seal=semantic_hash(body))
 end
 
@@ -147,6 +149,7 @@ function permissions(index,obs,before,action,plan)
         all(p->p.id ∉ index.invalid,plan.trials) &&
         all(p->p.notice ∉ index.invalid,plan.feedback.process) &&
         all(p->isdisjoint((p.notice,p.revision),index.invalid),plan.feedback.use) &&
+        (!hasproperty(plan,:region) || phase_permissions(plan,index.invalid)) &&
         semantic_hash(Base.structdiff(plan,(;seal=nothing)))==plan.seal ||
         error("Changed, withdrawn or late generated reader")
     true
@@ -297,6 +300,10 @@ function settle!(index,before,after,event,plan)
     followup=settle_feedback!(index,plan,received,after,ref,active)
     result=(;status,event=ref,source=plan.seal,repairs,uses,failures,omissions,candidates,feedback=followup.result,
         trials=closed,waiting=sum(p->length(p.sites),queue;init=0),dropped=plan.dropped)
+    if hasproperty(plan,:region)
+        region=phase_settlement!(index,plan,active ? delta : nothing,ref)
+        result=merge(result,(;region,))
+    end
     cursor=(;kind=:generated_read_cursor,event=ref,sequence=event["sequence"],digest,
         anchor=plan.anchor,pending=queue,result,feedback=followup.queue)
     register_consumer!(index,CURSOR,cursor)

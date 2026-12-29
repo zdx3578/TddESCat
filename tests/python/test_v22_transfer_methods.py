@@ -186,7 +186,8 @@ class MethodReview(unittest.TestCase):
         from scripts.v22_generated_methods import MethodReview as Replay
         from scripts.v22_receipts import observation, digest
         from tests.bench.v22_method_cohort import recheck_methods
-        with TemporaryDirectory() as tmp:
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch("scripts.v22_phase_contract.public_contract", return_value=True) as producer:
             root = Path(tmp)
             def save(name, data):
                 target = root/name
@@ -227,6 +228,7 @@ class MethodReview(unittest.TestCase):
             receipt = dict(game="demo", last_prefix=prefix, actions=1, protocol=57,
                            generated_methods=Counter()+Counter(case))
             self.assertEqual(recheck_methods(root, root, receipt)["payments"], 1)
+            producer.assert_called_once_with(root)
             save("receipts/steps.json", [dict(rows[0], method_evidence={})])
             with self.assertRaises(ValueError):
                 recheck_methods(root, root, receipt)

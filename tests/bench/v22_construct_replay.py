@@ -61,7 +61,9 @@ def replay(public, directory, reference=None):
     review = Effects(public, 5)
     calls = []
     review.on_count = lambda address, rec, snapshot: calls.append([address, rec["cutoff"], snapshot.get("output_snapshot")])
-    summary = inspect(public, directory / "receipts", require_projections=True, health_review=review)
+    from scripts.v22_phase_contract import public_contract
+    summary = inspect(public, directory / "receipts", require_projections=True, health_review=review,
+                      strict_regions=public_contract(public))
     if reference:
         recorded = json.loads(reference.read_bytes())
         actual = json.loads(json.dumps(summary))

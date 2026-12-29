@@ -14,6 +14,7 @@ from scripts.v22_health import identity, require
 from scripts.v22_health_catalog import coverage
 from scripts.v22_health_review import Review
 from scripts.v22_live_health import root_for
+from scripts.v22_phase_contract import producer_contract, supervision
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_receipts import Receipts
 from scripts.v22_settled_effects import checked_sections
@@ -50,13 +51,18 @@ def boundary(public, through):
     return None, dict(available=paid, event=None, missing=["receipt"])
 
 
-def review_prefix(public, through):
+def review_prefix(public, through, *, strict_regions=None):
     cut, waiting = boundary(public, through)
     report = dict(partial=True, formal=False, requested=through)
     if waiting:
         return dict(report, status="unavailable", waiting=waiting)
     limit, last = cut
-    ledger = Receipts(ProjectionLedger(public, True), native=True, authority=AuthorityAudit(public))
+    producer = supervision(public)
+    original = producer_contract(producer)
+    require(strict_regions is None or strict_regions is original, "prefix reader contract does not match the build")
+    pinned = identity(producer["learning_build"])
+    ledger = Receipts(ProjectionLedger(public, True), native=True, authority=AuthorityAudit(public),
+                      strict_regions=original)
     review = Review(public, 5)
     require(review.evidence.enabled, "missing native evidence contract")
     alerts = []
@@ -79,7 +85,9 @@ def review_prefix(public, through):
             and ledger.prefix == evidence.prefix and ledger.authority.summary() == evidence.authority.summary(),
             "different prefix for independent readers")
     builds = {e["build"] for e in evidence.events}
-    require(len(builds) == 1, "multiple builds within prefix")
+    final = supervision(public)
+    require(builds == {pinned} and pinned == identity(final["learning_build"]) and
+            producer_contract(final, producer["implementation_commit"]) is original, "different or multiple builds within prefix")
     pending = evidence.verify_payments()
     report.update(game=live["game"], actions=through, resets=len(ledger.reset), last_prefix=evidence.prefix,
                   commitments=result["commitment_sha256"], checkpoint=evidence.last_checkpoint, build=builds.pop(),

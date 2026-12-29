@@ -34,7 +34,7 @@ function recorded_effect_job(source,original,destination)
         @assert m["event"]==entry.event["event_id"] && m["response"]==entry.event["response_blob"]
         @assert m["build"]==T.parse_json(T.JSON.json(build.checked))
         m["changes"]["phase"]=="settled" || break
-        pushfirst!(roots,(;ref=cursor,release=m["knowledge_release"]))
+        pushfirst!(roots,(;ref=cursor,release=T.read_construction_cursors(store,m["knowledge_release"])))
         cursor=m["parent"]
     end
     length(roots)==3 || error("Expected settlement, effect preparation and publication")
