@@ -209,6 +209,9 @@ function freeze(route,ar;lookup=nothing)
     served && route.offer.command!=selected && error("Served another generated command")
     without=isnothing(row) ? nothing : action_key(row.replay.choice.action)
     changed=!isnothing(row) && row.changed_command
+    companion=served && ar.compatible_service_votes && question ∉ ar.ranking_ready
+    !companion || (route.offer.kind=="experiment" && without==selected && !changed) ||
+        error("Generated companion voted or claimed another command")
     predictions=NamedTuple[]
     for r in route.predictions
         for c in unique((selected,without,isnothing(route.offer) ? nothing : route.offer.command))
@@ -228,7 +231,7 @@ function freeze(route,ar;lookup=nothing)
             end
         end
     end
-    (;version=2,route.before,selected,without,changed,served,question,route.offer,route.rebind,
+    (;version=2,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
         route.joins,route.answered,experiments=length(route.experiments),plans=length(route.plans),
         predictions,route.reads,scope=semantic_hash(route.reads))
 end

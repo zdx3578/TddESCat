@@ -90,6 +90,24 @@ class GeneratedRouteChecks(unittest.TestCase):
         self.assertEqual(audit.align(self.samples, dict(operational_domain=dict(events=[])), "e3"), [])
         self.assertEqual(audit.anchor, "e3")
 
+    def test_a_companion_can_read_only_the_same_unranked_command(self):
+        from scripts.v22_generated_routes import companion
+        offer = dict(kind="experiment", command=ONE)
+        issue = dict(companion=True, question="q", offered=ONE, offer=offer, served=True,
+                     changed=False, selected=ONE, without=ONE)
+        arb = dict(service_vote_version=1, ranking_ready=["active"], ready=["active", "q"],
+                   served=["active", "q"], choice=dict(question="active"))
+        self.assertTrue(companion(issue, arb))
+        self.assertFalse(companion(dict(issue, companion=False), dict(arb, ranking_ready=["active", "q"])))
+        for changed in (dict(issue, companion=False), dict(issue, selected=TWO), dict(issue, without=TWO),
+                        dict(issue, offer=dict(offer, kind="prepare")), dict(issue, changed=True), dict(issue, served=False)):
+            with self.assertRaises(ValueError):
+                companion(changed, arb)
+        with self.assertRaises(ValueError):
+            companion(issue, dict(arb, ranking_ready=["q", "active"]))
+        with self.assertRaises(ValueError):
+            companion(issue, dict(arb, served=["active", "q", "q"]))
+
     def test_no_future_frame(self):
         forecast = dict(command=ONE, effects=[dict(self.effect, phase=2)])
         issue = dict(selected=ONE, predictions=[forecast])

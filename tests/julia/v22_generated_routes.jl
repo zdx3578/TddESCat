@@ -199,6 +199,44 @@ function test_routes()
         @test only(receipt.reused).avoided==2 && isempty(book.pending)
         @test only(values(book.stats)).used==1
     end
+    @testset "冻结命令后仅同令实验可随读，不增加选令票或领走改选" begin
+        function keep(route,c;with=true)
+            item=(;action=action(role),reason="ordinary")
+            confirmation=(;origin="u",action=action(c))
+            function run(service)
+                T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,conditional=false,
+                    continuing_contact=false,object_probes=false,service,confirmation,
+                    generated_offers=with ? route.offers : (),compatible_service_votes=true,source_routes=true)
+            end
+            service=T.ServiceRound()
+            first=run(service)
+            push!(service.remaining,only(p.question for p in first.candidates if p.source==:repeat_confirmation))
+            service.number=2
+            run(service)
+        end
+        for c in (arm,click)
+            book=G.Memory()
+            trial=prepare(book,[row(c,clash)])
+            q=only(trial.offers).probe.question
+            ar=keep(trial,c)
+            plain=keep(trial,c;with=false)
+            @test ar.choice==plain.choice && ar.choice.source==:repeat_confirmation
+            @test ar.ranking_ready==plain.ranking_ready && q ∉ ar.ranking_ready
+            @test q in ar.ready && count(==(q),ar.served)==1
+            measured=G.freeze(trial,ar)
+            @test measured.companion && measured.selected==measured.without==c && !measured.changed
+            now=next(obs(guarded;command=c))
+            result=G.settle!(book,measured,entry(obs(),"before"),now)
+            @test result.served && length(book.pending)==1 && book.paid["experiment"]==1
+            @test isempty(prepare(book,[row(c,clash)]).offers)
+            other=c==click ? (6,1,0) : role
+            no=G.freeze(trial,keep(trial,other))
+            @test !no.served && !no.companion && no.selected==other
+        end
+        plan=prepare(G.Memory(),[row(arm,a)],[row(role,r)])
+        protected=G.freeze(plan,keep(plan,arm))
+        @test !protected.companion && !protected.served
+    end
     @testset "准备请求再多也不能挤掉需要分辨的实测冲突" begin
         book=G.Memory()
         cases=[row(arm,clash)]

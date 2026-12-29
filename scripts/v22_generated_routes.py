@@ -25,9 +25,28 @@ def probe_for(before, offer):
                 scope=scope, proof=proof, fresh=offer["fresh"])
 
 
+def companion(issue, arb):
+    """A passive experiment receives the winning command without voting."""
+    if "companion" not in issue:
+        require(not issue["served"] or arb.get("service_vote_version") != 1
+                or issue["question"] in arb["ranking_ready"], "missing companion declaration")
+        return False
+    offer, q = issue["offer"], issue["question"]
+    unranked = bool(q and arb.get("service_vote_version") == 1 and q not in arb["ranking_ready"])
+    eligible = bool(unranked and offer and offer["kind"] == "experiment"
+                    and offer["command"] == issue["selected"] == issue["without"] and not issue["changed"])
+    require(issue["companion"] is eligible and (not unranked or issue["served"] is eligible),
+            "detached or incorrectly billed generated companion")
+    if eligible:
+        require(arb["choice"]["question"] != q and q in arb["ready"] and arb["served"].count(q) == 1,
+                "repeated, ranked or unbound generated companion")
+    return eligible
+
+
 def verify_service(decision, contract, event, check):
     issue, paid = decision["generated_route"], check["generated_route"]
     probe = probe_for(issue["before"], issue["offer"])
+    companion(issue, decision["task_arbitration"])
     require(issue["version"] in (1, 2) and issue["served"] is True and paid["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_generated_route"
             and contract["subject"] == [probe["scope"]] and contract["queries"] == []
@@ -345,6 +364,7 @@ class RouteReview:
         replay = [x for x in (arb.get("source_replay") or {}).get("contrasts", ()) if x["source"] == "generated_route"]
         candidates = [p for p in arb.get("candidates", ()) if "generated_probe" in p]
         offer, question = issue["offer"], issue["question"]
+        companion(issue, arb)
         require(len(candidates) == len(replay) == int(offer is not None)
                 and issue["served"] == (question is not None and question in arb["served"]),
                 "missing supplier-removal or receipt")
@@ -604,7 +624,8 @@ class RouteReview:
                    closed_by_action=Counter(previous[k]["command"][0] for k in closed),
                    answered_by_action=Counter(r["command"][0] for r in issue.get("answered", ())),
                    withdrawn=withdrawn, menu=prior["available_actions"], evidence=evidence,
-                   answered=len(issue.get("answered", ())), version=issue["version"])
+                   answered=len(issue.get("answered", ())), version=issue["version"],
+                   companion=issue.get("companion", False))
         self.issued.append(row)
         return row
 
@@ -659,6 +680,10 @@ def paired_request(event, issue, frame, projections, step, prefix):
                 predicted=dict(selected=compressed(left), alternative=compressed(right)),
                 separates=any(a != b for x, y, old, a, b in goals),
                 proposal_matches=all(expected == proposed[y, x] for x, y, expected in targets))
+    if issue.get("companion"):
+        require(mode == "replicated" and offer["kind"] == "experiment" and issue["served"],
+                "passive reading claimed a different action")
+        task["companion"] = True
     return dict(task, id=digest(task))
 
 
@@ -668,7 +693,7 @@ def summary(rows):
     counts = Counter(reviewed=len(observations))
     for r in observations:
         counts.update(issued=int(r["served"]), changed=int(r["changed"]), paired=int(bool(r["pair"])),
-                      answered=r.get("answered", 0),
+                      answered=r.get("answered", 0), companions=int(r.get("companion", False)),
                       checks=r["checks"], matched=r["matched"], unread=r["unread"], damage=r["damage"],
                       closed=r["closed"], reused=r["reused"], avoided=r["avoided"], progress=r["progress"],
                       withdrawn=int(bool(r["withdrawn"])), exact=int(r["error"] == 0),
