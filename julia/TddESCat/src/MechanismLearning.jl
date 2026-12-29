@@ -540,7 +540,7 @@ function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
                  end for e in frontier.order]))
         end
     end
-    digest=isnothing(readings) ? content_hash(JSON.json(fields)) : revision_digest!(revision_json,readings,fields)
+    digest=isnothing(readings) ? content_hash(JSON.json(fields)) : revision_digest!(revision_version_json,readings,fields)
     return "mechanism-" * digest
 end
 

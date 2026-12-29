@@ -215,6 +215,24 @@ class DispatchPageMath(unittest.TestCase):
         self.assertEqual(private, [graph.value(ref(4))] * 32)
         private[1]["x"] = "outside"
         self.assertEqual(private[2]["x"], "positive")
+        paged = deepcopy(owned)
+        first = [v for i in range(32) for v in ("e"+str(i), ["symbol", "positive"])]
+        paged.extend([["tuple", first], ["tuple", ["new", ["symbol", "outside"]]]])
+        tag = ["symbol", "ordered_numeric_answers_v1"]
+        paged.append(["tuple", [tag, ref(38), ref(39)]])
+        paged[0][6][0] = ref(40)
+        reader = view(paged)
+        expanded = [reader.value(c["answers"]) for _, _, c in reader.scalar_claims(ref(1))]
+        self.assertEqual(expanded[0], dict(x="positive", y="counterexample"))
+        self.assertEqual(list(expanded[1]), ["e"+str(i) for i in range(32)]+["new"])
+        self.assertEqual(expanded[-1]["new"], "outside")
+        for number, bad in ((38, first[2:]), (39, []), (39, ["e3", ["symbol", "positive"]]),
+                            (39, ["new", "outside"]), (39, ["new"]), (40, [tag, ref(38)]),
+                            (40, [tag, ref(38), ref(38)]), (40, first+["new", ["symbol", "positive"]])):
+            broken = deepcopy(paged)
+            broken[number-1][1] = bad
+            with self.assertRaises(ValueError):
+                list(view(broken).scalar_claims(ref(1)))
         for bad in (0, True, 1.0, 2, ref(0)):
             broken = deepcopy(owned)
             broken[0][5][1] = bad

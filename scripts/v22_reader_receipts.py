@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from scripts import v22_reader_branches as branches
 from scripts.v21_capture_identity import file_digest
 from scripts.v22_operational import digest, require
 from scripts.v22_sdk_branches import read_arm, versions
@@ -61,16 +62,20 @@ def verified(source):
         require(rival == dict(guesses=predicted, key=recipe["key"], definition=recipe["definition"]),
                 "changed generated action")
         forecasts.append(dict(**rival, column=column))
-    terminals, arms = {}, []
+    programs = branches.verified(root, prefix, cmds, schedule["generated"])
+    terminals, arms, raw = {}, [], []
     for i, cmd in enumerate(cmds, 1):
         file = root/f"trial-{i:03d}.jsonl.gz"
         record, response = read_arm(game, prefix, cmd, file, seal["schedule"])
         require(record["status"] == "aligned" and record["verified"] == len(prefix), "unmatched SDK branch")
         terminals[cmd[1:]] = response["frame"][-1]
+        raw.append(dict(command=list(cmd), frames=response["frame"]))
         arms.append(dict(command=list(cmd), file=file.name, **record))
     outcomes = read("outcomes")
     answers = [[terminals[tuple(q["click"])][y][x] for x, y in q["members"]] for q in qs]
     require(arms == outcomes["trials"] and answers == outcomes["answers"], "changed SDK outcomes")
-    return dict(commit=manifest["verifier"]["commit"], source=file_digest(root/"status.json"), cut=cut,
+    checked = branches.measure(programs, {(6, *xy): f for xy, f in terminals.items()})
+    require(checked == outcomes["generated"] == seal["generated"], "changed generated branch outcomes")
+    return dict(interventions=dict(frame=frame, arms=raw), commit=manifest["verifier"]["commit"], source=file_digest(root/"status.json"), cut=cut,
                 seal=seal["schedule"], prefix=prefix, group=len(offsets), questions=qs, answers=answers,
                 forecasts=forecasts, definitions=expected, roots=branch["roots"], arms=digest(arms), game=game)
