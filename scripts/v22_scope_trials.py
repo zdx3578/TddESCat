@@ -105,7 +105,7 @@ def execute(ctx, source):
         commands = setup["commands"]
         original = unrefined(defs, candidates)
         generated = branches.schedule(ctx, continuation, commands, extra=panel)
-        roles = checked(out, generated)
+        roles = checked(out, generated, components=True)
         plan = dict(seal=seal, admission=file_digest(out/"attempts.json"), prefix=digest(continuation), generated=generated,
                     scope=roles.commitment, revised=planned, unrefined=original, **setup)
         save(out/"plan.json", plan)
