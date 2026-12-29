@@ -1,5 +1,6 @@
 """Typed policy guard opportunities, held-out decisions and actual branch consumers."""
 from collections import defaultdict
+from functools import cache
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ import re
 from scripts.v14_public_prefix import open_public_file, read_public_file
 from scripts.v21_policy_sources import check_policy_branch, check_policy_source_result
 from scripts.v22_health import identity, require
+from scripts.v22_policy_snapshots import frozen_input, pending_input, verify_source
 from tests.bench.v14_construction_process import checked_policy_determinacy
 from tests.bench.v14_policy_evidence import activation_refs, nodes
 
@@ -39,6 +41,12 @@ def guard_case(body, source, reason):
 
 
 def rejections(public, sequence, partial):
+    # Several distinct held-out tests can complete in the same dispatch interval.
+    @cache
+    def queued(snapshot, cutoff):
+        source = frozen_input(public, sequence, snapshot)
+        return source, pending_input(public, sequence, snapshot, cutoff, source)
+
     folder = Path("learning/operations")
     for path in sorted((public / folder).glob("*.json")):
         with open_public_file(public, folder / path.name) as (stream, _):
@@ -57,12 +65,18 @@ def rejections(public, sequence, partial):
             yield cutoff, dict(kind="omitted", problem=path.stem, version=path.stem, status=op["status"])
             continue
         body, reason = op["body"], op["operation"]
+        partition = body.get("determinacy", body)["partition"]
+        snapshot = partition["snapshot"]
+        require(snapshot in sequence and sequence[snapshot] <= sequence[cutoff], "relocated policy refusal")
         if op["family"] == "policy_determinacy":
-            checked_policy_determinacy(public, sequence, cutoff, body, rejected=reason)
+            checked_policy_determinacy(public, sequence, snapshot, body, rejected=reason)
         else:
-            check_policy_source_result(public, sequence, cutoff, body, rejected=reason)
+            check_policy_source_result(public, sequence, snapshot, body, rejected=reason)
         row = guard_case(body, path.stem, reason)
-        require(cutoff == row["snapshot"], "relocated policy refusal")
+        if cutoff != snapshot:
+            source, proof = queued(snapshot, cutoff)
+            verify_source(source, partition)
+            row["submission"] = proof
         yield cutoff, row
 
 
@@ -126,10 +140,9 @@ class Guards:
             result[cutoff].append(row)
         # An accepted synthesis can remain unselected. Retain it independently
         # of library publication, and require activation before attributing use.
+        sources = {}
         for path in sorted((self.public / "learning").glob("job-*/policy-corpus.json")):
             packet = json.loads(read_public_file(self.public, path.relative_to(self.public))[0])
-            if partial and packet["cutoff"] not in sequence:
-                continue
             for episode in packet["episodes"]:
                 for node in nodes(episode["body"]):
                     layout = node.get("layout") or {}
@@ -137,8 +150,17 @@ class Guards:
                         continue
                     row = guard_case(layout, identity(node), "verified")
                     cut = row["snapshot"]
-                    require(cut in ordinals and sequence[cut] <= sequence[packet["cutoff"]],
+                    if partial and cut not in sequence:
+                        continue
+                    require(cut in ordinals and all(e in sequence and sequence[e] <= sequence[cut]
+                            for e in packet["events"]) and set(episode["events"]) <= set(packet["events"]),
                             "guard escaped synthesis prefix")
+                    if cut not in sources:
+                        sources[cut] = frozen_input(self.public, sequence, cut)
+                    source = sources[cut]
+                    require(type(packet["cutoff"]) is int and packet["cutoff"] == source["samples"],
+                            "changed policy sample count")
+                    verify_source(source, layout["determinacy"]["partition"])
                     if row["partition"] in partitions:
                         require(partitions[row["partition"]] == row["version"], "conflicting policy synthesis")
                         continue
