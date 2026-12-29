@@ -83,6 +83,12 @@ function replay(path;limit=typemax(Int))
                         any(k->length(k)>1,r.conditions.keys),frozen.rows))
                     add("alternative_supports",count(r->!isnothing(r.conditions) &&
                         length(r.conditions.keys)>1,frozen.rows))
+                    add("missing_read",count(r->r.status=="missing_read",frozen.rows))
+                    add("feedback_received",length(result.feedback.received))
+                    add("feedback_processed",length(result.feedback.processed))
+                    add("feedback_reused",length(result.feedback.reused))
+                    add("feedback_improved",sum(r->r.improved,result.feedback.reused;init=0))
+                    add("feedback_regressed",sum(r->r.regressed,result.feedback.reused;init=0))
                     add("history",count(r->first(r.added)>0,result.repairs))
                     add("repairs",length(result.repairs))
                     add("same_endpoint_hidden",Int(before==real && !isempty(result.omissions)))
@@ -147,6 +153,8 @@ function run(out,names)
             @test total("same_endpoint_hidden")==371
             @test total("revisits")==72065 && total("full_errors")==18741 && total("reduced_errors")==16713
             @test total("history")>0 && total("joint_conditions")>0 && total("phase_reuse")>0
+            @test total("feedback_received")>=total("feedback_processed")>=total("feedback_reused")>0
+            @test total("feedback_improved")+total("feedback_regressed")>0
         end
     end
 end

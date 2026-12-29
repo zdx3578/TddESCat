@@ -28,8 +28,10 @@ function walkthrough(disruption)
         predicted=T.discovery_forecasts(d,now,before,commands)
         requirements=T.discovery_requirements(d,now,before)
         route=G.prepare(book,now,before,commands,predicted,requirements,3)
-        standard=k==1 ? one : k==2 ? two : isnothing(route.offer) ? one :
-            route.offer.command==one ? two : one
+        # A fixed reference cannot choose an artificial opposite after seeing
+        # the offer. Step four returns both the successful and disrupted worlds
+        # to the same visible input and leaves any hidden difference unresolved.
+        standard=k<3 ? only(commands) : k==4 ? two : three
         base=(;action=G.action(standard),reason="coverage")
         ar=T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,
             conditional=false,continuing_contact=false,object_probes=false,

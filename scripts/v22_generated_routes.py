@@ -120,6 +120,49 @@ def paid_readings(issue, frames):
     return out
 
 
+def rebuild_guards(frame, samples, caller, sites, prior, value):
+    """Replay joint deletion from raw images, never from the claimed port list."""
+    positive, bad = [], []
+    for row in samples:
+        if row.command != caller or any(row.prior[k-1] != prior for k in sites):
+            continue
+        matches = all(row.edits.get(k) == 256*prior+value for k in sites)
+        (positive if matches else bad).append(row)
+    require(positive, "no positive occurrence for consumer guard")
+    if not bad:
+        return [], [], sorted(row.event for row in positive)
+    current = frame.ravel()
+    for source in reversed(positive):
+        path, remaining = [], bad
+        while remaining:
+            # Only a currently bound port that distinguishes the earliest
+            # surviving counterexample is eligible. Break equal gains by site.
+            candidates = np.flatnonzero((source.prior == current) & (remaining[0].prior != current)).tolist()
+            if not candidates:
+                break
+            k = max(candidates, key=lambda j: sum(row.prior[j] != current[j] for row in remaining))
+            path.append(k)
+            remaining = [row for row in remaining if row.prior[k] == current[k]]
+        if remaining:
+            continue
+
+        def matches(row, removed=None):
+            return all(row.prior[k] == current[k] for k in path if k != removed)
+
+        for k in reversed(path.copy()):
+            if not any(matches(row, k) for row in bad):
+                path.remove(k)
+        support = sorted(row.event for row in positive if matches(row))
+        guards, drops = [], []
+        for k in path:
+            counterexample = next(row.event for row in bad if matches(row, k))
+            y, x = divmod(k, frame.shape[1])
+            guards.append([x, y, int(current[k])])
+            drops.append(dict(guard=guards[-1], source=source.event, counterexample=counterexample))
+        return guards, drops, support
+    raise ValueError("no surviving external guard")
+
+
 def verify_subgoal(plan, effect, command, frame, samples, table):
     """Reconstruct joint witnesses, explicitly keeping unobserved guard paths open."""
     caller = plan["caller"]
@@ -135,22 +178,9 @@ def verify_subgoal(plan, effect, command, frame, samples, table):
             and holds == plan["holds"] and all(frame[y, x] == v for x, y, v in guards)
             and not any([x, y] in effect["members"] for x, y, v in guards), "changed generated antecedent")
 
-    def satisfies(row, required):
-        return all(row.prior[y*frame.shape[1]+x] == v for x, y, v in required)
-
-    observed = [r for r in samples if r.command == caller and all(r.prior[i-1] == a for i in sites)]
-    origin = sorted(r.event for r in observed if satisfies(r, guards)
-                    and all(r.edits.get(site) == 256*a+b for site in sites))
-    drops = effect.get("guard_witnesses", [])
-    require(len(drops) == len(guards), "missing external guard witness")
-    bad = [r for r in observed if not all(r.edits.get(site) == 256*a+b for site in sites)]
-    if "guard_witnesses" in effect:
-        require(not any(satisfies(r, guards) for r in bad), "caller admitted a witnessed counterexample")
-    for i, row in enumerate(drops):
-        rest = guards[:i] + guards[i+1:]
-        witness = next((r.event for r in bad if satisfies(r, rest)), None)
-        require(witness and row["source"] in origin and row["guard"] == guards[i]
-                and row["counterexample"] == witness, "guard deletion has no original counterexample")
+    expected, drops, origin = rebuild_guards(frame, samples, caller, sites, a, b)
+    require(guards == expected and effect.get("guard_witnesses") == drops,
+            "changed or absent guard and deletion proof")
     require(origin and origin == effect["sources"] and effect["evidence"] == [dict(value=b, sources=origin)]
             and effect["rivals"] == [], "invented consumer or historical support")
     require(any(members == sites for members, _ in Prefix(samples, frame, caller).groups()),

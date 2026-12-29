@@ -53,6 +53,27 @@ class GeneratedRouteChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(self.plan, self.effect, torn)
 
+    def test_bind_every_hidden_guard_to_the_original_opportunity(self):
+        """Every removal and its training source must be recoverable, even for an empty context."""
+        newer = deepcopy(self.samples[1])
+        newer.before, newer.event = "e3", "e4"
+        samples = [*self.samples, newer]
+        effect, plan = deepcopy(self.effect), deepcopy(self.plan)
+        plan["sources"].append("e4")
+        effect["sources"].append("e4")
+        effect["evidence"][0]["sources"].append("e4")
+        # The older positive is also in scope, but was not the origin of this construction.
+        with self.assertRaisesRegex(ValueError, "guard"):
+            verify_subgoal(plan, effect, ONE, self.frame, samples, self.pred)
+        effect["guard_witnesses"][0]["source"] = "e4"
+        verify_subgoal(plan, effect, ONE, self.frame, samples, self.pred)
+        effect = dict(self.effect, guards=self.plan["wanted"], guard_witnesses=[])
+        plan = dict(self.plan, holds=[], possible=[ONE], universal=[ONE], unknown=[])
+        verify_subgoal(plan, effect, ONE, self.frame, self.samples[:2], self.pred)
+        effect.pop("guard_witnesses")
+        with self.assertRaisesRegex(ValueError, "guard"):
+            verify_subgoal(plan, effect, ONE, self.frame, self.samples[:2], self.pred)
+
     def test_no_future_frame(self):
         forecast = dict(command=ONE, effects=[dict(self.effect, phase=2)])
         issue = dict(selected=ONE, predictions=[forecast])
@@ -149,3 +170,39 @@ class GeneratedPairs(unittest.TestCase):
         self.arms["selected"]["guid"] = self.arms["alternative"]["guid"]
         with self.assertRaises(ValueError):
             verdict()
+
+    def test_replay_of_already_bound_wire_reuses_the_whole_pair_once(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from scripts.v21_collect import save
+        from scripts.v22_generated_forks import review, run, statistics
+        legacy = [dict(index=1, prefix="p", selected=ONE, alternative=TWO)]
+
+        def reply(game, prefix, command, wire, seal):
+            key = wire.parent.name
+            self.assertEqual((game, prefix, command), ("g", self.history[:1], self.plan[key]))
+            return self.arms[key], self.replies[key]
+
+        with TemporaryDirectory() as folder, patch("scripts.v22_forks.official") as official, \
+                patch("scripts.v22_forks.read_arm", side_effect=reply):
+            root = Path(folder)
+            save(root/"scheduled.json", legacy)
+            for key in self.arms:
+                (root/key).mkdir()
+                (root/key/"0.jsonl.gz").touch()
+            expected = run(None, root, "g", self.history, [self.plan])
+            official.assert_not_called()
+            ids = {(k, arm[k]) for arm in self.arms.values() for k in ("guid", "card")}
+            self.assertEqual(review(root, "g", self.history, [self.plan], legacy, ids), expected)
+            with self.assertRaisesRegex(ValueError, "reuse"):
+                review(root, "g", self.history, [self.plan], legacy, set())
+            stats = statistics([expected], dict(bootstrap_seed=3, bootstrap_replicates=10))
+            self.assertEqual((stats["reuse"], stats["extra_arms"], stats["counts"]["directional"]), (1, 0, 1))
+            self.assertFalse(stats["causal_credit"])
+            self.assertIsNone(stats["direction_interval95"])
+            expected["cases"][0]["outside"] = [1, 0]
+            save(root/"generated"/"summary.json", expected)
+            with self.assertRaisesRegex(ValueError, "claim"):
+                review(root, "g", self.history, [self.plan], legacy, ids)
