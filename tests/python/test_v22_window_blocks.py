@@ -63,6 +63,24 @@ class DeflateSpans(unittest.TestCase):
         with self.assertRaises(gzip.BadGzipFile):
             gzip.decompress(outputs[0][:-8]+bytes(8))
 
+    def test_streamed_column_boundaries_and_one_based_slots(self):
+        vocab = [dict(color="深蓝", size=3), dict(nodes=[2, 1]), 0]
+        for n in (0, 1, 511, 512, 513, 1023, 1024, 1025, 2049):
+            slots = [3 - i % 3 for i in range(n)]
+            rows = [vocab[i - 1] for i in slots]
+            for packed in (False, True):
+                column = archive._Column(slots, vocab, {}, packed=packed)
+                self.assertEqual(b"".join(column.chunks(4)), b"".join(archive._indented(rows, 4)))
+                for bad in (0, -1, True, 4, 1.0):
+                    invalid = archive._Column(slots+[bad], vocab, {}, packed=packed)
+                    with self.assertRaisesRegex(ValueError, "ordinal"):
+                        list(invalid.chunks(4))
+            if n:
+                raw = bytes(range(32)) * n
+                digests = [raw[i:i+32].hex() for i in range(0, len(raw), 32)]
+                self.assertEqual(b"".join(archive._DigestColumn(raw).chunks(8)),
+                                 b"".join(archive._indented(digests, 8)))
+
     def test_block_sequence_needs_no_surrounding_ordinary_chunk(self):
         blocks = [item for item in self.blocks() if isinstance(item, archive._TermBlock)]
         self.assertGreater(len(blocks), 3)

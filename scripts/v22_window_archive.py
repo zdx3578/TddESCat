@@ -140,10 +140,12 @@ class _DigestColumn:
         separator = b'",' + prefix + b'"'
         yield b"[" + prefix + b'"'
         for start in range(0, len(self.raw), 32*1024):
-            data = self.raw[start:start+32*1024].hex().encode("ascii")
+            # Hexadecimal ids cannot contain a colon. Split in the bytes
+            # encoder every 32 bytes, keeping duplicate ids and their order.
+            data = self.raw[start:start+32*1024].hex(":", 32).encode("ascii")
             if start:
                 yield separator
-            yield separator.join(data[i:i+64] for i in range(0, len(data), 64))
+            yield data.replace(b":", separator)
         yield b'"\n' + b" " * depth + b"]"
 
 
@@ -298,17 +300,25 @@ class _Column:
         # in this column. Bound temporary expansion independently of its length.
         prefix = b"\n" + b" " * (depth + 2)
         if depth not in self.encoded:
-            self.encoded[depth] = [json.dumps(t, ensure_ascii=False, indent=2, allow_nan=False).encode().replace(
-                b"\n", prefix) for t in self.terms]
+            # Keep the same one-based indexing as the source column.
+            table = [None]
+            table.extend(json.dumps(t, ensure_ascii=False, indent=2, allow_nan=False).encode().replace(
+                b"\n", prefix) for t in self.terms)
+            self.encoded[depth] = table
         vocabulary = self.encoded[depth]
         yield b"[" + prefix
         separator = b"," + prefix
         for start in range(0, len(self.slots), 512):
             part = self.slots[start:start+512]
-            require(all(type(i) is int and 1 <= i <= len(vocabulary) for i in part), "bad revision page ordinal")
-            block = separator.join(vocabulary[i-1] for i in part)
+            require(all(type(i) is int and 1 <= i < len(vocabulary) for i in part), "bad revision page ordinal")
+            block = separator.join(map(vocabulary.__getitem__, part))
             if start:
-                block = separator + block
+                if self.packed:
+                    # Verification has no deflate span boundary. Keep the
+                    # separator out of the potentially large joined buffer.
+                    yield separator
+                else:
+                    block = separator + block
             if not self.packed and len(block) >= 65536:
                 # A key is meaningful only within this exact depth-specific
                 # vocabulary. Every occurrence is still read and hashed.
