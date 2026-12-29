@@ -4,6 +4,7 @@ using TddESCat
 const T=TddESCat
 const N=T.NativeActionCategory
 include(joinpath(@__DIR__,"../../scripts/v22_revision_clients.jl"))
+include(joinpath(@__DIR__,"v22_transfer_source_rule.jl"))
 
 function send_trial(x)
     println(stdout,T.JSON.json(x))
@@ -21,6 +22,7 @@ end
 
 function trials()
     k=history=obs=issue=nothing
+    sealed=nothing
     seq=0
     for line in eachline(stdin)
         q=T.parse_json(line)
@@ -39,6 +41,15 @@ function trials()
             obs,_=response(q["visible"],Dict("id"=>0))
             G.begin!(history,q["event"],last(obs.frames))
             send_trial((;ready=history.before))
+        elseif kind=="seal"
+            !isnothing(k) && isnothing(issue) && isnothing(sealed) && exact("method") ||
+                error("Duplicate or unresolved transfer")
+            sealed=seal_source(k,seq,q["method"])
+            send_trial(sealed.token)
+        elseif kind=="insert"
+            !isnothing(k) && isnothing(issue) && !isnothing(sealed) && exact("method") &&
+                seq==21 && q["method"]==sealed.token.method || error("Wrong transfer")
+            send_trial(transfer_source!(k,sealed))
         elseif kind=="issue"
             isnothing(issue) && exact("command","sequence") && q["sequence"]==seq+1 ||
                 error("Unbound or post-labelled command")
