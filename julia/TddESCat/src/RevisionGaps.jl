@@ -19,8 +19,8 @@ function revision_views!(history,events,frame)
     end
 end
 
-function revision_inputs(frame,n,command,earlier,item,profile;ports=nothing)
-    row=client_input(frame,n,command,earlier,item.purpose,item.rows[1][1];ports,profile)
+function revision_inputs(frame,n,command,earlier,item,profile;ports=nothing,observed=nothing)
+    row=client_input(frame,n,command,earlier,item.purpose,item.rows[1][1];ports,profile,observed)
     if haskey(item,:sensors)
         for site in item.sensors
             push!(row,revision_at(frame,site))

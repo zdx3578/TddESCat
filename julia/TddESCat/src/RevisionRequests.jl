@@ -8,12 +8,12 @@ revision_command(c)=(c[1]*65+c[2]+1)*65+c[3]+1
 revision_point(n,w)=divrem(n-1,w).+(1,1)
 revision_at(frame,n)=Int(frame[revision_point(n,size(frame,2))...])
 
-function revision_observation(frame,n,command,earlier;delta=nothing,ports=1:REVISION_WIDTH-1)
+function revision_observation(frame,n,command,earlier;delta=nothing,ports=1:REVISION_WIDTH-1,observed=nothing)
     h,w=size(frame)
     row,col=revision_point(n,w)
     at(p)=isnothing(delta) ? revision_at(frame,p) : get(delta,p,revision_at(frame,p))
     values=fill(-1,REVISION_WIDTH)
-    values[1]=at(n)
+    values[1]=isnothing(observed) ? at(n) : observed
     for i in ports
         if i==1
             values[2]=revision_command(command)
@@ -46,32 +46,56 @@ function revision_calls(history,frame,command,invalid,requests,profile)
     calls=NamedTuple[]
     unknown=0
     reads=String[]
+    token=revision_command(command)
     # Evidence names never break ties. Several members can validate an
     # edit together, and chronology decides which one first witnesses it.
     for id in sort!(collect(keys(history.active));by=id->history.active[id].order)
         item=history.active[id]
         id in invalid && continue
         f=item.functor
-        keys_seen=Dict{Any,Int}()
-        for (row,y) in zip(item.rows,item.target)
-            key=revision_key(f,row)
-            get!(keys_seen,key,y)==y || error("Contradictory revision program")
+        # Read a command or old-value guard only if the compiled key
+        # actually contains that operand. A rejected member counts once
+        # as unavailable, but never starts a sensor or term evaluation.
+        terminal=item.purpose===:terminal
+        head=item.rows[1][1]
+        if !terminal
+            haskey(requests,(item.purpose,head)) || continue
+            item.purpose===:aggregate && (isnothing(profile) || item.binding!=profile.binding) && continue
         end
+        if 1 in item.ports && !any(r->r[2]==token,item.rows) &&
+                any(t->t.name===:input && t.slot==1,f.nodes)
+            unknown+=terminal ? length(item.members) :
+                count(n->client_available(requests,item,n,profile),item.members)
+            continue
+        end
+        guard=terminal && all(r->r[1]==head,item.rows) && any(t->t.name===:input && t.slot==0,f.nodes)
+        selected=[1;item.ports .+ 1]
         groups=Dict{Tuple,Vector{Int}}()
         for n in item.members
-            client_available(requests,item,n,profile) || continue
-            values=revision_inputs(frame,n,command,history.previous.command,item,profile;ports=item.ports)
-            inputs=values[vcat(1,item.ports .+ 1)]
+            terminal || client_available(requests,item,n,profile) || continue
+            observed=guard ? revision_at(frame,n) : nothing
+            if guard && observed!=head
+                unknown+=1
+                continue
+            end
+            values=revision_inputs(frame,n,command,history.previous.command,item,profile;ports=item.ports,observed)
+            inputs=values[selected]
             if -1 in inputs
                 unknown+=1
                 continue
             end
             push!(get!(Vector{Int},groups,Tuple(inputs)),n)
         end
+        isempty(groups) && continue
+        keys_seen=Dict{Any,Int}()
+        for (row,y) in zip(item.rows,item.target)
+            key=revision_key(f,row)
+            get!(keys_seen,key,y)==y || error("Contradictory revision program")
+        end
         for key in sort!(collect(keys(groups)))
             members=groups[key]
             values=fill(-1,f.width)
-            values[vcat(1,item.ports .+ 1)].=key
+            values[selected].=key
             expected=get(keys_seen,revision_key(f,values),nothing)
             if isnothing(expected)
                 unknown+=length(members)
