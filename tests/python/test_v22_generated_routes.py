@@ -74,6 +74,22 @@ class GeneratedRouteChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "guard"):
             verify_subgoal(plan, effect, ONE, self.frame, self.samples[:2], self.pred)
 
+    def test_invalid_predecessor_opens_a_new_observation_domain(self):
+        audit = RouteReview()
+        audit.align(self.samples, {}, "e3")
+        audit.pending["one"] = dict(event="e1")
+        audit.issued.append(dict(event="e2"))
+        enabled = dict(operational_domain=dict(events=["e1", "e2", "e3"]))
+        self.assertEqual(audit.align(self.samples, enabled, "e3"), self.samples)
+        self.assertIn("one", audit.pending)
+        retired = dict(operational_domain=dict(events=["e1", "e3"]))
+        self.assertEqual(audit.align(self.samples, retired, "e3"), self.samples[2:])
+        self.assertEqual(audit.anchor, "e2")
+        self.assertNotIn("one", audit.pending)
+        self.assertEqual(audit.issued, [dict(event="e2")])
+        self.assertEqual(audit.align(self.samples, dict(operational_domain=dict(events=[])), "e3"), [])
+        self.assertEqual(audit.anchor, "e3")
+
     def test_no_future_frame(self):
         forecast = dict(command=ONE, effects=[dict(self.effect, phase=2)])
         issue = dict(selected=ONE, predictions=[forecast])

@@ -2,6 +2,7 @@
 # including the replay with this supplier removed, are read-only.
 Base.@kwdef mutable struct GeneratedRouteJournal
     last::String=""
+    anchor::String=""
     live::Union{Nothing,NamedTuple}=nothing
     pending::Dict{String,NamedTuple}=Dict()
     stats::Dict{String,NamedTuple}=Dict()
@@ -14,8 +15,9 @@ const Memory=GeneratedRouteJournal
 function admissible(c,obs)
     first(c) in obs.available_actions && first(c)!=7 || return false
     1<=first(c)<=5 && c[2:3]==(-1,-1) && return true
-    first(c)==6 && !isnothing(grid_to_screen((0,0),1,c[2:3],1)) ||
-        error("Unbound generated command")
+    screen=first(c)==6 ? grid_to_screen((0,0),1,c[2:3],1) : nothing
+    !isnothing(screen) && screen.point==c[2:3] &&
+        checkbounds(Bool,last(obs.frames),c[3]+1,c[2]+1) || error("Unbound generated command")
     true
 end
 action(c)=first(c)==6 ? click_action(c[2:3]) : Dict("id"=>first(c))

@@ -1146,6 +1146,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         arbitration_phase!("effect_invention")
         generated=if generated_enabled
             commands=[action_key(r.action) for r in decision.ranked]
+            GeneratedRoutes.align!(generated_routes,discovery.anchor)
             forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
             needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()
             GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;

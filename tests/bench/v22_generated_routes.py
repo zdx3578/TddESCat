@@ -58,6 +58,11 @@ def verify(sequence):
         reject(i, lambda t: t["check"]["generated_route"].update(progress=77))
         reject(i, lambda t: t["decision"]["generated_route"]["reads"].append("future"))
         reject(i, lambda t: t["data"]["frame"][-1][0].__setitem__(0, 123))
+        if issue["offer"]["kind"] == "prepare":
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["candidates"].append([6, 7, 3]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["unknown"].append([5, -1, -1]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["possible"].append([5, -1, -1]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["effect"].pop("guard_witnesses"))
         if issue["offer"]["kind"] == "experiment":
             reject(i, lambda t: t["decision"]["generated_route"]["offer"]["trial"]["risk"].update(gain=4.123))
     if not tested:
