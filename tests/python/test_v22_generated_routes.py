@@ -441,3 +441,29 @@ class PrefixBasis(unittest.TestCase):
         self.assertNotIn("game_id", clicked["action_input"]["data"])
         with self.assertRaises(ValueError):
             bench.http_binding(restored, "g")
+
+
+class RebindingProof(unittest.TestCase):
+    def setUp(self):
+        self.effect = dict(id="a", prior=1, value=2, phase=0, members=[[0, 0], [1, 0]])
+        self.plan = dict(caller=ONE, wanted=[[0, 0, 1], [1, 0, 1]], holds=[[2, 0, 3]])
+        self.live = dict(event="before", sources=["first", "before"], plan=self.plan, effect=self.effect)
+
+    def test_recompute_the_whole_witness_even_when_the_caller_is_not_selected(self):
+        from scripts.v22_generated_routes import binding_proof
+        base = dict(before="before", live=self.live, frame=screen(1), caller_admitted=True,
+                    reads={"first", "before"})
+        status = binding_proof(**base, forecast=lambda: {"a": self.effect})
+        self.assertEqual(status, dict(status="natural", event="before", failures=[], missing=[]))
+        wrong = dict(self.effect, id="b", value=4)
+        status = binding_proof(**base, forecast=lambda: {"b": wrong})
+        self.assertEqual(status, dict(status="rejected", event="before", failures=[[4, 1, 1, 2], [4, 2, 1, 2]],
+                                      missing=[]))
+        self.assertEqual(binding_proof(**base, forecast=dict), dict(status="missing", event="before"))
+        for field, value, reason in (("before", "other", "expired"), ("reads", {"before"}, "withdrawn"),
+                                     ("caller_admitted", False, "unavailable"), ("frame", screen(2), "lost")):
+            with self.subTest(field=field):
+                result = binding_proof(**dict(base, **{field: value}),
+                                       forecast=lambda: self.fail("not entitled to request a forecast"))
+                self.assertEqual(result, dict(status=reason, event="before"))
+        self.assertEqual(binding_proof(**dict(base, live=None), forecast=dict), dict(status="absent"))
