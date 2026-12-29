@@ -54,7 +54,8 @@ def withdrawn_copy(ledger, child, *, shape=False):
         withdrawn = {k for k, owner in pending.parents.items() if owner in blocked}
         if withdrawn:
             copy.active = {k: r for k, r in copy.active.items() if withdrawn.isdisjoint(r["dependencies"])}
-        pending.gaps = {k: r for k, r in pending.gaps.items() if r["parent"] not in blocked}
+        pending.gaps = {k: r for k, r in pending.gaps.items()
+                        if r["parent"] not in blocked and withdrawn.isdisjoint(r.get("dependencies", ()))}
     if hasattr(copy, "ordered"):
         # The v7 reader has an independent work queue. Removing only the
         # v1-v6 declarations would leave its trial and grant dispatchable.

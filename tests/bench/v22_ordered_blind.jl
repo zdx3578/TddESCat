@@ -53,6 +53,27 @@ function trials()
             items=[prepare_trial(deepcopy(k),deepcopy(history),obs,(a,-1,-1),seq+1)
                 for a in sort!(collect(obs.available_actions))]
             send_trial((;items))
+        elseif kind=="without"
+            !isnothing(issue) && exact("disabled") && !isempty(q["disabled"]) ||
+                error("Unbound withdrawal")
+            roots=String.(q["disabled"])
+            known=T.revision_publications(k)
+            all(in(known),roots) && allunique(roots) || error("Unknown root")
+            alternative=deepcopy(k)
+            T.invalidate_dependents!(alternative.dependencies,roots)
+            (;plan,ticket)=issue
+            other=T.freeze_generated_methods(alternative,last(obs.frames),plan.before,plan.command,
+                plan.sequence;decision_record=ticket,version=7)
+            T.check_method_permission(alternative.dependencies,other,plan.before,plan.command)
+            T.check_method_permission(k.dependencies,plan,plan.before,plan.command)
+            retired=sort!(unique([c.id for c in plan.calls if c.id in alternative.dependencies.invalid]))
+            !isempty(retired) && other.seal!=plan.seal || error("Ineffective ancestor removal")
+            send_trial((;other,retired))
+        elseif kind=="inspect"
+            !isnothing(issue) && exact() && T.verify_revision_tasks(k) ||
+                error("Unissued inspection")
+            send_trial((;unpaid=issue.plan.seal))
+            k=history=obs=issue=nothing
         elseif kind=="pay"
             !isnothing(issue) && exact("event","visible","group") || error("Unissued payment")
             (;plan,ticket)=issue
