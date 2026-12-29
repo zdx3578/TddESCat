@@ -55,7 +55,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
-          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.",
+          "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.", "test_v22_transfer_methods.",
           "test_v22_repair_interventions.", "test_v22_frame_transfer.",
           "test_v22_acceptance.","test_v22_receipts.","test_v22_circuit_audit.","test_v22_policy_question.","test_v22_motion_votes.","test_v22_producer_nodes.","test_v22_native_traffic.","test_v22_authority.","test_v22_constructions.","test_v22_scope.")
 groups={g:[s for s in names if s.startswith(g)] for g in required}
