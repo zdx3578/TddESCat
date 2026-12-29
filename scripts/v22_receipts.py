@@ -528,7 +528,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
             health_review.check(event, decision, check, prior, data, ledger)
             if review_times is not None:
                 review_times.mark(event, health_review.observer.chain)
-    result = audit(public, partial=partial, on_receipt=reviewed)
+    result = audit(public, partial=partial, on_receipt=reviewed, revision_headers=True)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)
