@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 from statistics import mean
 
+from scripts.v14_public_prefix import review_revision_headers
 from scripts.v21_collect import save
 from scripts.v21_capture_identity import file_digest
 from scripts.v22_generated_methods import MethodReview, review_method_payment
@@ -326,7 +327,7 @@ def position_feedback(result, prior, previous, action, observed):
 
 
 class Receipts:
-    def __init__(self, projections=None, *, native=False, authority=None, strict_regions=True):
+    def __init__(self, projections=None, *, native=False, authority=None, strict_regions=True, strict_projection=True):
         self.authority = authority
         self.native = native
         self.projections = projections
@@ -337,7 +338,7 @@ class Receipts:
         self.uses = []
         self.history = {}
         self.position_events = {}
-        self.generated_reads = GeneratedReadAudit(strict_regions=strict_regions)
+        self.generated_reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection)
         self.finite = FiniteAudit()
         self.route_review = RouteReview()
         self.previous = None
@@ -571,19 +572,20 @@ def receipt_evidence(directory):
 
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
-            health_review=None, review_times=None, strict_regions=True):
+            health_review=None, review_times=None, strict_regions=True, strict_projection=True):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
     ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority,
-                      strict_regions=strict_regions)
+                      strict_regions=strict_regions, strict_projection=strict_projection)
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
         if health_review is not None:
             health_review.check(event, decision, check, prior, data, ledger)
             if review_times is not None:
                 review_times.mark(event, health_review.observer.chain)
-    result = audit(public, partial=partial, on_receipt=reviewed, revision_headers=True)
+    with review_revision_headers(public):
+        result = audit(public, partial=partial, on_receipt=reviewed, revision_headers=True)
     require(result["version"] >= 56, "not a V22 ledger")
     timed = timing(public, [r["command"] for r in ledger.rows], partial=partial)
     summary = ledger.finish(result, timed)

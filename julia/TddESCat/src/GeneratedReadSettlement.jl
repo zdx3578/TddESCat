@@ -136,6 +136,8 @@ function freeze(d,index,obs,before,action;isolated=false)
         reads,rows,phases,repairs,trials,dropped,untouched,feedback,order=recovery_order(d,paths))
     region=phase_region(d,body,index.invalid)
     isnothing(region) || (body=merge(body,(;region,)))
+    phase_projection=project_phases(d,body,index.invalid)
+    isnothing(phase_projection) || (body=merge(body,(;phase_projection,)))
     (;body...,seal=semantic_hash(body))
 end
 
@@ -150,6 +152,7 @@ function permissions(index,obs,before,action,plan)
         all(p->p.notice ∉ index.invalid,plan.feedback.process) &&
         all(p->isdisjoint((p.notice,p.revision),index.invalid),plan.feedback.use) &&
         (!hasproperty(plan,:region) || phase_permissions(plan,index.invalid)) &&
+        projection_permissions(plan,index.invalid) &&
         semantic_hash(Base.structdiff(plan,(;seal=nothing)))==plan.seal ||
         error("Changed, withdrawn or late generated reader")
     true
@@ -303,6 +306,10 @@ function settle!(index,before,after,event,plan)
     if hasproperty(plan,:region)
         region=phase_settlement!(index,plan,active ? delta : nothing,ref)
         result=merge(result,(;region,))
+    end
+    if hasproperty(plan,:phase_projection)
+        phase_projection=projection_settlement!(index,plan,active ? after : nothing,ref)
+        result=merge(result,(;phase_projection,))
     end
     cursor=(;kind=:generated_read_cursor,event=ref,sequence=event["sequence"],digest,
         anchor=plan.anchor,pending=queue,result,feedback=followup.queue)

@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 
 from scripts.v14_public_prefix import EFFECT_CLAIM_FIELDS, public_blob, read_public_file, read_public_prediction
-from scripts.v14_public_validation import PublicPortReads
+from scripts.v14_public_validation import PublicPortReads, semantic_digest
 from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v21_question_readings import count_owner
 from scripts.v22_health import identity, require
@@ -122,6 +122,43 @@ def _defer(rows, ports):
     return deferred
 
 
+def dispatched_groups(view, event, declarations, rows, values, *, visual=False):
+    """A group contains the claims on one frozen choice, across all its qualifications."""
+    checked = set()
+    for ref in view.forecasts(event, event["dispatch"]["decision_sha256"]):
+        forecast = view.named(ref)
+        members = []
+        for claim in view.receipt_claims(forecast["claims"]):
+            key = claim["query_ref"]
+            if key not in declarations:
+                continue
+            q, row = declarations[key], rows[key]
+            claimed = view.value(claim["value"])
+            require(key not in checked and all(claim[k] == q[k] for k in (
+                    "definition", "definition_version", "semantic_digest", "qualification", "channel",
+                    "context", "before_ref", "phase", "port", "guard"))
+                    and claim["holds"] is q["holds"] and type(claimed) is type(q["value"]) and claimed == q["value"]
+                    and q["before_ref"] == event["before_ref"] and q["action"] == event["action"]
+                    and q["window"] == "final" and q["phase"] == -1
+                    and row["event"] == event["event_id"] and row["query_ref"] == key
+                    and all(values["claim-"+key][k] == q[k] for k in EFFECT_CLAIM_FIELDS),
+                    "foreign or repeated joint claim")
+            checked.add(key)
+            if visual:
+                require(claim.get("operand_digest") == semantic_digest(q["operand"]) and
+                        claim["independent_port"] is (q.get("source_slice") is not None and q.get("binding") is not None),
+                        "different dispatch component or independent source")
+            members.append((q, row, claim["independent_port"]))
+        if not members:
+            continue
+        choice = view.named(forecast["choice"])
+        fragments = view.vector(choice["fragments"])
+        if len(fragments) < 2 or None in fragments or any(q.get("joint_prediction") for q, _, _ in members):
+            continue
+        yield members, fragments
+    require(checked == declarations.keys(), "missing joint dispatch claims")
+
+
 def pending_quantity_refs(public, event, queries, rows, prior, data, wanted, *, ticket=None):
     """Use actual dispatch groups. Multiple qualifications of one port are never siblings."""
     # A declaration-only reader has no dispatch pages. It can never claim a
@@ -143,33 +180,8 @@ def pending_quantity_refs(public, event, queries, rows, prior, data, wanted, *, 
             groups = ComponentIndex(components(frame))
         return groups
 
-    deferred, checked = set(), set()
-    for ref in view.forecasts(event, event["dispatch"]["decision_sha256"]):
-        forecast = view.named(ref)
-        members = []
-        for claim in view.receipt_claims(forecast["claims"]):
-            key = claim["query_ref"]
-            if key not in declarations:
-                continue
-            q, row = declarations[key], rows[key]
-            claimed = view.value(claim["value"])
-            require(key not in checked and all(claim[k] == q[k] for k in (
-                    "definition", "definition_version", "semantic_digest", "qualification", "channel",
-                    "context", "before_ref", "phase", "port", "guard"))
-                    and claim["holds"] is q["holds"] and type(claimed) is type(q["value"]) and claimed == q["value"]
-                    and q["before_ref"] == event["before_ref"] and q["action"] == event["action"]
-                    and q["window"] == "final" and q["phase"] == -1
-                    and row["event"] == event["event_id"] and row["query_ref"] == key
-                    and all(values["claim-"+key][k] == q[k] for k in EFFECT_CLAIM_FIELDS),
-                    "foreign or repeated joint quantity claim")
-            checked.add(key)
-            members.append((q, row, claim["independent_port"]))
-        if not members:
-            continue
-        choice = view.named(forecast["choice"])
-        fragments = view.vector(choice["fragments"])
-        if len(fragments) < 2 or None in fragments or any(q.get("joint_prediction") for q, _, _ in members):
-            continue
+    deferred = set()
+    for members, fragments in dispatched_groups(view, event, declarations, rows, values):
         ports, channels = {}, {}
         for q, row, _ in members:
             index = q["port"]
@@ -188,5 +200,4 @@ def pending_quantity_refs(public, event, queries, rows, prior, data, wanted, *, 
                 ports[index] = None, None, True
         if len(ports) == len(fragments):
             deferred.update(_defer(members, ports) & wanted)
-    require(checked == declarations.keys(), "missing joint quantity dispatch")
     return frozenset(deferred)

@@ -18,7 +18,7 @@ from scripts.v14_public_prefix import (
     VERDICT_INPUTS, check_event_names, checked_payment_index, checked_payment_seal,
     VerifiedRevisionHeader, committed_action_verdicts, confirmed_public_response, coverage_triples,
     expand_public_decision, ordered_event_paths, public_blob, read_public_check,
-    read_public_file, read_public_prediction,
+    read_public_file, read_public_prediction, review_revision_headers,
 )
 from scripts.v18_resume_settlement import settled_counts
 from scripts.v21_scoped_claims import receipt_root
@@ -73,7 +73,7 @@ def _headers(check):
 
 
 def original_check(public, name, raw, check):
-    """Reopen every original term and ordinal, requiring the same verified projection on both sides."""
+    """Require a fresh original and agreement with its independently verified projection."""
     indices = _headers(check)
     original = read_public_check(public, name, raw=raw, revision_headers=bool(indices))
     return original == check and _headers(original) == indices
@@ -753,10 +753,11 @@ def replay_evidence(public, summary, width=5):
         data = json.loads(public_blob(public, event["response_blob"]))
         name = event["command_ref"]+".json"
         decision = check = None
-        if event["action"]["id"]:
-            decision = read(public, Path("decisions")/name)
-            check = read_public_check(public, name, revision_headers=True)
-        audit.check(event, decision, check, prior, data, None)
+        with review_revision_headers(public):
+            if event["action"]["id"]:
+                decision = read(public, Path("decisions")/name)
+                check = read_public_check(public, name, revision_headers=True)
+            audit.check(event, decision, check, prior, data, None)
         prior = data
     return audit.finish(summary)
 

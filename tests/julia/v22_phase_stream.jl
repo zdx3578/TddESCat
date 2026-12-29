@@ -182,3 +182,20 @@ using ..PhaseStreamTests: P,G,A
     @test selected.command ∉ paid
 end
 end
+
+module PhaseMenuTests
+using Test
+using ..PhaseStreamTests: P,G,A
+
+@testset "仅凭公开菜单尝试较少实收的相邻命令组合" begin
+    frame=zeros(UInt8,2,2)
+    d=G.begin!(G.History(),"e0",frame)
+    for (i,a) in enumerate((1,2,1,1,2,2))
+        q=P.menu_request(d,[2,7,1,6])
+        @test q.command==(a,-1,-1) && q.before==d.before && !q.control
+        G.advance!(d,A.action_frame_diff("e$i",d.before,q.command,frame,[frame];menu=[1,2]))
+    end
+    @test isnothing(P.menu_request(d,[6,7]))
+    @test P.menu_request(d,[1,5]).command==(5,-1,-1)
+end
+end

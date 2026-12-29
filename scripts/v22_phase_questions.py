@@ -7,6 +7,7 @@ import numpy as np
 
 from scripts.v22_generated_reads import Prefix
 from scripts.v22_operational import digest, require
+from scripts.v22_phase_projection import audit_projection
 from scripts.v22_phase_regions import audit_region, projection
 
 
@@ -89,7 +90,7 @@ def discover(samples, image, paid, seeds, *, balanced=False):
     return dict(**proposal, id=digest(proposal))
 
 
-def verify_cut(prefix, plan, root, next_plan):
+def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True):
     """The immediate follower refers to the withdrawn predecessor too."""
     index = next(i for i, r in enumerate(prefix.samples) if r.event == root)
     if index == len(prefix.samples)-1:
@@ -105,6 +106,7 @@ def verify_cut(prefix, plan, root, next_plan):
     remaining.verify_rows(next_plan, Counter())
     claim = plan["region"]
     other = audit_region(remaining, next_plan, [claim["id"]], strict=True)
+    audit_projection(remaining, next_plan, [claim["id"]], strict=strict_projection)
     if not other:
         return "closed"
     if other["status"] == "disputed":
@@ -114,7 +116,7 @@ def verify_cut(prefix, plan, root, next_plan):
     return "rebound" if same else "different"
 
 
-def challenge_group(prefix, plan, seeds, proof, totals):
+def challenge_group(prefix, plan, seeds, proof, totals, *, strict_projection=True):
     claim = plan["region"]
     classes = set()
     rows = {s.event: s for s in prefix.samples}
@@ -139,7 +141,8 @@ def challenge_group(prefix, plan, seeds, proof, totals):
             outcomes[name] = "no_opportunity"
         else:
             require(cut and cut["refs"] == removed and cut["retired"] == claim["id"], "incomplete class removal")
-            outcomes[name] = verify_cut(prefix, plan, removed[-1], cut["restored"])
+            outcomes[name] = verify_cut(prefix, plan, removed[-1], cut["restored"],
+                                        strict_projection=strict_projection)
             totals[name+"_withdrawn"] += len(removed)
         totals[name+"_"+outcomes[name]] += 1
     return outcomes

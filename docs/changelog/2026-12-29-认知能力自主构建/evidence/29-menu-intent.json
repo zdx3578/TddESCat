@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "enrolled": "2026-12-30T05:19:39+08:00",
+  "selection": "prior_result_rank_then_development_case",
+  "basis": "36a37cf4458da80844e1e524365c705065cdc69ea107c82a06790b5eb0e98c00",
+  "calls_per_game": 50,
+  "trials_per_game": 1,
+  "reset_counts": false,
+  "stop": [
+    "terminal",
+    "no_simple_command",
+    "budget"
+  ],
+  "independent_history": false,
+  "history_input": false,
+  "control": false,
+  "ordinary_credit": false,
+  "candidates": "legal_public_menu_1_through_5",
+  "rank": [
+    "adjacent_paid_count",
+    "paid_count",
+    "lexicographic_command"
+  ],
+  "primary": "candidate",
+  "secondary": [
+    "raw",
+    "joint"
+  ],
+  "unit": "position_at_announced_phase",
+  "sources": {
+    "scripts/v22_phase_menu.py": "a0956fe691edb9ffd8e708f6179332424842caee3035ebc916630e3d057f0c75",
+    "scripts/v22_phase_trials.py": "7aac1f1fcc9ef06476b2bb42a186d04b45840e46ed77ee1299c916b2ecca521f",
+    "scripts/v22_phase_questions.py": "451e0d7a26da89c5869c79297f263eb99a13444ef4f749cf47a4a8755d357662",
+    "tests/bench/v22_phase_stream.jl": "979821df735a1a48553da11cf29d0c86ca908f0bfba749c56acacb92dc154494",
+    "scripts/v22_phase_projection.py": "0765c38b3a5950a329983b1fd6a1eae4fc7e65619c88d23baaacb348d0042e94",
+    "julia/TddESCat/src/GeneratedPhaseProjection.jl": "66c9b5fb8d83a0bc77468de0515e46bfcca83fdcb17c28aa085d2afc40eea191",
+    "tests/bench/v22_phase_projection.py": "a46ace4242d429550b17d2dcff81270874b9abe601be4384a6f9f98f60a2ca31"
+  },
+  "cases": [
+    {
+      "game": "ls20-9607627b",
+      "prior_net": 575,
+      "development": false
+    },
+    {
+      "game": "tu93-2b534c15",
+      "prior_net": 45,
+      "development": false
+    },
+    {
+      "game": "g50t-5849a774",
+      "prior_net": 36,
+      "development": true
+    }
+  ]
+}

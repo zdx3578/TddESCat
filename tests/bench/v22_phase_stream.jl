@@ -64,6 +64,27 @@ function accept_offer(pending,c,before,adaptive,waiting,paid)
     pending.command==c && pending.before==before
 end
 
+# Select a repeatable non-coordinate trial from the public menu. Count only
+# adjacent commands in the current settled history, never cross a boundary.
+function menu_request(d,menu)
+    available=Set((Int(a),-1,-1) for a in menu if 1<=a<=5)
+    isempty(available) && return nothing
+    previous=isempty(d.samples) ? nothing : last(d.samples).command
+    paired=Dict{G.Command,Int}()
+    total=Dict{G.Command,Int}()
+    for (i,s) in enumerate(d.samples)
+        c=s.command
+        c in available || continue
+        total[c]=get(total,c,0)+1
+        if i>1 && d.samples[i-1].command==previous
+            paired[c]=get(paired,c,0)+1
+        end
+    end
+    offers=sort!([(get(paired,c,0),get(total,c,0),c) for c in available])
+    body=(;version=1,before=d.before,previous,command=last(first(offers)),offers,control=false)
+    (;body...,id=T.semantic_hash(body))
+end
+
 function paid_loss(k,ticket,receipt,event)
     hasproperty(receipt,:region) && receipt.region.status=="refuted" || return nothing
     plan=ticket["generated_reads"]
@@ -84,6 +105,8 @@ function serve(native)
     paid=Set{G.Command}()
     seeds=pending=removed=loss=nothing
     exhausted=adaptive=waiting=false
+    menu_mode=false
+    menu_offer=nothing
     budget=0
     for raw in eachline(stdin)
         q=T.parse_json(raw)
@@ -94,10 +117,21 @@ function serve(native)
             obs,_=response(q["visible"],Dict("id"=>0))
             history=G.begin!(G.History(),q["event"],last(obs.frames))
             emit((;anchor=history.anchor,native))
+        elseif q["op"]=="menu"
+            matching(q,("op","step"))
+            (sequence==0 || menu_mode) && isnothing(seeds) && !isnothing(history) &&
+                isnothing(ticket) && isnothing(menu_offer) && !exhausted && q["step"]==sequence+1 ||
+                error("Late or repeated menu proposal")
+            menu_mode=true
+            if obs.state=="NOT_FINISHED"
+                menu_offer=menu_request(history,obs.available_actions)
+            end
+            exhausted=isnothing(menu_offer)
+            emit((;proposal=menu_offer))
         elseif q["op"]=="recover"
             budget=get(q,"supplement",0)
             matching(q,budget>0 ? ("op","step","supplement") : ("op","step"))
-            isnothing(ticket) && isnothing(seeds) && !isnothing(loss) &&
+            !menu_mode && isnothing(ticket) && isnothing(seeds) && !isnothing(loss) &&
                 q["step"]==sequence+1 && loss.event==history.before ||
                 error("Recovery requires the immediately preceding refutation")
             adaptive=true
@@ -105,7 +139,7 @@ function serve(native)
             emit((;cause=loss))
         elseif q["op"] in ("discover","consider")
             matching(q,("op","step"))
-            isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
+            !menu_mode && isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
                 isnothing(pending) && !exhausted && !waiting || error("Unpaid or repeated proposal")
             if isnothing(seeds)
                 adaptive=q["op"]=="consider"
@@ -132,7 +166,10 @@ function serve(native)
             c=Tuple(Int.(q["command"]))
             isnothing(ticket) && !isnothing(history) && G.legal(c) && q["step"]==sequence+1 ||
                 error("Unordered or unbound command")
-            if !isnothing(seeds)
+            if menu_mode
+                !isnothing(menu_offer) && menu_offer.command==c && menu_offer.before==history.before ||
+                    error("Unannounced menu trial")
+            elseif !isnothing(seeds)
                 accept_offer(pending,c,history.before,adaptive,waiting,paid) ||
                     error("Fixed or altered command after autonomous issue")
             end
@@ -172,12 +209,13 @@ function serve(native)
                 empty!(deltas)
             end
             emit((;result...,withdrawal,extra...))
-            pending=removed=nothing
+            pending=removed=menu_offer=nothing
             obs=after
             ticket=nothing
         elseif q["op"]=="done"
             matching(q,("op","steps"))
-            isnothing(ticket) && isnothing(pending) && sequence==q["steps"]>0 || error("Open obligations")
+            isnothing(ticket) && isnothing(pending) && isnothing(menu_offer) &&
+                sequence==q["steps"] && (sequence>0 || (menu_mode && exhausted)) || error("Open obligations")
             emit((;steps=sequence,last=history.before))
             return
         else

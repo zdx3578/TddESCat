@@ -152,6 +152,7 @@ class Context:
             launch.update(profile=data["profile"], budget=self.config["stages"][self.stage], window_storage=WINDOW_STORAGE,
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             launch["phase_region_version"] = 1
+            launch["phase_projection_version"] = 1
             if self.stage in PUBLIC:
                 launch["review_verification"] = v22_reflection.VERSION
                 launch["step_health_version"] = v22_health_review.VERSION
@@ -232,7 +233,7 @@ def run_game(work):
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
             times = v22_review_timing.ReviewTimes()
             detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
-                             health_review=health, review_times=times, strict_regions=True)
+                             health_review=health, review_times=times, strict_regions=True, strict_projection=True)
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
             if seal.get("category_progress_version") and row["status"] == "audited":
                 measured = row["category_measurements"]

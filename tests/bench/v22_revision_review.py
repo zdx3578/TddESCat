@@ -37,10 +37,11 @@ def lifetimes(review):
     return dict(snapshots=len(refs), pixels=sum(len(delayed.history[e][1]) for e in refs), pending=len(delayed.gaps))
 
 
-def audit_case(game, source, trace, version, *, strict_regions=True):
+def audit_case(game, source, trace, version, *, strict_regions=True, strict_projection=True):
     """Recover both the live and the ancestor-deleted branch at the first real use."""
     review, renamed = MethodReview(version), MethodReview(version)
-    links, reads, finite = RevisionLinks(), GeneratedReadAudit(strict_regions=strict_regions), FiniteAudit()
+    links, finite = RevisionLinks(), FiniteAudit()
+    reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection)
     work, rows = Counter(), []
     before = prior = shadow = None
     blocked, fresh, seen = set(), set(), set()
@@ -131,29 +132,31 @@ def audit_case(game, source, trace, version, *, strict_regions=True):
 
 def legacy_argument(parser, *, flag="--legacy-source"):
     parser.add_argument(flag, nargs=2, metavar=("COMMIT", "REPORT_SHA256"),
-                        help="Original pre-phase build and separately recorded report.json SHA256")
+                        help="Original pre-projection build and separately recorded report.json SHA256")
 
 
 def standalone_regions(directory, legacy=None):
     if legacy is None:
         return True
-    from scripts.v22_phase_contract import contract_at
+    from scripts.v22_phase_contract import contract_at, projection_at
     require(not (directory.parent/"manifest.json").is_file(), "cannot override a signed trial's producer")
     commit, seal = legacy
     require(file_digest(directory/"report.json") == seal, "different independent historical receipt")
-    require(not contract_at(commit), "new producer supplied for legacy evidence")
-    return False
+    strict = contract_at(commit)
+    require(not strict or not projection_at(commit), "new producer supplied for legacy evidence")
+    return strict
 
 
-def review_revisions(directory, pop, build, *, strict_regions=True, legacy=None):
+def review_revisions(directory, pop, build, *, strict_regions=True, strict_projection=True, legacy=None):
     frozen, ledger, links = (directory/name for name in ("frozen.json", "review.jsonl.gz", "lineages.json"))
     path = directory/"report.json"
     contents = path.read_bytes()
     if legacy is not None:
         from hashlib import sha256
-        require(strict_regions is True and sha256(contents).hexdigest() == legacy[1],
+        require(strict_regions is True and strict_projection is True and sha256(contents).hexdigest() == legacy[1],
                 "inconsistent independent historical source")
         strict_regions = standalone_regions(directory, legacy)
+        strict_projection = False
     report = json.loads(contents)
     version = report.get("method_protocol", 2 if "peak" in report else 1)
     require(file_digest(frozen) == report["seal"] and file_digest(ledger) == report["trace"]
@@ -164,6 +167,8 @@ def review_revisions(directory, pop, build, *, strict_regions=True, legacy=None)
     from scripts.v22_phase_contract import verify_version
     verify_version(registration, strict_regions)
     registration.pop("phase_region_version", None)
+    verify_version(registration, strict_projection, field="phase_projection_version")
+    registration.pop("phase_projection_version", None)
     if "method_protocol" in report:
         require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7),
                 "wrong projection-discovery protocol")
@@ -182,7 +187,8 @@ def review_revisions(directory, pop, build, *, strict_regions=True, legacy=None)
     with gzip.open(ledger, "rt", encoding="utf-8") as stream:
         trace = map(json.loads, stream)
         for game, source in sorted(pop["captures"].items()):
-            rows, work, chain = audit_case(game, source, trace, version, strict_regions=strict_regions)
+            rows, work, chain = audit_case(game, source, trace, version, strict_regions=strict_regions,
+                                           strict_projection=strict_projection)
             require(len(rows) == 50 and digest(proof[game]) == digest(chain),
                     "different trial horizon, actual consumption or generation")
             charges = report["costs"][game]

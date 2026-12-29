@@ -92,10 +92,12 @@ def main():
             name = number+"-"+row["game"]
             if args.verify_receipts:
                 from scripts.v22_receipts import inspect
-                from scripts.v22_phase_contract import public_contract
+                from scripts.v22_phase_contract import public_contracts
+                strict, projected = public_contracts(public, build)
                 review = Effects(public, 5)
                 summary = inspect(public, args.out/"receipts"/name, require_projections=True,
-                                  require_native=False, health_review=review, strict_regions=public_contract(public, build))
+                                  require_native=False, health_review=review, strict_regions=strict,
+                                  strict_projection=projected)
                 require(result == review.finish(summary), "raw and archived receipts differ " + name)
             save(name+".json", result)
             print(number, build, row["game"], result["actions"], result["last_prefix"], flush=True)

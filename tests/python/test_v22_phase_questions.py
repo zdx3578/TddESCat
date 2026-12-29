@@ -69,7 +69,8 @@ class PhaseQuestions(unittest.TestCase):
                     commands=[[6, 0, 0]], ordinary_credit=False, authority=False)
         with tempfile.TemporaryDirectory() as folder, patch("scripts.v22_phase_trials.versions", return_value={}), \
                 patch("scripts.v22_phase_trials.action_category_identity", return_value={}), \
-                patch("scripts.v22_phase_trials.contract_at", return_value=True):
+                patch("scripts.v22_phase_trials.contract_at", return_value=True), \
+                patch("scripts.v22_phase_trials.projection_at", return_value=False) as project:
             path = Path(folder)/"intent.json"
             path.write_text(json.dumps(seed))
             self.assertEqual(stimulus("one", 1, 1, path)[1], seed["commands"])
@@ -79,6 +80,14 @@ class PhaseQuestions(unittest.TestCase):
             self.assertRaises(ValueError, stimulus, "other", 1, 1, path)
             path.write_text(json.dumps(dict(seed, answers=[[0, 1]])))
             self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
+            path.write_text(json.dumps(dict(seed, phase_projection_version=1)))
+            self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
+            project.return_value = True
+            self.assertEqual(stimulus("one", 1, 1, path)[1], seed["commands"])
+            for version in [None, True, 2]:
+                packet = dict(seed) if version is None else dict(seed, phase_projection_version=version)
+                path.write_text(json.dumps(packet))
+                self.assertRaises(ValueError, stimulus, "one", 1, 1, path)
 
     def test_partial_deletion_or_hidden_reissue_must_fail(self):
         prefix = Prefix(self.samples, self.image, [6, 0, 3])

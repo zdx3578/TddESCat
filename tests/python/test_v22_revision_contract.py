@@ -38,6 +38,9 @@ class OriginTests(TestCase):
                 summary.write_text(json.dumps(dict(seal, changed=True)))
                 with self.assertRaisesRegex(ValueError, "independent"):
                     standalone_regions(root, source)
-            with patch("scripts.v22_phase_contract.contract_at", return_value=True):
+            old_region = "6adb69a229c530a415ed15ce7da4c92a3c1b112d", file_digest(summary)
+            self.assertTrue(standalone_regions(root, old_region))
+            with (patch("scripts.v22_phase_contract.contract_at", return_value=True),
+                  patch("scripts.v22_phase_contract.projection_at", return_value=True)):
                 with self.assertRaisesRegex(ValueError, "legacy"):
                     standalone_regions(root, (source[0], file_digest(summary)))
