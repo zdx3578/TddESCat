@@ -77,6 +77,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_public_archive.PublicArchive.test_running_prefix_has_no_future_mutable_root_or_claim_to_full_recovery",
           "test_v22_public_archive.PublicArchive.test_published_but_uncommitted_journal_and_pending_payment_are_invalid",
           "test_v22_branch_audit.", "test_v22_branch_resume.",
+          "test_v22_branch_cost.", "test_v22_branch_extension.", "test_v22_branch_outcomes.",
           "test_v22_guard_absence.", "test_v22_guard_feedback.", "test_v22_guard_next.", "test_v22_guard_signal.",
           "test_v22_purpose_arms.", "test_v22_purpose_queue.", "test_v22_purpose_results.", "test_v22_purpose_review.",
           "test_v22_guard_blind.", "test_v22_guard_objects.", "test_v22_guard_orders.", "test_v22_guard_review.",
