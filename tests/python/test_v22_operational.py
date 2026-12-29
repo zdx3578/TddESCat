@@ -1,12 +1,14 @@
 """Fault injection into an actual frozen proposal produced by v22_response_admission.jl."""
 from copy import deepcopy
 import json
+from itertools import product
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from scripts.v22_operational import audit_domain, digest, members, verify_joint_images
+from scripts.v22_operational import _axis_agreement, audit_domain, digest, members, projection, verify_joint_images
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/v22_admission.json"
 
@@ -18,6 +20,32 @@ def verify(sample):
 class TestOperational(unittest.TestCase):
     def setUp(self):
         self.sample = json.loads(FIXTURE.read_text())
+
+    def test_axis_index_agrees_with_raw_history_for_every_unresolved_and_conflicting_fibre(self):
+        rows = [dict(command=cmd, radius=r, offsets=((cmd, r),))
+                for cmd, r in ((1, 0), (1, 0), (1, 1), (2, 0))]
+        points = [*rows, dict(command=3, radius=2, offsets=())]
+        for keys in ([], [["command"]], [["radius"], ["command", "offsets"]]):
+            for values in product((None, (0,), (1,)), repeat=len(rows)):
+                agrees = _axis_agreement(rows, values, keys)
+                for point, expected in product(points, ((0,), (1,))):
+                    exact = all({v for r, v in zip(rows, values, strict=True)
+                                 if projection(r, k) == projection(point, k)} == {expected} for k in keys)
+                    self.assertIs(agrees(point, expected), exact)
+
+    def test_only_reached_axes_are_indexed_and_repeated_commands_keep_every_row(self):
+        rows = [dict(command=i, radius=1) for i in range(8)]
+        values = [(i,) for i in range(8)]
+        agrees = _axis_agreement(rows, values, [["command"], ["radius"]])
+        with patch("scripts.v22_operational.projection", wraps=projection) as read:
+            self.assertFalse(agrees(rows[0], (1,)))
+            self.assertEqual(read.call_count, len(rows)+1)
+            self.assertFalse(agrees(rows[0], (0,)))
+            self.assertEqual(read.call_count, 2*len(rows)+3)
+            self.assertFalse(agrees(rows[1], (1,)))
+            self.assertEqual(read.call_count, 2*len(rows)+5)
+        with self.assertRaises(ValueError):
+            _axis_agreement(rows, values[:-1], [["command"]])(rows[0], (0,))
 
     def test_translation_needs_its_own_unambiguous_preimage(self):
         from scripts.v22_projection import Projections
