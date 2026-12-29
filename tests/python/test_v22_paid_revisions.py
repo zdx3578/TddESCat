@@ -45,6 +45,11 @@ class CorrectedPayments(TestCase):
             with self.assertRaises(ValueError):
                 dropped_input(old, current, failure, 2, version=version)
         result = dropped_input(old, current, failure, 2, version=4)
+        for version in (5, 6):
+            self.assertEqual(dropped_input(old, current, failure, 2, version=version), result)
+        for version in (None, 6.0, True, 7):
+            with self.assertRaises(ValueError):
+                dropped_input(old, current, failure, 2, version=version)
         self.assertIsNone(result["method"])
         self.assertEqual(result["answers"], [0, 4])
         self.assertEqual(dropped_input(old, dict(current, method="new"), failure, 2, version=4)[
@@ -147,5 +152,110 @@ class CorrectedPayments(TestCase):
         ledger = Measurements()
         full = summarize({"a": report, "b": other}, ledger)
         self.assertEqual(full["omitted"], "b")
-        self.assertEqual(ledger.feedback["学习规则", "属性生成"]["status"], "equivalent")
+        self.assertEqual(ledger.feedback["学习规则", "属性生成"]["status"], "partial")
         self.assertIsNone(full["counterfactual_game_outcome"])
+
+
+class RemovalOfFailure(TestCase):
+    @staticmethod
+    def replay(seed, steps=30):
+        from random import Random
+        from scripts.v22_generated_methods import MethodReview
+        rng = Random(seed)
+        ledger, audit = MethodReview(4), Revisions("new", 4)
+        frame = [[0, 0, 0]]
+        for i in range(1, steps+1):
+            after = [[rng.randrange(2) for _ in range(3)]]
+            args = (i, str(i-1), str(i), str(i), [rng.randrange(1, 4), -1, -1], frame, [after], True)
+            plan, paid = ledger.simulate(*args)
+            sealed = deepcopy((plan, paid))
+            audit.observe(i, args, plan, paid)
+            assert (plan, paid) == sealed
+            frame = after
+        return audit
+
+    def test_one_reader_at_one_event_keeps_the_original_withdrawal(self):
+        state = Revisions("demo", 2)
+        for i, (args, (plan, paid)) in enumerate(episode(), 1):
+            state.observe(i, args, plan, paid)
+        result = state.report()["notifications"]
+        self.assertEqual(result["counts"]["blocked"], 1)
+        original, = result["experiments"]
+        self.assertEqual(original["sequence"], 16)
+        self.assertEqual(original["reader"], original["withdrawn"]["id"])
+        self.assertEqual(original["withdrawn"]["cause"], "refutation")
+        self.assertTrue(original["suppressed"])
+        self.assertEqual(result["counts"].get("answered", 0), 0)
+        self.assertGreater(result["counts"]["revised"], 0)
+        self.assertEqual(result["counts"]["waiting"]+result["counts"]["retired"],
+                         result["counts"]["revised"])
+
+    def test_repair_reappears_only_on_a_different_payment(self):
+        report = self.replay(0).report()
+        controls = report["notifications"]
+        count = controls["counts"]
+        self.assertGreater(count["answered"], 0)
+        self.assertEqual(count["answered"], count.get("answered_supported", 0)+count.get("answered_refuted", 0))
+        for status in ("missing", "unknown", "different", "substitute", "competing"):
+            selected = [v for t in controls["experiments"] for v in t["later"] if v["status"] == status]
+            self.assertEqual(count.get(status+"_supported", 0), sum(v["actual"] == v["expected"] for v in selected))
+            self.assertEqual(count.get(status+"_refuted", 0), sum(v["actual"] != v["expected"] for v in selected))
+            self.assertEqual(count.get(status+"_prior_input", 0), sum(v["recovered"] for v in selected))
+        self.assertEqual(count.get("alternative_supported", 0), sum(
+            v["alternate"] == [v["actual"]] for t in controls["experiments"] for v in t["later"]))
+        self.assertEqual(count["answered"], sum(count.get(k, 0) for k in
+                                               ("missing", "unknown", "different", "substitute", "competing")))
+        for row in controls["experiments"]:
+            for answered in row["later"]:
+                self.assertGreater(answered["sequence"], row["sequence"])
+                self.assertNotEqual(answered["group"], row["confirmation"])
+                self.assertIn(answered["member"], row["withdrawn"]["members"])
+                self.assertNotEqual(answered["reader"], row["reader"])
+        ledger = Measurements()
+        total = summarize({"new": report}, ledger)
+        self.assertEqual(total["all"]["notifications"], count)
+        self.assertGreater(count["missing"]+count["different"], 0)
+        self.assertEqual(ledger.feedback["学习规则", "属性生成"]["status"], "equivalent")
+
+    def test_only_the_suppressed_reader_and_member_can_prove_feedback(self):
+        from scripts.v22_feedback_removal import linked_notice
+        report = self.replay(0).report()
+        trials = report["notifications"]["experiments"]
+        paid = next(v for v in report["examples"].values() if v.get("notification") in ("missing", "different"))
+        evidence = linked_notice(paid, trials)
+        self.assertTrue(evidence["suppressed"])
+        self.assertEqual(evidence["payment"]["reader"], paid["reader"])
+        self.assertEqual(evidence["reader"], paid["original"])
+        for update in (dict(event=paid["failure"]), dict(member=1000), dict(original=paid["reader"]),
+                       dict(binding="fake"), dict(notification="substitute"), dict(sequence=paid["released"])):
+            with self.assertRaises(ValueError):
+                linked_notice(dict(paid, **update), trials)
+        with self.assertRaises(ValueError):
+            linked_notice(paid, trials+trials)
+        with self.assertRaises(ValueError):
+            linked_notice(paid, [dict(t, suppressed=0) for t in trials])
+
+    def test_no_credit_for_substitution_or_unpaid_forecast(self):
+        from scripts.v22_feedback_removal import contrast
+        fact = dict(expected=2, actual=2)
+        self.assertEqual(contrast(fact, None, False), "missing")
+        self.assertEqual(contrast(fact, None, True), "unknown")
+        self.assertEqual(contrast(fact, ({2}, 2), True), "substitute")
+        self.assertEqual(contrast(fact, ({3}, 2), True), "different")
+        self.assertEqual(contrast(fact, ({2, 3}, 2), True), "competing")
+        for other in (({2}, 1), (set(), 2)):
+            with self.assertRaises(ValueError):
+                contrast(fact, other, True)
+        with self.assertRaises(ValueError):
+            contrast(fact, ({2}, 2), False)
+
+    def test_a_forged_first_notification_must_not_start_an_experiment(self):
+        for change in ("withdrawn", "uses"):
+            audit = Revisions("demo", 2)
+            for i, (args, (plan, paid)) in enumerate(episode(), 1):
+                if i != 16:
+                    audit.observe(i, args, plan, paid)
+                else:
+                    with self.assertRaises(ValueError):
+                        audit.observe(i, args, plan, dict(paid, **{change: []}))
+                    break

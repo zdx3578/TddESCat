@@ -79,6 +79,9 @@ Base.IndexStyle(::Type{<:FrozenProofColumn})=IndexLinear()
 const FrozenNumericCover = @NamedTuple{status::String,selected::FrozenProofColumn{Int},
     requirements::FrozenProofColumn{NamedTuple},deletion::FrozenProofColumn{NamedTuple},
     unresolved::FrozenProofColumn{String}}
+const FrozenGuardProof = @NamedTuple{path::String,literals::FrozenProofColumn{NumericAtom},cover::FrozenNumericCover}
+const FrozenSingleGuard = @NamedTuple{proof::FrozenGuardProof,guard::Tuple{NumericAtom},mask_order::Tuple{NumericAtom}}
+const FrozenGuardPartition = @NamedTuple{negatives::FrozenProofColumn{String},alternatives::Vector{NamedTuple}}
 const FrozenNumericBody = @NamedTuple{anchor::String,negatives::FrozenProofColumn{String},
     path::String,literals::FrozenProofColumn{NumericAtom},cover::FrozenNumericCover}
 

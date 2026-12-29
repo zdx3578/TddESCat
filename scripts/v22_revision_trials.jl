@@ -50,6 +50,7 @@ end
 
 function study()
     k=history=obs=plan=ticket=nothing
+    version=4
     probe=other=nothing
     checked=false
     seen=Set{Tuple}()
@@ -59,13 +60,17 @@ function study()
         kind=q["op"]
         if kind=="start"
             isnothing(plan) || error("Reset with open method settlement")
+            selected=get(q,"method_protocol",4)
+            selected in (4,5,6) || error("Unknown study method protocol")
             if q["fresh"]===true
+                version=selected
                 k=T.OnlineKnowledge()
                 history=G.History()
                 probe=nothing
                 checked=false
                 empty!(seen)
             end
+            selected==version || error("Changed method protocol after issue")
             obs,_=response(q["visible"],Dict("id"=>0))
             G.begin!(history,q["event"],last(obs.frames))
             emit((;ready=history.before))
@@ -81,7 +86,7 @@ function study()
             pre=@timed obligations(k,history,obs,cmd,q["sequence"])
             ticket=pre.value
             meter=@timed begin
-                plan=T.freeze_generated_methods(k,frame,before,cmd,q["sequence"];decision_record=ticket)
+                plan=T.freeze_generated_methods(k,frame,before,cmd,q["sequence"];decision_record=ticket,version)
                 T.check_method_permission(k.dependencies,plan,before,cmd)
             end
             freeze_ns=round(Int,1e9*meter.time)

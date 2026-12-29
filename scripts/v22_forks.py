@@ -327,7 +327,8 @@ def select(folder, seal, row):
     verify_windows(folder/"checks"/game, seal, row)
     target = case/game/("transport-retry" if current["selected"] == "transport-retry" else "")/"public"
     require(Path(row["public"]).resolve() == target.resolve() and target.is_dir(), "incorrect selected attempt")
-    ledger = Receipts()
+    from scripts.v22_phase_contract import contract_for_launch
+    ledger = Receipts(strict_regions=contract_for_launch(seal))
     verified = audit(target, on_receipt=ledger)
     previous = folder/"checks"/game/"receipts"
     require(verified["game"] == game and verified["commitment_sha256"] == row["receipts"]["commitments"]
@@ -337,7 +338,7 @@ def select(folder, seal, row):
     if ledger.route_review.issued:
         require(ledger.route_review.scheduled == read(previous/"generated-plans.json"),
                 "changed generated comparison or missing pre-action contrast")
-        if ledger.route_review.version == 2:
+        if ledger.route_review.version in (2, 3, 4):
             from scripts.v22_generated_routes import summary
             counts = summary(ledger.rows)
             require(counts == row["receipts"]["generated_route"]

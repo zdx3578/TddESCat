@@ -457,8 +457,9 @@ mutable struct NumericPartitionBatch
     same_cardinality::Union{Nothing,Bool}
     images::Union{Nothing,GuardImages}
     index::Union{Nothing,NumericGuardIndex}
+    retiring::Bool
 end
-numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing,nothing)
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing,nothing,false)
 Base.length(batch::NumericPartitionBatch) = sum(s->length(s.anchors),values(batch.schedules);init=0)
 
 function numeric_cover_domain(f,batch)
@@ -560,6 +561,15 @@ function apply_numeric_plan!(f,term,plan,source,batch)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
+        # Most guards have just one literal. Recover that concrete type
+        # at the point where the heterogeneous proof list is indexed.
+        if partition isa FrozenGuardPartition
+            alternative=partition.alternatives[j]
+            if alternative isa FrozenSingleGuard
+                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code)
+                continue
+            end
+        end
         code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
     end
 end
@@ -580,16 +590,24 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
         claim=f.claims[key]
     end
-    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code)
+    retiring=batch isa NumericPartitionBatch && batch.retiring
+    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code,retiring)
 end
 
 # A claim can come from a legacy dictionary or a shared private history,
 # with or without prior proof fields. Dispatch once on the actual claim
 # and port tuple after resolving omissions and completing missing rows.
-function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code)
+function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring=false)
     answers=claim.answers
     answers[anchor]==:positive && all(e->answers[e]==:outside,negatives) ||
         error("Numerical cover did not separate its original conflict")
+    if retiring
+        # The next new row withdraws every cover before any publication.
+        # Keep the key, answer history, guard status and eventual record
+        # layout. Only the short-lived presentation of the proof is absent.
+        f.claims[(term,guard)]=haskey(claim,:numeric_cover) ? claim : merge(claim,(;numeric_cover=nothing))
+        return code
+    end
     isnothing(code) && (code=string(term.code))
     expression=(;code,ports,guard)
     # Reuse the frozen proof fields in order. Keep the general
@@ -754,8 +772,20 @@ mutable struct RefitSingletons
     issued::Dict{ScalarProgram,BitSet}
     requested::Int
     scheduled::Int
+    boundary::Union{Nothing,String}
 end
-RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0)
+RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0,nothing)
+
+function pending_numeric_retraction(f,run)
+    isnothing(run) && return false
+    f===run.owner || error("Unowned numeric refit")
+    !isnothing(run.boundary) && !haskey(f.rows,run.boundary)
+end
+
+function check_numeric_refit(f,run)
+    pending_numeric_retraction(f,run) && error("Missing final numeric observation")
+    nothing
+end
 
 struct RefitAtomRow
     witnesses::Vector{Int}
@@ -944,6 +974,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
+    isnothing(batch) || (batch.retiring=pending_numeric_retraction(f,refit))
     seeds=length(f.terms)<=1 ? nothing : isnothing(refit) ? NumericSeedBatch() : RefitSeedBatch(refit)
     for term in f.terms
         seed_numeric_guards!(f,term;batch,seeds)

@@ -172,3 +172,46 @@ end
     @test report.programs==3 && report.verified==36
     @test report.reuses==14 && report.reused_rows==168
 end
+
+@testset "同一分支的成对定义按原始字节独立复核，缓存失配与异常均释放临时摘要" begin
+    head="[\"作用\\\\n\",\"量测\","
+    terms=[UInt8[mod(37i+length,256) for i in 1:length]
+           for length in (0,1,55,56,63,64,65,127,128,129,1023,1024,65537)]
+    for n in (0,1,55,56,63,64,65,127,128,129,4096)
+        guard=fill(UInt8('g'),n)
+        original=copy(guard)
+        prefix=T.query_hash_prefix(head,guard,",")
+        expires=T.with_definition_prefix(head,guard) do staged
+            for term in Iterators.flatten((terms,reverse(terms)))
+                pair=T.effect_definition_pair(staged,term)
+                @test pair==T.effect_definition_pair(prefix,term)
+                for (actual,suffix) in zip(pair,(",\"sufficient\"]",",\"total\"]"))
+                    bytes=vcat(codeunits(head),guard,UInt8(','),term,codeunits(suffix))
+                    @test actual==T.content_hash(bytes)
+                end
+            end
+            staged
+        end
+        @test guard==original
+        @test_throws ErrorException T.effect_definition_pair(expires,first(terms))
+    end
+    guard=UInt8[0,255,0]
+    saved=Ref{T.DefinitionDigest}()
+    @test_throws ArgumentError T.with_definition_prefix(head,guard) do staged
+        saved[]=staged
+        throw(ArgumentError("invalid declaration"))
+    end
+    @test_throws ErrorException T.effect_definition_pair(saved[],last(terms))
+    expr=(code="88",ports=("名称","\""),guard=(("颜色",17),))
+    for budget in (0,64,4096)
+        memo=T.EffectDefinitionMemo(;budget)
+        encoded=T.effect_expression_encoding(expr,memo)
+        expected=T.effect_definition_pair(T.query_hash_prefix(head,guard,","),encoded.bytes)
+        T.with_definition_prefix(head,guard) do staged
+            for _ in 1:3
+                groups=T.effect_definition_groups(memo,head,guard)
+                @test T.effect_definition_ids!(memo,groups,staged,encoded)==expected
+            end
+        end
+    end
+end

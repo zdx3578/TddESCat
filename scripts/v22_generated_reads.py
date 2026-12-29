@@ -13,6 +13,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts.v22_operational import action, digest, legal, require
+from scripts.v22_phase_regions import audit_region, settle_region
 
 
 def read_factor(fine, coarse):
@@ -679,7 +680,9 @@ def feedback_result(plan, pending, received, event, observed):
 
 
 class GeneratedReadAudit:
-    def __init__(self):
+    def __init__(self, *, strict_regions=True):
+        require(type(strict_regions) is bool, "invalid ordered reading contract")
+        self.strict_regions = strict_regions
         self.samples = []
         self.seen = set()
         self.waiting = []
@@ -749,7 +752,7 @@ class GeneratedReadAudit:
         excluded = not 1 <= command[0] <= 6 or "isolated_probe" in decision
         if excluded or issue is None:
             require(issue is None and result is None and "generated_read_version" not in decision and
-                    (excluded or version < 57), "missing or prohibited generated read")
+                    (excluded or (not self.strict_regions and version < 57)), "missing or prohibited generated read")
             # An isolated probe earns no use. Its actual, continuous public
             # action still belongs to the same trial archive.
             if boundary == "isolated_probe" and 1 <= command[0] <= 6:
@@ -791,6 +794,7 @@ class GeneratedReadAudit:
         orders = self.orders(prefix, issue)
         announced = feedback_plan(prefix, self.feedback)
         require(announced == issue["feedback"], "changed correction or suppressed notice")
+        region = audit_region(prefix, issue, retired, strict=self.strict_regions)
         # The current response is not used before all predictions are reconstructed.
         active = boundary == "continuous"
         expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
@@ -816,10 +820,20 @@ class GeneratedReadAudit:
             self.reset()
         expected["feedback"], self.feedback = feedback_result(
             announced, self.feedback, received, ref, sample.windows[-1] if active else None)
+        if region is not None:
+            outcome = settle_region(region, sample if active else None)
+            expected["region"] = outcome
+            counts["region_checked"] += 1
+            counts["region_" + outcome["status"]] += 1
+            if outcome["status"] in ("supported", "refuted"):
+                option, = region["options"]
+                counts["region_" + option["kind"]] += 1
+                counts["region_new_edits"] += option["added"]
         self.predictions = predictions
         require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
         for field, expected_value in expected.items():
-            require(result[field] == expected_value, "incorrect discovery " + field)
+            same = digest(result[field]) == digest(expected_value) if field == "region" else result[field] == expected_value
+            require(same, "incorrect discovery " + field)
         counts.update(checked=1, settled=int(active), boundary=int(not active), waiting=result["waiting"])
         counts.update({k: len(result[k]) for k in ("uses", "failures", "repairs", "omissions", "candidates")})
         counts.update(u["status"] for u in result["uses"])
@@ -845,6 +859,9 @@ class GeneratedReadAudit:
                       used_again=len(feedback["reused"]), pending_feedback=feedback["waiting"],
                       revised_gain=sum(t["improved"] for t in feedback["reused"]),
                       revised_loss=sum(t["regressed"] for t in feedback["reused"]))
-        return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
-                    changes=changes, feedback=feedback, impacts=impacts, window_loss=phase_evidence,
-                    registered=len(self.registered), examples=self.examples(prefix, issue, result), orders=orders)
+        report = dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
+                      changes=changes, feedback=feedback, impacts=impacts, window_loss=phase_evidence,
+                      registered=len(self.registered), examples=self.examples(prefix, issue, result), orders=orders)
+        if region is not None:
+            report["region"] = dict(issue=region, settlement=outcome)
+        return report

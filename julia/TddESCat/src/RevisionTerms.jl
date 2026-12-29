@@ -451,6 +451,40 @@ function publish_revision_evidence!(syntax,meaning,conditions,work,guard)
     return (;meaning=projected,digest)
 end
 
+# This scratch is local to the first ranking of a frozen candidate frame.
+# Each owner is still checked against its own history, qualifications and
+# ordered predicates. No slot, declaration or prediction escapes this pass.
+struct RankingNameInputs
+    work::RevisionReadings
+    syntax::RevisionSyntax
+    conditions::Dict{String,RevisionConditionBytes}
+end
+RankingNameInputs()=RankingNameInputs(RevisionReadings(),RevisionSyntax(),Dict())
+ranking_name_inputs()=Ref{Union{Nothing,RankingNameInputs}}(nothing)
+
+function ranking_names!(reader,model)
+    if isnothing(reader) || !any(e->!isnothing(e.numeric),model.rule.effects)
+        return (active_id(model),mechanism_digest(model))
+    end
+    inputs=reader[]
+    isnothing(inputs) && (inputs=reader[]=RankingNameInputs())
+    side=revision_side!(inputs.work,model)
+    evidence=revision_side_evidence!(inputs.syntax,side,inputs.conditions,inputs.work)
+    (side.version,evidence.digest)
+end
+
+function report_ranking_names!(reader)
+    inputs=reader[]
+    isnothing(inputs) && return
+    work=inputs.work
+    count_work!("ranking_numeric_columns",work.columns)
+    count_work!("ranking_numeric_groups",length(work.groups))
+    count_work!("ranking_numeric_claims",work.claims)
+    count_work!("ranking_numeric_terms",length(work.expressions))
+    count_work!("ranking_guard_record_reuses",work.guard_reuses)
+    count_work!("ranking_public_slot_reuses",work.slot_reuses)
+end
+
 function revision_slot_table(check,syntax=nothing)
     revisions=get(check,"revisions",())
     isempty(revisions) && return check

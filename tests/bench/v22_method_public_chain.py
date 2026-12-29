@@ -67,7 +67,9 @@ def review_public(public, receipts, manifest, history, focus=None):
     else:
         verify_receipt_files(None, dict(commit=verifier["commit"], verifier=verifier), summary)
 
-    reads, finite, routes = GeneratedReadAudit(), FiniteAudit(), RouteReview()
+    from scripts.v22_phase_contract import public_contract
+    strict = public_contract(public, verifier["commit"])
+    reads, finite, routes = GeneratedReadAudit(strict_regions=strict), FiniteAudit(), RouteReview()
     review = MethodReview()
     state = None
     prior = previous = None

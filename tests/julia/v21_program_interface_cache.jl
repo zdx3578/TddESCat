@@ -159,3 +159,70 @@ end
     @test_throws ErrorException T.mechanism_names!(table,k,model)
     @test_throws ErrorException T.ranked_public_actions(k,nothing,Int[],Dict(),0;identities=table,composing=false)
 end
+
+@testset "排名版本与含义共用语法，资格、撤证与读取来源逐模型重验" begin
+    T=TddESCat
+    reader=T.ranking_name_inputs()
+    @test isnothing(reader[])
+    rows=[(;before=x,after=x-1,event="e$x") for x in 1:5]
+    numeric=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[2,1],T.ColorCell[],false,
+        nothing,T.CountDomain(),rows)
+    plain=T.EffectModel(:translation,T.ColorCell[(0,0,0x02)],nothing,[1,2],T.ColorCell[],false)
+    guard=T.GuardSearch(T.MotionPredicate[T.CompetingGuards([
+        T.MotionPredicate[T.HistorySuffix([1,6])],
+        T.MotionPredicate[T.ComponentColor((1,2),[(0,1),(1,1),(2,1)],0x02)]])],
+        ["e1"],String[],String[],true,true,1)
+    function owner(name,ports)
+        rule=T.JointMechanism(name,1,ports,String[],"e1",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+        T.ActiveMechanism(rule,deepcopy(guard),String[],String[])
+    end
+    function names(model)
+        actual=T.ranking_names!(reader,model)
+        @test actual==(T.active_id(model),T.mechanism_digest(model))
+        @test T.ranking_names!(nothing,model)==actual
+        actual
+    end
+    names(owner("ordinary",[plain]))
+    @test isnothing(reader[])
+    original=owner("owner",[numeric,plain])
+    expected=names(original)
+    @test reader[].work.columns==1
+    @test names(deepcopy(original))==expected
+    @test length(reader[].work.groups)==1 && reader[].work.guard_reuses==1
+    changed=deepcopy(original)
+    push!(first(changed.rule.effects).numeric.rows["e1"].reads,"other-source")
+    revised=names(changed)
+    @test first(revised)!=first(expected) && last(revised)==last(expected)
+    alternative=owner("owner",[deepcopy(numeric),plain])
+    f=first(alternative.rule.effects).numeric
+    key=(T.ScalarProgram(big(2)^161+7,("role-字","q\"")), (("z",0),("a",1)))
+    proof=(;answers=Dict(e=>:positive for e in f.order),cover_only=true,numeric_cover=nothing)
+    f.claims[key]=proof
+    @test names(alternative)==expected
+    f.claims[key]=merge(proof,(numeric_cover=("e2",),))
+    accepted=names(alternative)
+    @test accepted!=expected
+    proof.answers["e3"]=:counterexample
+    @test names(alternative)==expected
+    proof.answers["e3"]=:positive
+    @test names(alternative)==accepted
+    delete!(proof.answers,"e3")
+    @test names(alternative)==expected
+    many=owner("reordered",[deepcopy(numeric),plain,deepcopy(numeric)])
+    before=names(many)
+    reverse!(only(many.condition.atoms).alternatives)
+    @test names(many)!=before
+    @test names(original)==expected
+    root=T.ProgramRankingRoot()
+    k=T.OnlineKnowledge()
+    checked=T.ranking_name_inputs()
+    @test T.mechanism_names!(root.identities,k,original;reader=checked)==expected
+    @test !isnothing(checked[])
+    @test T.mechanism_names!(root.identities,k,original;reader=checked,mode=:verify)==expected
+    @test checked[].work.columns==1
+    push!(original.meter_scopes,("changed",))
+    @test_throws ErrorException T.mechanism_names!(root.identities,k,original;reader=checked,mode=:verify)
+    @test isempty(root.identities.values)
+    close(root)
+    @test isnothing(T.ranking_name_inputs()[])
+end

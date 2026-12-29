@@ -26,7 +26,60 @@ function collision(columns,outcomes,key,removed=0)
     best
 end
 
-function resolve(shape,rows,frames)
+# A row admits a minimal key exactly when all its ports matching the
+# current observation are jointly sufficient. Delete whole blocks of such
+# ports when possible. Descending order gives the same witness as individual
+# descending deletions; the independent verifier uses explicit transversals.
+function demand_keys(demand,ports,columns,outcomes,events)
+    frame,sites=demand
+    applications=NamedTuple[]
+    witnesses=Set{Vector{Int}}()
+    choices=[Set([n]) for n in outcomes]
+    for origin in sort!(unique(sites))
+        values=readings(frame,origin,ports)
+        rejected=G.Guard[]
+        for i in eachindex(events)
+            allowed=Int[j for j in eachindex(columns) if values[j]==columns[j][i]]
+            problem=collision(columns,outcomes,allowed)
+            if !isnothing(problem)
+                push!(rejected,(i,problem...))
+                continue
+            end
+            # Removing the higher half can only reduce opportunities for
+            # the lower half. A failed joint deletion must be split.
+            active=copy(allowed)
+            function reduce!(lo,hi)
+                lo>hi && return
+                smaller=[j for j in active if !(allowed[lo]<=j<=allowed[hi])]
+                if isnothing(collision(columns,outcomes,smaller))
+                    active=smaller
+                elseif lo<hi
+                    mid=(lo+hi)÷2
+                    reduce!(mid+1,hi)
+                    reduce!(lo,mid)
+                end
+            end
+            reduce!(1,length(allowed))
+            active in witnesses && continue
+            trial=G.joint_reads(columns[active],choices,events)
+            while trial.status=="limited"
+                trial=G.joint_reads(columns[active],choices,events;resume=trial.cursor)
+            end
+            trial.status=="complete" && only(trial.minimal)==collect(eachindex(active)) ||
+                error("Unverified projected key")
+            push!(witnesses,active)
+        end
+        push!(applications,(;origin,values,rejected))
+    end
+    sort!(collect(witnesses)),applications
+end
+
+function readings(frame,origin,ports)
+    u,v=origin
+    [checkbounds(Bool,frame,v+y+1,u+x+1) ? Int(frame[v+y+1,u+x+1]) : nothing for (x,y) in ports]
+end
+
+function resolve(shape,rows,frames;demand=nothing)
     events=[r.event for r in rows]
     !isempty(rows) && allunique(events) || error("Duplicate or missing evidence")
     origins=Point[r.origin for r in rows]
@@ -65,7 +118,11 @@ function resolve(shape,rows,frames)
         end
     end
     keys=Vector{Int}[Int[]]
-    if radius>0
+    extensions=(;)
+    if radius>0 && !isnothing(demand)
+        keys,applications=demand_keys(demand,ports,columns,outcomes,events)
+        extensions=(;applications)
+    elseif radius>0
         choices=[Set([n]) for n in outcomes]
         result=G.joint_reads(columns,choices,events)
         while result.status=="limited"
@@ -86,10 +143,15 @@ function resolve(shape,rows,frames)
         push!(deletions,witnesses)
     end
     status=radius==0 ? "constant" : "narrowed"
-    (;events,origins,outputs,status,radius,ports,columns,keys,deletions)
+    (;events,origins,outputs,status,radius,ports,columns,keys,deletions,extensions...)
 end
 
 function apply(proof,frame,origin;exclude=Int[])
+    if hasproperty(proof,:applications)
+        current=readings(frame,origin,proof.ports)
+        isempty(exclude) && any(c->c.origin==origin && c.values==current,proof.applications) ||
+            error("Recompile changed demand")
+    end
     u,v=origin
     width,height=size(frame,2),size(frame,1)
     used=Int[]

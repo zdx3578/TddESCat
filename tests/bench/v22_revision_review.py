@@ -37,10 +37,10 @@ def lifetimes(review):
     return dict(snapshots=len(refs), pixels=sum(len(delayed.history[e][1]) for e in refs), pending=len(delayed.gaps))
 
 
-def audit_case(game, source, trace, version):
+def audit_case(game, source, trace, version, *, strict_regions=True):
     """Recover both the live and the ancestor-deleted branch at the first real use."""
     review, renamed = MethodReview(version), MethodReview(version)
-    links, reads, finite = RevisionLinks(), GeneratedReadAudit(), FiniteAudit()
+    links, reads, finite = RevisionLinks(), GeneratedReadAudit(strict_regions=strict_regions), FiniteAudit()
     work, rows = Counter(), []
     before = prior = shadow = None
     blocked, fresh, seen = set(), set(), set()
@@ -59,7 +59,7 @@ def audit_case(game, source, trace, version):
         issue, answer = entry["issue"], entry["closed"]
         plan, ticket = issue["plan"], issue["ticket"]
         frame, frames = prior["frame"][-1], data["frame"]
-        operands = clients(ticket, before, cmd, frame)
+        operands = clients(ticket, before, cmd, frame, bounded=version >= 5)
         require(plan == review.forecast(i, before, cmd, frame, *operands),
                 "pre-action projection uses foreign data")
         work.update(review_schedules(seen, review, plan, issue["schedules"]))
@@ -129,7 +129,7 @@ def audit_case(game, source, trace, version):
     return rows, work, chain
 
 
-def review_revisions(directory, pop, build):
+def review_revisions(directory, pop, build, *, strict_regions=None):
     frozen, ledger, links = (directory/name for name in ("frozen.json", "review.jsonl.gz", "lineages.json"))
     path = directory/"report.json"
     report = json.loads(path.read_bytes())
@@ -137,8 +137,15 @@ def review_revisions(directory, pop, build):
     require(file_digest(frozen) == report["seal"] and file_digest(ledger) == report["trace"]
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
+    # Standalone historical studies sign the pre-issue protocol in frozen.json.
+    # Formal studies additionally have the independently verified Git producer.
+    from scripts.v22_phase_contract import verify_version
+    if strict_regions is None:
+        strict_regions = "phase_region_version" in registration
+    verify_version(registration, strict_regions)
+    registration.pop("phase_region_version", None)
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4),
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"
@@ -155,7 +162,7 @@ def review_revisions(directory, pop, build):
     with gzip.open(ledger, "rt", encoding="utf-8") as stream:
         trace = map(json.loads, stream)
         for game, source in sorted(pop["captures"].items()):
-            rows, work, chain = audit_case(game, source, trace, version)
+            rows, work, chain = audit_case(game, source, trace, version, strict_regions=strict_regions)
             require(len(rows) == 50 and digest(proof[game]) == digest(chain),
                     "different trial horizon, actual consumption or generation")
             charges = report["costs"][game]

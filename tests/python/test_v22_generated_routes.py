@@ -213,6 +213,14 @@ class GeneratedPairs(unittest.TestCase):
         self.assertEqual((by_owner[1]["answered"], by_owner[2]["answered"]), (0, 3))
         self.assertEqual((by_owner[1]["closed"], by_owner[2]["closed"]), (0, 2))
         self.assertEqual(summary([dict(generated_route=held)])["closed"], 2)
+        redirected = dict(active, reconsidered=1, transferred=1, handoff_net=None,
+                          reconsidered_by_action={5: 1}, transferred_by_action={2: 1},
+                          menu=[1, 2, 5, 7], kind="prepare")
+        tracked = by_action([dict(generated_route=redirected)])
+        self.assertEqual((tracked[5]["reconsidered"], tracked[2]["transferred"]), (1, 1))
+        self.assertEqual((tracked[1]["reconsidered"], tracked[1]["transferred"]), (0, 0))
+        with self.assertRaises(ValueError):
+            by_action([dict(generated_route=dict(redirected, transferred_by_action={}))])
         awaiting = dict(active, pending=2)
         self.assertEqual(summary([dict(generated_route=awaiting), dict(action=[7, -1, -1])])["pending_at_end"], 0)
 

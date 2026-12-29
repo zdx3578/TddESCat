@@ -326,7 +326,7 @@ def position_feedback(result, prior, previous, action, observed):
 
 
 class Receipts:
-    def __init__(self, projections=None, *, native=False, authority=None):
+    def __init__(self, projections=None, *, native=False, authority=None, strict_regions=True):
         self.authority = authority
         self.native = native
         self.projections = projections
@@ -337,7 +337,7 @@ class Receipts:
         self.uses = []
         self.history = {}
         self.position_events = {}
-        self.generated_reads = GeneratedReadAudit()
+        self.generated_reads = GeneratedReadAudit(strict_regions=strict_regions)
         self.finite = FiniteAudit()
         self.route_review = RouteReview()
         self.previous = None
@@ -571,11 +571,12 @@ def receipt_evidence(directory):
 
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
-            health_review=None, review_times=None):
+            health_review=None, review_times=None, strict_regions=True):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
-    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority)
+    ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority,
+                      strict_regions=strict_regions)
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
         if health_review is not None:

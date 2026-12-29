@@ -45,13 +45,19 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
           "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
-          "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_blind_evidence.", "test_v22_paid_chain.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
+          "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_blind_evidence.", "test_v22_outcome_history.", "test_v22_paid_chain.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
           "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
           "test_v22_construction_review.", "test_v22_transfer_scope.", "test_v22_transfer_plan.", "test_v22_partial_roles.",
           "test_v22_generated_experiments.", "test_v22_generated_follow.", "test_v22_choice_growth.", "test_v22_route_scope.",
           "test_v22_generated_control.", "test_v22_generated_routes.", "test_v22_generated_utility.",
+          "test_v22_generated_outcome.", "test_v22_handoff_arms.", "test_v22_handoff_scope.",
+          "test_v22_handoff_candidates.", "test_v22_handoff_dispute.", "test_v22_handoff_limits.",
+          "test_v22_handoff_refinement.", "test_v22_phase_regions.", "test_v22_phase_contract.",
+          "test_v22_whole_role.", "test_v22_command_regions.", "test_v22_fresh_regions.",
+          "test_v22_region_feedback.", "test_v22_context_regions.", "test_v22_capacity.",
+          "test_v22_revision_constraints.", "test_v22_projection_limits.", "test_v22_visible_maps.",
           "test_v22_guarded_preparations.", "test_v22_generated_successors.", "test_v22_generated_delay.",
           "test_v22_method_chains.", "test_v22_revision_binding.", "test_v22_lifecycle.",
           "test_v22_paid_revisions.",
@@ -96,7 +102,7 @@ class Checks:
         if name.endswith("-receipts"):
             inputs = [Path(env[key]) for key in ("TDDE_PROCESS_CASE", "TDDE_COVERAGE_CASE",
                                                 "TDDE_OBSERVATION_CASE", "TDDE_TRANSLATED_ROLE",
-                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS",
+                                                "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS", "TDDE_LIFT_CASE",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
                                                 "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
@@ -143,6 +149,8 @@ class Checks:
             env["TDDE_TRANSLATED_ROLE"] = str(self.root/"translated-role.json")
         elif name == "v21_repeated_coverage":
             env["TDDE_COVERAGE_CASE"] = str(self.root/"coverage.json")
+        elif name == "v21_lift_conflicts":
+            env["TDDE_LIFT_CASE"] = str(self.root/"joint-lift.json")
         elif name == "v21_order_context":
             env["TDDE_CONTEXT_CASE"] = str(self.root/"context.json")
         elif name == "v18_partition_rewrite":
@@ -220,7 +228,10 @@ class Checks:
             ("v22_role_pushout",), ("v22_rigid_ports",), ("v21_response_composites",), ("v21_rigid_supports",),
             ("v22_spatial_readings",), ("v19_numeric_relevance",), ("v19_numeric_partitions",), ("v21_phase_occupation",), ("v21_spatial_crossing",),
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
-            ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
+            ("v22_whole_role",), ("v22_command_regions",), ("v22_context_regions",), ("v22_region_feedback",),
+            ("v22_phase_regions",),
+            ("v19_declaration_projection",), ("v21_program_interface_cache",),
+            ("v21_lift_conflicts",), ("v21_order_context",), ("v21_order_programs",), ("v21_origin_derivations",),
             ("stitch_rounds", out/"stitch-restart"), ("v22_plan_replay",), ("finite_policy",),
             ("v21_planning_mechanisms",), ("v21_planning_partitions",),
             ("v21_response_clocks",), ("v21_stroke_clocks",), ("v21_role_interfaces",),
@@ -288,6 +299,10 @@ class Checks:
         relation = (out/"relation-receipts.log").read_text()
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
+        from scripts.v22_capabilities import paired_receipts
+        self.run("lift-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_lift_conflicts"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_LIFT_CASE=str(out/"joint-lift.json")))
+        paired_receipts(out, "lift-receipts", self.results["lift-receipts"], (out/"lift-receipts.log").read_bytes())
         self.run("forecast-receipts", [*PY, "-m", "unittest", "-v",
                                        "tests.python.test_v22_native_effects.ForecastReceipts"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_SELF_FORECAST=str(out/"self-forecast.json")))

@@ -48,7 +48,8 @@ end
 # counterexample once. The held-out result is never silently re-labelled.
 function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible,answers,profile)
     lost=Dict{String,Vector{Int}}()
-    for call in plan.calls
+    for call in Iterators.flatten((plan.calls,get(plan,:challenges,())))
+        denied=haskey(call,:reason)
         id=call.id
         item=get(history.active,id,nothing)
         valid=eligible && !isnothing(item) && id ∉ knowledge.dependencies.invalid &&
@@ -76,7 +77,18 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             new_role=proposed && status!==:unknown && item.new_role
             use=(;id,call.method,call.generation,call.purpose,call.expected,actual,status,unseen,new_role,members)
             new_role && (use=merge(use,(;item.cross_purpose)))
-            push!(receipt.uses,use)
+            if denied
+                # The old prediction was screened before issue. It can
+                # justify a repair after independent payment, never a vote
+                # or positive teaching demonstration.
+                expected=call.answer.expected
+                replacement=isnothing(expected) ? :open : status===:unknown ? :unknown :
+                    expected==actual ? :supported : :refuted
+                push!(receipt.challenges,merge(use,(;replacement)))
+                status===:supported && continue
+            else
+                push!(receipt.uses,use)
+            end
             if status===:supported
                 row=revision_inputs(frame,first(members),plan.command,history.previous.command,item,profile)
                 witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
@@ -148,6 +160,9 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         history.sequence+1==plan.sequence && prev.event ∉ invalid
     receipt=(;plan.version,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
+    if plan.version>=5
+        receipt=merge(receipt,(;challenges=NamedTuple[]))
+    end
     if plan.version>=2
         receipt=merge(receipt,(;obstructions=NamedTuple[],reopened=NamedTuple[]))
         expected=continuous ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
@@ -156,6 +171,12 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
     end
     answers=eligible ? client_measurements(requests,frames,event,plan.command,generated_reads,generated_route,profile,capability) :
         Dict{Tuple,Int}()
+    if plan.version>=6
+        issued=isnothing(decision_record) ? nothing : get(decision_record,"capability",nothing)
+        view=continuous ? visible_count_view(frame,plan.command,prev.command,profile,issued) : nothing
+        visible=settle_visible!(knowledge.dependencies,history.visible_maps,plan,view,event,group,answers,continuous)
+        receipt=merge(receipt,(;visible))
+    end
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
     if plan.version>=2
         reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
@@ -198,6 +219,7 @@ function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
     revision_version(history)>=2 && verify_revision_gaps(k,history)
+    revision_version(history)>=6 && verify_visible_maps(k,history)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active

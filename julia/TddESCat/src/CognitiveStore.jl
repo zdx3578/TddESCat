@@ -475,19 +475,79 @@ function scalar_snapshot_slot!(buckets,table::ScalarAnswerMap,slot)
     return slot
 end
 
+# An ordinal indexes each occurrence, not the content of an answer.
+# 0 excluded, 1 a private map, 2 repeated within these columns.
+# The first ordinal, not a hash, selects the object to compare. Keep the
+# load at most 2/3 and never delete a bucket during a visit. This table is
+# writer-local and cannot appear in a checkpoint or outlive this call.
+struct AnswerOccurrences{T<:Integer}
+    first::Vector{T}
+    values::Vector{ScalarAnswerMap}
+    state::Vector{UInt8}
+end
+private_answer(q::AnswerOccurrences,i)=q.state[i]==1
+
+@inline function answer_index(q::AnswerOccurrences,m::ScalarAnswerMap)
+    mask=length(q.first)-1
+    i=Int(hash(objectid(m)) & UInt(mask))+1
+    @inbounds while true
+        n=Int(q.first[i])
+        (iszero(n) || q.values[n]===m) && return i
+        i=(i & mask)+1
+    end
+end
+
+function Base.haskey(q::AnswerOccurrences,m::ScalarAnswerMap)
+    i=Int(q.first[answer_index(q,m)])
+    !iszero(i) && !iszero(q.state[i])
+end
+Base.isempty(q::AnswerOccurrences)=!any(!iszero,q.state)
+
+function answer_occurrences(pending,epoch,::Type{T},n) where T<:Integer
+    width=nextpow(2,max(4,n+cld(n,2)))
+    q=AnswerOccurrences(zeros(T,width),Vector{ScalarAnswerMap}(undef,n),zeros(UInt8,n))
+    offset=0
+    for (_,table,_) in pending, claim in values(table)
+        m=getfield(claim,1)::ScalarAnswerMap
+        offset+=1
+        q.values[offset]=m
+        length(m)>=2 || continue
+        i=answer_index(q,m)
+        prior=Int(q.first[i])
+        if iszero(prior)
+            q.first[i]=offset
+            q.state[offset]=1
+        else
+            q.state[prior]=2
+        end
+    end
+    # Every external edge was visited before the answer columns. When
+    # claims outnumber owner slots, query the shorter reverse index. It
+    # also contains aliases retained by a stable parent, so keep checking
+    # the normal sealed-branch fallback for any remaining occurrences.
+    @assert offset==n
+    if length(epoch.objects)<=length(epoch.by_slot)<n
+        for entry in epoch.by_slot
+            entry isa ScalarAnswerMap || continue
+            index=Int(q.first[answer_index(q,entry)])
+            iszero(index) || (q.state[index]=0)
+        end
+    else
+        for i in eachindex(q.values)
+            !iszero(q.state[i]) && haskey(epoch.objects,q.values[i]) && (q.state[i]=0)
+        end
+    end
+    q
+end
+
 # An answer with any external reference keeps its ordinary graph identity.
 # The remaining ordered snapshots are values only. Never share a mutable
 # dictionary when reconstructing two different rows from the same slot.
 function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_walk=false)
-    private=IdDict{ScalarAnswerMap,Bool}()
-    sizehint!(private,sum(t->length(t[2]),pending;init=0))
-    for (_,table,_) in pending, claim in values(table)
-        # scalar_claim_suffix validated this first field on every row.
-        m=getfield(claim,1)::ScalarAnswerMap
-        if length(m)>=2 && !haskey(epoch.objects,m)
-            private[m]=!haskey(private,m)
-        end
-    end
+    n=sum(t->length(t[2]),pending;init=0)
+    # Use compact ordinals when possible, with native integers for larger inputs.
+    private=answer_occurrences(pending,epoch,n<=typemax(UInt32) ? UInt32 : Int,n)
+    offset=0
     for (slot,table,kind) in pending
         push!(enclosing,slot)
         palette=Any[]
@@ -498,9 +558,9 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
         images=IdDict{Dict{String,Symbol},Int}()
         column=kind[6]
         sizehint!(column,length(table))
-        for claim in values(table)
-            m=getfield(claim,1)::ScalarAnswerMap
-            if get(private,m,false)
+        for i in offset+1:offset+length(table)
+            m=private.values[i]
+            if private_answer(private,i)
                 index=if !full_walk && m isa NumericHistory && m.shared
                     get!(images,m.entries) do
                         scalar_snapshot_slot!(indices,m,length(palette)+1)
@@ -514,6 +574,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
                 push!(column,pack(m))
             end
         end
+        offset+=length(table)
         isempty(palette) || push!(kind,palette)
         if isempty(palette)
             delete!(epoch.private_tables,slot)

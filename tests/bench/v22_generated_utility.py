@@ -46,18 +46,20 @@ def decision(seed, step, archive):
     return verified_decision(seed, dict(command=h["command"], decision_sha256=h["decision"]), archive)
 
 
-def menu(record):
+def menu(record, *, handoffs=False):
     commands = [list(action(t["action"])) for t in record["candidates"]]
     route = record["generated_route"]
-    require(route["version"] in (1, 2) and commands and route["selected"] in commands,
+    require(route["version"] in ((1, 2, 3) if handoffs else (1, 2)) and commands and route["selected"] in commands,
             "not a pre-method history or no original command")
     return dict(commands=commands, remaining=record["task_arbitration"]["remaining_actions"],
                 base=commands[0], version=route["version"])
 
 
-def generate(seed, archive, target, julia):
+def generate(seed, archive, target, julia, *, handoffs=False):
     args = [julia, "--startup-file=no", "--project="+str(ROOT/"julia/TddESCat"), "-O0",
             "--compiled-modules=existing", str(Path(__file__).with_suffix(".jl"))]
+    if handoffs:
+        args.append("handoffs")
     history = seed["history"]
     with target.open("x") as out, target.with_suffix(".stderr").open("xb") as log, subprocess.Popen(
             args, cwd=ROOT, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as proc:
@@ -77,7 +79,7 @@ def generate(seed, archive, target, julia):
             for i, h in enumerate(history[1:], 1):
                 current = decision(seed, i, archive)
                 order = current["generated_route"]
-                write(menu(current))
+                write(menu(current, handoffs=handoffs))
                 check_original(pull(), order)
                 write(dict(response=compact(h["response"]), event=h["event"],
                            served=order["served"], question=order["question"]))

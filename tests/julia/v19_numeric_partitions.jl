@@ -1027,3 +1027,59 @@ end
         @test skipped>0
     end
 end
+
+@testset "多事件重拟合只在后续确会撤回时省去展示证明" begin
+    T=TddESCat
+    trial(id,present=true)=(;sample=(event_id=id,),effects=present ? () : nothing)
+    backfill=Set(["alignment"])
+    f=T.ScalarFrontier()
+    f.rows["known"]=(;placeholder=true)
+    pending=[trial("fresh"),trial("known"),trial("alignment"),trial("missing",false)]
+    refit=T.frozen_numeric_refit(f,pending,backfill)
+    @test refit.owner===f && refit.boundary=="fresh"
+    @test T.pending_numeric_retraction(f,refit)
+    @test_throws ErrorException T.pending_numeric_retraction(T.ScalarFrontier(),refit)
+    @test_throws ErrorException T.check_numeric_refit(f,refit)
+    f.rows["fresh"]=(;placeholder=true)
+    @test !T.pending_numeric_retraction(f,refit)
+    @test isnothing(T.check_numeric_refit(f,refit))
+    @test isnothing(T.frozen_numeric_refit(f,pending,backfill).boundary)
+    @test isnothing(T.frozen_numeric_refit(f,[trial("alone")],backfill))
+    @test !T.pending_numeric_retraction(f,nothing)
+    @test !T.pending_numeric_retraction(f,T.RefitSingletons(f))
+    @test isnothing(T.check_numeric_refit(f,nothing))
+    Base.ScopedValues.with(T.NUMERIC_GUARD_COVER=>true,T.NUMERIC_ROLE_DEMAND=>true,T.NUMERIC_RELEVANCE=>true) do
+        for appending in (true,false), work in (0,1,3)
+            left=T.ScalarFrontier()
+            right=T.ScalarFrontier()
+            rows=[("p",0,0,0),("n",1,0,1),("q",0,1,1),("end",0,0,0)]
+            stream=[trial(first(x)) for x in rows]
+            lastrow=appending ? stream : stream[1:3]
+            run=T.frozen_numeric_refit(right,lastrow,backfill)
+            for (i,(event,a,b,y)) in enumerate(rows)
+                inputs=(features=Dict("a"=>a,"b"=>b),slots=Dict{String,Int}())
+                for owner in (left,right)
+                    refit=owner===left ? nothing : run
+                    T.observe_numeric!(owner,event,0,y,inputs;refit,guard_input=(instance="g",meters=()))
+                end
+                @test collect(keys(left.claims))==collect(keys(right.claims))
+                @test collect(left.work)==collect(right.work)
+                @test map(T.withdraw_numeric_cover,collect(values(left.claims)))==
+                      map(T.withdraw_numeric_cover,collect(values(right.claims)))
+                if i==2
+                    @test any(c->!isnothing(get(c,:numeric_cover,nothing)),values(left.claims))
+                    @test all(c->isnothing(get(c,:numeric_cover,nothing)),values(right.claims))
+                elseif i>=length(lastrow)
+                    @test left.claims==right.claims
+                    @test !T.pending_numeric_retraction(right,run)
+                end
+                T.advance_numeric!(left,work)
+                T.advance_numeric!(right,work)
+            end
+            @test isnothing(T.check_numeric_refit(right,run))
+            @test collect(left.claims)==collect(right.claims)
+            @test collect(left.work)==collect(right.work)
+            @test (left.order,left.grammar_cursor,left.cursor)==(right.order,right.grammar_cursor,right.cursor)
+        end
+    end
+end
