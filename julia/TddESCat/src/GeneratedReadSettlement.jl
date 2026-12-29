@@ -103,7 +103,7 @@ function freeze(d,index,obs,before,action;isolated=false)
         status=q.status=="known" && q.value!=0 && q.value÷256!=prior ? "inapplicable" : q.status
         if status=="known"
             conditions=joint_conditions(d,c,block.answers,q)
-            if conditions.status=="complete"
+            if conditions.status in ("complete","factored")
                 value=paint(q.value,prior)
             else
                 status=conditions.status
@@ -167,7 +167,8 @@ function effects(delta)
         members=point.(width,sites)
         bound=all(i->ink(delta.initial,i)==first(word)[2] && words[i]==word,sites)
         bound || error("Unbound operation member")
-        push!(candidates,(;members,word,control=false,identity=false))
+        trace=FinitePresentations.observed_path([words[i] for i in sites])
+        push!(candidates,(;members,word,trace,control=false,identity=false))
     end
     (;candidates,omissions)
 end

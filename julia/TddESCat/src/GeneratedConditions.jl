@@ -19,6 +19,58 @@ function deletion_proof(d,answers,query,reverse_order)
     (;kept,witnesses)
 end
 
+# The irreducible obstruction family is itself an exact representation of
+# every minimal key. A guard may be removed if every clause is still hit.
+# Rebind on demand, without multiplying independent interchangeable choices.
+function rebind_condition(clauses,removed)
+    chosen=BitSet()
+    for edge in clauses
+        isdisjoint(edge,chosen) || continue
+        i=findfirst(k->k ∉ removed,edge)
+        isnothing(i) && return nothing
+        push!(chosen,edge[i])
+    end
+    for k in reverse(collect(chosen))
+        delete!(chosen,k)
+        all(edge->!isdisjoint(edge,chosen),clauses) || push!(chosen,k)
+    end
+    collect(chosen)
+end
+
+function prove_conditions(columns,clauses)
+    # The original native search allowance suffices for the full powerset
+    # of a small diagram. For a larger one preserve its exact clauses and
+    # pay only for a first solution and actual single-deletion requests.
+    budget=1024
+    if length(columns)<=trailing_zeros(budget)
+        choices=[Set([1]);[Set([0]) for _ in clauses]]
+        proof=joint_reads(columns,choices,string.(eachindex(choices));limit=budget)
+        proof.status=="complete" || error("Incomplete finite condition")
+        return (;proof.status,proof.minimal,clauses=Vector{Int}[])
+    end
+    firstkey=rebind_condition(clauses,())
+    isnothing(firstkey) && error("Missing conflicting fiber")
+    minimal=[firstkey]
+    for k in firstkey
+        key=rebind_condition(clauses,(k,))
+        isnothing(key) || key in minimal || push!(minimal,key)
+    end
+    # A minimal key has a singleton obstruction for each retained port.
+    # Feed those *actual* rows to GAP. All remaining clauses are verified
+    # below against the same key and actual evidence.
+    for key in minimal
+        rows=[findfirst(e->k in e && count(in(e),key)==1,clauses) for k in key]
+        any(isnothing,rows) && error("Redundant guard")
+        subset=Int[1;[r+1 for r in rows]]
+        cols=[col[subset] for col in columns[key]]
+        choices=[Set([1]);[Set([0]) for _ in rows]]
+        raw=joint_reads(cols,choices,string.(subset);limit=length(key)+1)
+        raw.status=="complete" && raw.minimal==[collect(eachindex(key))] ||
+            error("Invalid factored cover")
+    end
+    (;status="factored",minimal,clauses)
+end
+
 # The solver works on the irredundant bad fibers of a single current query.
 # Materialize only guards which can leave at least one actual support row.
 # Equivalent cuts retain their port alternatives and a fresh input must be
@@ -26,7 +78,7 @@ end
 function joint_conditions(d,c,answers,q)
     bad=findall(!=(q.value),answers)
     isempty(bad) && return (;status="complete",guards=Guard[],aliases=Vector{Guard}[],
-        keys=[Int[]],witnesses=[Point[]],cursor=nothing,rows=Int[],missing=Int[])
+        keys=[Int[]],witnesses=[Point[]],clauses=Vector{Int}[],cursor=nothing,rows=Int[],missing=Int[])
     guards=Guard[]
     aliases=Vector{Guard}[]
     groups=Dict{BitSet,Int}()
@@ -64,7 +116,7 @@ function joint_conditions(d,c,answers,q)
         if isempty(edges)
             i in unknown || error("No separable bad fiber")
             return (;status="missing_read",guards,aliases,keys=Vector{Int}[],
-                witnesses=Vector{Point}[],cursor=nothing,rows=[i],missing)
+                witnesses=Vector{Point}[],clauses=Vector{Int}[],cursor=nothing,rows=[i],missing)
         end
         any(e->issubset(e,edges),conflicts) && continue
         supersets=findall(e->issubset(edges,e),conflicts)
@@ -93,18 +145,8 @@ function joint_conditions(d,c,answers,q)
     guards=first.(aliases)
     conflicts=[findall(col->col[i+1]==0,columns) for i in eachindex(rows)]
     proof=get!(d.cuts,columns) do
-        choices=[Set([1]);[Set([0]) for _ in rows]]
-        raw=joint_reads(columns,choices,string.(eachindex(choices));limit=1024)
-        # Advance only the suspended finite obstruction. Identical cuts can
-        # share a proof, while each question rebinds actual witnesses below.
-        while raw.status=="limited"
-            next=joint_reads(columns,choices,string.(eachindex(choices));limit=1024,resume=raw.cursor)
-            next.checked>raw.checked || error("Stalled joint search")
-            raw=next
-        end
-        raw
+        prove_conditions(columns,conflicts)
     end
-    proof.status=="complete" || error("Native solver lost a successful read")
     witnesses=Vector{Point}[]
     for key in proof.minimal
         all(e->!isdisjoint(e,key),conflicts) || error("Incomplete native condition cover")
@@ -116,7 +158,7 @@ function joint_conditions(d,c,answers,q)
         end
         push!(witnesses,checks)
     end
-    (;proof.status,guards,aliases,keys=proof.minimal,witnesses,proof.cursor,rows,missing)
+    (;proof.status,guards,aliases,keys=proof.minimal,witnesses,proof.clauses,cursor=nothing,rows,missing)
 end
 
 # A factor is defined only on measured joint values. The map and each side

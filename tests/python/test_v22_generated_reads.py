@@ -19,6 +19,8 @@ def first_public():
     decision = dict(generated_reads=issue, generated_read_version=1, adjacent_effect={"version": 57})
     result = dict(status="settled", event="e1", source=issue["seal"], repairs=[], uses=[], failures=[],
                   omissions=[[2, 0, 1, 3, 1]], candidates=[dict(members=[[0, 0], [1, 0]], word=[[1, 1, 2]],
+                                                           trace=dict(colors=[1, 2], phases=[1], start=1,
+                                                                      stop=2, occurrences=2),
                                                            identity=False, control=False)],
                   trials=[], waiting=0, dropped=[], feedback=dict(processed=[], received=[], reused=[], waiting=0))
     return dict(event=event, decision=decision, check=dict(generated_reads=result), prior=prior, data=data,
@@ -74,6 +76,9 @@ class GeneratedReadTests(unittest.TestCase):
                     rows=[2, 3], missing=[], cursor=None)
         bad = {2: {1, 2}, 3: {1, 3}}
         validate_conditions(case, bad)
+        factored = dict(case, status="factored", clauses=[[1, 2], [1, 3]])
+        validate_conditions(factored, bad)
+        self.assertRaises(ValueError, validate_conditions, dict(factored, clauses=[[1]]), bad)
         for key, value in (("keys", [[1]]), ("keys", [[1], [1, 2]]), ("rows", [2]),
                            ("witnesses", [[[1, 2]], [[2, 3], [3, 2]]])):
             broken = deepcopy(case)

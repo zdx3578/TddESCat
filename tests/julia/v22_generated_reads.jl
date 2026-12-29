@@ -215,4 +215,18 @@ end
     @test all(r->all(e->e.value!=4,r.effects),T.discovery_requirements(d,obs([d.frame],1),"e3"))
 end
 
+@testset "保持全部合取限制，按请求改绑，不展开独立分支的乘积" begin
+    conditions=[[i,i+1] for i in 1:2:99]
+    columns=[Int[1;[Int(j ∉ edge) for edge in conditions]] for j in 1:100]
+    N.with_backend(N.contract()) do
+        raw=G.prove_conditions(columns,conditions)
+        @test raw.status=="factored"
+        @test length(raw.minimal)<=51
+        @test all(key->length(key)==50 && all(e->!isdisjoint(key,e),conditions),raw.minimal)
+        @test all(k->any(key->k ∉ key,raw.minimal),first(raw.minimal))
+        @test isnothing(G.rebind_condition(conditions,[1,2]))
+        @test G.rebind_condition(conditions,collect(1:2:99))==collect(2:2:100)
+    end
+end
+
 end

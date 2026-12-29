@@ -6,7 +6,7 @@ client's loss of a requested observation under its current abstraction.
 """
 module GeneratedReads
 
-using ..TddESCat: AdjacentEffects, NativeActionCategory, LIVE_AUTHORITY, semantic_hash,
+using ..TddESCat: AdjacentEffects, FinitePresentations, NativeActionCategory, LIVE_AUTHORITY, semantic_hash,
     action_key, action_object_owner, eligible_history, adjacent_from_receipt, response_source_roots,
     witnessed_joint_refinements, register_consumer!, invalidate_dependents!, receipt_query_boundary,
     scoped_event_root, content_hash
