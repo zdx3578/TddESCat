@@ -97,5 +97,27 @@ class GeneratedReadTests(unittest.TestCase):
         self.assertEqual(audited["counts"]["boundary"], 1)
 
 
+    def test_unnamed_arms_without_selected_members(self):
+        from scripts.v22_reader_branches import original_panel, charts, proposals, measure
+        panel = original_panel()
+        program = charts(panel)
+        self.assertEqual(len(panel["arms"]), 22)
+        self.assertEqual(len(program["charts"]), 2)
+        self.assertEqual({chart["shape"][0][-1] for chart in program["charts"]}, {1, 5})
+        # Regression only. No reward for measuring a training arm.
+        binding = dict(frame=panel["frame"], menu=[6], commands=[a["command"] for a in panel["arms"]])
+        rows = proposals(program, binding)
+        replies = {tuple(a["command"]): a["frames"][-1] for a in panel["arms"]}
+        measured = measure([rows], replies)
+        self.assertGreater(measured["compared"], 0)
+        self.assertEqual(measured["refuted"], 0)
+        self.assertEqual(measured["new"], measured["compared"]-44)
+        broken = deepcopy(panel)
+        broken["arms"][0]["command"] = [7, -1, -1]
+        self.assertRaises(ValueError, charts, broken)
+        del replies[tuple(panel["arms"][0]["command"])]
+        self.assertRaises(ValueError, measure, [rows], replies)
+
+
 if __name__ == "__main__":
     unittest.main()

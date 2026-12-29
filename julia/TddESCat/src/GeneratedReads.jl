@@ -358,6 +358,7 @@ function prediction_pair(d,before,action)
 end
 
 include("GeneratedConditions.jl")
+include("GeneratedTransfers.jl")
 include("GeneratedFeedback.jl")
 include("GeneratedReadSettlement.jl")
 

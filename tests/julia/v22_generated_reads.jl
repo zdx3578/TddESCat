@@ -229,4 +229,31 @@ end
     end
 end
 
+@testset "同前缀不同命令，未提供成员与问题的角色迁移" begin
+    prior=UInt8[5 5 0 5 5; 2 2 0 2 2]
+    first=copy(prior)
+    first[:,1:2].=UInt8[4 4;1 1]
+    last=copy(prior)
+    last[:,4:5].=UInt8[4 4;1 1]
+    a=A.action_frame_diff("a","p",(6,1,0),prior,[first];menu=[6])
+    b=A.action_frame_diff("b","p",(6,4,0),prior,[last];menu=[6])
+    fresh=UInt8[0 0 5 5 0;0 0 2 2 0]
+    model=G.transfer_program([a,b])
+    @test length(model.charts)==2
+    @test isempty(G.transfer_program([a]).charts)
+    ready=G.transfer_apply(model,fresh,[(6,3,0)])
+    @test length(only(ready).claims)==2
+    @test Set(r.value for r in only(ready).claims)==Set([4,1])
+    @test all(q->q.new_binding && !q.control,only(ready).claims)
+    @test all(q->Set(q.sources)==Set(["a","b"]),only(ready).claims)
+    fresh[1,4]=7
+    @test length(only(G.transfer_apply(model,fresh,[(6,3,0)])).claims)==1
+    changed=A.action_frame_diff("c","q",(6,4,0),prior,[last];menu=[6])
+    @test_throws ErrorException G.transfer_program([a,changed])
+    @test_throws ErrorException G.transfer_program([a,a])
+    N.with_backend(N.contract()) do
+        @test G.transfer_program([a,b])==model
+    end
+end
+
 end
