@@ -47,10 +47,16 @@ end
 # One plan for each visible orbit. The two audiences share the executable,
 # but constant answers neither inspect nor depend on a later pixel.
 function portfolio_plan(program,first,second)
-    table=Dict{Tuple{Int,Int},Int}()
-    for i in eachindex(first)
-        key=Tuple(finite_pattern(program.language,program.sig.inputs[1:2],(first[i],second[i])))
-        table[key]=get(table,key,0)+1
+    pairs_seen=Dict{NTuple{2,Int},Int}()
+    for i in eachindex(first,second)
+        pair=(first[i],second[i])
+        pairs_seen[pair]=get(pairs_seen,pair,0)+1
+    end
+    visible=program.sig.inputs[1:2]
+    table=Dict{NTuple{2,Int},Int}()
+    for (pair,n) in pairs_seen
+        key=Tuple(finite_pattern(program.language,visible,pair))
+        table[key]=get(table,key,0)+n
     end
     groups=NamedTuple[]
     needed=zeros(Int,length(PORTFOLIO_CALLERS))
@@ -139,30 +145,38 @@ end
 
 # Execute once per actually encountered shape. In particular no argument
 # representing a future result is passed to a constant consumer.
-function portfolio_values(program,plans,counts)
+function portfolio_values(program,plans,counts;audience=eachindex(PORTFOLIO_CALLERS))
     totals=zeros(Int,length(program.roots))
     open=zeros(Int,length(PORTFOLIO_CALLERS))
-    masks=Dict(row.key=>row.plans for row in plans)
+    demand=Dict{NTuple{2,Int},Vector{Int}}()
+    # A closed fibre is paid entirely from the pre-dispatch multiplicity.
+    # In particular a comparison with no disagreement can run before
+    # the receipt is exposed to either the audit or the training collector.
+    for g in plans, i in audience
+        rule=g.plans[i]
+        if isempty(rule.needed)
+            for (port,value) in zip(PORTFOLIO_CALLERS[i][2],rule.constant)
+                totals[port]+=g.weights*value
+            end
+        else
+            push!(get!(Vector{Int},demand,g.key),i)
+        end
+    end
+    isempty(demand) && return (;totals,open,evaluations=0)
     cache=Dict{NTuple{3,Int},Union{Nothing,Vector{Int}}}()
     for (key,n) in counts
         shape=Tuple(finite_pattern(program.language,program.sig.inputs,key))
-        rules=masks[shape[1:2]]
-        for (i,(_,ports)) in pairs(PORTFOLIO_CALLERS)
-            rule=rules[i]
-            if isempty(rule.needed)
-                for (port,v) in zip(ports,rule.constant)
-                    totals[port]+=n*v
-                end
-                continue
-            end
-            result=get!(cache,shape) do
-                execute_finite(program,key)
-            end
+        readers=get(demand,shape[1:2],nothing)
+        isnothing(readers) && continue
+        result=get!(cache,shape) do
+            execute_finite(program,key)
+        end
+        for i in readers
             if isnothing(result)
                 open[i]+=n
                 continue
             end
-            for port in ports
+            for port in PORTFOLIO_CALLERS[i][2]
                 totals[port]+=n*result[port]
             end
         end

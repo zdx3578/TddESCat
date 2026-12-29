@@ -2236,7 +2236,10 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
             isdisjoint([plan.proof.sources;plan.reads],index.invalid) || error("Withdrawn portfolio")
         if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
             k=context.knowledge
-            history=GeneratedReads.History()
+            # Recheck the contiguous source range even on the live path.
+            # Recovery starts from the sealed events with an empty projection.
+            history=get(context,:discovery,nothing)
+            isnothing(history) && (history=GeneratedReads.History())
             GeneratedReads.refresh!(history,k,obs,before)
             forecasts=generated_prediction_pair(history,before,action)
             expected=freeze_portfolio(k,last(obs.frames),before,action,plan.at,forecasts,GeneratedReads.source_ids(history))
@@ -2250,7 +2253,7 @@ end
 include("ActionAuthority.jl")
 include("UnsentDecisions.jl")
 
-function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+function authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery=nothing)
     action=ticket.item.action
     check_member_dispatch!(state,ticket.decision_record,rec.next_sequence,entry.event["event_id"])
     if hasproperty(ticket,:dispatch_scope)
@@ -2277,7 +2280,7 @@ function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,context=(;state.knowledge,entry),
+    change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,context=(;state.knowledge,entry,discovery),
         obs=entry.observation,known=keys(state.knowledge.role_language),
         withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
     isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
@@ -2291,8 +2294,8 @@ function authorize_and_issue!(rec,entry,state,ticket,prediction,config)
 end
 
 function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
-                                    frozen::Bool,commit)
-    issued=dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
+                                    frozen::Bool,commit,discovery=nothing)
+    issued=dispatch_claimed_action!(rec,entry,state,ticket,prediction,config;discovery)
     hasproperty(issued,:withdrawal) && return issued
     (;command,resulting,elapsed)=issued
     if isnothing(resulting)

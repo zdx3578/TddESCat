@@ -27,6 +27,13 @@ wire(x)=T.parse_json(T.JSON.json(x))
         issued=freeze(bank,b)
         @test issued.proof.definition==receipt.revision.definition
         @test issued.selected==2 && issued.plan.needed==[4,6]
+        same=T.portfolio_plan(issued.proof.program,b.pair.plain,b.pair.plain)
+        @test same.needed==[0,6]
+        precomputed=T.portfolio_values(issued.proof.program,same.groups,nothing;audience=(1,))
+        @test precomputed.totals==[0,0,0] && precomputed.evaluations==0
+        paid_counts=T.portfolio_counts(b.pair.plain,b.pair.plain,fill(2,6))
+        both=T.portfolio_values(issued.proof.program,same.groups,paid_counts)
+        @test both.totals==[0,0,6] && both.evaluations==1
         calls=T.portfolio_dispatch(issued,"e1",(1,-1,-1))
         @test length(calls)==2 && calls[1].definition==calls[2].definition
         @test T.portfolio_dispatch(wire(issued),"e1",(1,-1,-1))==calls

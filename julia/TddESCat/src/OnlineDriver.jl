@@ -2338,7 +2338,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("pre_dispatch_checkpoint")
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
-            frozen,commit=commit_intervention)
+            frozen,commit=commit_intervention,discovery)
         isnothing(settled) && break
         if hasproperty(settled,:withdrawal)
             (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,

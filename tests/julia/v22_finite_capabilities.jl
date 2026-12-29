@@ -50,6 +50,20 @@ restore(x)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(x))))
         @test pub.definition==again.definition
         @test length(k.constructions.capabilities)==1
         @test pub.status==:complete && again.status==:reused
+        synonyms=deepcopy(k)
+        renamed=[[r[1]+6,r[2]+6,r[3]+6,r[4:end]...] for r in facts]
+        @test T.construct_finite!(synonyms,sig,"scope",sources([facts;renamed],"names")).status==:reused
+        deps=synonyms.constructions.capabilities[pub.definition].dependencies
+        for id in deps
+            paths=synonyms.dependencies.owners[id].origin.proof_paths
+            @test count(x->last(x)=="receipt/names",paths)==1
+            @test length(paths)==length(Set(last.(paths)))
+        end
+        # A contradictory substitution must survive binder deduplication.
+        changed=[renamed;[[9,9,9,1,0,0]]]
+        conflict2=T.construct_finite!(synonyms,sig,"scope",sources(changed,"renamed"))
+        @test conflict2.status==:conflict && "receipt/renamed" in conflict2.sources
+        @test !isempty(conflict2.removed)
         read(k,at,reader;scope="scope",args=[7,4,4])=T.apply_finite!(k,pub.definition,scope,reader,
             at,"before2",(6,3,0),args,[1,2])
         @test read(k,1,"new").status==:future_source

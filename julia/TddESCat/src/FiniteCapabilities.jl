@@ -308,26 +308,14 @@ end
 # from raw samples to each supported shape has alternative proofs for that
 # shape. All required shapes are conjunctive, so no product of proofs is
 # ever materialized.
-function finite_proofs!(knowledge,definition,program,sources)
+function finite_proofs!(knowledge,definition,program,witnesses)
     index=knowledge.dependencies
-    p=length(program.sig.inputs)
-    paths=Dict(k=>Vector{String}[] for k in program.observed)
-    for source in sources
-        inputs=String[source.before,source.event]
-        isdisjoint(inputs,index.invalid) || continue
-        for row in source.rows
-            shape=finite_pattern(program.language,program.sig.inputs,row)
-            cell=searchsortedfirst(program.domain,shape)
-            haskey(paths,cell) && program.domain[cell]==shape &&
-                execute_finite(program,row[1:p])==row[p+1:end] || error("Unproved finite sample")
-            inputs in paths[cell] || push!(paths[cell],inputs)
-        end
-    end
     dependencies=String[]
     for k in program.observed
         id="capability-shape/"*definition*"/"*string(k)
-        isempty(paths[k]) && throw(ArgumentError("No live root for a required fibre"))
-        register_consumer!(index,id,(;kind=:finite_shape,definition,shape=k,proof_paths=sort!(paths[k])))
+        paths=get(witnesses,program.domain[k],nothing)
+        isnothing(paths) && throw(ArgumentError("No live root for a required fibre"))
+        register_consumer!(index,id,(;kind=:finite_shape,definition,shape=k,proof_paths=sort!(paths)))
         id ∉ index.invalid || throw(ArgumentError("Withdrawn finite proof"))
         push!(dependencies,id)
     end
@@ -348,14 +336,23 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     rows=Vector{Int}[]
     references=String[]
     p=length(sig.inputs)
-    for source in live, row in source.rows
-        shape=finite_pattern(language,sig.inputs,row)
-        k=get!(keys,shape,length(rows)+1)
-        if k<=length(rows) && rows[k][p+1:end]==row[p+1:end]
-            continue
+    # A source is unique by event. Bind it once per input fibre while
+    # collecting representatives. Different names for the same atom can
+    # share an evaluation, but never erase a conflicting answer or proof.
+    witnesses=Dict{Vector{Int},Vector{Vector{String}}}()
+    for source in live
+        inputs=String[source.before,source.event]
+        for row in source.rows
+            shape=finite_pattern(language,sig.inputs,row)
+            paths=get!(Vector{Vector{String}},witnesses,shape)
+            (isempty(paths) || last(paths)!==inputs) && push!(paths,inputs)
+            k=get!(keys,shape,length(rows)+1)
+            if k<=length(rows) && @views(rows[k][p+1:end]==row[p+1:end])
+                continue
+            end
+            push!(rows,row)
+            push!(references,source.event)
         end
-        push!(rows,row)
-        push!(references,source.event)
     end
     # Rebinding a new witness must not run the synthesizer a second time.
     for id in Iterators.reverse(request.definitions)
@@ -364,7 +361,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
         (prior.support in index.invalid || prior.article.id in index.invalid) && continue
         prior.article.body.definition==response_digest(prior.program) || error("Changed finite program during reuse")
         all(r->execute_finite(prior.program,r[1:p])==r[p+1:end],rows) || continue
-        finite_proofs!(knowledge,id,prior.program,live)
+        finite_proofs!(knowledge,id,prior.program,witnesses)
         return (;status=:reused,definition=id,question=request.question)
     end
     session=NativeActionCategory.CHANNEL[]
@@ -393,7 +390,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     end
     program=result.program
     definition=program_digest((request.question,program))
-    dependencies=finite_proofs!(knowledge,definition,program,live)
+    dependencies=finite_proofs!(knowledge,definition,program,witnesses)
     at=maximum(r.at for r in live)
     # A rebuilt proof may implement the same function. Give the release
     # a new identity so no past permission or paid call can revive.
