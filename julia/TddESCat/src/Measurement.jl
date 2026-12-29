@@ -570,11 +570,18 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
         claim=f.claims[key]
     end
+    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code)
+end
+
+# A claim can come from a legacy dictionary or a shared private history,
+# with or without prior proof fields. Dispatch once on the actual claim
+# and port tuple after resolving omissions and completing missing rows.
+function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code)
     answers=claim.answers
     answers[anchor]==:positive && all(e->answers[e]==:outside,negatives) ||
         error("Numerical cover did not separate its original conflict")
     isnothing(code) && (code=string(term.code))
-    expression=(;code,ports=term.ports,guard)
+    expression=(;code,ports,guard)
     # Reuse the frozen proof fields in order. Keep the general
     # expansion for extended proofs so no future witness can be dropped.
     numeric_cover=if proof isa NamedTuple{(:path,:literals,:cover)}
@@ -582,7 +589,7 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
     else
         (;expression,anchor,negatives,proof...)
     end
-    f.claims[key]=merge(claim,(;numeric_cover))
+    f.claims[(term,guard)]=merge(claim,(;numeric_cover))
     code
 end
 

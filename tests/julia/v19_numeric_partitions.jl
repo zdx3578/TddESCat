@@ -931,3 +931,41 @@ end
         queue[1],queue[2]=expected[1],expected[2]
     end
 end
+
+@testset "数值证明按实际端口和回答布局组装，扩展见证不得丢失" begin
+    T=TddESCat
+    for ports in ((),("x",),("x","y"),ntuple(string,35)),
+        guard in ((("a",0),),(("b",0),("a",0))), shared in (false,true), extended in (false,true)
+        f=T.ScalarFrontier()
+        term=T.ScalarProgram(big(2)^65+1,ports)
+        key=(term,guard)
+        append!(f.order,["before","n2","n1"])
+        answers=shared ? T.NumericHistory() : Dict{String,Symbol}()
+        answers["before"]=:positive
+        answers["n1"]=answers["n2"]=:outside
+        original=shared ? (;answers,numeric_cover=nothing) : (;answers,cover_only=true)
+        f.claims[key]=original
+        negatives=T.FrozenProofColumn{String}(("n2","n1"))
+        columns=T.FrozenProofColumn{T.NumericAtom}(guard)
+        evidence=["raw"]
+        base=(;path="test",literals=columns,cover=(;selected=collect(eachindex(guard))))
+        proof=extended ? merge(base,(;evidence)) : base
+        alternative=(;proof,guard,mask_order=guard)
+        attach(code)=T.apply_numeric_cover!(f,term,"before",negatives,alternative,nothing,nothing,code)
+        code=attach(nothing)
+        expected=(;expression=(;code=string(term.code),ports,guard),anchor="before",negatives,proof...)
+        @test code==string(term.code)
+        @test f.claims[key]==merge(original,(;numeric_cover=expected))
+        @test f.claims[key].answers===answers && f.claims[key].numeric_cover.negatives===negatives
+        @test !extended || f.claims[key].numeric_cover.evidence===evidence
+        @test attach(code)===code && isempty(f.work)
+        f.claims[key]=original
+        answers["n1"]=:unresolved
+        @test_throws ErrorException attach(code)
+        @test f.claims[key]===original
+        answers["n1"]=:outside
+        answers["before"]=:counterexample
+        @test_throws ErrorException attach(code)
+        @test f.claims[key]===original
+    end
+end
