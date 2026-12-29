@@ -25,7 +25,8 @@ class JointSettlement(unittest.TestCase):
         (self.root / "blobs" / ref).write_bytes(raw)
         return ref
 
-    def build(self, *, empty=False, invisible=False, refuted=False, broken_projection=False, independent=False):
+    def build(self, *, empty=False, empty_last=False, invisible=False, refuted=False,
+              broken_projection=False, independent=False):
         nodes = []
 
         def put(row):
@@ -54,6 +55,8 @@ class JointSettlement(unittest.TestCase):
             scope = dict(family="count", unit="discrete-component", instance=instance, capacity=None, source=source)
             self.values["numeric-scope-"+key] = scope
             forecasts = ([] if empty else [1] if invisible else [1, 2]) if port == 1 else [2 if refuted else 1]
+            if empty_last:
+                forecasts = [1] if port == 1 else []
             expected = forecasts[0] if len(forecasts) == 1 else None
             if broken_projection and port == 1:
                 expected = 1
@@ -100,7 +103,8 @@ class JointSettlement(unittest.TestCase):
 
     def test_conflict_missing_role_empty_port_and_refuted_tuple(self):
         for kw, expected in (({}, {"11", "12", "21"}), (dict(invisible=True), {"21"}),
-                             (dict(empty=True), {"21"}), (dict(refuted=True), {"11", "12", "22"})):
+                             (dict(empty=True), {"21"}), (dict(empty_last=True), {"11"}),
+                             (dict(refuted=True), {"11", "12", "22"})):
             self.build(**kw)
             self.assertEqual(self.inspect(), expected)
             for q in self.queries:
@@ -119,6 +123,16 @@ class JointSettlement(unittest.TestCase):
         self.build(invisible=True)
         self.args[5]["frame"] = self.args[4]["frame"]
         self.assertFalse(self.inspect())
+
+    def test_missing_last_port_still_blocks_a_vote_at_the_first_port(self):
+        self.build(empty_last=True)
+        self.assertFalse(pending_quantity_refs(None, *self.args[1:], ticket=dict(predicted_values=self.values)))
+        self.rows["11"].update(status="supported", agreement="supported")
+        with self.assertRaisesRegex(ValueError, "unsupported verdict"):
+            self.inspect()
+        self.rows["11"].update(joint_status="established")
+        with self.assertRaisesRegex(ValueError, "changed joint observation"):
+            self.inspect()
 
     def test_forged_abstention_or_support_cannot_change_its_family(self):
         for kw in (dict(broken_projection=True), dict(independent=True)):
