@@ -1,7 +1,8 @@
 """Freeze the first confirmed public actions with exactly their causal dependencies."""
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 from pathlib import Path
@@ -164,6 +165,58 @@ def _copy_json_tree(value):
 
 class VerifiedRevisionHeader(dict):
     """Both meaning digests were verified. No editable meaning tree is attached."""
+
+
+_reviewed_checks = ContextVar("reviewed_checks", default=None)
+
+
+class _ReviewedChecks:
+    """Bounded, immutable projections inside one independent verification pass."""
+
+    limit = 32 * 1024 * 1024
+
+    def __init__(self, public):
+        self.public = public
+        self.pages = OrderedDict()
+        self.size = 0
+
+    def restore(self, key):
+        packed = self.pages.get(key)
+        if packed is None:
+            return None
+        self.pages.move_to_end(key)
+        check = json.loads(zlib.decompress(packed))
+        check["revisions"] = [VerifiedRevisionHeader(row) for row in check["revisions"]]
+        return check
+
+    def remember(self, key, original_size, result):
+        # Any refutation requires its two independently editable trees. Let
+        # the ordinary reader rebuild the whole receipt in that case.
+        if not all(type(row) is VerifiedRevisionHeader for row in result["revisions"]):
+            return
+        try:
+            data = json.dumps(result, separators=(",", ":"), allow_nan=False).encode("ascii")
+        except (ValueError, RecursionError):
+            return
+        if len(data) >= original_size:
+            return
+        packed = zlib.compress(data, 1)
+        if len(packed) > self.limit:
+            return
+        while self.size + len(packed) > self.limit:
+            self.size -= len(self.pages.popitem(last=False)[1])
+        self.pages[key] = packed
+        self.size += len(packed)
+
+
+@contextmanager
+def review_revision_headers(public):
+    """Reopen each original. Reuse only a fully checked identical byte sequence in this pass."""
+    token = _reviewed_checks.set(_ReviewedChecks(public))
+    try:
+        yield
+    finally:
+        _reviewed_checks.reset(token)
 
 
 def _ordered_meaning_digest(meaning, columns, encoded, canonical, *, conditions=None):
@@ -422,9 +475,21 @@ def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_hea
 def read_public_check(public, filename, *, raw=None, revision_headers=False):
     if raw is None:
         raw, _ = read_public_file(public, Path("checks") / filename)
+    review = _reviewed_checks.get() if revision_headers and type(raw) is bytes else None
+    key = None
+    if review is not None and public == review.public:
+        key = str(filename), hashlib.sha256(raw).digest()
+        restored = review.restore(key)
+        if restored is not None:
+            return restored
     check = json.loads(raw)
     if not isinstance(check.get("effect_query_checks"), dict):
-        return expand_revision_terms(check, revision_headers=revision_headers)
+        result = expand_revision_terms(check, revision_headers=revision_headers)
+        if key is not None and "revision_terms" in check:
+            review.remember(key, len(raw), result)
+        return result
+    # Verdict templates also depend on a separate decision and its source
+    # blobs. Reopen those dependencies and reconstruct the verdicts every time.
     encoded, _ = read_public_file(public, Path("decisions") / filename)
     digest = hashlib.sha256(encoded).hexdigest()
     decision = json.loads(encoded)
