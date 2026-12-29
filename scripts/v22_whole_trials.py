@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def native(directory):
+def native(directory, *, program="v22_whole_role.jl"):
     from tddesc_tools.run import julia_command, julia_environment, runtime_paths
 
     runtime = runtime_paths(ROOT)
-    argv = julia_command(ROOT, runtime, "-O0", str(ROOT/"tests/bench/v22_whole_role.jl"), "--stream")
+    argv = julia_command(ROOT, runtime, "-O0", str(ROOT/"tests/bench"/program), "--stream")
     with (directory/"compiler.log").open("xb") as log, subprocess.Popen(
             argv, cwd=ROOT, env=julia_environment(runtime), stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=log, text=True) as compiler:
@@ -91,7 +91,7 @@ def source_prefix(root):
     return meta, prefix, panels, request
 
 
-def compile_plan(directory, compiler, panels, request):
+def compile_plan(directory, compiler, panels, request, *, generate=discover):
     source, target, result = [directory/(name+".json") for name in ("training", "request", "issued")]
     training = seal(source, panels, compiler is not None)
     application = seal(target, request, compiler is not None)
@@ -99,7 +99,7 @@ def compile_plan(directory, compiler, panels, request):
         compiler(source, target, result)
     issued = json.loads(result.read_bytes())
     expected = dict(training=training, application=application, backend=action_category_identity(),
-                    **discover(panels, request))
+                    **generate(panels, request))
     require(issued == expected and training == file_digest(source) and application == file_digest(target),
             "changed whole-frame program or inputs")
     return issued, dict(training=training, request=application, issued=file_digest(result))
