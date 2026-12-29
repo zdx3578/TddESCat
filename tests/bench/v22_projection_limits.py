@@ -129,7 +129,7 @@ def inspect_bounds(capability, plan, paid):
     return dict(counts=dict(counts), examples=examples)
 
 
-def from_verified_history(directory):
+def from_verified_history(directory, *, legacy=None):
     """First reopen original public commands and verify every M1 and M4 payment."""
     from tests.bench.v22_revision_review import review_revisions
     from tests.bench.v22_gain_tasks import population
@@ -138,7 +138,7 @@ def from_verified_history(directory):
     before = file_digest(trace)
     source = json.loads((directory/"frozen.json").read_bytes())
     build = Path(source["command"][-1]).parents[1]
-    review_revisions(directory, population(), build)
+    review_revisions(directory, population(), build, legacy=legacy)
     counts, cases = Counter(), {}
     with gzip.open(trace) as lines:
         for name in sorted(source["captures"]):
@@ -160,7 +160,10 @@ def from_verified_history(directory):
 
 if __name__ == "__main__":
     import argparse
+    from tests.bench.v22_revision_review import legacy_argument
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revisions", type=Path)
-    print(json.dumps(from_verified_history(parser.parse_args().revisions), sort_keys=True, indent=2))
+    legacy_argument(parser)
+    args = parser.parse_args()
+    print(json.dumps(from_verified_history(args.revisions, legacy=args.legacy_source), sort_keys=True, indent=2))

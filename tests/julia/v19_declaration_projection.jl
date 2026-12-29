@@ -215,3 +215,101 @@ end
         end
     end
 end
+
+@testset "同一计数端口按位置核对输入并保留每个条件的可变证据" begin
+    batch=T.CountReadBatch(3)
+    base=["origin","guard","origin"]
+    a=["one","origin","two"]
+    b=copy(a)
+    c=["two","one"]
+    T.bind_count_reads!(batch,base,true)
+    first=T.count_position_reads!(batch,1,a)
+    @test first==union(base,a)
+    @test T.count_position_reads!(batch,2,b)===first
+    @test T.count_position_reads!(batch,3,c)==union(base,c)
+    @test (batch.lookups,batch.hits,batch.unions,batch.outputs)==(3,0,2,2)
+    # Neither a consumer's write nor a later mutation to a source vector
+    # may change an already frozen formula or a sibling's fresh evidence.
+    first[2]="repaired"
+    T.bind_count_reads!(batch,copy(base),true)
+    second=T.count_position_reads!(batch,1,a)
+    @test second!==first && second==union(base,a)
+    @test T.count_position_reads!(batch,2,b)===second
+    @test (batch.lookups,batch.hits,batch.unions,batch.outputs)==(3,2,2,3)
+    reverse!(a)
+    T.bind_count_reads!(batch,base,true)
+    @test T.count_position_reads!(batch,1,a)==union(base,a)
+    @test T.count_position_reads!(batch,2,b)==union(base,b)
+    @test batch.lookups==4 && batch.hits==3 && batch.unions==3
+    base[1]="replacement"
+    T.bind_count_reads!(batch,base,true)
+    @test T.count_position_reads!(batch,1,a)==union(base,a)
+    @test batch.lookups==5 && batch.unions==4
+    T.bind_count_reads!(batch,base,false)
+    @test T.count_position_reads!(batch,2,a)==union(base,a)
+    @test batch.lookups==6 && batch.unions==5
+    @test first[2]=="repaired" && second==["origin","guard","one","two"]
+    # Vary ordering, duplicates, mode, arity and sparsity. Within one
+    # predicate, preserve exactly the previous Dictionary's sharing groups.
+    for depth in 1:30
+        input=depth%3==0 ? ["a","b","a"] : ["b","a"]
+        columns=Dict{Vector{String},Vector{String}}()
+        outputs=Dict{Vector{String},Vector{String}}()
+        T.bind_count_reads!(batch,input,depth%4!=0)
+        for slot in (isodd(depth) ? (3,1) : (2,1,3))
+            formula=fill(string(mod(slot+depth,2)),mod(depth,6))
+            expected=get!(() -> union(input,formula),columns,formula)
+            result=T.count_position_reads!(batch,slot,formula)
+            @test expected==result
+            @test get!(outputs,formula,result)===result
+        end
+    end
+end
+
+@testset "争议按主体限定，投影别名和不同来源逐项核对" begin
+    projected=T.ProjectedClaims()
+    for (channel,holds,value,definition) in Tuple[
+            ("color",true,1,"base"),("idle",true,1,"base"),("color",false,1,"deny"),
+            ("color",nothing,1,"maybe"),("size",true,0.0,"same"),
+            ("size",false,-0.0,"other")]
+        push!(projected,(;channel,holds,value,definition))
+    end
+    # Repeated definitions inside and across bodies need the original conflict
+    # semantics. An abstention can also invalidate an earlier assertion.
+    for (i,(slot,key)) in enumerate([(1,"base"),(1,"yes"),(1,"deny"),(3,"counter"),
+            (4,"maybe"),(4,"yes"),(1,"deny"),(2,"counter"),(5,"base"),(6,"undef")])
+        T.append_alias!(projected,slot,T.DeclarationAlias(key,"qual-$i","ref-$i",
+            "expression-$i",["witness-$i"],["definition-$i"]))
+    end
+    plain=[(;channel="color",holds=false,value=1,definition="base"),
+           (;channel="color",holds=true,value=1,definition="other")]
+    for claims in ((projected,plain),(plain,projected),(projected,plain,projected),
+                   (projected,),(T.ProjectedClaims(),projected))
+        groups=[(;claims=c) for c in claims]
+        flat=reduce(vcat,collect.(claims))
+        channels=T.disputed_ranking_channels(groups)
+        @test channels==Set(["color","size"])
+        function table()
+            Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
+        end
+        expected=table()
+        for q in flat
+            q.channel in channels || continue
+            T.record_statement!(expected[q.channel],q.definition,q)
+        end
+        actual=table()
+        expanded=sum(T.record_disputed_claims!(actual,c) for c in claims)
+        @test isequal(actual,expected)
+        @test expanded==count(q->q.channel in channels,flat)
+        @test actual["color"]["yes"]===nothing && actual["color"]["deny"]===nothing
+        @test actual["color"]["counter"]==(false,1) && actual["size"]["base"]==(true,0.0)
+        @test actual["color"]["maybe"]==(nothing,1)
+        @test isequal(actual["size"]["undef"],(false,-0.0))
+        work=T.ScalarWork("disputed",2)
+        @test T.ranking_disagreement(groups;work,action=Dict("id"=>1))==
+              T.query_disagreement(flat,q->q.definition,String)
+        report=only(work.competition)
+        @test report.expanded==expanded && report.total==length(flat)
+        @test report.deferred==length(flat)-expanded && report.disputed==length(channels)
+    end
+end

@@ -1,0 +1,98 @@
+module PhaseStreamTests
+using Test
+include("../bench/v22_phase_stream.jl")
+const P=PhaseStudy
+const T=P.T
+const G=P.G
+const A=P.A
+const N=P.N
+
+@testset "只让先前已付命令参与逐阶段签发，实收后逐证撤回" begin
+    prior=zeros(UInt8,4,4)
+    edited=copy(prior)
+    edited[1,3]=4
+    frames=[prior,edited,prior]
+    obs=T.PublicObservation("unknown","unknown",[prior],"NOT_FINISHED",0,2,Dict("id"=>0),[6],false)
+    N.with_backend(N.contract()) do
+        d=G.begin!(G.History(),"e0",prior)
+        k=T.OnlineKnowledge()
+        deltas=A.ActionFrameDiff[]
+        for (i,(x,y)) in enumerate([(0,0),(3,3),(0,1),(1,0),(1,1)])
+            before=d.before
+            ref="e$i"
+            N.begin_dispatch!()
+            cmd=(6,x,y)
+            offer=P.obligations(k,d,obs,cmd,i)
+            binding=offer["action"]
+            after=T.PublicObservation("unknown","unknown",frames,"NOT_FINISHED",0,2,binding,[6],false)
+            event=Dict{String,Any}("event_id"=>ref,"sequence"=>i,"action"=>binding,"before_ref"=>before,
+                "completion"=>"confirmed","response_blob"=>"public$i")
+            result=P.payment!(k,d,obs,after,event,offer)
+            proof=P.probe(k,deltas,obs,offer,result.check["generated_reads"],ref)
+            if i==5
+                @test proof.qualified && length(proof.changes)==2
+                @test all(r->r.retired==proof.id,proof.changes)
+                @test any(r->isnothing(r.restored),proof.changes)
+                @test all(r->isnothing(r.restored) || !hasproperty(r.restored,:region),proof.changes)
+                @test proof.id ∉ k.dependencies.invalid
+            end
+            push!(deltas,A.action_frame_diff(ref,before,cmd,prior,frames;menu=[6]))
+        end
+        @test_throws ErrorException P.matching(Dict("op"=>"ask","answer"=>1),("op",))
+    end
+end
+end
+
+module PhaseQuestionTests
+using Test
+using ..PhaseStreamTests: P,T,G,A,N
+
+@testset "新命令仅由已见遗漏推导，整类撤证与重构均不污染实际账本" begin
+    prior=zeros(UInt8,4,4)
+    edited=copy(prior)
+    edited[1,3]=4
+    frames=[prior,edited,prior]
+    obs=T.PublicObservation("unknown","unknown",[prior],"NOT_FINISHED",0,2,Dict("id"=>0),[6],false)
+    N.with_backend(N.contract()) do
+        d=G.begin!(G.History(),"e0",prior)
+        k=T.OnlineKnowledge()
+        deltas=A.ActionFrameDiff[]
+        seeds=Set(["e1","e2"])
+        paid=Set{G.Command}()
+        for i in 1:7
+            N.begin_dispatch!()
+            study=P.discover(d,paid,seeds)
+            if i<3
+                @test isnothing(study)
+                cmd=i==1 ? (6,0,0) : (6,3,3)
+            else
+                @test !isnothing(study)
+                cmd=study.command
+                @test cmd ∉ paid
+                @test study.loss.site==3 && study.loss.phase==2 && study.loss.observed==4
+                @test i!=3 || cmd==(6,0,3)
+            end
+            before=d.before
+            ref="e$i"
+            offer=P.obligations(k,d,obs,cmd,i)
+            removed=i<3 ? nothing : P.cohort(d,offer,seeds)
+            binding=offer["action"]
+            after=T.PublicObservation("unknown","unknown",frames,"NOT_FINISHED",0,2,binding,[6],false)
+            event=Dict{String,Any}("event_id"=>ref,"sequence"=>i,"action"=>binding,"before_ref"=>before,
+                "completion"=>"confirmed","response_blob"=>"public$i")
+            result=P.payment!(k,d,obs,after,event,offer)
+            if i>2
+                proof=P.challenge_group(k,deltas,obs,offer,result.check["generated_reads"],removed)
+                @test proof.all.refs==["e$j" for j in 1:i-1]
+                @test isnothing(proof.all.restored) && isnothing(proof.masked)
+                @test proof.initial.refs==["e1","e2"]
+                @test proof.all.retired ∉ k.dependencies.invalid
+                @test i!=3 || isnothing(proof.initial.restored)
+            end
+            push!(paid,cmd)
+            push!(deltas,A.action_frame_diff(ref,before,cmd,prior,frames;menu=[6]))
+        end
+        @test isnothing(P.discover(d,Set((6,x,y) for x=0:3 for y=0:3),seeds))
+    end
+end
+end

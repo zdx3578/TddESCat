@@ -666,6 +666,11 @@ def partial_motion_votes(wanted, declarations, check, prediction, event, prior, 
                     continue
                 if cells in new and cells.isdisjoint(residual):
                     actual = [0, 0]
+            elif cells in new:
+                # Multi-transition receipts cannot identify the same member
+                # by equal endpoints. A new copy elsewhere is not a departure
+                # of this origin. The sibling can still refute the tuple.
+                actual = None
             elif new - old:
                 # Multiple departing copies compete for the new support. Without
                 # an identified origin, no one copy inherits the displacement.

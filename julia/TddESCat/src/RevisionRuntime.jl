@@ -1,6 +1,9 @@
 # Each confirmation group votes at most once for an independent method.
 # Multiple consumers of the same demonstration can never prove each other.
 function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site)
+    if plan.version>=7 && !isnothing(item.method) && item.new_role && item.purpose===:aggregate
+        get!(history.ordered.supported,(item.id,site),(;event,plan.before,group,at=2plan.sequence+1,actual))
+    end
     item.checked && return
     history.active[item.id]=merge(item,(;checked=true))
     item.origin===:generated && return
@@ -13,6 +16,10 @@ function witness_revision!(knowledge,history,receipt,item,plan,event,group,query
         dependencies=deps,item.purpose,item.failure)
     plan.version>=3 && (r=merge(r,(;learn_bindings=true)))
     revision_verdict(r)===:observed || error("Invalid independent witness")
+    if plan.version>=7 && !isempty(history.ordered.requests) &&
+            isnothing(item.parent) && isnothing(item.failure) && length(item.ports)==1
+        push!(history.ordered.witnesses,r)
+    end
     key=response_digest((;item.parent,arity=length(item.ports)))
     pending=get!(Vector{NamedTuple},history.waiting,key)
     roots=revision_roots_for(r)
@@ -174,6 +181,14 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
     if plan.version>=6
         issued=isnothing(decision_record) ? nothing : get(decision_record,"capability",nothing)
         view=continuous ? visible_count_view(frame,plan.command,prev.command,profile,issued) : nothing
+        if plan.version>=7
+            ordered_before=Dict{String,NamedTuple}(c.id=>history.active[c.id]
+                for c in Iterators.flatten((plan.calls,plan.challenges))
+                if c.purpose===:aggregate && !isnothing(c.method) && haskey(history.active,c.id))
+            if continuous && all(c->c.id ∉ invalid,Iterators.flatten((plan.ordered.probes,plan.ordered.choices)))
+                order_propose(history.ordered,view,plan,invalid)==plan.ordered || error("Changed order projection")
+            end
+        end
         visible=settle_visible!(knowledge.dependencies,history.visible_maps,plan,view,event,group,answers,continuous)
         receipt=merge(receipt,(;visible))
     end
@@ -211,6 +226,10 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         filter!(entry->first(entry) in kept,history.snapshots)
         receipt=merge(receipt,(;pending=length(history.gaps)))
     end
+    if plan.version>=7
+        ordered=settle_orders!(knowledge,history,ordered_before,plan,receipt,continuous)
+        receipt=merge(receipt,(;ordered))
+    end
     knowledge.constructions.method_tasks[REVISION_HISTORY]=merge(history,(;previous,plan.sequence))
     receipt
 end
@@ -220,6 +239,7 @@ function verify_revision_history(k,history)
     h=history.previous
     revision_version(history)>=2 && verify_revision_gaps(k,history)
     revision_version(history)>=6 && verify_visible_maps(k,history)
+    revision_version(history)>=7 && verify_orders(k,history.ordered,2history.sequence+1)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active
