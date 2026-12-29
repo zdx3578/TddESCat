@@ -1,0 +1,535 @@
+{
+  "authority": false,
+  "backend": [
+    "4.16.1",
+    "2026.12-24",
+    "2026.12-05"
+  ],
+  "commands": 242,
+  "commit": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+  "deletion": {
+    "counts": {
+      "all_lost": 418,
+      "different": 0,
+      "eligible": 418,
+      "lost": 0,
+      "proofs": 88,
+      "removed": 3344,
+      "reverted_to_error": 209,
+      "substituted": 3344,
+      "witnesses": 88
+    },
+    "examples": {
+      "recovered": {
+        "actual": [
+          1,
+          1,
+          1
+        ],
+        "after": [
+          1,
+          1,
+          1
+        ],
+        "alternatives": 8,
+        "before": [
+          5,
+          5,
+          5
+        ],
+        "command": [
+          6,
+          12,
+          35
+        ],
+        "deleted": 8,
+        "members": [
+          [
+            13,
+            35
+          ],
+          [
+            13,
+            36
+          ],
+          [
+            13,
+            37
+          ]
+        ],
+        "model": 1,
+        "rule": "bb07273332c30946c9edbc72c6a67be56ad04c3863f028d648570e7c1349e51e",
+        "without": "unbound",
+        "witnesses": [
+          {
+            "event": "2c244f1d7207a7b2379708140e741991b884342cc8594e85ee28b6f6b29dc4d0",
+            "origin": [
+              26,
+              44
+            ],
+            "value": [
+              5,
+              5,
+              5
+            ]
+          },
+          {
+            "event": "e94e637fc689931180d9097b73a29567fc68f805f215ada05791984e4637299e",
+            "origin": [
+              13,
+              35
+            ],
+            "value": [
+              1,
+              1,
+              1
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "domains": {
+    "constant": 22,
+    "narrowed": 11
+  },
+  "events": [
+    22,
+    253
+  ],
+  "holdout": {
+    "additional": 0,
+    "folds": [
+      {
+        "arms": [
+          18,
+          202
+        ],
+        "claims": 49,
+        "fold": 1,
+        "roles": 17,
+        "tests": 50
+      },
+      {
+        "arms": [
+          18,
+          202
+        ],
+        "claims": 49,
+        "fold": 2,
+        "roles": 19,
+        "tests": 49
+      },
+      {
+        "arms": [
+          18,
+          202
+        ],
+        "claims": 50,
+        "fold": 3,
+        "roles": 17,
+        "tests": 48
+      },
+      {
+        "arms": [
+          17,
+          203
+        ],
+        "claims": 41,
+        "fold": 4,
+        "roles": 9,
+        "tests": 47
+      },
+      {
+        "arms": [
+          17,
+          203
+        ],
+        "claims": 39,
+        "fold": 5,
+        "roles": 9,
+        "tests": 48
+      }
+    ],
+    "intersect": 213,
+    "not_issued": 285,
+    "shared": {
+      "agreed": {
+        "after": 213,
+        "before": 129,
+        "changed": 84,
+        "compared": 213,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 84,
+        "regressed": 0,
+        "total": 213,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      },
+      "calls": [
+        {
+          "all": {
+            "after": 178,
+            "before": 107,
+            "changed": 71,
+            "compared": 178,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 71,
+            "regressed": 0,
+            "total": 178,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          },
+          "model": 1,
+          "new": {
+            "after": 178,
+            "before": 107,
+            "changed": 71,
+            "compared": 178,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 71,
+            "regressed": 0,
+            "total": 178,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          }
+        },
+        {
+          "all": {
+            "after": 50,
+            "before": 28,
+            "changed": 22,
+            "compared": 50,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 22,
+            "regressed": 0,
+            "total": 50,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          },
+          "model": 2,
+          "new": {
+            "after": 50,
+            "before": 28,
+            "changed": 22,
+            "compared": 50,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 22,
+            "regressed": 0,
+            "total": 50,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          }
+        }
+      ],
+      "combined": {
+        "after": 228,
+        "before": 135,
+        "changed": 93,
+        "compared": 228,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 93,
+        "regressed": 0,
+        "total": 228,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      },
+      "distinct": 213,
+      "mixed": 0,
+      "novel": {
+        "after": 213,
+        "before": 129,
+        "changed": 84,
+        "compared": 213,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 84,
+        "regressed": 0,
+        "total": 213,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      }
+    },
+    "total": {
+      "agreed": {
+        "after": 213,
+        "before": 129,
+        "changed": 84,
+        "compared": 213,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 84,
+        "regressed": 0,
+        "total": 213,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      },
+      "calls": [
+        {
+          "all": {
+            "after": 178,
+            "before": 107,
+            "changed": 71,
+            "compared": 178,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 71,
+            "regressed": 0,
+            "total": 178,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          },
+          "model": 1,
+          "new": {
+            "after": 178,
+            "before": 107,
+            "changed": 71,
+            "compared": 178,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 71,
+            "regressed": 0,
+            "total": 178,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          }
+        },
+        {
+          "all": {
+            "after": 50,
+            "before": 28,
+            "changed": 22,
+            "compared": 50,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 22,
+            "regressed": 0,
+            "total": 50,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          },
+          "model": 2,
+          "new": {
+            "after": 50,
+            "before": 28,
+            "changed": 22,
+            "compared": 50,
+            "held": 0,
+            "newly_bound": 0,
+            "newly_supported": 0,
+            "recovered": 22,
+            "regressed": 0,
+            "total": 50,
+            "unknown": 0,
+            "unresolved": 0,
+            "unsupported": 0
+          }
+        }
+      ],
+      "combined": {
+        "after": 228,
+        "before": 135,
+        "changed": 93,
+        "compared": 228,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 93,
+        "regressed": 0,
+        "total": 228,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      },
+      "distinct": 213,
+      "mixed": 0,
+      "novel": {
+        "after": 213,
+        "before": 129,
+        "changed": 84,
+        "compared": 213,
+        "held": 0,
+        "newly_bound": 0,
+        "newly_supported": 0,
+        "recovered": 84,
+        "regressed": 0,
+        "total": 213,
+        "unknown": 0,
+        "unresolved": 0,
+        "unsupported": 0
+      }
+    }
+  },
+  "mode": "retrospective",
+  "ordinary_credit": false,
+  "overlap": {
+    "bound_on_same_members": 498,
+    "same_frame": 0,
+    "seen_commands": 242
+  },
+  "predecessor": {
+    "test_start": 1798562330353562616,
+    "train_end": 1798562155585782173
+  },
+  "projection": "ed3e96361daea820bdb232f862c4b2ff99030cadc29ab623db3d0f6f6643c539",
+  "protocol": 23,
+  "rules": "a94f10139911beee708825de4d35e539d69efa20823e74f1fcdafe1aa2b3759b",
+  "seal": {
+    "binding": "466bda2a9f7300469ee3b65f45e0c55fa8ee82fda822b07f755bf5594f3f0b9b",
+    "frozen": "34e590a68fcf9089bc08e691e28ed6b626b556b53b535ce30238cf7f46b7ff85",
+    "holdout": "61f88fa94f0583c32a2ab7868ac23d8790fa2970db88b8ce453c444905759715",
+    "manifest": "29db0ebca74a0cd941b5a7f7cca1920921e3ef46de5e45a7572913339af6420a",
+    "panels": "35cfc4c17c5aa94ee569b9e3114177cdec2b0c10955d7466efad843efdcc9f2b",
+    "plan": "73973c61a9acfeada2e23d4a4b60e2d0e1c0dd27a7631ea998648c1243d8f691"
+  },
+  "summary": {
+    "agreed": {
+      "after": 498,
+      "before": 388,
+      "changed": 110,
+      "compared": 498,
+      "held": 0,
+      "newly_bound": 0,
+      "newly_supported": 0,
+      "recovered": 110,
+      "regressed": 0,
+      "total": 498,
+      "unknown": 0,
+      "unresolved": 0,
+      "unsupported": 0
+    },
+    "calls": [
+      {
+        "all": {
+          "after": 289,
+          "before": 187,
+          "changed": 102,
+          "compared": 289,
+          "held": 0,
+          "newly_bound": 0,
+          "newly_supported": 0,
+          "recovered": 102,
+          "regressed": 0,
+          "total": 289,
+          "unknown": 0,
+          "unresolved": 0,
+          "unsupported": 0
+        },
+        "model": 1,
+        "new": {
+          "after": 289,
+          "before": 187,
+          "changed": 102,
+          "compared": 289,
+          "held": 0,
+          "newly_bound": 0,
+          "newly_supported": 0,
+          "recovered": 102,
+          "regressed": 0,
+          "total": 289,
+          "unknown": 0,
+          "unresolved": 0,
+          "unsupported": 0
+        }
+      },
+      {
+        "all": {
+          "after": 451,
+          "before": 344,
+          "changed": 107,
+          "compared": 451,
+          "held": 0,
+          "newly_bound": 0,
+          "newly_supported": 0,
+          "recovered": 107,
+          "regressed": 0,
+          "total": 451,
+          "unknown": 0,
+          "unresolved": 0,
+          "unsupported": 0
+        },
+        "model": 2,
+        "new": {
+          "after": 209,
+          "before": 102,
+          "changed": 107,
+          "compared": 209,
+          "held": 0,
+          "newly_bound": 0,
+          "newly_supported": 0,
+          "recovered": 107,
+          "regressed": 0,
+          "total": 209,
+          "unknown": 0,
+          "unresolved": 0,
+          "unsupported": 0
+        }
+      }
+    ],
+    "combined": {
+      "after": 740,
+      "before": 531,
+      "changed": 209,
+      "compared": 740,
+      "held": 0,
+      "newly_bound": 0,
+      "newly_supported": 0,
+      "recovered": 209,
+      "regressed": 0,
+      "total": 740,
+      "unknown": 0,
+      "unresolved": 0,
+      "unsupported": 0
+    },
+    "distinct": 498,
+    "mixed": 0,
+    "novel": {
+      "after": 256,
+      "before": 146,
+      "changed": 110,
+      "compared": 256,
+      "held": 0,
+      "newly_bound": 0,
+      "newly_supported": 0,
+      "recovered": 110,
+      "regressed": 0,
+      "total": 256,
+      "unknown": 0,
+      "unresolved": 0,
+      "unsupported": 0
+    }
+  },
+  "tests": {
+    "test_start": 1798562386915907095,
+    "train_end": 1798562332018726386
+  },
+  "train": "37f568be4ac2f2d6eaad4c35454ea2022d4c45e9b7f9726b9039ed07ff3746e3"
+}

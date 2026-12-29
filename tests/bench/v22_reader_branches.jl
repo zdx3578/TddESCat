@@ -40,5 +40,7 @@ function run(input,target,output)
     T.content_hash_file(target)==application || error("Changed request")
     T.atomic_json(output,(;training,application,structures,branches))
 end
-run(ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    run(ARGS...)
+end
 end
