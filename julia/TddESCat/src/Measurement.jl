@@ -1550,7 +1550,11 @@ function append_numeric_role!(refs,blocks,name,role)
     end
 end
 
-function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing,spellings=nothing)
+numeric_images(f,state,input;kwargs...)=last(numeric_image_batch(f,state,input;kwargs...))
+
+# Each image keeps its own ordered evidence. A caller needing the union
+# can also use the exact prefixes and role reads visited by this batch.
+function numeric_image_batch(f,state,input;lower=0,upper=nothing,scalar_binding=nothing,instance=nothing,spellings=nothing)
     images = NamedTuple[]
     blocks=NumericReadBlocks()
     evaluations=ScopedReuse{ScalarProgram,Union{Nothing,BigInt}}(:numeric_term)
@@ -1581,7 +1585,22 @@ function numeric_images(f,state,input;lower=0,upper=nothing,scalar_binding=nothi
         count_work!("numeric_read_calibrations",Int(!isnothing(blocks.calibration)))
         count_work!("numeric_read_roles",length(blocks.roles))
     end
-    return sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work,spellings)
+    return blocks,sort_numeric_images(images,isnothing(scalar_binding) ? nothing : scalar_binding.work,spellings)
+end
+
+function numeric_image_reads(blocks::NumericReadBlocks)
+    # Every listed prefix was emitted, or included in the proof extending
+    # one of those prefixes. Calibration is already in that extension.
+    # A role enters the table only while appending it to a live image.
+    refs=Set{String}()
+    for prefix in values(blocks.prefixes)
+        union!(refs,prefix)
+    end
+    for role in values(blocks.roles)
+        union!(refs,role)
+    end
+    # Match the original flattening of a heterogeneous empty image list.
+    isempty(refs) ? Any[] : sort!(collect(refs))
 end
 
 function scalar_images(rows,input,capacity)
