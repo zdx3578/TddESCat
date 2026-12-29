@@ -842,6 +842,7 @@ def verified_build(manifest, launch):
     """Hash verifier and profile bytes from the recorded Git revision, even on a new checkout."""
     import tomllib
     from scripts.v22_capabilities import git, snapshot
+    from scripts.v22_collection_io import check_reference_contract
     from tddesc_tools.run import SOURCE_ROOTS
     from tests.bench.check_public25 import source_manifest
     commit = launch["commit"]
@@ -863,6 +864,7 @@ def verified_build(manifest, launch):
                     "config/acceptance/arc_public25.toml": launch["suite"]})
     files = snapshot(commit, SOURCE_ROOTS)
     verify_source_tree(files, launch)
+    check_reference_contract(launch, files["scripts/v22_acceptance.py"])
     config = tomllib.loads(files[profile].decode())
     suite = tomllib.loads(files["config/acceptance/arc_public25.toml"].decode())
     require(sources.keys() <= files.keys() and all(sha256(files[p]).hexdigest() == h for p, h in sources.items())
@@ -984,19 +986,24 @@ def verify_batch_charges(batch, seal, rows):
 
 
 def _review_attempt(work):
+    from scripts.v22_collection_io import read_health, referenced
+
     game, root, seal, digest = work
     raw = read_public_file(root, f"checks/{game}/status.json")[0]
     require(sha256(raw).hexdigest() == digest, "75 changed game report during review "+game)
     row = json.loads(raw)
     del raw
-    require(row["game"] == game and read(root, f"checks/{game}/health.json") == row["health"],
-            "75 replaced game report "+game)
-    return dict(game=game, attempts=verify_attempt(root, row, seal))
+    require(row["game"] == game, "75 replaced game report "+game)
+    row["health"] = read_health(root, row, seal)
+    result = dict(game=game, attempts=verify_attempt(root, row, seal))
+    if referenced(seal):
+        result["evidence"] = row["health"]["evidence"]
+    return result
 
 
 def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     """Final independent closure, outside the immutable in-game health snapshot."""
-    from scripts.v22_collection_io import CollectionPublication, streamed
+    from scripts.v22_collection_io import CollectionPublication, referenced, streamed
 
     root = Path(root).resolve(strict=True)
     manifest = read(root, "manifest.json")
@@ -1032,10 +1039,17 @@ def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
             require(json.loads(raw) == row, "75 replaced game report "+game)
             work.append((game, root, seal, sha256(raw).hexdigest()))
             del raw
-    require(evidence_batch(persisted), "75 missing independent game readings")
+    if not referenced(seal):
+        require(evidence_batch(persisted), "75 missing independent game readings")
     verify_batch_charges(batch, seal, persisted)
     del persisted, batch
     completed_reviews = review_cases(root/"captures", work, _review_attempt, jobs, journal)
+    if referenced(seal):
+        # Reuse only the evidence that the independent worker has just
+        # reopened, authenticated and checked against that game's journal.
+        reports = [dict(game=row["game"], receipts=row["receipts"], health=dict(evidence=result.pop("evidence")))
+                   for row, result in zip(rows, completed_reviews, strict=True)]
+        require(evidence_batch(reports), "75 missing independent game readings")
     attempts = [a for result in completed_reviews for a in result["attempts"]]
     require(len({tuple(a["service"]) for a in attempts}) == len(attempts), "75 reused native process")
     completed = sum(a["complete"] for a in attempts)

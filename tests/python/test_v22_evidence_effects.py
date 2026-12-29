@@ -488,6 +488,25 @@ class EvidenceTests(unittest.TestCase):
             save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
             self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
             self.assertEqual(rows[0]["health"]["evidence"]["tasks"]["75"]["state"], "awaiting_batch")
+            from scripts.v22_collection_io import publish_rows, save_health
+            seal.update(health_reference_version=1, effect_review_version=1)
+            save_large(self.public/"manifest.json", dict(stage="public50", config=config, launch=seal))
+            save_large(self.public/"checks/manifest.json", dict(seal, workers=1))
+            save_large(self.public/"captures/collection-start.json", seal)
+            for row in rows:
+                game = row["game"]
+                prefix = sha256(game.encode()).hexdigest()
+                row["receipts"].update(game=game, last_prefix=prefix)
+                row["health"].update(version=1, game=game, actions=1, chain=identity(row))
+                row["health"]["evidence"]["last_prefix"] = prefix
+                row["health_reference"] = save_health(self.public/f"checks/{game}/health.json", row, seal)
+                del row["health"]
+                save_large(self.public/f"checks/{game}/status.json", row)
+            publish_rows(self.public, rows)
+            publish_rows(self.public, rows, ending=seal)
+            save_large(self.public/"checks/batch/summary.json", batch, ascii_only=True)
+            self.assertEqual(dict(result, batch=identity(seal)), verify_collection(self.public, rows, launch=seal))
+            self.assertFalse(any("health" in row for row in rows))
             # A discarded RESET is never a second completed attempt. Its missing
             # receipt must still invalidate the entire batch, even with no action charge.
             retry = dict(service=[26, 1], charged_actions=0, traced_actions=0, proof=None,

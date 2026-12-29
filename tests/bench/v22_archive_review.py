@@ -89,6 +89,8 @@ def _selection(games, selected):
 
 
 def _source(root, game, digest, seal):
+    from scripts.v22_collection_io import read_health, referenced
+
     raw = read_public_file(root, f"checks/{game}/status.json")[0]
     require(sha256(raw).hexdigest() == digest, "changed archived status")
     row = json.loads(raw)
@@ -99,6 +101,8 @@ def _source(root, game, digest, seal):
             and row["commit"] == seal["commit"] and row["budget"] == seal["budget"]
             and Path(row["capture"]) == case and public == Path(row["public"]) == public.resolve(strict=True),
             "foreign, unrecorded or unsuccessful original collection")
+    if "health_reference" in row or (referenced(seal) and "receipt_error" not in row):
+        read_health(root, row, seal)
     recorded = {k: row[k] for k in ("game", "original", "capture", "public", "status", "commit", "budget",
                                      "stages", "category_measurements")}
     if "window_archive" in row:
