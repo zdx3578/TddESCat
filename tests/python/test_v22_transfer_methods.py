@@ -1,8 +1,10 @@
 """Check source-only public reviews separately from shared build identity."""
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT/"scripts"), str(ROOT)]
@@ -13,12 +15,15 @@ from tests.bench.v22_transfer_evidence import build_identity
 from tests.python.test_v22_transfer import manifest
 
 
-def pair():
+def pair(collector=b""):
     games = [f"f{i}-revision" for i in range(25)]
     source, target = (manifest(games, stage) for stage in ("public300", "transfer"))
     for item in (source, target):
         item["config"]["solver_protocol"] = 57
-        item["verifier"]["scripts"] = {"v22_revision_study.py": "pin"}
+        item["verifier"]["commit"] = item["launch"]["commit"] = "a"*40
+        item["verifier"]["scripts"] = {"v22_revision_study.py": "pin",
+                                      "v22_acceptance.py": sha256(collector).hexdigest()}
+        item["launch"]["window_storage"] = "json-gzip-v2"
     source["launch"].update(review_verification=v22_reflection.VERSION,
                             step_health_version=v22_health_review.VERSION, effect_review_version=1,
                             category_progress_version=1, read_health_version=1, step_health_contract=load_catalog()["digest"])
@@ -26,7 +31,8 @@ def pair():
 
 
 class TransferBuild(unittest.TestCase):
-    def test_source_observers_have_no_authority_on_the_target(self):
+    @patch("scripts.v22_capabilities.git", return_value=b"")
+    def test_source_observers_have_no_authority_on_the_target(self, git):
         source, target = pair()
         self.assertEqual(build_identity(source, "public300"), build_identity(target, "transfer"))
         for k in set(source["launch"]) - set(target["launch"]):
@@ -49,6 +55,19 @@ class TransferBuild(unittest.TestCase):
         changed["verifier"]["scripts"]["v22_revision_study.py"] = "stale"
         self.assertNotEqual(build_identity(source, "public300"), build_identity(changed, "transfer"))
 
+    def test_source_references_require_the_bound_collector_and_cannot_move(self):
+        collector = b'launch["health_reference_version"] = 1'
+        source, target = pair(collector)
+        with patch("scripts.v22_capabilities.git", return_value=collector):
+            with self.assertRaises(ValueError):
+                build_identity(source, "public300")
+            source["launch"]["health_reference_version"] = 1
+            self.assertEqual(build_identity(source, "public300"), build_identity(target, "transfer"))
+            target["launch"]["health_reference_version"] = 1
+            with self.assertRaises(ValueError):
+                build_identity(target, "transfer")
+        with patch("scripts.v22_capabilities.git", return_value=b""), self.assertRaises(ValueError):
+            build_identity(source, "public300")
 
 
 class OriginReview(unittest.TestCase):
@@ -74,12 +93,13 @@ class OriginReview(unittest.TestCase):
                 dossier.mkdir(parents=True)
                 count = charges["selected"]
                 points = [dict(step=i, event=f"{game}-{i}", action=[2, -1, -1]) for i in range(1, count+1)]
-                evidence = dict(game=game, events=points)
-                health = dict(game=game, actions=count, chain=game, evidence=evidence, version=seal["step_health_version"])
-                timing = [dict(p, receipt=i*10, diagnosed=i*10+1, reviewed=i*10+2, adjudicated=None, chain=game)
+                chain = digest(game)
+                evidence = dict(game=game, events=points, actions=count, last_prefix=digest(points))
+                health = dict(game=game, actions=count, chain=chain, evidence=evidence, version=seal["step_health_version"])
+                timing = [dict(p, receipt=i*10, diagnosed=i*10+1, reviewed=i*10+2, adjudicated=None, chain=chain)
                           for i, p in enumerate(points, 1)]
                 save(dossier/"health.json", health)
-                save(dossier/"review-latency.json", report(game, game, timing, []))
+                save(dossier/"review-latency.json", report(game, chain, timing, []))
                 reflection = dict.fromkeys(("windows", "tails", "computed", "recommendations", "physical_rechecks",
                                "advanced_rechecks", "attempts", "replies", "effective", "first_reads", "unread",
                                "active_unread", "unread_reset_dispatches", "terminal_pending"), 0)
@@ -92,19 +112,33 @@ class OriginReview(unittest.TestCase):
                     attempts.append(dict(record, complete=used, verifier=digest(seal["verifier"]), traced_actions=n,
                                          proof=digest(evidence) if used else None))
                     records.append(record)
-                rows.append(dict(game=game, health=health, receipts=dict(actions=count), reflection=reflection,
+                receipts = dict(actions=count, game=game, last_prefix=evidence["last_prefix"])
+                rows.append(dict(game=game, health=health, receipts=receipts, reflection=reflection,
                                  original=dict(attempts=records), review_latency=file_digest(dossier/"review-latency.json")))
             overview = v22_reflection.aggregate([r["reflection"] for r in rows])
             save(checks/"reflection.json", dict(summary=overview, missing=[],
                                                 games={r["game"]: r["reflection"] for r in rows}))
             save(checks/"health.json", dict(version=seal["step_health_version"],
-                 games={r["game"]: dict(chain=r["game"], steps=r["receipts"]["actions"]) for r in rows}))
+                 games={r["game"]: dict(chain=r["health"]["chain"], steps=r["receipts"]["actions"]) for r in rows}))
             save(checks/"review-latency.json", dict(games={r["game"]: r["review_latency"] for r in rows}))
             save(checks/"collection-evidence.json", dict(status="verified", batch=digest(seal), attempts=attempts))
             result = dict(selected=7499, actual=7500, full_horizon=False, lengths=horizon, reflection=overview,
                           step_health=file_digest(checks/"health.json"), review_latency=file_digest(checks/"review-latency.json"),
                           collection_evidence=file_digest(checks/"collection-evidence.json"))
             public_reviews(folder, rows, result, batch, seal)
+            from scripts.v22_collection_io import save_health
+            seal["health_reference_version"] = 1
+            for row in rows:
+                row["health_reference"] = save_health(checks/row["game"]/"health.json", row, seal)
+                del row["health"]
+            save(checks/"collection-evidence.json", dict(status="verified", batch=digest(seal), attempts=attempts))
+            result["collection_evidence"] = file_digest(checks/"collection-evidence.json")
+            public_reviews(folder, rows, result, batch, seal)
+            original = (checks/games[-1]/"health.json").read_bytes()
+            (checks/games[-1]/"health.json").write_bytes(original+b" ")
+            with self.assertRaisesRegex(ValueError, "replaced game report"):
+                public_reviews(folder, rows, result, batch, seal)
+            (checks/games[-1]/"health.json").write_bytes(original)
             for name, wrong in (("actual", 7499), ("full_horizon", True), ("step_health", "altered"),
                                 ("collection_evidence", "altered"), ("review_latency", "altered")):
                 with self.subTest(name=name), self.assertRaises(ValueError):

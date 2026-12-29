@@ -954,6 +954,7 @@ def fork_batch(root, status, record, destination):
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
     from tests.bench.v22_fork_review import review
     from tests.bench.v22_object_closure import close_game, coverage, verified_handoffs
+    from scripts.v22_collection_io import check_reference_contract, verify_health_references
 
     def verified(directory, name):
         return json.loads(evidence_file(directory, name)[1])
@@ -972,6 +973,8 @@ def fork_batch(root, status, record, destination):
             and batch["complete"] is True and batch["launch_identity"] == launch == final["ending"] ==
             verified(source, "captures/collection-start.json") and rows == verified(source, "checks/collection.json")
             and short["ended_ns"] < status["started_ns"], "unbound intervention source")
+    check_reference_contract(launch)
+    verify_health_references(source, rows, launch)
     server = {"config": "config/bench_server.toml", "code": "python/src/tddesc_env/serve.py"}
     code = snapshot(manifest["verifier"]["commit"], server.values())
     expected = {key: sha256(code[path]).hexdigest() for key, path in server.items()}
@@ -1334,7 +1337,7 @@ def public_batch(root, kind, status, record, destination):
             summary["planned_actions"] == 25*budget, "incorrect public coverage")
     require(json.loads(evidence_file(root, "captures/collection-start.json")[1]) == launch,
             "missing launch identity")
-    from scripts.v22_collection_io import CollectionPublication, streamed
+    from scripts.v22_collection_io import CollectionPublication, check_reference_contract, read_health, streamed
     publication = None
     if streamed(launch):
         checks = [json.loads(evidence_file(root, f"checks/{game}/status.json")[1]) for game in games]
@@ -1351,8 +1354,9 @@ def public_batch(root, kind, status, record, destination):
     version = launch.get("review_verification")
     sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
-    observed = version is not None and b'launch["step_health_version"]' in git(
-        "show", launch["commit"]+":scripts/v22_acceptance.py")
+    collector = git("show", launch["commit"]+":scripts/v22_acceptance.py") if version is not None else b""
+    observed = b'launch["step_health_version"]' in collector
+    check_reference_contract(launch, collector)
     phase_observed = observed and b"class PhaseReview:" in git(
         "show", launch["commit"]+":scripts/v22_health_review.py")
     relation_observed = observed and b"self.relations = RelationReview(" in git(
@@ -1403,6 +1407,7 @@ def public_batch(root, kind, status, record, destination):
         require(batch["complete"] is True and batch["launch_identity"] == launch and
                 batch["commit"] == launch["commit"] and batch["budget"] == budget
                 and set(batch["games"]) == set(games), "unbound public batch")
+    readings = []
     for row in checks:
         game = row["game"]
         if version is not None:
@@ -1426,8 +1431,10 @@ def public_batch(root, kind, status, record, destination):
                 verified.pop("phase_consumption", None)
             else:
                 require("phase_consumption" in verified, "Missing phase review")
-            require(verified == row["health"] ==
-                    json.loads(evidence_file(root, "checks/"+game+"/health.json")[1]), "changed game health")
+            stored = read_health(root, row, launch)
+            require(verified == stored, "changed game health")
+            row = dict(row, health=stored)
+            readings.append(row)
         saved = json.loads((out/"summary.json").read_bytes())
         if sealed_readers:
             original = root/"checks"/game/"receipts"
@@ -1517,7 +1524,7 @@ def public_batch(root, kind, status, record, destination):
     require(total == summary["selected"], "inconsistent aggregate public actions")
     if observed:
         captured = json.loads(evidence_file(root, "checks/health.json", summary["step_health"])[1])
-        require(captured == v22_health_review.batch_health(checks, formal=effect_review) and
+        require(captured == v22_health_review.batch_health(readings, formal=effect_review) and
                 captured["capabilities"]["contract"] == launch["step_health_contract"], "changed step health batch")
     if version is not None:
         report = json.loads(evidence_file(root, "checks/reflection.json")[1])

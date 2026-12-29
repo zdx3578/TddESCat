@@ -21,6 +21,29 @@ def streamed(seal):
             and "window_storage" in seal)
 
 
+def referenced(seal):
+    if "health_reference_version" not in seal:
+        return False
+    require(type(seal["health_reference_version"]) is int and seal["health_reference_version"] == 1
+            and streamed(seal) and type(seal["step_health_version"]) is int and seal["step_health_version"] > 0
+            and type(seal.get("effect_review_version")) is int and seal["effect_review_version"] == 1,
+            "Invalid game health reference version")
+    return True
+
+
+def check_reference_contract(seal, collector=None):
+    """The collecting revision, never an untrusted status, determines the on-disk format."""
+    if collector is None:
+        from scripts.v22_capabilities import git
+        commit = seal["commit"]
+        require(re.fullmatch("[0-9a-f]{40}", commit), "Unpinned collector")
+        collector = git("show", commit+":scripts/v22_acceptance.py")
+        require(sha256(collector).hexdigest() == seal["verifier"]["scripts"]["v22_acceptance.py"],
+                "Changed collector script")
+    expected = b'launch["health_reference_version"] = 1' in collector
+    require(referenced(seal) == expected, "Unbound game health reference version")
+
+
 def _unique(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), "Repeated native summary field")
@@ -80,6 +103,71 @@ def _chunks(value):
             parts, size = [], 0
     if parts:
         yield "".join(parts)
+
+
+def _health_reference(row, seal, report, size, digest):
+    game, receipts = row["game"], row["receipts"]
+    evidence = report["evidence"]
+    require(game in seal["games"] and receipts["game"] == game == report["game"] == evidence["game"]
+            and type(report["version"]) is int and report["version"] == seal["step_health_version"]
+            and all(type(r["actions"]) is int for r in (report, evidence, receipts))
+            and 0 < report["actions"] == evidence["actions"] == receipts["actions"] <= seal["budget"]
+            and re.fullmatch("[0-9a-f]{64}", report["chain"])
+            and re.fullmatch("[0-9a-f]{64}", receipts["last_prefix"])
+            and receipts["last_prefix"] == evidence["last_prefix"], "Wrong game health attribution "+game)
+    return dict(version=1, game=game, health_version=report["version"], actions=report["actions"],
+                chain=report["chain"], last_prefix=receipts["last_prefix"], bytes=size, sha256=digest)
+
+
+def save_health(path, row, seal):
+    """Publish the complete original once. Bind its exact bytes, including the final newline."""
+    if not referenced(seal):
+        save_large(path, row["health"])
+        return None
+    pending = path.with_suffix(".part")
+    digest = sha256()
+    with pending.open("wb") as stream:
+        for text in _chunks(row["health"]):
+            raw = text.encode()
+            stream.write(raw)
+            digest.update(raw)
+        stream.write(b"\n")
+        digest.update(b"\n")
+        reference = _health_reference(row, seal, row["health"], stream.tell(), digest.hexdigest())
+    pending.replace(path)
+    return reference
+
+
+def read_health(root, row, seal):
+    """Reopen the one permitted original and validate the full binding for this attempt."""
+    game = row["game"]
+    reason = "75 replaced game report "+game
+    require(game and Path(game).name == game, reason)
+    link = referenced(seal)
+    require(("health_reference" in row) == link and ("health" in row) != link, reason)
+    raw, info = read_public_file(root, f"checks/{game}/health.json")
+    if link:
+        reference = row["health_reference"]
+        require(isinstance(reference, dict) and all(type(reference.get(k)) is int
+                for k in ("version", "health_version", "actions", "bytes"))
+                and reference["bytes"] == info.st_size == len(raw)
+                and reference.get("sha256") == sha256(raw).hexdigest(), reason)
+        report = json.loads(raw, object_pairs_hook=_unique)
+        require(reference == _health_reference(row, seal, report, len(raw), reference["sha256"]), reason)
+    else:
+        report = json.loads(raw)
+        require(row["health"] == report, reason)
+    return report
+
+
+def verify_health_references(root, rows, seal):
+    """Reopen every referenced report for consumers outside the original collection."""
+    linked = referenced(seal)
+    for row in rows:
+        if linked:
+            read_health(root, row, seal)
+        else:
+            require("health_reference" not in row, "Unexpected game health reference")
 
 
 def _ascii(text):

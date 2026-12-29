@@ -1,4 +1,5 @@
 from collections import Counter
+from hashlib import sha256
 import json
 from pathlib import Path
 import tempfile
@@ -6,7 +7,10 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from scripts.v22_collection_io import CollectionPublication, publish_rows, save_large, streamed
+from scripts.v22_collection_io import (
+    CollectionPublication, check_reference_contract, publish_rows, read_health, referenced, save_health,
+    save_large, streamed, verify_health_references,
+)
 
 
 class CollectionTests(unittest.TestCase):
@@ -112,3 +116,93 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(summary["verified"], 0)
             self.assertFalse(summary["complete"])
             self.assertEqual(summary["missing"], games)
+
+    def references(self):
+        self.seal.update(health_reference_version=1, effect_review_version=1)
+        for row in self.rows:
+            game = row["game"]
+            prefix = sha256(game.encode()).hexdigest()
+            row["receipts"] = dict(game=game, actions=9, last_prefix=prefix)
+            row["health"] = dict(version=1, chain="a"*64, game=game, actions=9, details=row["details"],
+                                 evidence=dict(row["receipts"]))
+            path = self.checks/game/"health.json"
+            with patch("scripts.v22_collection_io.CHUNK", 3):
+                row["health_reference"] = save_health(path, row, self.seal)
+            data = row.pop("health")
+            expected = (json.dumps(data, indent=2, ensure_ascii=False)+"\n").encode()
+            self.assertEqual(path.read_bytes(), expected)
+            self.assertEqual(row["health_reference"]["sha256"], sha256(expected).hexdigest())
+            self.assertEqual(read_health(self.root, row, self.seal), data)
+        verify_health_references(self.root, self.rows, self.seal)
+
+    def test_status_cannot_stand_in_for_a_missing_or_edited_original(self):
+        self.references()
+        one, two = self.rows
+        path = self.checks/one["game"]/"health.json"
+        original = path.read_bytes()
+        for damaged in (original+b" ", original[:-1], original.replace(b"true", b"null")):
+            path.write_bytes(damaged)
+            with self.assertRaises(ValueError):
+                verify_health_references(self.root, self.rows, self.seal)
+        other = self.checks/two["game"]/"health.json"
+        path.write_bytes(other.read_bytes())
+        with self.assertRaises(ValueError):
+            read_health(self.root, dict(one, health_reference=two["health_reference"]), self.seal)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            read_health(self.root, one, self.seal)
+        path.symlink_to(other)
+        with self.assertRaises(OSError):
+            read_health(self.root, one, self.seal)
+
+    def test_reference_fields_and_format_cannot_be_reassigned(self):
+        check_reference_contract(self.seal, b"")
+        self.references()
+        row = self.rows[0]
+        reference = row["health_reference"]
+        for key, changed in (("chain", "f"*64), ("actions", 8), ("version", True), ("last_prefix", "e"*64),
+                             ("health_version", True), ("sha256", "0"*64), ("bytes", 99), ("path", "foreign")):
+            altered = dict(row, health_reference={**reference, key: changed})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                read_health(self.root, altered, self.seal)
+        for altered in (dict(row, health={}), dict(row, receipts=dict(row["receipts"], actions=3)),
+                        dict(row, receipts=dict(row["receipts"], last_prefix="f"*64)), dict(game=row["game"])):
+            with self.assertRaises(ValueError):
+                read_health(self.root, altered, self.seal)
+        collector = b'launch["health_reference_version"] = 1'
+        check_reference_contract(self.seal, collector)
+        with self.assertRaises(ValueError):
+            check_reference_contract(self.seal, b"")
+        for value in (True, None, 0, 2, 1.0):
+            with self.assertRaises(ValueError):
+                referenced(dict(self.seal, health_reference_version=value))
+        del self.seal["health_reference_version"]
+        with self.assertRaises(ValueError):
+            check_reference_contract(self.seal, collector)
+        with self.assertRaises(ValueError):
+            verify_health_references(self.root, self.rows, self.seal)
+
+    def test_collector_uses_full_health_for_reflection_then_publishes_only_the_binding(self):
+        from scripts.v22_acceptance import run_game
+
+        self.references()
+        row = self.rows[0]
+        game = row["game"]
+        report = read_health(self.root, row, self.seal)
+        seal = self.seal
+        public = self.captures/game/game/"public"
+        summary = dict(row["receipts"], protocol=57)
+        module = "scripts.v22_acceptance."
+        save_large(self.checks/game/"reflection.json", {})
+        with (patch(module+"collect_one", return_value=dict(status="audited", game=game, public=str(public))),
+              patch(module+"inspect", return_value=summary),
+              patch(module+"v22_health_review.Review") as reviewer,
+              patch(module+"v22_reflection.review", return_value={"ok": True}) as reflection,
+              patch(module+"v22_review_timing.measure", return_value={"actions": 9})):
+            reviewer.return_value.finish.return_value = report
+            saved = run_game((game, self.captures, self.checks, self.root, seal, 57))
+        self.assertEqual(reflection.call_args.kwargs["health"], report)
+        self.assertIn("review_latency", saved)
+        self.assertNotIn("health", saved)
+        self.assertEqual(saved, json.loads((self.checks/game/"status.json").read_bytes()))
+        self.assertEqual(read_health(self.root, saved, seal), report)

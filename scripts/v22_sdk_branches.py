@@ -39,9 +39,11 @@ class TrialEnvironments:
         self.opened.clear()
 
     def capture(self, game, prefix, command, path, seal):
-        sdk = PublicSDK(self.bundle, self.out/"sdk"/path.stem)
         prior = None
+        # Acquire the receipt first. A repeated issue may neither create
+        # another SDK session nor overwrite an existing observation.
         with gzip.open(path, "xb", compresslevel=5) as stream:
+            sdk = PublicSDK(self.bundle, self.out/"sdk"/path.stem)
             for i in range(len(prefix)+1):
                 issue = issue_at(prefix, command, i, prior)
                 ticket = dict(source="PublicSDK", versions=versions(), arm=path.name, seal=seal,
