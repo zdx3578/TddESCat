@@ -44,8 +44,10 @@ function revision_history(knowledge,version=nothing)
     (version===4 || isnothing(version)) && return v4
     v5=(;v4...,screen_totals=true)
     version===5 && return v5
-    version===6 || error("Unsupported revision protocol")
-    (;v5...,visible_maps=visible_store())
+    v6=(;v5...,visible_maps=visible_store())
+    version===6 && return v6
+    version===7 || error("Unsupported revision protocol")
+    (;v6...,ordered=order_store())
 end
 
 # No answer field in a request. Only assigned slots are evaluated. An
@@ -155,6 +157,7 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
         if version>=6
             view=continuous && prev.event ∉ invalid ? visible_count_view(frame,command,prev.command,profile,issued) : nothing
             base=merge(base,(;visible=visible_propose(history.visible_maps,view,base,invalid)))
+            version>=7 && (base=merge(base,(;ordered=order_propose(history.ordered,view,base,invalid))))
         end
     end
     if version>=2
@@ -170,12 +173,14 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
 end
 
 function check_method_permission(index,plan,before,command)
-    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3,4,5,6) && haskey(plan,:wakes)) &&
+    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3,4,5,6,7) && haskey(plan,:wakes)) &&
         haskey(plan,:challenges)==(plan.version>=5) && haskey(plan,:visible)==(plan.version>=6) &&
+        haskey(plan,:ordered)==(plan.version>=7) &&
         plan.before==before && plan.command==command &&
         response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Revision request changed after issue")
     plan.version>=6 && verify_visible_permission(index,plan)
+    plan.version>=7 && check_order_permission(index,plan)
     if plan.version>=2
         all(w->w.id ∉ index.invalid && haskey(index.owners,w.id) &&
             index.owners[w.id].origin.kind===:revision_gap && isdisjoint(w.events,index.invalid),plan.wakes) ||

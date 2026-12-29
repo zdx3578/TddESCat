@@ -17,7 +17,7 @@ def dropped_input(original, repaired, failure, site, *, version=3):
     proof = repaired.get("failure")
     # A refuted literal has no published definition. From v4 it can
     # contribute a demonstration, but can never impersonate a method.
-    require(type(version) is int and version in (1, 2, 3, 4, 5, 6), "unknown paid revision protocol")
+    require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "unknown paid revision protocol")
     literal = (version >= 4 and original["method"] is None and original["definition"] is None
                and proof and proof["parent"] is None and proof["ports"] == old
                and proof["program"] == original["program"])
@@ -87,6 +87,9 @@ class Revisions:
         self.withdrawals = set()
         self.counts, self.examples = Counter(), {}
         self.windows = []
+        if version >= 7:
+            from scripts.v22_paid_orders import OrderPayments
+            self.orders = OrderPayments()
 
     def consume(self, row, event, decision, check, previous, data):
         plan, paid = decision["generated_methods"], check["generated_methods"]
@@ -108,6 +111,8 @@ class Revisions:
             self.windows.append(Counter())
         self.windows[-1].update(delta)
         self.follow(plan, paid)
+        if self.history.ledger.version >= 7:
+            self.orders.record(self.history.ledger.ordered, self.pending, plan, paid)
 
     def follow(self, plan, paid):
         history = self.history.proofs
@@ -168,6 +173,8 @@ class Revisions:
                 c["comparable"] == c["improved"]+c["regressed"]+c["equal"] and
                 sum(self.windows, Counter()) == Counter(result["comparisons"]),
                 "lost corrected reader, use or counterfactual")
+        if self.history.ledger.version >= 7:
+            result["order_revisions"] = self.orders.report()
         return dict(result, repayments=c, examples=self.examples, comparisons_by_window=self.windows,
                     notifications=self.removal.report())
 

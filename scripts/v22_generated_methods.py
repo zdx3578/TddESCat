@@ -136,6 +136,8 @@ class Publications:
         source = set(current["roots"]) | {event, group, before}
         parent = current["parent"]
         n = len(current["ports"])
+        if self.version >= 7 and parent is None and n == 1 and not current["failure"]:
+            current.update(proven_at=settled, verified_roots=sorted(source), verified_event=event)
         waiting = self.pending[parent, n]
         for other, roots, _ in waiting:
             if source.intersection(roots):
@@ -290,11 +292,14 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2, 3, 4, 5, 6), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "unsupported method protocol")
         self.version = version
         if version >= 6:
             from scripts.v22_visible_maps import VisibleMaps
             self.maps = VisibleMaps()
+        if version >= 7:
+            from scripts.v22_ordered_revisions import OrderRevisions
+            self.ordered = OrderRevisions()
         self.evidence = None
         self.checked_readers = set()
         self.library = Publications(version)
@@ -347,6 +352,8 @@ class MethodReview:
             area = len(frame)*len(frame[0])
             view = visible_view(profile, cmd, p["command"], area) if ready else None
             body["visible"] = compose(view, self.maps.propose(view, sequence), body, profile)
+            if self.version >= 7:
+                body["ordered"] = self.ordered.offer(view, body, profile)
         if self.library.delayed:
             body["wakes"] = self.library.delayed.wake(requests, profile) if ready else []
             for w in body["wakes"]:
@@ -379,6 +386,9 @@ class MethodReview:
             paid.update(obstructions=delayed.opened, reopened=[])
         if self.version >= 5:
             paid["challenges"] = []
+        if self.version >= 7:
+            ordered_before = {c["id"]: self.active[c["id"]] for c in [*plan["calls"], *plan["challenges"]]
+                              if c["purpose"] == "aggregate" and c["method"]}
         for c in [*plan["calls"], *plan.get("challenges", ())]:
             key = c["id"]
             item = self.active[key]
@@ -413,6 +423,8 @@ class MethodReview:
                 if status == "supported":
                     query_row = (observed_row(frame, sites[0], cmd, p["command"], item, profile)
                               if self.version >= 3 and not item["method"] and not item["checked"] else None)
+                    if self.version >= 7:
+                        self.ordered.note(item, sites[0], query_row, actual, event, before, group, settled)
                     publication = self.library.admit(item, event, group, before, settled, sites[0], query_row, actual)
                     if publication:
                         paid["publications"].append(publication)
@@ -476,6 +488,9 @@ class MethodReview:
             amounts = ([answers["aggregate", area, n] for n in range(1, profile["binding"][1]+1)]
                        if profile and ("aggregate", area, 1) in answers else None)
             paid["visible"] = self.maps.settle(plan["visible"], view, event, before, group, amounts, bool(valid))
+            if self.version >= 7:
+                paid["ordered"] = self.ordered.settle(plan, paid, ordered_before, self.active, self.maps,
+                                                       self.library, bool(valid))
         self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame, answers=answers,
                               earlier=p["command"] if valid else None, profile=profile) if eligible else None)
         return plan, paid
@@ -492,6 +507,11 @@ class MethodReview:
         result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
                          withdrawn=sum(len(x["members"]) for x in paid["withdrawn"]),
                          unavailable=paid["unknown"], payments=1)
+        if self.version >= 7:
+            for k in ("requests", "derived", "authorized", "withdrawn"):
+                result["ordered_" + k] = len(paid["ordered"][k])
+            for v in paid["ordered"]["results"]:
+                result["ordered_" + ("probe_" if v["probe"] else "") + v["status"]] += 1
         if self.version >= 6:
             for k in ("proposed", "published", "withdrawn"):
                 result["visible_" + k] = len(paid["visible"][k])

@@ -129,23 +129,43 @@ def audit_case(game, source, trace, version, *, strict_regions=True):
     return rows, work, chain
 
 
-def review_revisions(directory, pop, build, *, strict_regions=None):
+def legacy_argument(parser, *, flag="--legacy-source"):
+    parser.add_argument(flag, nargs=2, metavar=("COMMIT", "REPORT_SHA256"),
+                        help="Original pre-phase build and separately recorded report.json SHA256")
+
+
+def standalone_regions(directory, legacy=None):
+    if legacy is None:
+        return True
+    from scripts.v22_phase_contract import contract_at
+    require(not (directory.parent/"manifest.json").is_file(), "cannot override a signed trial's producer")
+    commit, seal = legacy
+    require(file_digest(directory/"report.json") == seal, "different independent historical receipt")
+    require(not contract_at(commit), "new producer supplied for legacy evidence")
+    return False
+
+
+def review_revisions(directory, pop, build, *, strict_regions=True, legacy=None):
     frozen, ledger, links = (directory/name for name in ("frozen.json", "review.jsonl.gz", "lineages.json"))
     path = directory/"report.json"
-    report = json.loads(path.read_bytes())
+    contents = path.read_bytes()
+    if legacy is not None:
+        from hashlib import sha256
+        require(strict_regions is True and sha256(contents).hexdigest() == legacy[1],
+                "inconsistent independent historical source")
+        strict_regions = standalone_regions(directory, legacy)
+    report = json.loads(contents)
     version = report.get("method_protocol", 2 if "peak" in report else 1)
     require(file_digest(frozen) == report["seal"] and file_digest(ledger) == report["trace"]
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
-    # Standalone historical studies sign the pre-issue protocol in frozen.json.
-    # Formal studies additionally have the independently verified Git producer.
+    # The supplied file cannot decide how strictly it should be checked.
+    # Formal studies bind the reader to their independently verified producer.
     from scripts.v22_phase_contract import verify_version
-    if strict_regions is None:
-        strict_regions = "phase_region_version" in registration
     verify_version(registration, strict_regions)
     registration.pop("phase_region_version", None)
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6),
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"

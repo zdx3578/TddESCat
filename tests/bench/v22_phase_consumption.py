@@ -25,7 +25,7 @@ from scripts.v21_scoped_claims import final_programs, program_receipts, receipt_
 from scripts.v21_source_routes import phase_comparison
 from scripts.v22_live_health import check_scorecard_open
 from scripts.v22_operational import digest
-from scripts.v22_phase_lineage import PhaseLineage
+from scripts.v22_phase_lineage import PhaseLineage, phase_protocol
 from scripts.v22_quotient_paths import verify as verify_quotients
 from scripts.v22_receipts import observation
 from scripts.v22_step_readings import boundary, layers
@@ -37,7 +37,8 @@ def settled_uses(session, event, decision, check, prior, reply, receipt):
     paths = session.get("quotient_path_version", 0)
     require(type(paths) is int and paths in (0, 1)
             and type(decision.get("quotient_path_version", 0)) is int
-            and decision.get("quotient_path_version", 0) == paths and decision["scoped_use_version"] in (5, 6)
+            and decision.get("quotient_path_version", 0) == paths
+            and type(decision.get("scoped_use_version")) is int and decision["scoped_use_version"] in (5, 6)
             and decision["scoped_use_version"] == session.get("scoped_use_version", decision["scoped_use_version"]),
             "Changed live application protocol")
     require(decision["before_ref"] == event["before_ref"] and check["event_ref"] == event["event_id"]
@@ -408,9 +409,7 @@ def review(public, game, steps, last_prefix, *, methods=None):
     session = json.loads(read_public_file(public, "learning/session.json")[0])
     version = session.get("scoped_use_version", 0)
     branches = session.get("phase_branch_version", 0)
-    require(type(version) is int and 0 <= version <= 5 and type(branches) is int and 0 <= branches <= 2,
-            "Unknown phase consumer protocol")
-    if version < 5 or not branches or session["frozen"]:
+    if not phase_protocol(session):
         return dict(game=game, status="unavailable", causal_authority=False, counts={},
                     protocol=dict(scoped_use=version, phase=branches, frozen=session["frozen"]))
     require(session.get("paid_check_version") == 1 and session.get("confirmation_source_version") == 2,

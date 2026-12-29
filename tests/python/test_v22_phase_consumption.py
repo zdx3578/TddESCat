@@ -256,6 +256,29 @@ class PhaseFaults(unittest.TestCase):
         with self.assertRaises(ValueError):
             phase_events(dict(report, causal_authority=True), pending, 5)
 
+    def test_observer_and_payment_reviewer_agree_on_session_version(self):
+        from tests.bench.v22_phase_consumption import review
+        with TemporaryDirectory() as directory:
+            public = Path(directory)
+            (public/"learning").mkdir()
+            for scoped, branches, frozen in ((6, 2, False), (5, 1, False), (5, 0, False),
+                                             (4, 1, False), (6, 2, True), (0, 0, False)):
+                (public/"learning/session.json").write_text(
+                    json.dumps(dict(scoped_use_version=scoped, phase_branch_version=branches, frozen=frozen)))
+                expected = scoped in (5, 6) and branches > 0 and not frozen
+                self.assertEqual(PhaseReview(public, 5).enabled, expected)
+                if expected:
+                    with self.assertRaisesRegex(ValueError, "No signed payment"):
+                        review(public, "g", [], "")
+                else:
+                    self.assertEqual(review(public, "g", [], "")["status"], "unavailable")
+            for scoped, branches in ((7, 2), (6.0, 1), (-1, 1), (6, True), (6, 3), (True, 0)):
+                (public/"learning/session.json").write_text(
+                    json.dumps(dict(scoped_use_version=scoped, phase_branch_version=branches, frozen=False)))
+                with self.subTest(scoped=scoped, branches=branches):
+                    self.assertRaisesRegex(ValueError, "Unknown phase consumer protocol", review, public, "g", [], "")
+                    self.assertRaisesRegex(ValueError, "Unknown phase consumer protocol", PhaseReview, public, 5)
+
     def test_observer_cannot_silently_drop_a_phase_attempt(self):
         with TemporaryDirectory() as directory:
             public = Path(directory)
