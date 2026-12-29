@@ -158,3 +158,49 @@ function continue_plan!(offered,book,predictions,before,frame,allowed,invalid)
     end
     last
 end
+
+
+# One real preparation and its real successor can settle more than one
+# question. Only exact, uncontested inverses on the same complete members
+# qualify. No extra service, prediction score or causal authority is minted.
+plain(e)=e.phase==0 && e.prior!=e.value && isempty(e.rivals) && isempty(e.guards)
+
+function matched(order,checks)
+    paid=Set(c.id for c in checks if c.matched===true)
+    [e for r in order.predictions if r.command==order.selected for e in r.effects if plain(e) && e.id in paid]
+end
+
+function finish!(book,live,order,checks,event)
+    for e in matched(order,checks)
+        first=get(live.leg,e.members,nothing)
+        isnothing(first) && continue
+        first.prior==e.value && first.value==e.prior || continue
+        book.returned[(live.command,order.selected,e.id)]=
+            (;opened=live.event,event,predecessor=first.id)
+    end
+end
+
+# Restrict only the search for unanswered experiments, not the set of
+# reachable plans. Missing witnesses or a new guard, rival or member split
+# make this a new question. Check both source events in the live projection.
+function resolved!(book,offered,predictions,domain)
+    answered=NamedTuple[]
+    (isempty(book.returned) || isempty(offered)) && return answered
+    index=Dict((first(t.commands),e.id)=>e for t in predictions for e in t.effects if plain(e))
+    function unresolved(p)
+        p.kind=="prepare" && isempty(p.plan.holds) && isempty(p.effect.rivals) || return true
+        e=p.effect
+        caller=p.plan.caller
+        w=get(book.returned,(p.command,caller,e.id),nothing)
+        isnothing(w) && return true
+        step=get(index,(p.command,w.predecessor),nothing)
+        isnothing(step) && return true
+        w.opened in domain && w.event in domain && w.opened in step.sources && w.event in e.sources &&
+            step.members==e.members && step.prior==e.value && step.value==e.prior &&
+            e.guards==[(q...,e.prior) for q in e.members] || return true
+        push!(answered,(;p.command,caller,p.scope,program=e.id,w...))
+        false
+    end
+    filter!(unresolved,offered)
+    answered
+end

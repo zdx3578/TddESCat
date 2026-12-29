@@ -118,6 +118,25 @@ class GeneratedRouteChecks(unittest.TestCase):
         self.assertEqual(totals([dict(avoided=-2), dict(avoided=1)])["avoided"], -1)
         self.assertEqual(summary([])["reviewed"], 0)
 
+    def test_link_a_rebuild_and_its_first_use_to_actual_programs(self):
+        audit = RouteReview()
+        offer = dict(kind="prepare", command=ONE, effect=self.effect, opened=None, plan=self.plan,
+                     proof="new", scope="binding")
+        audit.retired["binding"] = dict(event="e4", proof="former")
+        prior = dict(k=dict(event="e1", command=ONE, value=1, program="p1"))
+        reads = [dict(id="p2", key="k", value=4, observed=[1, 1], matched=False)]
+        audit.pending = dict(prior)
+        closed, reused = audit.close(dict(served=False), "e5", reads, False, [1, 2])
+        evidence = audit.evidence(offer, prior, "e5", reads, closed, reused)
+        self.assertEqual(evidence["proposal"]["revisions"], ["e4"])
+        self.assertEqual(evidence["proposal"]["sources"], ["e1", "e2"])
+        used = evidence["reused"]
+        self.assertEqual((used["program"], used["current_program"]), ("p1", "p2"))
+        self.assertEqual((used["opened"], used["event"], used["avoided"]), ("e1", "e5", -2))
+        self.assertEqual(evidence["closed"], used)
+        audit.reset()
+        self.assertEqual(audit.evidence(offer, {}, "e6", [], [], [])["proposal"]["revisions"], [])
+
     def test_sealed_alternative_never_takes_answer(self):
         event = dict(command_ref="c", dispatch=dict(decision_sha256="d"))
         proposal = dict(kind="prepare", command=ONE, effect=self.effect, plan=self.plan, scope="s", proof="v")
