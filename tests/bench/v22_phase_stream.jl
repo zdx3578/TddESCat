@@ -1,0 +1,149 @@
+"""One signed ordinary prediction before each unlabelled SDK reply."""
+module PhaseStudy
+using TddESCat
+const T=TddESCat
+const N=T.NativeActionCategory
+include("../../scripts/v22_revision_clients.jl")
+
+include("v22_phase_questions.jl")
+
+function emit(row)
+    println("PHASE ",T.JSON.json(row))
+    flush(stdout)
+end
+
+function matching(row,names)
+    Set(keys(row))==Set(names) || error("Unrequested information in phase trial")
+end
+
+# The paid chain may have lost both the raw event and the validity of the
+# following transition, whose before reference is that same raw event.
+function reconstruct(deltas,ref,obs,ticket)
+    i=only(findall(x->x.event==ref,deltas))
+    i==length(deltas) && return nothing
+    j=i+1
+    initial=j==length(deltas) ? last(obs.frames) : deltas[j+1].initial
+    d=G.begin!(G.History(),deltas[j].event,initial)
+    for k in j+1:length(deltas)
+        G.advance!(d,deltas[k])
+    end
+    result=T.freeze_generated_reads(d,T.DependencyIndex(),obs,ticket["before_ref"],ticket["action"])
+    ref ∉ result.reads || error("Retired support reappeared")
+    result
+end
+
+function probe(k,deltas,obs,ticket,receipt,event)
+    plan=ticket["generated_reads"]
+    hasproperty(plan,:region) || return nothing
+    r=plan.region
+    active=receipt.status=="settled"
+    if !active
+        !haskey(k.dependencies.owners,r.id) && receipt.region.status=="unknown" ||
+            error("A boundary acquired a complete response")
+        return (;id=r.id,qualified=false,changes=NamedTuple[])
+    end
+    owner=k.dependencies.owners[r.id]
+    owner.origin.source==event && owner.origin.seal==plan.seal && !owner.origin.control &&
+        owner.origin.qualified==(receipt.region.status=="supported") ||
+        error("Regional use was not bound to this response")
+    changes=NamedTuple[]
+    for ref in sort!(unique(reduce(vcat,(o.proof for o in r.options))))
+        copy=deepcopy(k.dependencies)
+        T.invalidate_dependents!(copy,[ref])
+        ref in owner.reads && r.id in copy.invalid && r.id ∉ k.dependencies.invalid ||
+            error("Withdrawal failed or changed actual history")
+        restored=reconstruct(deltas,ref,obs,ticket)
+        push!(changes,(;ref,retired=r.id,restored))
+    end
+    (;id=r.id,owner.origin.qualified,changes)
+end
+
+function serve(native)
+    knowledge=history=obs=ticket=nothing
+    deltas=A.ActionFrameDiff[]
+    sequence=0
+    paid=Set{G.Command}()
+    seeds=pending=removed=nothing
+    exhausted=false
+    for raw in eachline(stdin)
+        q=T.parse_json(raw)
+        if q["op"]=="open"
+            matching(q,("op","event","visible"))
+            isnothing(knowledge) || error("Reopened paid command sequence")
+            knowledge=T.OnlineKnowledge()
+            obs,_=response(q["visible"],Dict("id"=>0))
+            history=G.begin!(G.History(),q["event"],last(obs.frames))
+            emit((;anchor=history.anchor,native))
+        elseif q["op"]=="discover"
+            matching(q,("op","step"))
+            isnothing(ticket) && !isnothing(history) && q["step"]==sequence+1 &&
+                isnothing(pending) && !exhausted || error("Unpaid or repeated proposal")
+            isnothing(seeds) && (seeds=Set(s.event for s in history.samples))
+            if 6 in obs.available_actions && obs.state=="NOT_FINISHED"
+                pending=discover(history,paid,seeds)
+            end
+            exhausted=isnothing(pending)
+            emit((;proposal=pending))
+        elseif q["op"]=="ask"
+            matching(q,("op","step","command"))
+            c=Tuple(Int.(q["command"]))
+            isnothing(ticket) && !isnothing(history) && G.legal(c) && q["step"]==sequence+1 ||
+                error("Unordered or unbound command")
+            if !isnothing(seeds)
+                !isnothing(pending) && pending.command==c && pending.before==history.before ||
+                    error("Fixed or altered command after autonomous issue")
+            end
+            sequence+=1
+            N.begin_dispatch!()
+            ticket=obligations(knowledge,history,obs,c,sequence)
+            if !isnothing(pending)
+                removed=cohort(history,ticket,seeds)
+            end
+            emit(ticket)
+        elseif q["op"]=="close"
+            matching(q,("op","step","event","visible"))
+            !isnothing(ticket) && q["step"]==sequence || error("Late or unissued response")
+            event=q["event"]
+            cmd=ticket["action"]
+            prior=history.before
+            after,blob=response(q["visible"],cmd)
+            entry=Dict{String,Any}("event_id"=>event,"before_ref"=>prior,"sequence"=>sequence,
+                "action"=>cmd,"response_blob"=>blob,"completion"=>"confirmed")
+            result=payment!(knowledge,history,obs,after,entry,ticket)
+            withdrawal=probe(knowledge,deltas,obs,ticket,result.check["generated_reads"],event)
+            extra=if isnothing(pending)
+                (;)
+            else
+                group=challenge_group(knowledge,deltas,obs,ticket,result.check["generated_reads"],removed)
+                (;group)
+            end
+            push!(paid,T.action_key(cmd))
+            if result.boundary==:continuous
+                push!(deltas,A.action_frame_diff(event,prior,T.action_key(cmd),last(obs.frames),after.frames;
+                    menu=obs.available_actions,progress=(obs.levels_completed,after.levels_completed)))
+            else
+                empty!(deltas)
+            end
+            emit((;result...,withdrawal,extra...))
+            pending=removed=nothing
+            obs=after
+            ticket=nothing
+        elseif q["op"]=="done"
+            matching(q,("op","steps"))
+            isnothing(ticket) && isnothing(pending) && sequence==q["steps"]>0 || error("Open obligations")
+            emit((;steps=sequence,last=history.before))
+            return
+        else
+            error("Unexpected phase request")
+        end
+    end
+    error("Unclosed phase stream")
+end
+
+if abspath(PROGRAM_FILE)==@__FILE__
+    native=N.contract()
+    N.with_backend(native) do
+        serve(native)
+    end
+end
+end

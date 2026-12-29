@@ -1,7 +1,7 @@
 # A failed finite factorization can request a later search on its original
 # preimages. Only a live caller starts the search. The next response never
 # supplies a feature to it, and cannot pay the resulting program.
-revision_version(history)=haskey(history,:visible_maps) ? 6 : haskey(history,:screen_totals) ? 5 : haskey(history,:repair_all) ? 4 : haskey(history,:learn_bindings) ? 3 : haskey(history,:gaps) ? 2 : 1
+revision_version(history)=haskey(history,:ordered) ? 7 : haskey(history,:visible_maps) ? 6 : haskey(history,:screen_totals) ? 5 : haskey(history,:repair_all) ? 4 : haskey(history,:learn_bindings) ? 3 : haskey(history,:gaps) ? 2 : 1
 
 function revision_views!(history,events,frame)
     prev=history.previous

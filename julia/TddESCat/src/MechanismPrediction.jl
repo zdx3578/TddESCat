@@ -613,16 +613,79 @@ function port_projection(queries,p,truth,memo)
     return (;plan.slots,bindings=zeros(Int,size(bodies)),bodies)
 end
 
+# A direct count port reads one formula at each position. Consecutive
+# predicates can have identical evidence, even when they disagree. Cache
+# just the ordered union, never a predicate, qualification or conclusion.
+mutable struct CountReadUnion
+    formula::Vector{String}
+    frozen::Vector{String}
+    output::Vector{String}
+    generation::Int
+end
+
+mutable struct CountReadBatch
+    base::Union{Nothing,Vector{String}}
+    direct::Bool
+    generation::Int
+    rows::Vector{Union{Nothing,CountReadUnion}}
+    groups::Dict{Vector{String},CountReadUnion}
+    lookups::Int
+    hits::Int
+    unions::Int
+    outputs::Int
+end
+
+CountReadBatch(n)=CountReadBatch(nothing,false,0,Vector{Union{Nothing,CountReadUnion}}(nothing,n),Dict(),0,0,0,0)
+
+function bind_count_reads!(batch::CountReadBatch,reads,direct)
+    if batch.base!=reads || batch.direct!=direct
+        if !isnothing(batch.base)
+            empty!(batch.groups)
+            fill!(batch.rows,nothing)
+        end
+        batch.base=copy(reads)
+        batch.direct=direct
+    end
+    batch.generation+=1
+end
+
+function count_position_reads!(batch::CountReadBatch,position,formula)
+    column=batch.rows[position]
+    if !isnothing(column) && column.formula==formula
+        batch.hits+=1
+    else
+        batch.lookups+=1
+        column=get(batch.groups,formula,nothing)
+        if isnothing(column)
+            key=copy(formula)
+            merged=union(batch.base::Vector{String},key)
+            column=CountReadUnion(key,copy(merged),merged,batch.generation)
+            batch.groups[key]=column
+            batch.unions+=1
+            batch.outputs+=1
+        end
+        batch.rows[position]=column
+    end
+    # Equal formulas in one predicate shared an output before this optimization.
+    # A different predicate must still own its own mutable vector.
+    if column.generation!=batch.generation
+        column.output=copy(column.frozen)
+        column.generation=batch.generation
+        batch.outputs+=1
+    end
+    column.output
+end
+
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
-                                    relation_reads,scope,recipes=nothing)
+                                    relation_reads,scope,recipes=nothing,columns=nothing)
     emit(prefix)=emit_effect_port_queries!(prefix,queries,retired,feedback,p,reads,guard_bytes,
-        predicate,truth,relation_reads,scope,recipes)
+        predicate,truth,relation_reads,scope,recipes,columns)
     length(p.alternatives)>1 && return with_definition_prefix(emit,p.definition_head,guard_bytes)
     emit(query_hash_prefix(p.definition_head,guard_bytes,","))
 end
 
 function emit_effect_port_queries!(definition_prefix,queries,retired,feedback,p,reads,guard_bytes,
-                                   predicate,truth,relation_reads,scope,recipes)
+                                   predicate,truth,relation_reads,scope,recipes,columns)
     (;version,digest,context,before_ref,action,qualification_prefix,definition_memo) = scope
     definition_groups=effect_definition_groups(definition_memo,p.definition_head,guard_bytes)
     isnothing(scope.attempted) || (scope.attempted[]+=2length(p.alternatives))
@@ -649,13 +712,16 @@ function emit_effect_port_queries!(definition_prefix,queries,retired,feedback,p,
             a.mixed+=2*dormant.mixed_count
         end
     end
-    combined_reads=p.direct ? Dict{Vector{String},Vector{String}}() : nothing
+    combined_reads=isnothing(columns) && p.direct ? Dict{Vector{String},Vector{String}}() : nothing
+    isnothing(columns) || bind_count_reads!(columns,reads,isempty(relation_reads))
     for position in positions
         # A second mixed anchor has the same verified witnesses and ordered
         # alternatives. It only needs the leading pair to expose its truth.
         !isnothing(recipes) && truth===unknown_truth && position!=first(positions) && break
         outcome=effect_option!(p,position,definition_memo)
-        all_reads = if !isnothing(combined_reads)
+        all_reads = if !isnothing(columns)
+            count_position_reads!(columns,position,columns.direct ? outcome.direct_reads : outcome.reads)
+        elseif !isnothing(combined_reads)
             formula=isempty(relation_reads) ? outcome.direct_reads : outcome.reads
             get!(() -> union(reads,formula),combined_reads,formula)
         else
@@ -905,6 +971,10 @@ function frozen_effect_queries(active,selected,frame,history,context,prior;sourc
             end
         end
     end
+    columns=length(ports)==1 && only(ports).direct && length(guards)>1 &&
+        length(only(ports).alternatives)>1 && isnothing(recipes) &&
+        (isnothing(evaluated) || isempty(demand[].deferred)) ?
+        CountReadBatch(length(only(ports).alternatives)) : nothing
     for (index,terms) in enumerate(guards)
         # A guard that depends on a joint role binding cannot be transferred
         # to a different spacing. Re-read only the same local role below.
@@ -942,9 +1012,15 @@ function frozen_effect_queries(active,selected,frame,history,context,prior;sourc
                 end
                 isnothing(recipes) || push!(partition.anchors,(;index,predicate,truth=branch.truth,bytes=guard_bytes))
                 append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,
-                    branch.truth,relation_reads,scope,recipes)
+                    branch.truth,relation_reads,scope,recipes,columns)
             end
         end
+    end
+    if !isnothing(columns) && !isnothing(ACTIVE_EXECUTION[])
+        count_work!("count_read_column_lookups",columns.lookups)
+        count_work!("count_read_column_reuses",columns.hits)
+        count_work!("count_read_unions",columns.unions)
+        count_work!("count_read_union_reuses",columns.outputs-columns.unions)
     end
     if !isnothing(partition)
         attach_count_partition!(queries,partition,only(ports),scope,demand,recipes)
@@ -1175,16 +1251,44 @@ function record_attempt!(groups,version,claims,retired,activation,start,attempte
     push!(groups,isnothing(demand) ? row : merge(row,(demand=demand[],)))
 end
 
+function record_disputed_claims!(domains,claims)
+    expanded=0
+    for q in claims
+        statements=get(domains,q.channel,nothing)
+        isnothing(statements) && continue
+        record_statement!(statements,q.definition,q)
+        expanded+=1
+    end
+    expanded
+end
+
+# Bind channels to bodies before inspecting positions. Keep the order and every
+# alias definition, including abstentions and contradictory definitions.
+function record_disputed_claims!(domains,c::ProjectedClaims)
+    any(q->haskey(domains,q.channel),c.bodies) || return 0
+    isnothing(c.pending) || restore_count_identities!(c)
+    by_body=map(q->get(domains,q.channel,nothing),c.bodies)
+    expanded=0
+    for i in eachindex(c.slots)
+        slot=c.slots[i]
+        statements=by_body[slot]
+        isnothing(statements) && continue
+        q=c.bodies[slot]
+        alias=c.aliases[i]
+        identity=isnothing(alias) ? q.definition : alias.definition
+        record_statement!(statements,identity,q)
+        expanded+=1
+    end
+    expanded
+end
+
 function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=nothing,attempts=nothing)
     channels=disputed_ranking_channels(forecasts)
     domains=Dict(c=>Dict{String,Union{Nothing,Tuple{Any,Any}}}() for c in channels)
     expanded=0
     if !isempty(channels)
-        for group in forecasts, q in contested_claims(group.claims,channels)
-            statements=get(domains,q.channel,nothing)
-            isnothing(statements) && continue
-            record_statement!(statements,q.definition,q)
-            expanded+=1
+        for group in forecasts
+            expanded+=record_disputed_claims!(domains,group.claims)
         end
     end
     if !isnothing(work) && work.version==2

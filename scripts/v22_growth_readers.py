@@ -13,6 +13,7 @@ from scripts.v21_generator_lineage import parent_from_records
 from scripts.v22_growth_terms import job_report, pattern, registry
 from scripts.v22_health import identity, require
 from scripts.v22_joint_settlement import pending_quantity_refs
+from scripts.v22_component_settlement import pending_component_refs
 from scripts.v22_proof_replay import Dependencies, active_consumers
 from tests.bench.v14_numeric_process import grounded_inputs, term_text, unpack_term
 
@@ -91,16 +92,19 @@ def dependent_motions(public, event, check, queries, payments, active, prior, da
                and row["channel"].startswith(("translation-", "pigment-"))}
     if not missing:
         return numeric
-    owners = {count_owner(q) for q in queries if q["holds"] is not None and q["channel"].startswith("translation-")
-              and count_owner(q) in missing and not active.isdisjoint(q.get("definition_reads", ()))}
+    targets = {q["query_ref"] for q in queries if q["holds"] is not None
+               and q["channel"].startswith(("translation-", "pigment-")) and count_owner(q) in missing
+               and not active.isdisjoint(q.get("definition_reads", ()))}
+    owners = {count_owner(q) for q in queries if q["query_ref"] in targets}
     if not owners:
         return numeric
     declarations = {q["query_ref"]: q for q in queries if q["channel"].startswith(("translation-", "pigment-"))
                     and q["window"] == "final" and q["phase"] == -1 and count_owner(q) in owners}
     prediction = read_public_prediction(public, event["command_ref"]+".json")
+    mixed = pending_component_refs(public, event, check, queries, payments, prior, data, targets, prediction)
     votes = partial_motion_votes(declarations.keys(), declarations, check, prediction, event, prior, data,
                                  set(prediction["query_scope"]), set(prediction["event_reads"]))
-    return numeric | frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
+    return numeric | mixed | frozenset(k for k, vote in votes.items() if vote == "unknown" and payments[k]["observable"])
 
 
 def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
@@ -132,7 +136,7 @@ def measured(q, paid, effects, prior, data, *, deferred=frozenset()):
                 and {(x, y, actual) for x, y, _ in before} == set(after), "changed object recoloring")
     require(paid["observable"] is True and paid["raw_value"] == paid["actual"] == actual, "changed pattern observation")
     if deferred and q["query_ref"] in deferred:
-        require(family == "translation" and paid["status"] == "unknown" and paid["independent"] is False
+        require(paid["status"] == "unknown" and paid["independent"] is False
                 and paid["joint_status"] in ("refuted", "unresolved"), "unsupported joint abstention")
         return None
     success = (actual == q["value"]) is q["holds"]
