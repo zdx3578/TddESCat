@@ -58,15 +58,21 @@ function prove_conditions(columns,clauses)
     # A minimal key has a singleton obstruction for each retained port.
     # Feed those *actual* rows to GAP. All remaining clauses are verified
     # below against the same key and actual evidence.
+    verified=Set{Tuple{Vector{Int},Vector{Vector{Int}}}}()
     for key in minimal
         rows=[findfirst(e->k in e && count(in(e),key)==1,clauses) for k in key]
         any(isnothing,rows) && error("Redundant guard")
         subset=Int[1;[r+1 for r in rows]]
         cols=[col[subset] for col in columns[key]]
+        # Projected deletion certificates with both the same rows and
+        # the same measured truth table use one native calculation. The
+        # original address and every real witness are rebound per key.
+        (subset,cols) in verified && continue
         choices=[Set([1]);[Set([0]) for _ in rows]]
         raw=joint_reads(cols,choices,string.(subset);limit=length(key)+1)
         raw.status=="complete" && raw.minimal==[collect(eachindex(key))] ||
             error("Invalid factored cover")
+        push!(verified,(subset,cols))
     end
     (;status="factored",minimal,clauses)
 end

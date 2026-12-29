@@ -59,6 +59,13 @@ function clients()
     @test any(x->x.status===:supported && x.purpose===:protection && x.actual==0 &&
         x.expected==0 && x.new_role && x.cross_purpose,later.uses)
     @test T.verify_revision_tasks(T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k)))))
+    reader=only(x.id for x in later.uses if x.purpose===:protection && x.new_role)
+    for edit in ((;teaching=String[]),(;cross_purpose=false),(;generation=100))
+        broken=deepcopy(k)
+        active=T.revision_history(broken).active
+        active[reader]=merge(active[reader],edit)
+        @test_throws ErrorException T.verify_revision_tasks(broken)
+    end
     missed=tick(2)
     @test all(x->x.purpose!==:protection,missed.uses)
     @test T.verify_revision_tasks(T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k)))))

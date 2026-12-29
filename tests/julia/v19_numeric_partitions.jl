@@ -857,3 +857,45 @@ end
     T.record_numeric_verdict!(batch,own,"new",:positive)
     @test own.entries===original && length(batch.images)==4
 end
+
+@testset "数值反例索引与逐行证据相同，缺字段、未入词表和联合条件互不替代" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    # Cross a machine-word boundary and repeat positive and negative rows.
+    common=Dict("fixed-$i"=>i for i in 1:66)
+    for (i,changes) in enumerate((Dict("a"=>0,"b"=>0,"only-here"=>2),Dict("a"=>0,"b"=>0),
+            Dict("a"=>0,"b"=>1,"c"=>1),Dict("a"=>1,"b"=>0),Dict("a"=>1,"b"=>1,"c"=>2),
+            Dict("a"=>1,"c"=>3),Dict("a"=>1,"b"=>0)))
+        event="e$i"
+        push!(f.order,event)
+        f.rows[event]=(state=(features=merge(common,changes),),)
+    end
+    for vocabulary in ([("a",0),("a",1),("b",0),("b",1)], [("b",1),("c",2),("c",3)], T.NumericAtom[])
+        empty!(f.literals)
+        append!(f.literals,vocabulary)
+        batch=T.numeric_partition_batch()
+        for mask in 1:126
+            negative=[e for (i,e) in pairs(f.order) if !iszero(mask & (1<<(i-1)))]
+            expected=T.numeric_guard_schedule(f,negative)
+            actual=T.numeric_guard_schedule(f,negative,batch)
+            @test actual.opportunities==expected.opportunities
+            @test actual.visits==expected.visits
+            @test isequal(actual.anchors,expected.anchors)
+        end
+        @test !isnothing(batch.index)
+    end
+    append!(f.literals,[("a",0),("b",0)])
+    for negatives in (["e3","e4","e7"],["e6","e7"],["e4","e5"])
+        for indexed in (false,true)
+            traced=Dict{Symbol,NamedTuple}()
+            Base.ScopedValues.with(T.DISCOVERY_TRACES=>traced) do
+                T.numeric_guard_schedule(f,negatives,indexed ? T.numeric_partition_batch() : nothing)
+            end
+            if negatives==["e3","e4","e7"]
+                @test haskey(traced,:numeric_guard)
+                @test traced[:numeric_guard].reads==["e1","e3","e4","e7"]
+                @test traced[:numeric_guard].pairs==[[(0,0),(0,1)],[(0,1),(0,0)],[(0,1),(0,0)]]
+            end
+        end
+    end
+end

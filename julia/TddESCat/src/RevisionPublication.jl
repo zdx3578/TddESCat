@@ -123,6 +123,46 @@ end
 
 body_before(body)=body.phase===:before && body.effect===:pure
 
+# Reconstruct the *actual* support path at the time of a past issue. A
+# later proof of the grandparent can make a live parent available on a
+# different path. Its new claim need not equal the first stored claim.
+# Each recursive step consumes a nonempty disjoint set of original roots.
+function historical_revision_proof(tasks,t,roots,at;through=nothing)
+    issorted(roots) && allunique(roots) && !isempty(roots) || return nothing
+    for p in t.proofs
+        r=p.rule
+        r.through<at && !isempty(p.support) && issubset(p.support,roots) || continue
+        !isnothing(through) && r.through>through && continue
+        remaining=setdiff(roots,p.support)
+        latest=isnothing(through) || r.through==through ? nothing : through
+        if isnothing(t.parent)
+            isempty(remaining) && isnothing(latest) && return p
+        else
+            prior=get(tasks,t.parent,nothing)
+            !isnothing(prior) && prior.article.body.acquired<t.article.body.acquired || continue
+            limit=isnothing(through) ? at : min(at,through+1)
+            witness=historical_revision_proof(tasks,prior,remaining,limit;through=latest)
+            isnothing(witness) || return p
+        end
+    end
+    nothing
+end
+
+function revision_integrity(r)
+    r.status===:generated && r.definition==revision_definition(r.body) &&
+        r.claim==response_digest((;r.definition,r.roots,r.through,r.parent,r.generation))
+end
+
+function recorded_predecessor(tasks,id,p)
+    parent=get(tasks,id,nothing)
+    ref=p.predecessor
+    !isnothing(parent) && parent.kind===:revision_method && !isnothing(ref) &&
+        parent.definition==ref.definition && parent.article.body.version==ref.generation &&
+        first(parent.proofs).rule.parent==ref.parent && revision_integrity(ref) || return false
+    at=min(p.a.at,p.b.at)
+    ref.through<at && !isnothing(historical_revision_proof(tasks,parent,ref.roots,at;through=ref.through))
+end
+
 # Restore only data. Recompute both original proofs, the parent diagnosis,
 # and the emitted syntax. A saved method never authorizes a new observation.
 function verify_revision_tasks(knowledge)
@@ -146,12 +186,11 @@ function verify_revision_tasks(knowledge)
             if isnothing(t.parent)
                 isnothing(p.predecessor) || error("Unbound revision ancestor")
             else
-                haskey(tasks,t.parent) && any(a->a.rule.claim==p.predecessor.claim,tasks[t.parent].proofs) &&
-                    p.predecessor.through<t.article.body.acquired || error("Lost revision ancestor")
+                recorded_predecessor(tasks,t.parent,p) || error("Lost revision ancestor")
             end
             r=discover_revision_method(p.a,p.b;parent=p.predecessor)
-            r.status===:generated && r.definition==t.definition==revision_definition(p.rule.body) &&
-                r.claim==p.rule.claim && p.rule.roots==r.roots &&
+            r.status===:generated && revision_integrity(p.rule) && r.definition==t.definition==p.rule.definition &&
+                t.article.body.version==r.generation && r.claim==p.rule.claim && p.rule.roots==r.roots &&
                 p.support==sort!(union(revision_roots_for(p.a),revision_roots_for(p.b))) ||
                 error("Unreproducible revision proof")
         end

@@ -197,7 +197,7 @@ function revision_value(term,values,scheme;sources=string.(eachindex(values)),wi
     ports=sort!(unique([n.slot+1 for n in nodes if n.name==:input]))
     used=unique(sources[ports])
     isdisjoint(used,withdrawn) || return (;status=:withdrawn,sources=used,effects=0)
-    any(isnothing,values[ports]) && return (;status=:unknown,sources=used,effects=0)
+    any(v->isnothing(v) || ismissing(v) || v===-1,values[ports]) && return (;status=:unknown,sources=used,effects=0)
     reused=0
     visits=0
     history=Dict{Int,Any}()
