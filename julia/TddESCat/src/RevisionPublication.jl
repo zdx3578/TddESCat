@@ -163,6 +163,13 @@ function recorded_predecessor(tasks,id,p)
     ref.through<at && !isnothing(historical_revision_proof(tasks,parent,ref.roots,at;through=ref.through))
 end
 
+# Check the exact registered premises and their reverse subscriptions.
+# An otherwise intact proof cannot be retired reliably if an edge is lost.
+function revision_edges(index,id,entry,sources)
+    !isnothing(entry) && entry.reads==sources && isempty(entry.proofs) && isempty(entry.watches) &&
+        all(source->id in get(index.readers,source,()),sources)
+end
+
 # Restore only data. Recompute both original proofs, the parent diagnosis,
 # and the emitted syntax. A saved method never authorizes a new observation.
 function verify_revision_tasks(knowledge)
@@ -178,8 +185,10 @@ function verify_revision_tasks(knowledge)
         haskey(index.owners,id) && !isempty(t.proofs) && id==t.article.id &&
             t.article==revision_article(first(t.proofs).rule,t.parent) ||
             error("Missing revision declaration")
-        orig=index.owners[id].origin
-        orig.kind===:knowledge_source && orig.article==t.article &&
+        entry=index.owners[id]
+        orig=entry.origin
+        sources=sort!(union(collect(String,t.article.body.parents),Iterators.flatten(p.support for p in t.proofs)))
+        revision_edges(index,id,entry,sources) && orig.kind===:knowledge_source && orig.article==t.article &&
             orig.proof_paths==[p.support for p in t.proofs] &&
             orig.required_reads==collect(t.article.body.parents) || error("Changed revision supports")
         for p in t.proofs

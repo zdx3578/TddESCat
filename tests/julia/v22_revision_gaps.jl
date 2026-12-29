@@ -63,6 +63,12 @@
             made=only(r for r in paid.repairs if get(r,:sensors,Int[])==[5])
             @test made.ports==[7] && made.method==root.id && made.events==["g20","g21"]
             @test only(paid.reopened).reader==made.id
+            for id in (made.id,made.invocation,root.id)
+                damaged=deepcopy(k)
+                input=first(damaged.dependencies.owners[id].reads)
+                delete!(damaged.dependencies.readers[input],id)
+                @test_throws ErrorException T.verify_revision_tasks(damaged)
+            end
             @test isempty(paid.uses)
             challenge,settled=tick(a)
             @test any(c->c.id==made.id && c.inputs==[0,0],challenge.calls)
@@ -90,4 +96,32 @@ end
     @test T.distinguishing_sites(r,frames)==[3]
     frames[2]=copy(frames[3])
     @test isempty(T.distinguishing_sites(r,frames))
+end
+
+@testset "恢复时单独核对待解问题的原图来源、前驱和确认组" begin
+    k=T.OnlineKnowledge()
+    a=zeros(UInt8,1,5)
+    b=copy(a)
+    b[1,5]=2
+    c=copy(b)
+    c[1,1]=1
+    for (i,source,target) in [(1,a,b),(2,b,c)]
+        plan=T.freeze_generated_methods(k,source,"evt-$(i-1)",(1,-1,-1),i)
+        T.settle_generated_methods!(k,plan,source,target,"evt-$i","group-$i")
+    end
+    @test T.verify_revision_tasks(k)
+    key=only(keys(T.revision_history(k).gaps))
+    owner=k.dependencies.owners[key]
+    @test Set(owner.reads)==Set(["evt-0","evt-1","evt-2","group-1","group-2"])
+    for old in owner.reads
+        k.dependencies.owners[key]=merge(owner,(;reads=setdiff(owner.reads,[old])))
+        @test_throws ErrorException T.verify_revision_tasks(k)
+    end
+    k.dependencies.owners[key]=merge(owner,(;proofs=["invented"]))
+    @test_throws ErrorException T.verify_revision_tasks(k)
+    k.dependencies.owners[key]=owner
+    delete!(k.dependencies.readers["evt-1"],key)
+    @test_throws ErrorException T.verify_revision_tasks(k)
+    push!(k.dependencies.readers["evt-1"],key)
+    @test T.verify_revision_tasks(k)
 end
