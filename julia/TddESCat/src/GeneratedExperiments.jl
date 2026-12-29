@@ -7,6 +7,7 @@ Base.@kwdef mutable struct GeneratedRouteJournal
     stats::Dict{String,NamedTuple}=Dict()
     failed::Dict{String,String}=Dict()
     attempted::Dict{String,Int}=Dict()
+    paid::Dict{String,Int}=Dict()
 end
 const Memory=GeneratedRouteJournal
 
@@ -128,14 +129,21 @@ end
 # remain separate. Within a class, rotate paid scopes and prefer measured
 # downstream impact. A bound next step has just one opportunity to execute.
 function priority(book,p)
+    # Multiplicity of available antecedents is not evidence of utility.
+    # Distinct uses compete by actual service, never by step parity.
+    service=get(book.paid,p.kind,0)
     attempted=get(book.attempted,p.scope,0)
     t=p.trial
     if !isnothing(t)
         negative=!isnothing(t.realised) && t.realised<0
-        return (false,!negative,-attempted,false,something(t.realised,0.0),
+        return (false,!negative,-service,-attempted,true,something(t.realised,0.0),
             something(t.expected,t.risk.gain,0.0),t.risk.groups)
     end
-    (p.kind=="continue",true,-attempted,true,0.0,0.0,0)
+    # Prefer a jointly supported preparation over an unknown guard when the
+    # consumer and remaining opportunities are otherwise equally available.
+    (p.kind=="continue",true,-service,-attempted,false,0.0,0.0,
+        Int(p.command in p.plan.universal))
+
 end
 
 function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}())
