@@ -220,11 +220,11 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
-                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "self_application", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "generated_methods", "isolated_probe")
+                 "abstract_query_obligations", "discovery_obligations", "discovery_offers", "query_batch", "receipt_dimensions", "action_effect_task", "adjacent_effect", "generated_route", "self_application", "effect_invention", "member_observer", "response_operator", "timing_effects", "timing_experiment", "operator_judgment", "regulation_research", "observation_forecast", "member_forecast", "frontier_forecast", "exact_response", "motion_priority", "generated_methods", "isolated_probe")
     compact = content isa AbstractString
     chosen=(;choice.action,choice.source,choice.question,choice.control)
     hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
@@ -256,7 +256,10 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     isnothing(obligation) || (retained["stationary_obligation"]=obligation)
     return (;decision_record=retained,
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
-            read_events=isnothing(prediction) ? union([before],get(get(record,"adjacent_effect",(;)),:reads,String[])) :
+            read_events=isnothing(prediction) ? union([before],get(get(record,"adjacent_effect",(;)),:reads,String[]),
+                get(get(record,"generated_reads",(;)),:reads,String[]),
+                get(get(record,"generated_methods",(;)),:reads,String[]),
+                get(get(record,"generated_route",(;)),:reads,String[])) :
                 prediction.payload["event_reads"],
             choice=chosen,window_history_request,window_history_wait)
 end
@@ -632,7 +635,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             [frame.groups for frame in after_regions.frames])
     end
     intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
-        learn=!frozen,ordinal=count+1,selected=get(arbitration,:choice,nothing))
+        learn=!frozen,ordinal=count+1,selected=get(arbitration,:choice,nothing),adaptive=haskey(decision_record,"generated_route"))
     knowledge.observations[effects.event_id] = effects
     if sequence_enabled
         push!(sequence_events,merge(resulting,(pre_history=get(item,:state_history,nothing),)))
@@ -1409,9 +1412,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     regulation_test=get(decision_record,"regulation_experiment_version",0)==1 ?
         read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
+    event["action"]["id"]==7 && !frozen && hasproperty(state,:generated_routes) && GeneratedRoutes.clear!(state.generated_routes)
+    generated=haskey(decision_record,"generated_route") ?
+        GeneratedRoutes.settle!(state.generated_routes,decision_record["generated_route"],entry,resulting) : nothing
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
+        observations=(;generated,operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
             observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
@@ -1463,6 +1469,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         isempty(query_feedback.endpoint_evidence) ||
             (check_record["query_endpoint_evidence"]=query_feedback.endpoint_evidence)
     end
+    isnothing(generated) || (check_record["generated_route"]=generated)
     isnothing(adjacent_verdict) || (check_record["adjacent_effect"]=adjacent_verdict)
     isnothing(invention) || (check_record["effect_invention"]=invention)
     if haskey(decision_record,"action_effect_task")
@@ -1600,6 +1607,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["window_comparisons"]=compare_window_requests(request,construction_request,check_record)
     end
     partitioned && (check_record["phase_partitions"]=partition_role_receipt(partitions))
+    if haskey(decision_record,"capability")
+        !frozen && get(decision_record,"scoped_use_version",0)==6 || error("Unexpected capability request")
+        mark_cognitive_write!(:knowledge)
+        check_record["capability"]=settle_portfolio!(knowledge,obs,resulting.observation,event,decision_record["capability"])
+    end
     if get(decision_record,"scoped_use_version",0)>=2
         check_record["scoped_settlement"]=settle_scoped_uses!(knowledge,decision_record,contracts,
             claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
@@ -1607,7 +1619,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
             continuation=hasproperty(goal_pending,:link) ? goal_pending.link : nothing,
             followup=get(check_record,"control_followup",nothing),before=obs,after=resulting.observation,
-            adjacent=adjacent_verdict,invention,withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
+            adjacent=adjacent_verdict,invention,capability=get(check_record,"capability",nothing),withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
+    end
+    if haskey(decision_record,"generated_reads")
+        frozen && error("Generated reader in frozen evaluation")
+        check_record["generated_reads"]=settle_generated_reads!(knowledge.dependencies,obs,resulting.observation,
+            event,decision_record["generated_reads"])
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
     end
     if observe_omissions
         check_record["unclaimed"]=close_observations!(knowledge,obs,resulting.observation,event,effects,
@@ -1839,6 +1858,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     event,obs = reset_entry.event,entry.observation
     ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
         error("Reset settlement lost its public predecessor")
+    !frozen && hasproperty(state,:generated_routes) && GeneratedRoutes.clear!(state.generated_routes)
     interruption=frozen ? nothing : interrupt_scoped_goal!(knowledge,event,goal_pending)
     motion_interruption=frozen ? nothing : interrupt_motion!(knowledge,event)
     frozen || close_history_protocols_at_boundary!(responses,store,event)
@@ -2204,6 +2224,24 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         end
     end
     check_member_permissions(index,record,action,before;obs,known)
+    if haskey(record,"generated_reads") || haskey(record,"generated_read_version")
+        get(record,"generated_read_version",0)===GeneratedReads.VERSION &&
+            GeneratedReads.permissions(index,obs,before,action,record["generated_reads"]) ||
+            error("Missing generated reader permission")
+    end
+    if haskey(record,"capability")
+        plan=record["capability"]
+        plan.reads==record["generated_reads"].reads && plan.command==action_key(action) && plan.before==before &&
+            isdisjoint([plan.proof.sources;plan.reads],index.invalid) || error("Withdrawn portfolio")
+        if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
+            k=context.knowledge
+            history=GeneratedReads.History()
+            GeneratedReads.refresh!(history,k,obs,before)
+            forecasts=generated_prediction_pair(history,before,action)
+            expected=freeze_portfolio(k,last(obs.frames),before,action,plan.at,forecasts,GeneratedReads.source_ids(history))
+            plan==expected || error("Portfolio changed before issue")
+        end
+    end
     check_exact_permissions(index,obs,before,action,record)
     check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
 end

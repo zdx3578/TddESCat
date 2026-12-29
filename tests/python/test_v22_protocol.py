@@ -23,7 +23,7 @@ class ProtocolTests(TestCase):
         for before, bad in [("1\tmatches", "2\tmatches"), ("2\tcover", "2\tmatches"),
                             ("authority\t11", "authority\t0"), ("4\tvisible\t1", "4\tvisible\t65"),
                             ("1\tmatches\t1\t*\t2", "1\tmatches\t1\t*\tn-1"),
-                            ("version\t22", "version\t022"), ("1\tmatches", '1\t";QUIT;')]:
+                            (f"version\t{ACTION_PROTOCOL}", f"version\t0{ACTION_PROTOCOL}"), ("1\tmatches", '1\t";QUIT;')]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse(rows.replace(before, bad, 1))
 
@@ -36,11 +36,11 @@ class ProtocolTests(TestCase):
                 (tmp/path).parent.mkdir(parents=True, exist_ok=True)
                 (tmp/path).write_bytes((ROOT/path).read_bytes())
             original = tmp/PACKAGE/"protocol.tsv"
-            original.write_text(original.read_text().replace("version\t22", "version\t23"))
+            original.write_text(original.read_text().replace(f"version\t{spec.version}", f"version\t{spec.version + 1}"))
             with self.assertRaisesRegex(ValueError, "stale protocol"):
                 generate(tmp)
-            self.assertEqual(generate(tmp, write=True).version, 23)
-            self.assertEqual(generate(tmp).version, 23)
+            self.assertEqual(generate(tmp, write=True).version, spec.version + 1)
+            self.assertEqual(generate(tmp).version, spec.version + 1)
             original.write_bytes((ROOT/PACKAGE/"protocol.tsv").read_bytes())
             self.assertEqual(generate(tmp, write=True), spec)
             for path in paths:

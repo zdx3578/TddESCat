@@ -17,7 +17,7 @@ const COGNITIVE_TYPES = let
         EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
         JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup FrozenReceiptClaims SharedReceiptClaims
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier BindingMethodState
-        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal InterventionMemory RelationSample RelationAgenda RelationProducer
+        RelationHistoryScope FrontierRoute FrontierBranchRoute OperatorMonitor CommonActionJournal GeneratedRouteJournal InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
         EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch SlotSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier FrozenProofColumn FrozenReadColumn ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
@@ -1137,7 +1137,11 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 restore_dependency_index(unpack(fields[1]),unpack(fields[2]),Dict{String,NamedTuple}(),0)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11)
+            elseif T===RelationConstructionBank && length(fields)==12
+                # The generator branch appended method_tasks directly after effect_failures.
+                RelationConstructionBank((unpack(v) for v in fields[1:11])...,
+                    (Dict() for _ in 1:4)...,unpack(fields[12]))
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -1850,6 +1854,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             check_motion_ticket(record,ticket)
             get(record,"member_observer",nothing)==parse_json(JSON.json(get(ticket.decision_record,"member_observer",nothing))) ||
                 error("Changed original membership receipt")
+            haskey(record,"generated_route")==haskey(ticket.decision_record,"generated_route") &&
+                get(record,"generated_route",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_route",nothing))) ||
+                error("Changed frozen generated route")
             haskey(record,"adjacent_effect")==haskey(ticket.decision_record,"adjacent_effect") &&
                 get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket.decision_record,"adjacent_effect",nothing))) ||
                 error("Changed frozen adjacent public effect")
@@ -1893,6 +1900,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Generated relation comparison changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
+            get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
+                get(record,"generated_reads",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_reads",nothing))) ||
+                error("Generated readers changed after dispatch")
             get(record,"regulation_experiment_version",0)===get(ticket.decision_record,"regulation_experiment_version",0) &&
                 get(record,"regulation_research",nothing)==parse_json(JSON.json(get(ticket.decision_record,"regulation_research",nothing))) ||
                 error("Regulation experiment changed after dispatch")
@@ -1955,7 +1965,7 @@ function cognitive_run_protocol(session,frozen)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
     paths=get(session,"quotient_path_version",0)
-    paths===0 || paths===1 && scoped==5 || error("Unknown quotient path protocol")
+    paths===0 || paths===1 && scoped in (5,6) || error("Unknown quotient path protocol")
     paths===1 && (fields=merge(fields,(quotient_path_version=paths,)))
     paid=get(session,"paid_check_version",0)
     paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
@@ -1999,7 +2009,7 @@ function cognitive_run_protocol(session,frozen)
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5))) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5,6))) ||
             error("Invalid scoped withdrawal protocol")
         application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end

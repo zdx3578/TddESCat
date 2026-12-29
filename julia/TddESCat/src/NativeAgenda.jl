@@ -213,7 +213,7 @@ function native_front_row(p,priority,ready,resolved,reproduced,guided,operators)
         p.source==:repeat_confirmation,hasproperty(p,:control_use),p.control && qualified,
         hasproperty(p,:policy_conflict_probe),hasproperty(p,:control_recheck),hist,
         hist && observational_history_start(p),hasproperty(p,:common_probe),
-        hasproperty(p,:endpoint_repetition),hasproperty(p,:permutation_probe),
+        fresh_measurement(p),hasproperty(p,:permutation_probe),
         hasproperty(p,:goal_continuation),hasproperty(p,:visual_continuation),visual,revived,
         hasproperty(p,:operational_probe),hasproperty(p,:slot_probes),hasproperty(p,:pulse_probe),
         guided,hasproperty(p,:operator_probe) && p.question in operators)
@@ -294,7 +294,7 @@ function native_round(worker,available,service,endpoint_pending,protect,remainin
             first_metered_encounter(control_index,p,priorities)
         review=p.source==:relation && p.reason=="test_context_transfer" &&
             get(last(p.subject),:revision_review,false)
-        opening=hasproperty(p,:endpoint_repetition) || hasproperty(p,:common_probe) ||
+        opening=fresh_measurement(p) || hasproperty(p,:common_probe) ||
             hasproperty(p,:operational_probe) && first(p.operational_probe.priority)==1
         flags=(q in service.remaining,haskey(service.blocked,q) || q in endpoint_pending,
             q in history,q in visual,q in branches,funded,p.control || confirmation,

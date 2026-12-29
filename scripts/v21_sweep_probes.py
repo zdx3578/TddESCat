@@ -267,7 +267,7 @@ def sweep_probes(history, screen, candidates, *, forks=False, contacts=False):
     return result
 
 
-def verify_reconsideration(arb, check, event, prior, response, history):
+def verify_reconsideration(arb, check, event, prior, response, history, *, adaptive=False):
     """Derive the release of a primitive from the original receipt, including its ordinary delay."""
     from scripts.v20_target_audit import require
     from scripts.v21_receipt_dimensions import encoded
@@ -277,11 +277,15 @@ def verify_reconsideration(arb, check, event, prior, response, history):
     schedule = receipt.get("schedule") or {}
     choice = arb.get("choice") or {}
     sweeps = choice.get("operator_probe", {}).get("sweeps", ())
+    def release(repeats):
+        ordinal = arb["service_index"] + 1
+        return ordinal if adaptive else ordinal + 2 * (repeats + 1) ** 2
+
     if not sweeps:
         require("reconsideration" not in schedule, "Released primitive lacks a directed proposal")
         if schedule:
             require(type(schedule.get("repeats")) is int and schedule["repeats"] >= 0
-                    and schedule.get("eligible_at") == arb["service_index"]+1+2*(schedule["repeats"]+1)**2,
+                    and schedule.get("eligible_at") == release(schedule["repeats"]),
                     "Changed ordinary primitive delay")
         return
     require(choice in arb["candidates"] and receipt.get("action") == choice["action"] == event["action"]
@@ -317,5 +321,5 @@ def verify_reconsideration(arb, check, event, prior, response, history):
         require(encoded(schedule) == encoded(expected), "Unverified sweep progress or missing ordinary delay")
     else:
         require("reconsideration" not in schedule and type(schedule.get("repeats")) is int
-                and schedule["repeats"] >= 0 and schedule.get("eligible_at") == ordinal+2*(schedule["repeats"]+1)**2,
+                and schedule["repeats"] >= 0 and schedule.get("eligible_at") == release(schedule["repeats"]),
                 "Unsupported immediate sweep continuation")

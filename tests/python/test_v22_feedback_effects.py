@@ -8,9 +8,12 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import semantic_digest
+from scripts.v21_dispatch_contract import ASSUMPTION, UNREAD
 from scripts.v21_operator_monitor import request_comparisons
+from scripts.v21_scoped_claims import digest as dispatch_digest
 from scripts.v22_feedback_effects import (
-    _Pending, _Projections, _construction_gate, _difference, _maximal, _task, _workers, feedback_effects,
+    _Pending, _Projections, _construction_gate, _difference, _dispatch_inventory, _maximal, _task, _workers,
+    feedback_effects,
 )
 from scripts.v22_health import identity
 from tddesc_tools.window_observer import window_identity
@@ -155,6 +158,62 @@ class FeedbackEffects(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_dispatch_uses_registered_measurement_not_action_number(self):
+        session = dict(dispatch_registration_version=1, frozen=True)
+        path = self.root / "predictions/c1.json"
+        path.parent.mkdir()
+        for action, isolated in ((dict(id=7), False), (dict(id=6, x=3, y=6), True)):
+            offer = dict(source="base", question="q", action=action, reason="control", ready=True)
+            arb = dict(candidates=[offer], choice=offer, ready=["q"], served=["q"])
+            inventory = dict(before="e0", primary=1, mode="isolated" if isolated else "ordinary",
+                             decisions=["selected"], companion=None, early=[],
+                             root=dispatch_digest(["e0", [["base", "q", action, "control", True]], None, []]))
+            decision = dict(command_id="c1", before_ref="e0", action=action, dispatch_registration_version=1,
+                            task_arbitration=arb, dispatch_inventory=inventory,
+                            question_contracts=[dict(question="q", action=action, before_ref="e0")])
+            prediction = dict(action=action, assumptions=[], event_reads=["e0"], model_version="public-question",
+                              guard_truth="unknown", enumeration_complete=False, binding=[])
+            if isolated:
+                decision["isolated_probe"] = dict(version=1, before="e0", unfinished=["job"], unread=list(UNREAD),
+                    input="public_legal_actions_and_binding", reason="unfinished_endpoint_fit")
+                prediction["assumptions"] = [ASSUMPTION]
+            raw = json.dumps(prediction).encode()
+            path.write_bytes(raw)
+            event = dict(before_ref="e0", action=action, command_ref="c1",
+                         dispatch=dict(prediction_sha256=sha256(raw).hexdigest()))
+            args = (self.root, session, decision, event, dict(available_actions=[6, 7]))
+            self.assertEqual(_dispatch_inventory(*args), inventory)
+            inventory["mode"] = "ordinary" if isolated else "isolated"
+            with self.assertRaisesRegex(ValueError, "Changed service"):
+                _dispatch_inventory(*args)
+            path.write_bytes(raw + b" ")
+            with self.assertRaisesRegex(ValueError, "changed feedback prediction"):
+                _dispatch_inventory(*args)
+            path.write_bytes(raw)
+            if isolated:
+                decision["isolated_probe"]["before"] = "foreign"
+                with self.assertRaisesRegex(ValueError, "public prefix"):
+                    _dispatch_inventory(*args)
+
+    def test_reset_cuts_attempt_credit_but_cannot_drop_or_invent_pending_work(self):
+        domain = dict(frame=[[[0]]], game_id="g", levels_completed=1, available_actions=[1])
+        decision = dict(task_arbitration=dict(candidates=[], ready=[]))
+        for before in ([], ["other"], ["q"]):
+            problems = []
+            pending = _Pending({"30": Counter(), "67": Counter()}, {"30": [], "67": []}, problems)
+            pending.step(stamp(1), domain, decision, dict(question_settlement=dict(before=[], after=["q"])),
+                         dict(q=dict(source="base", status="pending", reason="waiting")), None)
+            args = (dict(stamp(2), segment=2), domain, decision,
+                    dict(question_settlement=dict(before=before, after=before)), {}, None)
+            if before == ["q"]:
+                pending.step(*args)
+                self.assertEqual(problems[0]["state"], "reset")
+                self.assertEqual(pending.after, {"q"})
+                self.assertFalse(pending.open)
+            else:
+                with self.assertRaisesRegex(ValueError, "pending work lost"):
+                    pending.step(*args)
 
     def test_originals_reopen_at_scope_return_and_require_a_later_independent_payment(self):
         archive = Archive(self.root, 12)

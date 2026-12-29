@@ -365,12 +365,10 @@ function next_construction_image!(f)
         isempty(f.introduced) || novel || return nothing
         image=construction_image(f,rule,children)
         isnothing(image) && return nothing
-        if !isnothing(DISCOVERY_TRACES[])
-            # Expansion can erase a method call. Record its unexpanded
-            # derivation before deduplicating the executable program.
-            route=(;operator,arguments=[constructed_wire(f,i) for i in children])
-            image=merge(image,(generation_paths=NamedTuple[generation_path(f,image,route)],))
-        end
+        # Expansion can erase the method. Provenance is necessary for
+        # withdrawal even in sessions that do not record diagnostics.
+        route=(;operator,arguments=[constructed_wire(f,i) for i in children])
+        image=merge(image,(generation_paths=NamedTuple[generation_path(f,image,route)],))
         return remember_generation!(f,image) ? nothing : image
     end
     push!(f.terms,(;operator,children,novel))
@@ -405,10 +403,17 @@ mutable struct RelationConstructionBank
     effect_seeds::Dict{Tuple,NamedTuple}
     # Full binding, surface and failed receipt. No lookup scans other commands.
     effect_failures::Dict{Tuple,Vector{NamedTuple}}
+    # Requirements have a different lifetime from a search frontier. One
+    # witnessed call is already a fact, even with no generalization yet.
+    demands::Dict{String,NamedTuple}
+    capabilities::Dict{String,NamedTuple}
+    capability_uses::Dict{String,NamedTuple}
+    capability_history::Dict{String,NamedTuple}
     # Proven generators and their pending applications have no enumeration cursor.
     method_tasks::Dict{String,NamedTuple}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(ntuple(
+    i->fieldtype(RelationConstructionBank,i)(),Val(fieldcount(RelationConstructionBank)))...)
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""

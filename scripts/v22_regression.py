@@ -41,11 +41,12 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_goal_effects.",
           "test_v22_proof_effects.ScopedProofs.", "test_v22_proof_effects.Sources.", "test_v22_proof_effects.Grounding.",
           "test_v22_feedback_effects.", "test_v22_reading_effects.", "test_v22_repair_review.", "test_v22_health_catalog.", "test_v22_process_health.", "test_v22_phase_consumption.",
-          "test_v22_construct_effects.",
-          "test_v22_numeric_effects.",
+          "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
+          "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_window_blocks.",
           "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
+          "test_v22_generated_control.",
           "test_v22_growth_effects.",
           "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",
@@ -174,6 +175,7 @@ class Checks:
                 "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]),
             (self.run, "unittest", [*PY, "-c", IMPORTS+PYTHON, out/"tests.json"]),
             (self.bench, "v22_partition_audit", self.gap),
+            (self.bench, "v22_finite_terms", self.gap),
             (self.bench, "v22_response_audit", self.gap, "--fixture", out/"observations.txt"),
             (self.bench, "v22_role_audit", self.gap),
             (self.bench, "v22_task_cut", out/"cut"),
@@ -182,12 +184,20 @@ class Checks:
             (self.bench, "v22_scope_audit", self.gap),
             (self.bench, "v22_authority_trial", out/"authority"),
             (self.jl, "v22_kernel"),
+            (self.jl, "v22_finite_capabilities"),
+            (self.jl, "v22_portfolio", out/"portfolio.json"),
+            (self.jl, "v22_generated_reads"),
+            (self.jl, "v22_finite_presentations"),
         ])
+        if json.loads((out/"portfolio.json").read_bytes()) != json.loads(
+                Path("tests/fixtures/v22_portfolio.json").read_bytes()):
+            raise ValueError("Current Julia capability receipts differ from the independently checked packet")
         compute = (out/"compute.log").read_text()
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
         direct = (out/"gap.log").read_text().splitlines()
         if not {"finite actions checked 4369", "finite startup requirements checked 16",
+                "finite term image and closure checked 5 shapes 32 predicates 3 roots",
                 "rooted sections checked 27 mixed 6 withdrawals 81",
                 "generated gain definitions checked 21388"}.issubset(direct):
             raise ValueError("Missing direct finite-action or generator checks")
@@ -207,6 +217,7 @@ class Checks:
             ("v22_response_calibration",),
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
+            ("v22_generated_control",), ("v22_generated_routes",), ("v22_generated_methods",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap), ("v22_frame_repair", self.gap),

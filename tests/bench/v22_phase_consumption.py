@@ -37,7 +37,8 @@ def settled_uses(session, event, decision, check, prior, reply, receipt):
     paths = session.get("quotient_path_version", 0)
     require(type(paths) is int and paths in (0, 1)
             and type(decision.get("quotient_path_version", 0)) is int
-            and decision.get("quotient_path_version", 0) == paths and decision["scoped_use_version"] == 5,
+            and decision.get("quotient_path_version", 0) == paths and decision["scoped_use_version"] in (5, 6)
+            and decision["scoped_use_version"] == session.get("scoped_use_version", decision["scoped_use_version"]),
             "Changed live application protocol")
     require(decision["before_ref"] == event["before_ref"] and check["event_ref"] == event["event_id"]
             and digest(decision["action"]) == digest(event["action"]) == digest(check["action"]),
@@ -52,7 +53,7 @@ def settled_uses(session, event, decision, check, prior, reply, receipt):
     diagram = None
     if paths and decision.get("quotient_bindings"):
         diagram = verify_quotients(decision["quotient_bindings"], event, receipt)
-        require(diagram["applications"] == sum(r["reader"] != "phase" for r in applications),
+        require(diagram["applications"] == sum(r["reader"] in ("member", "endpoint") for r in applications),
                 "Lost quotient paths")
     return [dict(row, status=answer["status"]) for row, answer in zip(applications, outcomes, strict=True)], diagram
 
@@ -95,7 +96,7 @@ def endpoint_readers(decision, uses):
     """Keep aliases on the same binding. A replaced group never supplied the endpoint."""
     slots, suppliers = defaultdict(list), defaultdict(list)
     for use in uses:
-        if use["reader"] != "phase":
+        if use["reader"] in ("member", "endpoint"):
             slots[use["slot"]].append(use)
     groups = decision.get("quotient_bindings", [])
     require(set(slots) == set(range(1, len(groups)+1)), "Missing quotient payment")

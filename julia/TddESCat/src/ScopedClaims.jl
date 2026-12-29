@@ -1,7 +1,7 @@
 # Every ordinary declaration already owns its prediction. Only materialize
 # extra edges for served queries and for constructed expressions. This avoids
 # expanding all aliases in the scalar portfolio to attach an empty audience.
-const SCOPED_USE_VERSION=5
+const SCOPED_USE_VERSION=6
 
 include("ScopedPrograms.jl")
 
@@ -380,7 +380,7 @@ end
 
 function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,groups,settlement,controls,components;
                              learn=true,consumers=(),withdrawal=nothing,continuation=nothing,followup=nothing,
-                             before=nothing,after=nothing,adjacent=nothing,invention=nothing)
+                             before=nothing,after=nothing,adjacent=nothing,invention=nothing,capability=nothing)
     frozen=decision["scoped_uses"]
     expected=scoped_services(contracts,decision["adopted_proofs"])
     expected==frozen.services || error("Scoped receipt changed the original service list")
@@ -465,8 +465,8 @@ function settle_scoped_uses!(knowledge,decision,contracts,claims,checks,event,gr
             end
         end
     end
-    if get(decision,"scoped_use_version",0)==5
-        applications=scoped_program_receipts(decision,event,adjacent,invention,before,after)
+    if get(decision,"scoped_use_version",0) in (5,6)
+        applications=scoped_program_receipts(decision,event,adjacent,invention,before,after;capability)
         extra=merge(extra,(;applications))
     end
     facts=[w.fact for w in work]
@@ -575,14 +575,14 @@ function check_scoped_dispatch(record,ticket)
     version=get(record,"scoped_use_version",0)
     version isa Int && version in 0:SCOPED_USE_VERSION &&
         get(ticket,"scoped_use_version",0)===version || error("Scoped dispatch protocol changed")
-    version==5 && verify_program_dispatch(ticket)
-    for key in ("effect_invention","quotient_bindings","quotient_path_version","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
+    version in (5,6) && verify_program_dispatch(ticket)
+    for key in ("capability","generated_reads","generated_methods","generated_route","effect_invention","quotient_bindings","quotient_path_version","scoped_uses","scoped_history","construction_use_lineage","observation_forecast","member_forecast","frontier_forecast","unclaimed_version","exact_response","exact_response_version")
         key=="construction_use_lineage" && version==0 && continue
         haskey(record,key)==haskey(ticket,key) || error("Lost frozen field $key")
         haskey(ticket,key) || continue
         parse_json(JSON.json(ticket[key]))==record[key] || error("Changed frozen field $key")
     end
-    if version==5
+    if version in (5,6)
         haskey(record,"adjacent_effect")==haskey(ticket,"adjacent_effect") &&
             get(record,"adjacent_effect",nothing)==parse_json(JSON.json(get(ticket,"adjacent_effect",nothing))) ||
             error("Changed adjacent readers on recovery")
@@ -607,7 +607,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         sequence>through && break
         previous=row
         if event["action"]["id"]==0
-            if version in (4,5) && !frozen
+            if version in (4,5,6) && !frozen
                 verify_goal_boundary(store,index,event,expected,counts)
                 verify_motion_boundary(store,index,event,expected,counts)
             end
@@ -621,7 +621,7 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
         content_hash_file(path)==event["dispatch"]["decision_sha256"] || error("Recovered decision seal changed")
         decision=read_json(path)
         version=something(version,get(decision,"scoped_use_version",0))
-        version in (2,3,4,5) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
+        version in (2,3,4,5,6) && get(decision,"scoped_use_version",0)===version || error("Different scoped decision protocol")
         get(decision,"motion_application_version",0)===application_version ||
             error("Recovered another applied motion protocol")
         get(decision,"paid_check_version",0)===paid_version || error("Changed payment contract")
@@ -642,10 +642,17 @@ function verify_scoped_prefix(store,state,sources,through;frozen,version=nothing
                 error("Missing response circuit ledger")
         end
         check=recorded["scoped_settlement"]
-        if version==5
+        if version in (5,6)
             !isnothing(prior) && prior.event["event_id"]==event["before_ref"] || error("Missing program prefix")
             uses=scoped_program_receipts(decision,event,get(recorded,"adjacent_effect",nothing),
-                get(recorded,"effect_invention",nothing),prior.observation,row.observation)
+                get(recorded,"effect_invention",nothing),prior.observation,row.observation;
+                capability=get(recorded,"capability",nothing))
+            if version==6
+                prior_use=get(state.knowledge.constructions.capability_history,ref,nothing)
+                (haskey(decision,"capability")==haskey(recorded,"capability")==!isnothing(prior_use)) &&
+                    (isnothing(prior_use) || program_digest(prior_use.result)==program_digest(recorded["capability"])) ||
+                    error("Restored capability lost its unique payment")
+            end
             program_digest(uses)==program_digest(check["applications"]) ||
                 error("Recovered the wrong program results")
         end

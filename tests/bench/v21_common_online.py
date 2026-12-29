@@ -1014,7 +1014,7 @@ def audit(public, *, partial=False, on_receipt=None, event_limit=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 57), "not a common control run")
+    require(version in range(2, 58), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     from scripts.v22_operational import OperationalAudit

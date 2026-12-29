@@ -19,7 +19,7 @@ ACRightChange := function(rows)
     firstBad:=0;
     for i in [1..Length(rows)] do
         r:=rows[i];
-        if not r[1] in [1..4] or (r[1]=4 and r[2]<>1) or Minimum(r{[2,3]})<=0 or Minimum(r{[4..7]})<0 or
+        if not r[1] in [1..5] or (r[1] in [4,5] and r[2]<>1) or Minimum(r{[2,3]})<=0 or Minimum(r{[4..7]})<0 or
            (r[1]<>3 and r{[5..7]}<>[0,0,0]) or (r[1]<>2 and r[4]=0) then
             return fail;
         fi;

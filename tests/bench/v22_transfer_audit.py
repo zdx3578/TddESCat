@@ -247,7 +247,7 @@ def verify_contract(session, ticket):
     library = session["transport_library"]
     proof = ticket["transport"]
     require(type(library) is dict and set(library) == {"version", "library", "arm", "target"}
-            and library["version"] == 2 and session["common_action_version"] == 56
+            and library["version"] == 2 and session["common_action_version"] in (56, 57)
             and not session.get("frozen") and "transfer" in session["native_action_category"]["operations"]
             and library["arm"] in ("cold", "sealed")
             and all(isinstance(library[k], str) and len(library[k]) == 64

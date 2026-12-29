@@ -258,6 +258,17 @@ ACRequest := function(stream,op,n,state,initial)
         a:=ACRead(stream,Product(parameters));
         legs:=List([1..n],i->ACReadGroup(stream,3));
         return ACRebind(parameters[1],parameters[2],a,legs,List([1..n],i->ACReadGroup(stream,2)));
+    elif op="finite_terms" then
+        parameters:=ACRead(stream,initial);
+        if Minimum(parameters{[1,2,3,6]})<1 or Minimum(parameters{[4,5]})<0 then
+            Error("empty typed synthesis task");
+        fi;
+        width:=ACRead(stream,parameters[1]);
+        a:=ACRead(stream,parameters[2]);
+        answers:=ACRead(stream,parameters[3]);
+        legs:=List([1..parameters[4]],i->Flat(ACReadGroup(stream,1)));
+        rows:=List([1..n],i->ACRead(stream,parameters[2]+parameters[3]));
+        return ACFiniteTerms(state,width,a,answers,legs,rows,parameters[5],parameters[6]);
     elif op="public_domain" then
         parameters:=ACRead(stream,initial);
         a:=ACRead(stream,n);
@@ -380,6 +391,12 @@ ACRequest := function(stream,op,n,state,initial)
         return ACExtraConstructions(state,n=2);
     elif op="squares" then
         a:=ACRead(stream,initial)[1];
+        if a=4 then
+            parameters:=ACRead(stream,2);
+            if Minimum(parameters)<1 then Error("empty finite relation"); fi;
+            return ACDecisionRelation(parameters[2],ACRead(stream,n),ACRead(stream,n),
+                ACRead(stream,parameters[1]),ACRead(stream,parameters[1]));
+        fi;
         rows:=[];
         for m in [1..n] do
             parameters:=ACRead(stream,4);
@@ -387,6 +404,7 @@ ACRequest := function(stream,op,n,state,initial)
             Add(rows,[parameters,ACRead(stream,parameters[1]),ACRead(stream,parameters[1]),
                       ACRead(stream,parameters[2]),ACRead(stream,parameters[3])]);
         od;
+        if a=3 then return ACDecisionSquares(rows); fi;
         return ValueGlobal("ACSquareBatch")(state.constructions,rows,a);
     elif op="glue" then
         if not IsBound(state.constructions) then Error("undeclared gluing"); fi;
@@ -784,9 +802,9 @@ ACServe := function()
     local stream, request, session, seq, ops, op, answer, n, state, shape, version, shapes;
     stream:=rec(source:=InputTextUser(),buffer:="",offset:=0); state:=rec(partitions:=[],gains:=[],readers:=fail,generation:=0);
 # BEGIN generated from gap/ActionCognition/protocol.tsv
-    version:=22;
-    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role","public_domain"];
-    shapes:=[[1,0,0,2],[1,0,0,8],[1,0,1,0],[1,64,0,1],[1,0,0,1],[1,0,1,0],[1,0,1,0],[0,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,4],[1,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,10],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,3],[1,0,0,1],[1,2,0,-1],[1,0,0,1],[1,0,1,0],[1,0,0,4],[1,0,0,4],[1,0,0,2],[1,0,0,1],[1,0,6,0],[1,0,0,7],[1,0,0,3],[1,0,3,0],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,6,0],[1,0,0,2],[1,0,0,3],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,2,0],[1,0,0,3],[1,0,0,1],[1,0,0,6],[1,0,0,1],[1,0,1,0],[1,0,0,3],[1,0,1,0],[1,0,0,6],[1,0,0,1],[1,0,0,9],[1,0,0,5],[1,0,0,2],[1,0,0,2],[1,0,1,1],[1,0,0,10],[1,0,0,2],[1,0,1,0],[1,0,0,2],[1,1,0,8],[1,0,0,2],[1,0,0,2],[1,7,0,7]];
+    version:=23;
+    ops:=["matches","cover","binding","visible","preimage","projection","factor","finite","minima","partitions","incidence","rebuild","offsets","inverse","rebind","restrict","trial_order","obligations","synthesize","interpret","derive","consume","retire","constructions","squares","glue","scope_train","scope_apply","leaders","service_plan","service_order","service_front","deadline","round","duties","comparison","preserve_scope","preserve","tied_probes","transfer","gain_program","modify_generator","authority","gain_select","reader_policy","information_orders","role_review","history_paths","history_feedback","projection_review","role_witnesses","revision_roots","revision_trial","concepts","rational_rank","joint_search","join_support","integer_expressions","wire_schedule","producer_nodes","window_order","window_demand","unclaimed","observation_agenda","anti_unify","order_bounds","order_covers","measure_intervals","occupied_gap","numeric_roles","role_pushout","window_review","construction_slice","fit_role","public_domain","finite_terms"];
+    shapes:=[[1,0,0,2],[1,0,0,8],[1,0,1,0],[1,64,0,1],[1,0,0,1],[1,0,1,0],[1,0,1,0],[0,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,4],[1,0,1,0],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,10],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,3],[1,0,0,1],[1,2,0,-1],[1,0,0,1],[1,0,1,0],[1,0,0,4],[1,0,0,4],[1,0,0,2],[1,0,0,1],[1,0,6,0],[1,0,0,7],[1,0,0,3],[1,0,3,0],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,2],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,0,1],[1,0,6,0],[1,0,0,2],[1,0,0,3],[1,0,0,1],[1,0,0,2],[1,0,0,2],[1,0,0,2],[1,0,2,0],[1,0,0,3],[1,0,0,1],[1,0,0,6],[1,0,0,1],[1,0,1,0],[1,0,0,3],[1,0,1,0],[1,0,0,6],[1,0,0,1],[1,0,0,9],[1,0,0,5],[1,0,0,2],[1,0,0,2],[1,0,1,1],[1,0,0,10],[1,0,0,2],[1,0,1,0],[1,0,0,2],[1,1,0,8],[1,0,0,2],[1,0,0,2],[1,7,0,7],[1,0,0,6]];
 # END generated protocol
     request:=ACRead(stream,5);
     session:=request[2];

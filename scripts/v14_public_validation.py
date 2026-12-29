@@ -79,7 +79,10 @@ def publish_diagnostic(path, chunks):
     try:
         with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".diagnostic-", delete=False) as stream:
             temporary = Path(stream.name)
-            if path.suffix == ".gz":
+            if path.name == "windows.json.gz":
+                from scripts.v22_window_archive import write_gzip
+                write_gzip(stream, chunks)
+            elif path.suffix == ".gz":
                 with gzip.GzipFile(filename="", fileobj=stream, mode="wb", compresslevel=3, mtime=0) as zipped:
                     zipped.writelines(chunks)
             else:
@@ -8294,6 +8297,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Motion-role question did not read its frozen sources and original response")
         if probe is not None and not c.get("control_use"):
             expected = role_outcome(probe, answer)
+        elif c.get("generated_probe"):
+            from scripts.v22_generated_routes import verify_service
+            expected = verify_service(decision, c, event, check)
         elif c.get("effect_probe"):
             from scripts.v21_effect_invention import verify_service
             expected = verify_service(decision, prediction, c, check)
@@ -13841,7 +13847,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     stability_version=stability_contract(closure_session)
     from scripts.v21_command_domains import CommandDomains
     command_domains = CommandDomains() if (stability_version and closure_session.get("control_routing_version") == 1
-        and closure_session.get("scoped_use_version", 0) in (3, 4, 5) and not closure_session["frozen"]) else None
+        and closure_session.get("scoped_use_version", 0) in (3, 4, 5, 6) and not closure_session["frozen"]) else None
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -14107,7 +14113,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"]:
             if inventory is not None:
                 inventory.reset(event)
-            if closure_session.get("scoped_use_version") in (4, 5) and not closure_session["frozen"]:
+            if closure_session.get("scoped_use_version") in (4, 5, 6) and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))

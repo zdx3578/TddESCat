@@ -3451,7 +3451,8 @@ class Fairness:
         early_allowed=not (continued or arb.get("history_continuations") or any(
             p["question"] in expected and (p["control"] or p["source"] == "repeat_confirmation") for p in offers))
         if early_allowed:
-            expected.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p)
+            expected.update(p["question"] for p in offers if "endpoint_repetition" in p or "common_probe" in p
+                            or (p.get("generated_probe") or {}).get("fresh") is True)
             expected.update(p["question"] for p in offers if "operational_probe" in p
                             and p["operational_probe"]["priority"][0] == 1)
         else:
