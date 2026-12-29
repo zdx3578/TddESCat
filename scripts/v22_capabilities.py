@@ -496,6 +496,8 @@ PYTHON_PROBES = {
     "test_v22_settled_effects.": (2, 5, 7, 23, 75, 77),
     "test_v22_evidence_effects.": (2, 3, 5, 6, 75),
     "test_v22_case_review.": (75,),
+    "test_v22_transfer_scope.": (9, 12, 17, 19, 20, 27, 35),
+    "test_v22_transfer_plan.": (9, 12, 17, 19, 20, 27, 35),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),
     "test_v22_proof_effects.ScopedProofs.": (4, 42),
@@ -724,6 +726,7 @@ def interventions(root, kind, summary, record):
             and len({a["arm"] for a in arms}) == len(set(map(tuple, schedule["commands"]))) == len(arms), "missing or repeated SDK trial")
     prefix = None
     verified = 0
+    replies = {}
     for arm, command in zip(arms, schedule["commands"], strict=True):
         path = arm["arm"]
         _, blob = evidence_file(root, path, arm["sha256"])
@@ -746,11 +749,20 @@ def interventions(root, kind, summary, record):
                 and events[-1][1:] == [command, arm["receipt"]]
                 and events[-1][0] == prefix[0][0], "different intervention prefix or outcome")
         verified += arm["verified"]
+        if kind == "refine" and "scope" in schedule:
+            replies[tuple(command)] = reply["reply"]["frame"][-1]
+    extra = {}
+    if kind == "refine":
+        from scripts.v22_transfer_plan import verify as verify_scope
+        manifest = json.loads(evidence_file(root, "manifest.json")[1])
+        scope = verify_scope(root, manifest, schedule, outcomes.get("scope"), summary.get("scope"), replies)
+        if scope is not None:
+            extra["role_scope"] = digest(scope)
     require(verified == summary["verified_prefix"], "incorrect prefix denominator")
     tasks = {"readers": (9, 12, 14, 17, 27, 71), "derived": (9, 12, 14, 27, 56, 59, 71),
              "refine": (9, 12, 17, 19, 20, 27, 35)}[kind]
     record(tasks, ["intervention"], schedule=summary[key], outcomes=seal, prefix=schedule["prefix"],
-           confirmed=len(arms), prefix_receipts=verified, game=prefix[0][0])
+           confirmed=len(arms), prefix_receipts=verified, game=prefix[0][0], **extra)
 
 
 

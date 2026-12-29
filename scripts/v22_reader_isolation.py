@@ -96,6 +96,12 @@ def inspect(root, game, prefix, target, schedule, confirmation, training, *, pan
     counts = [branches.measure([p], images) for p in programs]
     observed = counts if panel is not None else counts[0]
     require(observed == stored["generated"] == confirmation["generated"], "changed generated score")
+    additional = {}
+    if panel is not None:
+        from scripts.v22_transfer_plan import verify as verify_scope
+        scope = verify_scope(root, load(root, "manifest"), schedule, stored.get("scope"), confirmation.get("scope"), images)
+        if scope is not None:
+            additional["scope"] = scope
     samples = load(root, "panels")
     request = load(root, "binding")
     require(set(request) == {"frame", "menu", "commands"} and all(set(x) == {"frame", "arms"} for x in samples),
@@ -116,7 +122,7 @@ def inspect(root, game, prefix, target, schedule, confirmation, training, *, pan
         replies.update(images)
     return dict(timing=timing, train=[len(p["arms"]) for p in samples],
                 scheduled=len(commands), tested=len(images), counted=counts, removal=removed,
-                source=file_digest(root/"status.json"), program=schedule["generated"]), intervals
+                source=file_digest(root/"status.json"), program=schedule["generated"], **additional), intervals
 
 
 def review(readers, derived, constructions, refine, *, replies=None):

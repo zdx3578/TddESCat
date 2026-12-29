@@ -10,6 +10,7 @@ from scripts.v22_fresh_readers import candidate_rows, evidence, prepare
 from scripts.v22_operational import require, digest
 from scripts.v22_reader_receipts import source_binding, verified
 from scripts.v22_sdk_branches import TrialEnvironments, read_arm
+from scripts.v22_transfer_plan import checked, settle
 from tests.bench.v22_partition_audit import kernel
 from tests.bench.v22_reader_audit import words
 from tests.bench.v22_scope_audit import train, apply, training
@@ -104,8 +105,9 @@ def execute(ctx, source):
         commands = setup["commands"]
         original = unrefined(defs, candidates)
         generated = branches.schedule(ctx, continuation, commands, extra=panel)
+        roles = checked(out, generated)
         plan = dict(seal=seal, admission=file_digest(out/"attempts.json"), prefix=digest(continuation), generated=generated,
-                    revised=planned, unrefined=original, **setup)
+                    scope=roles.commitment, revised=planned, unrefined=original, **setup)
         save(out/"plan.json", plan)
         schedule = file_digest(out/"plan.json")
         trials = []
@@ -136,11 +138,13 @@ def execute(ctx, source):
     programs = branches.verified(out, continuation, commands, generated, extra=panel)
     replies = {(6, *xy): frame for xy, frame in images.items()}
     transfers = [branches.measure([rows], replies) for rows in programs]
-    save(out/"outcomes.json", dict(answers=answers, counts=counts, trials=trials, generated=transfers))
+    require(all(file_digest(out/name) == claimed for name, claimed in generated.items()), "changed signed role file")
+    scope = settle(roles, plan["scope"], replies)
+    save(out/"outcomes.json", dict(answers=answers, counts=counts, trials=trials, generated=transfers, scope=scope))
     require(source_binding(source, out, "refine") == data["binding"] and
             json.loads((out/"source.json").read_bytes()) == inputs, "scope build changed after replay")
     summary = model["summary"]
-    return dict(generated=transfers, source=inputs, reproduced=admission, changed=old["command"] != new["command"],
+    return dict(generated=transfers, scope=scope, source=inputs, reproduced=admission, changed=old["command"] != new["command"],
                 entry=seal, plan=schedule, levels=summary["depth"], aliases=summary["concrete_explanations"],
                 solutions=summary["work"]["solutions"], verified_prefix=sum(t["verified"] for t in trials),
                 confirmed=sum(t["status"] == "aligned" for t in trials), branches=len(commands), counts=counts,
