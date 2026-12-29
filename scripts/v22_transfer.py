@@ -8,6 +8,8 @@ from scripts.v21_capture_identity import file_digest
 from scripts.v21_collect import save
 from scripts.v22_forks import read, select
 from scripts.v22_receipts import aggregate
+from scripts.v22_generated_methods import method_totals
+from scripts.v22_revision_study import target_methods, verified_methods
 from scripts import v22_window_archive as archive
 from scripts.v22_transfer_seal import extract, public_stream
 from scripts.v22_transfer_target import prepare_target, run_target, check_case
@@ -70,7 +72,8 @@ def check_source(work):
             and receipt["last_prefix"] == ledger.prefix and receipt["game"] == game
             and census["actions"] == receipt["actions"] and census["template"] == seal["agent"],
             "changed original payment or partial audit")
-    return dict(game=game, public=str(public), selected=original["selected"], paid=paid,
+    methods = verified_methods(receipt, read(folder/"checks"/game/"receipts/steps.json"), ledger.rows)
+    return dict(game=game, public=str(public), selected=original["selected"], paid=paid, generated_methods=methods,
                 actions=row["receipts"]["actions"], attempts=attempts, original=digest(original),
                 prefix=ledger.prefix, commitments=row["receipts"]["commitments"])
 
@@ -166,6 +169,7 @@ def recheck(job, pin):
     attempts = status["original"]["attempts"]
     paid = terminal(public, status["original"], census, game, job["seal"]["budget"])
     # Raw command receipts may include a discarded transport attempt.
+    audit["generated_methods"] = target_methods(public, directory, status["receipts"])
     audit["charges"] = dict(charged_actions=paid, earlier_actions=paid-audit["counts"]["actions"],
                             resets=sum(a["resets"] for a in attempts), attempts=len(attempts))
     audit["official"] = {k: census[k] for k in ("state", "levels", "target_levels", "win", "scorecard_sha256")}
@@ -243,6 +247,9 @@ def summarize(rows, launch, root):
             summary["by_action"] = {int(k): v for k, v in action_keys.items()}
             receipts.append(summary)
         totals = aggregate(receipts)
+        if any(s.get("protocol", 0) >= 57 for s in receipts):
+            require(all("generated_methods" in c for c in cases), "incomplete target method coverage")
+            totals["generated_methods"] = method_totals({c["game"]: [c["generated_methods"]] for c in cases})
         counts = sum((Counter(r["counts"]) for r in cases), Counter())
         costs = sum((Counter(r["charges"]) for r in cases), Counter())
         providers = {key: sum((Counter(r["providers"][key]) for r in cases), Counter())
@@ -361,6 +368,7 @@ def execute(context, requested):
         work = [(pair, chain, review_dir, spec["diagnosis"]) for pair, chain in zip(pairs, chains, strict=True)]
         checked = list(pool.map(review_pair, work, chunksize=1))
     report = summarize(checked, launch, out)
+    report["source_generated_methods"] = method_totals({r["game"]: [r["generated_methods"]] for r in receipts})
     report.update(schedule=pin, payments=file_digest(out/"payments.json"), source=review,
                   pairs={g: file_digest(review_dir/(g+".json")) for g in games})
     save(out/"summary.json", report)

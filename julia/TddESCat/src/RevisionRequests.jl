@@ -39,7 +39,9 @@ function revision_calls(history,frame,command,invalid)
     calls=NamedTuple[]
     unknown=0
     reads=String[]
-    for id in sort!(collect(keys(history.active)))
+    # Evidence names never break ties. Several members can validate an
+    # edit together, and chronology decides which one first witnesses it.
+    for id in sort!(collect(keys(history.active));by=id->history.active[id].order)
         item=history.active[id]
         id in invalid && continue
         f=item.functor
@@ -172,8 +174,9 @@ function revision_attempt!(knowledge,history,receipt,request)
     id="revision-reader/"*response_digest((;scope,method,events,invocation,program=term_shape(term)))
     id in index.invalid && return
     reads=isnothing(invocation) ? roots : [roots;invocation]
-    register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation);reads)
-    program=(;request...,id,scope,initial=members,ports=selected,origin,method,definition,invocation,
+    order=(at,1+length(receipt.repairs))
+    register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation,order);reads)
+    program=(;request...,id,scope,order,initial=members,ports=selected,origin,method,definition,invocation,
         generation,unseen,new_role,teaching,old,new=term,functor,checked=false)
     history.active[id]=program
     push!(receipt.repairs,(;id,scope,method,definition,invocation,generation,purpose,origin,

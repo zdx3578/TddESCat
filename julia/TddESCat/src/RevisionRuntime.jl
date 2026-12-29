@@ -1,11 +1,14 @@
 # Each confirmation group votes at most once for an independent method.
 # Multiple consumers of the same demonstration can never prove each other.
-function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual)
+function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site)
     item.checked && return
     history.active[item.id]=merge(item,(;checked=true))
     item.origin===:generated && return
     deps=sort!(unique(String[item.dependencies;item.groups;group;plan.before]))
-    r=(;item.at,item.scope,item.events,test=event,issued=2plan.sequence,settled=2plan.sequence+1,
+    # The result at this one member is the witness. Other members, even
+    # those with the same pre-action read, retain their separate verdicts.
+    scope=response_digest((;reader=item.scope,site))
+    r=(;item.at,scope,item.events,test=event,issued=2plan.sequence,settled=2plan.sequence+1,
         item.old,item.new,item.rows,item.target,query,actual,item.ports,phase=:before,effect=:pure,
         dependencies=deps,item.purpose,item.failure)
     revision_verdict(r)===:observed || error("Invalid independent witness")
@@ -71,7 +74,7 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
                 status,unseen,new_role,members))
             if status===:supported
                 row=revision_observation(frame,first(members),plan.command,history.previous.command)
-                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual)
+                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
             elseif status===:refuted
                 append!(get!(Vector{Int},lost,id),members)
                 revision_refutation!(knowledge,history,receipt,item,plan,event,group,collect(query),
@@ -166,6 +169,7 @@ function verify_revision_history(k,history)
     index=k.dependencies
     h=history.previous
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
+    allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active
         scope=revision_scope(t,t.initial,t.ports)
         program=term_shape(t.new)
@@ -174,8 +178,8 @@ function verify_revision_history(k,history)
         !isnothing(entry) && id==expected==t.id && !isempty(t.members) &&
             issorted(t.members) && allunique(t.members) && issubset(t.members,t.initial) &&
             all(i->1<=i<=prod(h.size),t.initial) && t.scope==scope &&
-            entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation) &&
-            0<t.at<=2history.sequence+1 && t.functor==method_functor(t.new,length(first(t.rows))) ||
+            entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
+            0<t.at==first(t.order)<=2history.sequence+1 && last(t.order)>0 && t.functor==method_functor(t.new,length(first(t.rows))) ||
             error("Corrupt revision reader")
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)

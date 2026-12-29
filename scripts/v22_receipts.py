@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from statistics import mean
 
 from scripts.v21_collect import save
+from scripts.v22_generated_methods import MethodReview, review_method_payment
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
@@ -330,6 +331,7 @@ class Receipts:
         self.history = {}
         self.position_events = {}
         self.previous = None
+        self.generated_methods = MethodReview()
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -392,6 +394,9 @@ class Receipts:
                    retries=len(attempts), failures=[f for x in attempts for f in x["failures"]],
                    counts=report.get("counts"), census=report.get("census"), pairs=[p["id"] for p in plans])
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
+        methods = review_method_payment(self.generated_methods, event, decision, check, prior, data, cmd, valid_history)
+        if methods is not None:
+            row["generated_methods"] = methods
         feedback = None
         if recovered is not None:
             feedback = position_feedback(recovered, prior, previous, event["action"],
@@ -507,9 +512,11 @@ class Receipts:
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
+                                generated_methods=sum((Counter(r.get("generated_methods", {})) for r in part), Counter()),
                                 biggest_stage=max(phases, key=phases.get) if phases else None,
                                 progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
         return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
+                    generated_methods=sum((Counter(r.get("generated_methods", {})) for r in self.rows), Counter()),
                     last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
                                for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),

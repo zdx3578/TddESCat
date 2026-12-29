@@ -1,0 +1,398 @@
+"""Reconstruct finite method induction, requests and payouts from raw commands.
+
+This auditor stores prior *full* images. It has no Julia syntax evaluator,
+runtime cache, native quotient, generated answer columns or game selectors.
+A table on projected tuples is the independent reference semantics.
+"""
+from collections import Counter, defaultdict
+from functools import lru_cache
+
+from scripts.v22_operational import require
+from tests.bench.v14_computation_process import digest
+
+
+def syntax(ports, kind="slot"):
+    result = [kind, 0]
+    for i in ports:
+        result = ["call", "join", [result, ["call", "read", [[kind, i]]]]]
+    return result
+
+
+@lru_cache
+def definition(n):
+    slots = range(1, n+1)
+    shape = ["call", "edit", [["parameter", 0], syntax(slots, "parameter")]]
+    return digest(dict(version=1, pattern=shape, sorts=["Key"]+["Visible"]*n,
+                       bindings=[["old"]]+[["port", j] for j in slots],
+                       occurrences=[1, 1, *(i+1 for i in slots)], phase="before", effect="pure"))
+
+
+def encode(command):
+    if command is None:
+        return -1
+    a, x, y = command
+    return (a*65+x+1)*65+y+1
+
+
+def ink(grid, n):
+    y, x = divmod(n-1, len(grid[0]))
+    return grid[y][x]
+
+
+def inputs(grid, n, command, earlier):
+    y, x = divmod(n-1, len(grid[0]))
+    adjacent = [grid[i][j] if 0 <= i < len(grid) and 0 <= j < len(grid[0]) else -1
+                for i, j in ((y-1, x), (y, x-1), (y+1, x), (y, x+1))]
+    return (grid[y][x], encode(command), *adjacent, encode(earlier))
+
+
+def project(row, ports):
+    return (row[0], *(row[i] for i in ports))
+
+
+def table(rows, target, ports):
+    data = defaultdict(set)
+    for row, value in zip(rows, target, strict=True):
+        key = project(row, ports)
+        if -1 in key:
+            return None
+        data[key].add(value)
+    if all(len(v) == 1 for v in data.values()):
+        return {key: next(iter(v)) for key, v in data.items()}
+
+
+def article(claim, parent, depth, at, desc):
+    body = dict(kind="program", locator="revision/"+claim, version=depth, acquired=at,
+                definition=desc, purpose="computation", premises=["visible", "separate", "replayed"],
+                inputs=["old_key", "permitted_projections"], output="read_program", effect="pure",
+                groups=[], distance=None, parents=[parent] if parent else [])
+    return "knowledge-source/"+digest(body)
+
+
+def invocation(method, depth, at, reader, ports, width, result, roots):
+    question = dict(old=["slot", 0], ports=ports, width=width)
+    body = dict(source=method, version=depth, reader=reader, at=at, purpose="computation",
+                argument=digest(question), answer=digest(result), reads=sorted({method, *roots}))
+    return "knowledge-use/"+digest(body)
+
+
+class Publications:
+    def __init__(self):
+        self.methods = {}
+        self.pending = defaultdict(list)
+
+    def proof(self, key, roots, at):
+        if key not in self.methods:
+            return None
+        m = self.methods[key]
+        for p in m["proofs"]:
+            if p["at"] >= at or roots.intersection(p["roots"]):
+                continue
+            if m["parent"] is None:
+                return p
+            upstream = self.proof(m["parent"], roots | p["roots"], at)
+            if upstream:
+                return dict(p, roots=p["roots"] | upstream["roots"])
+        return None
+
+    def admit(self, current, event, group, before, settled, site):
+        if current["checked"]:
+            return
+        current["checked"] = True
+        if current["origin"] == "generated":
+            return
+        current = dict(current, scope=digest(dict(reader=current["scope"], site=site)))
+        source = set(current["roots"]) | {event, group, before}
+        parent = current["parent"]
+        n = len(current["ports"])
+        waiting = self.pending[parent, n]
+        for other, roots, _ in waiting:
+            if source.intersection(roots):
+                continue
+            support = roots | source
+            ancestry = set()
+            ancestor = None
+            depth = 1
+            if parent is not None:
+                prior = self.proof(parent, support, min(current["at"], other["at"]))
+                if prior is None:
+                    continue
+                ancestry = prior["roots"]
+                ancestor = self.methods[parent]["definition"]
+                depth += self.methods[parent]["generation"]
+                for a in (other, current):
+                    f = a["failure"]
+                    j = f["row"]-1
+                    ref = table(a["rows"][:j], a["target"][:j], f["ports"])
+                    require(ancestor == f["parent"] and f["expected"] != a["target"][j] and
+                            ref[project(a["rows"][j], f["ports"])] == f["expected"],
+                            "unverified parent counterexample")
+            desc = definition(n)
+            require(desc != ancestor, "unchanged method")
+            fact = dict(definition=desc, roots=sorted(support | ancestry), through=settled,
+                        parent=ancestor, generation=depth)
+            claim = digest(fact)
+            mid = next((i for i, m in self.methods.items()
+                        if m["definition"] == desc and m["parent"] == parent), None)
+            status = "reproved"
+            if mid is None:
+                mid = article(claim, parent, depth, settled, desc)
+                self.methods[mid] = dict(definition=desc, parent=parent, generation=depth, arity=n, proofs=[])
+                status = "published"
+            proofs = self.methods[mid]["proofs"]
+            if any(p["roots"] == support for p in proofs):
+                continue
+            proofs.append(dict(roots=support, at=settled, examples=(other, current)))
+            waiting.clear()
+            return dict(status=status, id=mid, definition=desc, parent=parent, generation=depth,
+                        support=sorted(support), claim=claim, demonstrations=[other["scope"], current["scope"]])
+        if all(paid != event for _, _, paid in waiting):
+            waiting.append((current, source, event))
+
+    def repair(self, state, when, members, events, groups, dependencies, rows, target,
+               purpose="terminal", parent=None, failure=None):
+        if len(set(groups)) != len(groups):
+            return
+        known = failure["ports"] if failure else []
+        require(table(rows, target, known) is None, "repair without conflict")
+        for port in range(1, len(rows[0])):
+            if port in known:
+                continue
+            ports = [*known, port]
+            reference = table(rows, target, ports)
+            if reference is not None:
+                break
+        else:
+            return
+        scope = digest(dict(at=when, events=events, groups=groups, dependencies=dependencies, purpose=purpose,
+                            members=members, ports=ports, rows=rows, target=target, failure=failure, parent=parent))
+        roots = {*events, *groups, *dependencies}
+        program = syntax(ports)
+        method = inv = desc = None
+        generation = 0
+        origin = "literal" if parent is None else "correction"
+        unseen = new_role = False
+        teaching = set()
+        for mid, m in self.methods.items():
+            if m["arity"] != len(ports) or m["parent"] != parent:
+                continue
+            proof = self.proof(mid, roots, when)
+            if proof is not None:
+                method = mid
+                desc = m["definition"]
+                generation = m["generation"]
+                origin = "generated"
+                inv = invocation(method, generation, when, scope, ports, len(rows[0]), program, roots)
+                unseen = all(x["ports"] != ports for x in proof["examples"])
+                new_role = all(x["purpose"] != purpose for x in proof["examples"])
+                teaching = proof["roots"]
+                break
+        key = "revision-reader/"+digest(dict(scope=scope, method=method, events=events, invocation=inv,
+                                             program=program))
+        item = dict(id=key, scope=scope, method=method, definition=desc, invocation=inv, generation=generation,
+                    purpose=purpose, origin=origin, events=events, groups=groups, members=members, ports=ports,
+                    program=program, parent=parent, failure=failure, unseen=unseen, new_role=new_role)
+        state[key] = dict(item, at=when, rows=rows, target=target, checked=False, dependencies=dependencies,
+                          reference=reference, roots=roots, teaching=teaching)
+        return item
+
+
+class MethodReview:
+    def __init__(self):
+        self.library = Publications()
+        self.active = {}
+        self.previous = None
+        self.sequence = -1
+
+    def forecast(self, sequence, before, cmd, frame):
+        p = self.previous
+        ready = p and self.sequence+1 == sequence and p["event"] == before and cmd[0] not in (0, 7)
+        calls, reads, unknown = [], set(), 0
+        # Python preserves insertion order. A digest of an event or an
+        # output identifier must never break a tie between demonstrations.
+        for key in self.active if ready else []:
+            t = self.active[key]
+            cases = defaultdict(list)
+            for n in t["members"]:
+                v = project(inputs(frame, n, cmd, p["command"]), t["ports"])
+                answer = t["reference"].get(v)
+                if answer is None:
+                    unknown += 1
+                else:
+                    cases[v].append(n)
+            for v, sites in sorted(cases.items()):
+                calls.append(dict(id=key, method=t["method"], generation=t["generation"], purpose=t["purpose"],
+                                  inputs=list(v), expected=t["reference"][v], members=sites))
+                reads.update(t["events"])
+        body = dict(version=1, before=before, command=cmd, sequence=sequence, calls=calls, reads=sorted(reads),
+                    unknown=unknown)
+        return dict(body, seal=digest(body))
+
+    def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous):
+        require(self.sequence < sequence, "duplicate method settlement")
+        plan = self.forecast(sequence, before, cmd, frame)
+        p = self.previous
+        eligible = continuous and cmd[0] not in (0, 7)
+        valid = eligible and p and p["event"] == before and self.sequence+1 == sequence
+        self.sequence = sequence
+        issued, settled = sequence*2, sequence*2+1
+        after = frames[-1]
+        lost = defaultdict(set)
+        paid = dict(version=1, event=event, group=group, seal=plan["seal"], conflicts=[], repairs=[],
+                    publications=[], uses=[], withdrawn=[], unknown=plan["unknown"])
+        for c in plan["calls"]:
+            key = c["id"]
+            item = self.active[key]
+            separate = bool(valid and group and group not in item["groups"] and event not in item["events"]
+                            and not item["teaching"].intersection((group, event)))
+            outputs = defaultdict(list)
+            for n in c["members"]:
+                value, state, row = None, "unknown", ()
+                if separate:
+                    value = ink(after, n)
+                    state = "supported" if value == c["expected"] else "refuted"
+                    if state == "refuted":
+                        row = inputs(frame, n, cmd, p["command"])
+                outputs[state, value, row].append(n)
+            for (status, actual, row), sites in sorted(outputs.items()):
+                paid["uses"].append(dict(id=key, method=item["method"], generation=c["generation"],
+                    purpose=c["purpose"], expected=c["expected"], actual=actual, status=status,
+                    unseen=separate and item["unseen"], new_role=separate and item["new_role"], members=sites))
+                if status == "supported":
+                    publication = self.library.admit(item, event, group, before, settled, sites[0])
+                    if publication:
+                        paid["publications"].append(publication)
+                elif status == "refuted":
+                    lost[key].update(sites)
+                    if item["method"]:
+                        evidence = dict(parent=item["definition"], issued=issued, settled=settled,
+                                        row=len(item["rows"])+1, event=event, expected=c["expected"],
+                                        ports=item["ports"], program=item["program"])
+                        added = self.library.repair(self.active, settled, sites, [*item["events"], event],
+                            [*item["groups"], group], sorted({*item["dependencies"], before}),
+                            [*item["rows"], row], [*item["target"], actual], item["purpose"],
+                            item["method"], evidence)
+                        if added:
+                            paid["repairs"].append(added)
+        for key, sites in sorted(lost.items()):
+            t = self.active[key]
+            t["members"] = sorted(set(t["members"])-sites)
+            if not t["members"]:
+                del self.active[key]
+            paid["withdrawn"].append(dict(id=key, members=sorted(sites), closed=not t["members"], cause="refutation"))
+        if not valid:
+            for key, t in sorted(self.active.items()):
+                paid["withdrawn"].append(dict(id=key, members=t["members"], closed=True, cause="discontinuity"))
+            self.active.clear()
+        elif group and p["group"] and p["group"] != group:
+            blocked = {(n, t["rows"][0][0]) for t in self.active.values()
+                       if t["purpose"] == "terminal" for n in t["members"]}
+            clashes = defaultdict(list)
+            for y, (a, b, d) in enumerate(zip(p["frame"], frame, after, strict=True)):
+                for x, (old, prior, value) in enumerate(zip(a, b, d, strict=True)):
+                    n = 1+y*len(b)+x
+                    if old == prior != value and (n, old) not in blocked:
+                        u = inputs(p["frame"], n, p["command"], p["earlier"])
+                        v = inputs(frame, n, cmd, p["command"])
+                        clashes[u, v, value].append(n)
+            for (u, v, value), sites in sorted(clashes.items()):
+                events = [p["event"], event]
+                paid["conflicts"].append(dict(members=sites, events=events, purpose="terminal"))
+                extra = self.library.repair(self.active, settled, sites, events, [p["group"], group],
+                                            [p["before"]], [u, v], [u[0], value])
+                if extra:
+                    paid["repairs"].append(extra)
+        self.previous = (dict(event=event, group=group, before=before, command=cmd, frame=frame,
+                              earlier=p["command"] if valid else None) if eligible else None)
+        return plan, paid
+
+    def verify(self, sequence, before, event, group, cmd, frame, frames, continuous, plan, receipt):
+        expected, paid = self.simulate(sequence, before, event, group, cmd, frame, frames, continuous)
+        require(digest(plan) == digest(expected), "wrong pre-action method invocation")
+        require(digest(receipt) == digest(paid), "wrong method lineage, use, withdrawal or settlement")
+        result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
+                         withdrawn=sum(len(x["members"]) for x in paid["withdrawn"]),
+                         unavailable=paid["unknown"], payments=1)
+        for item in paid["publications"]:
+            result[item["status"]] += 1
+            result["revised"] += int(item["generation"] > 1)
+        for item in paid["repairs"]:
+            result[item["origin"]] += 1
+        for call in plan["calls"]:
+            if call["method"]:
+                result["proposed"] += len(call["members"])
+        for item in paid["uses"]:
+            size = len(item["members"])
+            if not item["method"]:
+                result["teacher_"+item["status"]] += size
+                continue
+            result[item["status"]] += size
+            if item["status"] == "unknown":
+                continue
+            result["used"] += size
+            result["unseen"] += size*item["unseen"]
+            result["new_role"] += size*item["new_role"]
+            result["successor"] += size*(item["generation"] > 1)
+            result["role_"+item["purpose"]] += size
+            if item["purpose"] == "terminal":
+                for n in item["members"]:
+                    frozen_correct = item["expected"] == item["actual"]
+                    static_correct = ink(frame, n) == item["actual"]
+                    key = {(True, True): "both_right", (False, True): "regressed",
+                           (True, False): "improved", (False, False): "both_wrong"}
+                    result[key[frozen_correct, static_correct]] += 1
+        return checked_counts(result)
+
+
+def checked_counts(items):
+    keys = ("conflicts", "repairs", "published", "revised", "proposed", "used", "supported", "refuted",
+            "withdrawn", "unknown", "new_role", "unseen", "successor", "improved", "regressed")
+    items = {k: 0 for k in keys} | dict(items)
+    require(all(type(v) is int and v >= 0 for v in items.values()) and
+            items["used"] == items["supported"] + items["refuted"] and
+            items["used"] + items["unknown"] == items["proposed"] and
+            max(items["new_role"], items["unseen"], items["successor"]) <= items["used"],
+            "unbalanced generated method outcomes")
+    return items
+
+
+def method_totals(games):
+    require(bool(games), "empty revision population")
+    rows = {g: checked_counts(sum(map(Counter, values), Counter())) for g, values in games.items()}
+    largest = max(sorted(rows), key=lambda g: rows[g]["used"])
+    main = max(sorted(rows), key=lambda g: rows[g]["improved"]-rows[g]["regressed"])
+    all_rows = sum(map(Counter, rows.values()), Counter())
+    remaining = all_rows.copy()
+    remaining.subtract(rows[largest])
+    reduced = all_rows.copy()
+    reduced.subtract(rows[main])
+    for item in rows.values():
+        item["status"] = ("measured" if item["used"] else "unsettled" if item["proposed"] else
+                          "no_use" if item["conflicts"] else "no_opportunity")
+    return dict(games=rows, totals=checked_counts(all_rows), most_uses=largest, without_largest=checked_counts(remaining),
+                largest_gain=main, without_largest_gain=checked_counts(reduced), baseline="same_precolour",
+                unit="program_member_application", authorization="pure_calculation")
+
+
+def review_method_payment(review, event, decision, check, prior, data, cmd, continuous):
+    """Rebuild the independent origin, including controlled no-change actions."""
+    from tests.bench.check_effect_confirmation import changed
+    has = "generated_methods" in decision
+    ticket = decision.get("adjacent_effect") or {}
+    mandatory = ticket.get("version", 0) >= 57 and "isolated_probe" not in decision
+    require((has or not mandatory) and has == ("generated_methods" in check),
+            "missing or unsolicited revision payment")
+    if not has:
+        return None
+    require("isolated_probe" not in decision, "isolated probe admitted revision evidence")
+    repeat = decision.get("repeat_confirmation")
+    controlled = (decision.get("effect_comparison") or {}).get("stage") == "one_condition"
+    eligible = cmd[0] not in (0, 7) and (changed(prior, data) or data.get("full_reset") or controlled)
+    event_id = event["event_id"]
+    group = repeat["group"] if repeat else event_id if eligible else None
+    for record, key in (("source_independence", "group"), ("coverage", "confirmation_group")):
+        if record in check:
+            require(check[record][key] == group, "altered method confirmation group")
+    return review.verify(event["sequence"], event["before_ref"], event_id, group, list(cmd),
+                         prior["frame"][-1], data["frame"], continuous,
+                         decision["generated_methods"], check["generated_methods"])

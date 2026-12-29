@@ -87,3 +87,28 @@ end
     @test !isempty(review(5,a,a,"other",1).uses)
     @test isempty(T.revision_publications(k))
 end
+
+@testset "重命名原件不改变修订、发布和款项" begin
+    function transcript(ref)
+        k=T.OnlineKnowledge()
+        image(n)=permutedims(reshape(reverse(digits(UInt8,n;base=2,pad=8)),4,2))
+        frame=image(15)
+        results=Any[]
+        edits=[(2,111),(1,40),(1,48),(1,58),(2,88),(1,46),(1,58),(1,184),(2,232),
+               (1,164),(2,182),(1,246),(1,182),(1,145),(1,112),(2,184),(2,168),(2,255),(2,217)]
+        for (i,(action,value)) in pairs(edits)
+            after=image(value)
+            event=ref(i)
+            q=T.freeze_generated_methods(k,frame,ref(i-1),(action,-1,-1),i)
+            r=T.settle_generated_methods!(k,q,frame,after,event,event)
+            push!(results,(length(q.calls),sort([(Tuple(x.ports),x.origin,x.unseen) for x in r.repairs]),
+                sort([x.status for x in r.publications]),
+                sort([(x.status,x.actual,x.unseen,x.generation) for x in r.uses])))
+            frame=after
+        end
+        results
+    end
+    a=transcript(i->"evt-$i")
+    b=transcript(i->T.response_digest([i,1]))
+    @test findfirst(x->x[1]!=x[2],collect(zip(a,b)))===nothing
+end
