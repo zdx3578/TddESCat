@@ -13847,7 +13847,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     stability_version=stability_contract(closure_session)
     from scripts.v21_command_domains import CommandDomains
     command_domains = CommandDomains() if (stability_version and closure_session.get("control_routing_version") == 1
-        and closure_session.get("scoped_use_version", 0) in (3, 4, 5) and not closure_session["frozen"]) else None
+        and closure_session.get("scoped_use_version", 0) in (3, 4, 5, 6) and not closure_session["frozen"]) else None
     sequence_phase_version=closure_session.get("sequence_phase_dependency_version",0)
     if type(sequence_phase_version) is not int or sequence_phase_version not in (0,1):
         raise ValueError("Unsupported sequence phase dependency version")
@@ -14113,7 +14113,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         if not action["id"]:
             if inventory is not None:
                 inventory.reset(event)
-            if closure_session.get("scoped_use_version") in (4, 5) and not closure_session["frozen"]:
+            if closure_session.get("scoped_use_version") in (4, 5, 6) and not closure_session["frozen"]:
                 attempt = public / "attempts" / (command + ".json")
                 stopped = json.loads(attempt.read_bytes()) if attempt.exists() else {}
                 scoped_audit.reset(event, stopped.get("goal_interruption"), stopped.get("motion_interruption"))

@@ -152,9 +152,9 @@ def checked_followup(decision, check, event, prior, response, recheck, previous)
         progress = ("advanced" if response["state"] == "WIN"
                     or response["levels_completed"] > prior["levels_completed"] else "unchanged")
     revoked = recheck["reason"] == "goal_permission_withdrawn"
-    if recheck["reason"] == "goal_boundary_or_unavailable" and (offer or decision.get("scoped_use_version") not in (4, 5)):
+    if recheck["reason"] == "goal_boundary_or_unavailable" and (offer or decision.get("scoped_use_version") not in (4, 5, 6)):
         raise ValueError("Interrupted goal reused a previous menu")
-    if revoked and (offer or decision.get("scoped_use_version") not in (3, 4, 5)):
+    if revoked and (offer or decision.get("scoped_use_version") not in (3, 4, 5, 6)):
         raise ValueError("Revoked continuation entered arbitration")
     disposition = ("withdrawn" if revoked or link["status"] == "refuted" else "suspended" if not eligible else
                    "issued" if chosen else "switched")

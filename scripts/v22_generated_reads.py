@@ -60,10 +60,14 @@ def validate_conditions(proof, bad, *, originals=None):
     require(proof["rows"] == list(minimum if originals is None else originals), "changed joint obstruction")
     sets = {frozenset(key) for key in proof["keys"]}
     require(len(sets) == len(proof["keys"]) == len(proof["witnesses"]), "repeated or missing joint proof")
-    if proof["status"] == "limited":
-        cursor = proof["cursor"]
-        require(cursor and cursor["seal"] == digest(cursor["body"]), "missing search continuation")
+    if proof["status"] == "factored":
+        clauses = [sorted(bad[i]) for i in (minimum if originals is None else originals)]
+        require(proof["clauses"] == clauses and proof["cursor"] is None and sets, "changed factored formula")
+        # Every single deletion must have a surviving binding or a real singleton obstruction.
+        for k in proof["keys"][0]:
+            require([k] in clauses or any(k not in key for key in sets), "lost alternative binding")
     else:
+        require(not proof.get("clauses"), "unexpected auxiliary formula")
         required = "missing_read" if any(not edge for edge in bad.values()) else "complete"
         require(proof["status"] == required and proof["cursor"] is None and
                 sets == minimal_keys(minimum.values()), "incomplete minimal covers")
@@ -119,8 +123,15 @@ def resulting(sample, width):
         for phase, _, value in word:
             if value not in (a, b):
                 omitted.append([*points(width, [i])[0], phase, value, b])
-    candidates = [dict(members=points(width, sites), word=list(map(list, word)), control=False, identity=False)
-                  for word, sites in pieces.items() if len(sites) > 1]
+    candidates = []
+    for word, sites in pieces.items():
+        if len(sites) <= 1:
+            continue
+        colors = list(dict.fromkeys([word[0][1], *(v for _, _, v in word)]))
+        trace = dict(colors=colors, phases=[i for i, _, _ in word], start=word[0][1], stop=word[-1][2],
+                     occurrences=len(sites)*len(word))
+        candidates.append(dict(members=points(width, sites), word=list(map(list, word)), trace=trace,
+                               control=False, identity=False))
     return omitted, candidates
 
 
@@ -359,7 +370,8 @@ class Prefix:
             proof = row["conditions"]
             if status == "known":
                 coverage = self.validate_guards(proof, values, path, support, steps)
-                if coverage != "complete":
+                counts["factored"] += int(coverage == "factored")
+                if coverage not in ("complete", "factored"):
                     status, value = coverage, None
                 counts["joint"] += int(any(len(key) > 1 for key in proof["keys"]))
                 counts["alternatives"] += int(len(proof["keys"]) > 1)

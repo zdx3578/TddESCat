@@ -1965,7 +1965,7 @@ function cognitive_run_protocol(session,frozen)
     scoped isa Int && scoped in 0:SCOPED_USE_VERSION || error("Unknown scoped checkpoint protocol")
     fields=scoped>0 ? (scoped_use_version=scoped,) : (;)
     paths=get(session,"quotient_path_version",0)
-    paths===0 || paths===1 && scoped==5 || error("Unknown quotient path protocol")
+    paths===0 || paths===1 && scoped in (5,6) || error("Unknown quotient path protocol")
     paths===1 && (fields=merge(fields,(quotient_path_version=paths,)))
     paid=get(session,"paid_check_version",0)
     paid===0 || paid===PAID_CHECK_VERSION && scoped>=2 && get(session,"source_capability_version",0)===1 ||
@@ -2009,7 +2009,7 @@ function cognitive_run_protocol(session,frozen)
         value=session["withdraw_scoped_use"]
         selector=scoped_withdrawal(value)
         !frozen && scoped>=2 && !haskey(session,"withdraw_click_sequence") &&
-            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5))) ||
+            (!startswith(selector.use,"motion-") || (application>=2 && scoped in (4,5,6))) ||
             error("Invalid scoped withdrawal protocol")
         application>=2 && (fields=merge(fields,(withdraw_scoped_use=value,)))
     end

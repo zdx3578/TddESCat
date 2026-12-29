@@ -8,6 +8,7 @@ from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
+from scripts.v22_finite_capabilities import FiniteAudit, finite_window
 from scripts.v22_object_history import classify_law, deletion_evidence, history_report, link_uses, refusal_rows, scope_guards, sufficient_readings
 from tests.bench.v22_object_closure import handoffs, payment_key, question_outcomes
 from tests.bench.v21_common_online import audit, binding, classify, edits, image
@@ -331,6 +332,7 @@ class Receipts:
         self.history = {}
         self.position_events = {}
         self.generated_reads = GeneratedReadAudit()
+        self.finite = FiniteAudit()
         self.previous = None
         self.deletions = {}
         self.open = defaultdict(list)
@@ -397,6 +399,9 @@ class Receipts:
         discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
         if discovery is not None:
             row["generated_reads"] = discovery
+        capability = self.finite.verify(event, decision, check, prior, data, boundary, self.generated_reads.predictions)
+        if capability is not None:
+            row["capability"] = capability
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
         feedback = None
         if recovered is not None:
@@ -512,7 +517,7 @@ class Receipts:
             discoveries = Counter()
             for r in part:
                 discoveries.update(r.get("generated_reads", {}).get("counts", {}))
-            windows.append(dict(generated_reads=discoveries, first=first+1, last=first+len(part), tail=len(part)<5,
+            windows.append(dict(capability=finite_window(part), generated_reads=discoveries, first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
                                 losses=sum(len(r["failures"]) for r in part), work=counters, phases_ns=phases,
@@ -523,6 +528,7 @@ class Receipts:
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
                                for k, d in self.by_action.items()}, counts=totals, rates=ratios(totals),
                     generated_reads=sum((Counter(w["generated_reads"]) for w in windows), Counter()),
+                    capability=finite_window(self.rows),
                     windows=windows, plans=len(self.pairs), consumption=sum(bool(u["next_consumption"]) for u in self.uses))
 
 

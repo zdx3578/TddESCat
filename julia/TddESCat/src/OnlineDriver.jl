@@ -8,7 +8,7 @@ import ..TddESCat
 using ..TddESCat: GeneratedRoutes
 using ..TddESCat: freeze_generated_methods
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
-using ..TddESCat: GeneratedReads, freeze_generated_reads
+using ..TddESCat: GeneratedReads, freeze_generated_reads, generated_prediction_pair, freeze_portfolio
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
@@ -1740,6 +1740,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !isnothing(reader)
                 decision_record["generated_read_version"]=reader.version
                 decision_record["generated_reads"]=reader
+                if get(session_contract,"scoped_use_version",0)==6
+                    forecasts=generated_prediction_pair(discovery,rec.before_ref,item.action)
+                    decision_record["capability"]=freeze_portfolio(knowledge,last(obs.frames),rec.before_ref,item.action,
+                        rec.next_sequence,forecasts,reader.reads)
+                end
             end
         end
         member_version=get(session_contract,"unclaimed_version",0)
@@ -1783,7 +1788,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
             isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
         end
-        if !isempty(contracts)
+        if !isempty(contracts) || haskey(decision_record,"capability")
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
                     "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
@@ -1915,6 +1920,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         prediction.payload["predicted_values"]["meter-"*m.id]=m
                     end
                 end
+            end
+            if haskey(decision_record,"capability")
+                cap=decision_record["capability"]
+                union!(prediction.payload["event_reads"],cap.reads,cap.proof.sources)
+                prediction.payload["predicted_values"]["capability"]=(;cap.seal,cap.selected,
+                    edits=isnothing(cap.selected) ? nothing : cap.edits[cap.selected])
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end

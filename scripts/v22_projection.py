@@ -254,7 +254,7 @@ def task_context(public, session=None):
     for k, (name, expected) in versions.items():
         v = session.get(name + "_version")
         require(type(v) is int and v >= 0, "unbound capability " + name)
-        facts[k] = v >= expected if k == "recursive" else v == expected
+        facts[k] = v in (56, 57) if k == "common" else v >= expected if k == "recursive" else v == expected
     return facts
 
 

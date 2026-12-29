@@ -141,7 +141,13 @@ class NativeKernel(unittest.TestCase):
         self.assertNotEqual(self.run_wire("23 17 1 0 0").returncode, 0)
 
     def test_proof_and_version_not_interchangeable(self):
-        session = dict(common_action_version=56, native_action_category=self.identity)
+        session = dict(common_action_version=57, native_action_category=self.identity)
+        old = dict(self.identity, protocol=22, operations=ACTION_OPERATIONS[:75])
+        self.assertFalse(verify_ticket(None, dict(common_action_version=56, native_action_category=old), isolated=True))
+        with self.assertRaises(ValueError):
+            verify_ticket(None, dict(session, native_action_category=old), isolated=True)
+        with self.assertRaises(ValueError):
+            verify_ticket(None, dict(session, common_action_version=56), isolated=True)
         self.assertFalse(verify_ticket(None, session, isolated=True))
         for bad in (dict(version=2), dict(protocol=21),
                     *(dict(operations=ACTION_OPERATIONS[:i]+ACTION_OPERATIONS[i+1:])

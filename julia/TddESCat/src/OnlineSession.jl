@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -258,6 +258,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? union([before],get(get(record,"adjacent_effect",(;)),:reads,String[]),
                 get(get(record,"generated_reads",(;)),:reads,String[]),
+                get(get(record,"generated_methods",(;)),:reads,String[]),
                 get(get(record,"generated_route",(;)),:reads,String[])) :
                 prediction.payload["event_reads"],
             choice=chosen,window_history_request,window_history_wait)
@@ -1606,6 +1607,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["window_comparisons"]=compare_window_requests(request,construction_request,check_record)
     end
     partitioned && (check_record["phase_partitions"]=partition_role_receipt(partitions))
+    if haskey(decision_record,"capability")
+        !frozen && get(decision_record,"scoped_use_version",0)==6 || error("Unexpected capability request")
+        mark_cognitive_write!(:knowledge)
+        check_record["capability"]=settle_portfolio!(knowledge,obs,resulting.observation,event,decision_record["capability"])
+    end
     if get(decision_record,"scoped_use_version",0)>=2
         check_record["scoped_settlement"]=settle_scoped_uses!(knowledge,decision_record,contracts,
             claims,query_checks,event,confirmations.seen,service_result,control_answers_by_question,
@@ -1613,7 +1619,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             consumers=get(something(relation_feedback,(;)),:construction_uses,()),
             continuation=hasproperty(goal_pending,:link) ? goal_pending.link : nothing,
             followup=get(check_record,"control_followup",nothing),before=obs,after=resulting.observation,
-            adjacent=adjacent_verdict,invention,withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
+            adjacent=adjacent_verdict,invention,capability=get(check_record,"capability",nothing),withdrawal=get(config.execution,"withdraw_scoped_use",nothing))
     end
     if haskey(decision_record,"generated_reads")
         frozen && error("Generated reader in frozen evaluation")
@@ -2220,6 +2226,19 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         get(record,"generated_read_version",0)===GeneratedReads.VERSION &&
             GeneratedReads.permissions(index,obs,before,action,record["generated_reads"]) ||
             error("Missing generated reader permission")
+    end
+    if haskey(record,"capability")
+        plan=record["capability"]
+        plan.reads==record["generated_reads"].reads && plan.command==action_key(action) && plan.before==before &&
+            isdisjoint([plan.proof.sources;plan.reads],index.invalid) || error("Withdrawn portfolio")
+        if !isnothing(obs) && !isnothing(context) && hasproperty(context,:knowledge)
+            k=context.knowledge
+            history=GeneratedReads.History()
+            GeneratedReads.refresh!(history,k,obs,before)
+            forecasts=generated_prediction_pair(history,before,action)
+            expected=freeze_portfolio(k,last(obs.frames),before,action,plan.at,forecasts,GeneratedReads.source_ids(history))
+            plan==expected || error("Portfolio changed before issue")
+        end
     end
     check_exact_permissions(index,obs,before,action,record)
     check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
