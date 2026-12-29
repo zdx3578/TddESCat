@@ -99,6 +99,7 @@ end
 
 include("GeneratorLineage.jl")
 include("RevisionPublication.jl")
+include("RevisionBounds.jl")
 include("RevisionRequests.jl")
 include("RevisionClients.jl")
 include("RevisionGaps.jl")

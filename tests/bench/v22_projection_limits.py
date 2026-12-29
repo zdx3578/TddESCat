@@ -37,19 +37,38 @@ def contribution(program, row):
     return [values[i-1] for i in program["roots"]]
 
 
+def visible_shape(program, row):
+    """Canonicalize in the visible context, even if late operands occur first."""
+    sig = program["sig"]
+    required = program["language"]["required"]
+    nominal = program["language"]["nominal"]
+    names = {}
+    pattern = []
+    for x, t, late in zip(row, sig["inputs"], sig["available"], strict=True):
+        if late:
+            continue
+        if t not in required:
+            pattern.append(0)
+        elif t in nominal:
+            atoms = names.setdefault(t, {})
+            pattern.append(atoms.setdefault(x, len(atoms)))
+        else:
+            pattern.append(x)
+    return pattern
+
+
 def envelope(capability, ports):
     """A necessary interval for the sum on any nonempty subset of outputs."""
     program = capability["proof"]["program"]
     require(ports and len(ports) == len(set(ports)) and
             all(type(i) is int and 1 <= i <= len(program["roots"]) for i in ports), "invalid selected output")
-    visible = [i for i, t in enumerate(program["sig"]["available"]) if t == 0]
     lo = hi = 0
     for group in capability["plan"]["groups"]:
         n = group["weights"]
         require(type(n) is int and n > 0, "empty or negative orbit")
         counts = []
         for index, row in enumerate(program["domain"], 1):
-            if [row[i] for i in visible] != group["key"]:
+            if visible_shape(program, row) != group["key"]:
                 continue
             # An unobserved shape can increase open, never totals.
             if index not in program["observed"]:

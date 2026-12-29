@@ -59,7 +59,7 @@ def audit_case(game, source, trace, version):
         issue, answer = entry["issue"], entry["closed"]
         plan, ticket = issue["plan"], issue["ticket"]
         frame, frames = prior["frame"][-1], data["frame"]
-        operands = clients(ticket, before, cmd, frame)
+        operands = clients(ticket, before, cmd, frame, bounded=version >= 5)
         require(plan == review.forecast(i, before, cmd, frame, *operands),
                 "pre-action projection uses foreign data")
         work.update(review_schedules(seen, review, plan, issue["schedules"]))
@@ -138,7 +138,7 @@ def review_revisions(directory, pop, build):
             and file_digest(links) == report["lineages"], "substituted method trial sources")
     registration = json.loads(frozen.read_bytes())
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4),
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"

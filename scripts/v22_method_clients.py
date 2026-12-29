@@ -5,7 +5,7 @@ from scripts.v22_operational import require
 from tests.bench.v14_computation_process import digest
 
 
-def clients(decision, before, command, frame):
+def clients(decision, before, command, frame, *, bounded=False):
     if not decision:
         return {}, None
     requests = defaultdict(set)
@@ -36,12 +36,16 @@ def clients(decision, before, command, frame):
         binding = (proof["question"], count, len(shapes))
         profile = dict(before=before, seal=issued["seal"], definition=proof["definition"], binding=binding,
                        requested=shapes)
+        if bounded:
+            profile["basis"] = dict(proof=dict(program=proof["program"]), plan=dict(groups=issued["plan"]["groups"]))
         requests["aggregate", w*len(frame)].update(range(1, count+1))
     return dict(requests), profile
 
 
 def client_seal(requests, profile):
     body = [(purpose, v, sorted(n)) for (purpose, v), n in sorted(requests.items())]
+    if profile is not None and "basis" in profile:
+        profile = {k: v for k, v in profile.items() if k != "basis"}
     return digest(body if profile is None else dict(body=body, profile=profile))
 
 

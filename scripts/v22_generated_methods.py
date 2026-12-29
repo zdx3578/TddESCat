@@ -290,7 +290,7 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2, 3, 4), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3, 4, 5), "unsupported method protocol")
         self.version = version
         self.evidence = None
         self.checked_readers = set()
@@ -334,6 +334,11 @@ class MethodReview:
         body = dict(version=self.version, before=before, command=cmd, sequence=sequence, calls=calls, unknown=unknown)
         if self.version >= 4:
             body["skipped"] = skipped
+        if self.version >= 5:
+            from scripts.v22_revision_bounds import screen
+            def read(key, n):
+                return observed_row(frame, n, cmd, p["command"], self.active[key], profile)
+            body["calls"], body["challenges"] = screen((profile or {}).get("basis"), calls, self.active, read)
         if self.library.delayed:
             body["wakes"] = self.library.delayed.wake(requests, profile) if ready else []
             for w in body["wakes"]:
@@ -348,7 +353,7 @@ class MethodReview:
 
     def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous, decision=None, check=None):
         require(self.sequence < sequence, "duplicate method settlement")
-        requests, profile = client.clients(decision, before, cmd, frame)
+        requests, profile = client.clients(decision, before, cmd, frame, bounded=self.version >= 5)
         plan = self.forecast(sequence, before, cmd, frame, requests, profile)
         p = self.previous
         eligible = continuous and cmd[0] not in (0, 7)
@@ -364,7 +369,9 @@ class MethodReview:
         if delayed:
             delayed.begin(event, frame)
             paid.update(obstructions=delayed.opened, reopened=[])
-        for c in plan["calls"]:
+        if self.version >= 5:
+            paid["challenges"] = []
+        for c in [*plan["calls"], *plan.get("challenges", ())]:
             key = c["id"]
             item = self.active[key]
             separate = bool(valid and group and group not in item["groups"] and event not in item["events"]
@@ -380,12 +387,21 @@ class MethodReview:
                         row = observed_row(frame, n, cmd, p["command"], item, profile)
                 outputs[state, value, row].append(n)
             for (status, actual, row), sites in sorted(outputs.items()):
-                paid["uses"].append(dict(id=key, method=item["method"], generation=c["generation"],
+                outcome = dict(id=key, method=item["method"], generation=c["generation"],
                     purpose=c["purpose"], expected=c["expected"], actual=actual, status=status,
                     unseen=status != "unknown" and item["unseen"],
-                    new_role=status != "unknown" and item["new_role"], members=sites))
+                    new_role=status != "unknown" and item["new_role"], members=sites)
                 if status != "unknown" and item["new_role"]:
-                    paid["uses"][-1]["cross_purpose"] = item["cross_purpose"]
+                    outcome["cross_purpose"] = item["cross_purpose"]
+                if "answer" in c:
+                    estimate = c["answer"]["expected"]
+                    outcome["replacement"] = ("open" if estimate is None else "unknown" if status == "unknown"
+                                              else "supported" if estimate == actual else "refuted")
+                    paid["challenges"].append(outcome)
+                    if status == "supported":
+                        continue
+                else:
+                    paid["uses"].append(outcome)
                 if status == "supported":
                     query_row = (observed_row(frame, sites[0], cmd, p["command"], item, profile)
                               if self.version >= 3 and not item["method"] and not item["checked"] else None)
@@ -475,6 +491,11 @@ class MethodReview:
                     if u["status"] != "unknown":
                         result["resumed_outputs"] += size
                         result["resumed_generated" if u["method"] else "resumed_teacher"] += size
+        for issued, recorded in zip(plan.get("challenges", ()), paid.get("challenges", ()), strict=True):
+            result["withheld_"+issued["reason"]] += 1
+            result["withheld_"+recorded["status"]] += 1
+            result["substitution_"+issued["answer"]["kind"]+"_"+recorded["replacement"]] += 1
+            result["substitution_probes"] += issued["answer"]["trials"]
         for item in paid["publications"]:
             result[item["status"]] += 1
             result["revised"] += int(item["generation"] > 1)

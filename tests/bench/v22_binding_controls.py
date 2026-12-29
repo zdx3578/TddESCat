@@ -120,7 +120,7 @@ class BindingControls:
         self.live.library.probe_meter = Counter()
         self.neutral.library.probe_meter = Counter()
         self.delayed = {k: Counter() for k in ("live", "direct", "neutral", "legacy", "eager", "concrete")}
-        version = 4 if ledger.version >= 4 else 2
+        version = ledger.version if ledger.version >= 4 else 2
         self.concrete = Unrestricted(version)
         self.legacy = MethodReview(ledger.version-1)
         self.legacy.library.probe_meter = Counter()

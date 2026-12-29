@@ -40,8 +40,10 @@ function revision_history(knowledge,version=nothing)
     version===2 && return v2
     v3=(;v2...,learn_bindings=true)
     version===3 && return v3
-    version===4 || isnothing(version) || error("Unsupported revision protocol")
-    (;v3...,repair_all=true)
+    v4=(;v3...,repair_all=true)
+    (version===4 || isnothing(version)) && return v4
+    version===5 || error("Unsupported revision protocol")
+    (;v4...,screen_totals=true)
 end
 
 # No answer field in a request. Only assigned slots are evaluated. An
@@ -144,6 +146,11 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version,before,command,sequence,frozen...)
     version>=4 && !haskey(base,:skipped) && (base=merge(base,(;skipped=0)))
+    if version>=5
+        issued=isnothing(decision_record) ? nothing : get(decision_record,"capability",nothing)
+        query(id,n)=revision_inputs(frame,n,command,prev.command,history.active[id],profile)
+        base=merge(base,screen_revisions(base.calls,issued,history.active,query))
+    end
     if version>=2
         wakes=continuous && prev.event ∉ invalid ? revision_wakes(history,invalid,requests,profile) : NamedTuple[]
         for w in wakes
@@ -157,7 +164,8 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
 end
 
 function check_method_permission(index,plan,before,command)
-    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3,4) && haskey(plan,:wakes)) &&
+    (plan.version===1 && !haskey(plan,:wakes) || plan.version in (2,3,4,5) && haskey(plan,:wakes)) &&
+        haskey(plan,:challenges)==(plan.version>=5) &&
         plan.before==before && plan.command==command &&
         response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Revision request changed after issue")
@@ -169,7 +177,8 @@ function check_method_permission(index,plan,before,command)
     all(x->haskey(index.owners,x.id) && x.id ∉ index.invalid &&
             index.owners[x.id].origin.kind===:revision_reader &&
             index.owners[x.id].origin.method==x.method &&
-            (isnothing(x.method) || x.method ∉ index.invalid),plan.calls) ||
+            (isnothing(x.method) || x.method ∉ index.invalid),
+        Iterators.flatten((plan.calls,get(plan,:challenges,())))) ||
         error("Withdrawn revision at issue")
     true
 end
