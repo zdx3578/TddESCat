@@ -167,6 +167,57 @@ N.with_backend(N.contract()) do
         @test isnothing(solve((positive,),false,empty!(copy(choices))).chosen)
     end
 
+    @testset "同源重复事实在发送前折叠，异源、反证、缺口与撤证保持独立" begin
+        claim(value,holds,semantics=:sufficient;channel="x",proof=1)=(;channel,value,holds,semantics,proof)
+        a=claim(1,true)
+        same=claim(1,true,:total;proof=2)
+        other=claim(2,true)
+        negative=claim(1,false)
+        missing=claim(nothing,nothing,:total)
+        gap=claim(nothing,nothing)
+        outside=claim(1,true;channel="absent")
+        held=[a,same,other,negative,gap,missing,outside]
+        raw=[(;claims=repeat(held,64)),(;claims=[a,same])]
+        saved=deepcopy(raw)
+        coded=T.public_support_relations(raw,Dict("x"=>1),identity)
+        @test coded==[(1,1,1,1,0),(1,1,2,1,0),(1,1,1,0,0),(1,1,0,-1,0),(1,1,0,-1,1),(2,1,1,1,0)]
+        @test raw==saved
+        choices=[(;model="two",expected=Dict("x"=>1)),(;model="one",expected=Dict("x"=>1))]
+        function check_group(groups,compose,section)
+            frozen=deepcopy(groups)
+            reference=copy(choices)
+            baseline=Base.ScopedValues.with(N.CHANNEL=>nothing) do
+                T.public_support!(reference,groups,identity,compose,6)
+            end
+            tested=copy(choices)
+            trace=T.ExecutionTrace("","offline",ReentrantLock(),"","",0,0,Dict(),Dict())
+            before=N.CHANNEL[].kernel.sequence
+            result=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+                T.public_support!(tested,groups,identity,compose,6)
+            end
+            @test N.CHANNEL[].kernel.sequence==before+1
+            @test result.sections==Dict("x"=>section)
+            @test result.chosen==baseline.chosen && result.covers==baseline.covers
+            @test tested==reference && groups==frozen
+            trace.counters
+        end
+        for compose in (true,false)
+            count=check_group(raw,compose,-2)
+            @test count["public_support_declarations"]==count["public_support_bodies"]==450
+            @test count["public_support_channel_rows"]==386
+            @test count["public_support_relations"]==6
+            for (columns,answer) in (([a,same,gap],1),([a,other],-1),([a,negative],-1),
+                                     ([a,missing],0),([a,negative,missing],-2),([outside],1))
+                check_group([(;claims=repeat(columns,13))],compose,answer)
+            end
+            # Removing a last incompatible witness, or adding it back, is a
+            # new request. No earlier reduction can decide that request.
+            check_group([(;claims=[a,same,other])],compose,-1)
+            check_group([(;claims=[a,same])],compose,1)
+            check_group([(;claims=[a,same,other])],compose,-1)
+        end
+    end
+
     @testset "GAP 从逐命令证据计算优先级、诊断和稳定补入次序" begin
         op=A.action_number("public_domain")
         kernel=N.CHANNEL[].kernel

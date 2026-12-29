@@ -951,7 +951,7 @@ def audit(public, *, after=0, through=None):
                 require(epoch["sequence"] < event["sequence"] and sha256(raw).hexdigest() == seal["decision_sha256"]
                         and epoch["response"] == event["dispatch"]["before_response"] == previous["response_blob"],
                         "Unsealed or mismatched original dispatch")
-                view = DispatchGraph(epoch["graph"], blob)
+                view = DispatchGraph(epoch["graph"], blob, indexed=True)
                 forecasts = view.forecasts(event, seal["decision_sha256"])
                 prior = json.loads(blob(previous["response_blob"]))
                 decision = json.loads(raw)

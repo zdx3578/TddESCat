@@ -1,6 +1,7 @@
 """Independent decoding of authenticated cognitive pages and sparse replacements."""
 from hashlib import sha256
 import json
+import re
 import zlib
 
 CODEC = "cognitive-pages-v1"
@@ -54,7 +55,7 @@ def restore_page_columns(rows):
     return rows
 
 
-def verified_payload(descriptor, blob, blocks=None):
+def verified_bytes(descriptor, blob, blocks=None):
     """Authenticate a span before interpreting either the checkpoint or document grammar."""
     codec, parts = descriptor["codec"], descriptor["chunks"]
     raw = descriptor.get("raw_chunks", [])
@@ -78,7 +79,11 @@ def verified_payload(descriptor, blob, blocks=None):
         data = b"".join(chunk(blob, ref, i in plain) for i, ref in enumerate(parts, 1))
     require(len(data) == size and sha256(data).hexdigest() == descriptor["sha256"],
             "Cognitive dispatch page changed")
-    return json.loads(data)
+    return data
+
+
+def verified_payload(descriptor, blob, blocks=None):
+    return json.loads(verified_bytes(descriptor, blob, blocks))
 
 
 def decoded_document(descriptor, blob):
@@ -90,11 +95,84 @@ def decoded_document(descriptor, blob):
     return document
 
 
-def decoded_page(descriptor, blob, blocks=None):
+# All fast-path alternatives describe complete, shallow JSON arrays.
+# A positive decimal has at most 19 digits; strings omit escapes, control
+# characters and non-ASCII. Use the normal decoder for every other form.
+_POSITIVE = r"[1-9][0-9]{0,18}+"
+_REFERENCE = rf'\["ref",{_POSITIVE}\]'
+_ASCII = r'"[\x20-\x21\x23-\x5b\x5d-\x7e]*+"'
+
+
+def _repeated(item):
+    return rf"\[{item}(?:,{item})*+\]"
+
+
+_PACKED = re.compile(
+    r'\["scalar_claims",' + _repeated(_REFERENCE) + r'\]|'
+    r'\["scalar_work",' + _repeated(rf"\[{_REFERENCE},{_REFERENCE}\]") + r'\]|'
+    rf'\["dict",{_POSITIVE},' + _repeated(rf"\[{_ASCII},{_REFERENCE}\]") + r'\]'
+)
+
+
+class IndexedPage:
+    """Validate whole pages, retaining only physical columns and requested rows."""
+
+    def __init__(self, data):
+        text = self.text = data.decode(json.detect_encoding(data), "surrogatepass")
+        self.positions = []
+        self.values = []
+        scan = json.JSONDecoder().raw_decode
+        skip = json.decoder.WHITESPACE.match
+        i = skip(text).end()
+        require(text[i:i+1] == "[", "Invalid cognitive payload")
+        i = skip(text, i+1).end()
+        if text[i:i+1] != "]":
+            while True:
+                start = i
+                if match := _PACKED.match(text, i):
+                    i = match.end()
+                    row = None
+                else:
+                    row, i = scan(text, i)
+                    if isinstance(row, list) and row and row[0] in ("integer_columns_v1", "scalar_work_slots_v1"):
+                        start = None
+                    else:
+                        row = None
+                self.positions.append(start)
+                self.values.append(row)
+                i = skip(text, i).end()
+                if text[i:i+1] != ",":
+                    break
+                i = skip(text, i+1).end()
+        require(text[i:i+1] == "]" and skip(text, i+1).end() == len(text), "Trailing cognitive content")
+        restore_page_columns(self.values)
+
+    def __len__(self):
+        return len(self.positions)
+
+    def __getitem__(self, index):
+        pos = self.positions[index]
+        if pos is not None:
+            self[index] = json.JSONDecoder().raw_decode(self.text, pos)[0]
+        return self.values[index]
+
+    def __setitem__(self, index, row):
+        # None is a valid replacement and must not fall back to the old row.
+        self.positions[index] = None
+        self.values[index] = row
+
+
+def decoded_page(descriptor, blob, blocks=None, *, indexed=False):
     """Cache compressed spans only within the reader of one committed graph."""
     if isinstance(descriptor, str):
         return restore_page_columns(json.loads(blob(descriptor)))
-    rows = verified_payload(descriptor, blob, blocks)
+    data = verified_bytes(descriptor, blob, blocks)
+    if indexed and (descriptor["codec"] != CODEC or "base" not in descriptor):
+        result = IndexedPage(data)
+        if descriptor["codec"] == CODEC:
+            require(len(result) == descriptor["rows"], "Incomplete cognitive page")
+        return result
+    rows = json.loads(data)
     if descriptor["codec"] != CODEC:
         return restore_page_columns(rows)
     count = descriptor["rows"]
@@ -111,7 +189,7 @@ def decoded_page(descriptor, blob, blocks=None):
             all(type(i) is int and 1 <= i <= count for i in slots) and slots == sorted(set(slots)),
             "Invalid cognitive replacement positions")
     restore_page_columns(values)
-    full = decoded_page(base, blob, blocks)
+    full = decoded_page(base, blob, blocks, indexed=indexed)
     for i, row in zip(slots, values, strict=True):
         full[i - 1] = row
     return full

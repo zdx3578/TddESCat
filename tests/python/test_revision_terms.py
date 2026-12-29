@@ -262,3 +262,27 @@ class RevisionTerms(TestCase):
         reject(lambda t, _: t.update(count=t["count"]-1))
         reject(lambda t, _: t.update(count=t["count"]+1))
         reject(lambda t, _: t.update(extra=0))
+
+    def test_reuse_is_local_to_the_whole_authenticated_meaning(self):
+        from scripts import v14_public_prefix as reader
+        old, new = self.column_check()
+        expected = expand_revision_terms(old, revision_headers=True)
+        with patch.object(reader, "_ordered_meaning_digest", wraps=reader._ordered_meaning_digest) as measured:
+            self.assertEqual(expand_revision_terms(new, revision_headers=True), expected)
+            self.assertEqual(measured.call_count, 2)
+            self.assertEqual(expand_revision_terms(new, revision_headers=True), expected)
+            self.assertEqual(measured.call_count, 4)
+        for key, value in (("effect", "changed"), ("conditions", 2), ("numeric", dict(columns=[3, 2, 1])),
+                           ("unread", True)):
+            changed = deepcopy(new)
+            changed["revisions"][-1]["parent_meaning"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "meaning changed"):
+                expand_revision_terms(changed, revision_headers=True)
+        for position in (3, -1):
+            changed = deepcopy(new)
+            changed["revisions"][position]["replacement_semantics"] = "0"*64
+            with self.assertRaisesRegex(ValueError, "meaning changed"):
+                expand_revision_terms(changed, revision_headers=True)
+        new["revision_terms"]["terms"][0]["code"] = "changed"
+        with self.assertRaisesRegex(ValueError, "meaning changed"):
+            expand_revision_terms(new, revision_headers=True)

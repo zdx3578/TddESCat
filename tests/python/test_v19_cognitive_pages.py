@@ -9,6 +9,90 @@ from tests.bench.v18_checkpoint_costs import checked_pages
 
 
 class CognitivePages(unittest.TestCase):
+    def test_indexed_pages_restore_every_grammar_and_retain_only_requested_rows(self):
+        first, second = ["ref", 3], ["ref", 77]
+        rows = [["scalar_work", [[first, second], [second, first]]],
+                ["scalar_claims", [first, second]],
+                ["dict", 3, [["ascii/key+17", first], ["", second]]],
+                ["dict", 7, [["键\"\\\n", first]]], None,
+                ["integer_columns_v1", 1, ["键"], [4]],
+                ["integer_columns_v1", 1, 6, [3]],
+                ["scalar_work_slots_v1", [[3, 77]]],
+                ["named", ["record"], [["x", "值"]]]]
+        for encoding, options in (("utf-8", dict(separators=(",", ":"))),
+                                  ("utf-8-sig", dict(indent=1)), ("utf-16", {})):
+            raw = (" \n"+json.dumps(rows, ensure_ascii=False, **options)+" \r").encode(encoding)
+            page = dict(codec=CODEC, bytes=len(raw), rows=len(rows), offset=0, chunks=["raw"],
+                        raw_chunks=[1], sha256=sha256(raw).hexdigest())
+            decoded = decoded_page(page, {"raw": raw}.__getitem__)
+            sparse = decoded_page(page, {"raw": raw}.__getitem__, indexed=True)
+            self.assertEqual(len(sparse), len(decoded))
+            self.assertIsNone(sparse.values[0])
+            self.assertEqual(sparse.values[6], decoded[6])
+            self.assertEqual(sparse[1], decoded[1])
+            self.assertIs(sparse[1], sparse[1])
+            self.assertIsNone(sparse.values[0])
+            self.assertEqual(list(sparse), decoded)
+
+    def test_indexed_replacements_cannot_resurrect_a_row_or_poison_the_shared_block(self):
+        from scripts.v18_numeric_dispatch import DispatchGraph
+
+        replacement, = self.pack([self.first["sha256"], [2], [None]], raw=True)
+        replacement["base"] = self.first
+        graph = dict(root=["ref", 1], nodes=2, page_size=1024, types="types", pages=[replacement])
+        self.blocks["types"] = b"[]"
+        reader = DispatchGraph(graph, self.get, indexed=True)
+        self.assertEqual(reader.node(reader.root), [1])
+        self.assertRaises(ValueError, reader.node, ["ref", 2])
+        self.assertEqual(reader.decodes, 1)
+        self.assertEqual(list(decoded_page(self.first, self.get, reader.blocks, indexed=True)), [[1], [2]])
+        self.assertRaises(ValueError, decoded_page, dict(replacement, base=self.second), self.get, indexed=True)
+        self.assertRaises(ValueError, decoded_page, dict(self.first, rows=1), self.get, indexed=True)
+        self.assertRaises(ValueError, decoded_page, dict(self.first, sha256="0"*64), self.get, indexed=True)
+
+    def test_indexed_legacy_multichunk_pages_check_every_chunk_before_reading(self):
+        a, b = b'[["scalar_claims",[["ref",1],', b'["ref",2]]],["tuple",[1]]]'
+        store = {"a": zlib.compress(a), "b": zlib.compress(b)}
+        entry = dict(codec="zlib-gear-v1", chunks=["a", "b"], bytes=len(a+b), sha256=sha256(a+b).hexdigest())
+        self.assertEqual(list(decoded_page(entry, store.get, indexed=True)), json.loads(a+b))
+        self.assertRaises(ValueError, decoded_page, dict(entry, sha256="d"*64), store.get, indexed=True)
+        store["b"] = b
+        mixed = dict(entry, codec="gear-v2", raw_chunks=[2])
+        self.assertEqual(list(decoded_page(mixed, store.get, indexed=True)), json.loads(a+b))
+        store["a"] += zlib.compress(b"[]")
+        self.assertRaises(ValueError, decoded_page, mixed, store.get, indexed=True)
+
+    def test_indexed_invalid_unused_columns_and_malformed_json_are_rejected(self):
+        for invalid in (b"{}", b'[["ok"],]', b'[["ok"],broken]', b'[["ok"],null]x',
+                        b'[["ok"],["scalar_work",[[["ref",2],["ref",02]]]]]',
+                        b'[["ok"],["dict",1,[["k\x00",["ref",1]]]]]',
+                        b'[["ok"],["scalar_claims",[["ref", 2],["ref",]]]]',
+                        b'[["ok"],["integer_columns_v1",1,2,[5]]]',
+                        b'[["ok"],["scalar_work_slots_v1",[[false,1]]]]'):
+            page = dict(codec=CODEC, bytes=len(invalid), rows=2, offset=0, chunks=["bad"],
+                        raw_chunks=[1], sha256=sha256(invalid).hexdigest())
+            for indexed in (False, True):
+                with self.subTest(raw=invalid, indexed=indexed), self.assertRaises(ValueError):
+                    decoded_page(page, {"bad": invalid}.__getitem__, indexed=indexed)
+
+    def test_indexed_compact_grammar_matches_full_decoder_on_single_byte_mutations(self):
+        rows = [["scalar_claims", [["ref", 22], ["ref", 14]]],
+                ["scalar_work", [[["ref", 1], ["ref", 7]]]],
+                ["dict", 3, [["k", ["ref", 200]]]]]
+        raw = json.dumps(rows, separators=(",", ":")).encode()
+        for i in range(len(raw)):
+            for byte in b'0-,"\\[]\x01':
+                damaged = raw[:i]+bytes([byte])+raw[i+1:]
+                page = dict(codec=CODEC, bytes=len(damaged), rows=3, offset=0, chunks=["x"],
+                            raw_chunks=[1], sha256=sha256(damaged).hexdigest())
+                read = {"x": damaged}.__getitem__
+                try:
+                    full = decoded_page(page, read)
+                except ValueError:
+                    self.assertRaises(ValueError, decoded_page, page, read, indexed=True)
+                else:
+                    self.assertEqual(list(decoded_page(page, read, indexed=True)), full)
+
     def test_an_unpaged_input_and_a_checkpoint_page_cannot_be_interchanged(self):
         from scripts.v19_cognitive_pages import decoded_document
 

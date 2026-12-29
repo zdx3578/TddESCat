@@ -109,17 +109,30 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
     alt_plan, alt_payment = renamed.simulate(i, str(i-1), str(i), str(i), cmd, prior["frame"][-1], response["frame"],
                                              continuous, other, review)
 
+    def maps(issue, paid):
+        return ([tuple(t[k] for k in ("member", "expected", "guard", "port"))
+                 for name in ("probes", "choices") for t in issue.get("visible", {}).get(name, ())],
+                [(v["guard"], v["value"], v["port"], v["at"], len(v["events"]))
+                 for v in paid.get("visible", {}).get("proposed", ())],
+                [(v["member"], v["at"]) for v in paid.get("visible", {}).get("published", ())],
+                [(v["member"], v["expected"], v["actual"], v["published"])
+                 for v in paid.get("visible", {}).get("withdrawn", ())],
+                [(v["member"], v["expected"], v["actual"], v["status"], v["fresh"])
+                 for v in paid.get("visible", {}).get("results", ())])
+
     def outputs(issue, paid):
-        return ([tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
+        return (maps(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
                  for c in issue["calls"]],
                 [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
                 [(x["generation"], x["status"]) for x in paid["publications"]],
-                [(x["expected"], x["actual"], x["status"], x.get("cross_purpose")) for x in paid["uses"]])
+                [(x["expected"], x["actual"], x["status"], x.get("cross_purpose")) for x in paid["uses"]],
+                [(x["members"], x["expected"], x["answer"], x["reason"]) for x in issue.get("challenges", ())],
+                [(x["members"], x["actual"], x["status"], x["replacement"]) for x in paid.get("challenges", ())])
     require(outputs(alt_plan, alt_payment) == outputs(plan, receipt), "origin labels changed a method decision")
 
 
-def replay_game(game, source, transact, trace):
-    ledger, renamed = MethodReview(4), MethodReview(4)
+def replay_game(game, source, transact, trace, *, version=4):
+    ledger, renamed = MethodReview(version), MethodReview(version)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
     reads, finite = GeneratedReadAudit(), FiniteAudit()
     readings = []
@@ -133,14 +146,17 @@ def replay_game(game, source, transact, trace):
         response = dict(game_id=game, guid=source) | row["response"]
         event = digest([source, i])
         if not cmd[0]:
-            ready = transact(dict(op="start", fresh=i == 0, event=event, visible=public_fields(response)))
+            start = dict(op="start", fresh=i == 0, event=event, visible=public_fields(response))
+            if version >= 5:
+                start["method_protocol"] = version
+            ready = transact(start)
             require(ready == dict(ready=event), "missing cold start or crossed archive")
             reads.reset()
         else:
             require(prior and cmd[0] in prior["available_actions"], "unavailable method command")
             answer = transact(dict(op="issue", command=cmd, sequence=i))
             plan, decision = answer["plan"], answer["ticket"]
-            issue = client.clients(decision, before, cmd, prior["frame"][-1])
+            issue = client.clients(decision, before, cmd, prior["frame"][-1], bounded=version >= 5)
             expected = ledger.forecast(i, before, cmd, prior["frame"][-1], *issue)
             require(expected == plan, "method changed the pre-action domain")
             costs.update(review_schedules(seen, ledger, plan, answer["schedules"]))
@@ -229,12 +245,13 @@ def replay_game(game, source, transact, trace):
     return readings, costs, dict(chains, withdrawal=withdrawal, peak=peak)
 
 
-def revision_trials(ctx, pop):
+def revision_trials(ctx, pop, *, version=4):
+    require(type(version) is int and version in (4, 5, 6), "invalid study method protocol")
     root = ctx.output/"revisions"
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
-    registration = dict(command=command, method_protocol=4, captures=cases, source=pop["archive"], scope="paid_receipts_only",
+    registration = dict(command=command, method_protocol=version, captures=cases, source=pop["archive"], scope="paid_receipts_only",
                         answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
                         reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
                         ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")
@@ -258,7 +275,7 @@ def revision_trials(ctx, pop):
 
                     for game, source in sorted(cases.items()):
                         service = Counter()
-                        rows, costs, lineages[game] = replay_game(game, source, transact, trace)
+                        rows, costs, lineages[game] = replay_game(game, source, transact, trace, version=version)
                         games[game] = rows
                         detail[game] = costs+service
                 require(not proc.stdout.read() and proc.wait() == 0, "native method replay failed")
@@ -273,7 +290,7 @@ def revision_trials(ctx, pop):
             and costs["schedules"] == 9*costs["schedule_programs"] > 0,
             "missing observed generational link")
     save(root/"lineages.json", lineages)
-    report = dict(scope=registration["scope"], method_protocol=4, seal=seal, trace=file_digest(book),
+    report = dict(scope=registration["scope"], method_protocol=version, seal=seal, trace=file_digest(book),
                   lineages=file_digest(root/"lineages.json"),
                   peak={k: max(r["peak"][k] for r in lineages.values()) for k in ("snapshots", "pixels", "pending")},
                   metrics=metrics, costs=detail, total_cost=costs,
