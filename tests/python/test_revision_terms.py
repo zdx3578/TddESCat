@@ -11,6 +11,39 @@ from scripts.v14_public_validation import materialized_revisions, revision_ledge
 
 
 class RevisionTerms(TestCase):
+    def test_grounded_ports_authenticate_unread_meanings_without_materializing_them(self):
+        from tests.bench.v14_numeric_process import grounded_inputs
+        term = dict(code="x", ports=[1], guard=[])
+        meaning = dict(numeric=dict(slots=[[1] * 1025]))
+        digest = semantic_digest(dict(numeric=[[term] * 1025]))
+        change = dict(parent_meaning=meaning, replacement_meaning=meaning,
+                      parent_semantics=digest, replacement_semantics=digest)
+        effect = dict(family="translation", values=[1, 2])
+        evidence = dict(event_ref="e", before_ref="b", effects=[effect])
+        receipt = dict(evidence=evidence, revisions=[change],
+                       revision_terms=dict(format="mechanism-numeric-terms/v1", count=2050, terms=[term]))
+        with TemporaryDirectory() as tmp:
+            original, derived = Path(tmp) / "original", Path(tmp) / "derived"
+            bindings = derived / "learning" / "a"
+            bindings.mkdir(parents=True)
+            (bindings / "observations.json").write_text(json.dumps(
+                dict(bindings=dict(port=dict(event_ref="e", role_slots=[[3, 4]], effects=[effect])))))
+            (original / "events").mkdir(parents=True)
+            (original / "checks").mkdir()
+            (original / "events" / "e.json").write_text(json.dumps(dict(command_ref="c", before_ref="b")))
+            check = original / "checks" / "c.json"
+            check.write_text(json.dumps(receipt))
+            with patch("scripts.v14_public_prefix._copy_json_tree", side_effect=AssertionError):
+                self.assertEqual(grounded_inputs(derived, original=original),
+                                 {"e": [["(link $3 $4 (vec i1 i2))"] * 2]})
+            evidence["before_ref"] = "other"
+            check.write_text(json.dumps(receipt))
+            self.assertFalse(grounded_inputs(derived, original=original))
+            change["replacement_semantics"] = "0" * 64
+            check.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "meaning changed"):
+                grounded_inputs(derived, original=original)
+
     def test_audit_headers_stream_all_occurrences_and_only_expand_refuted_queries(self):
         terms = [dict(code='行,"\\\n' + str(i), ports=[True, i], guard=[dict(b=None, a="é")])
                  for i in range(2)]

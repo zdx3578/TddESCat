@@ -72,3 +72,54 @@ class ScopeEvidence(unittest.TestCase):
         for false_code in (-1, 0, 1, 2):
             with self.assertRaises(ValueError):
                 checked_section(iter(wire), rows, false_code)
+
+    def test_receipts_require_same_build_and_distinct_phases(self):
+        from copy import deepcopy
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v21_capture_identity import file_digest
+        from scripts.v22_reader_receipts import source_binding
+
+        with TemporaryDirectory() as base:
+            source, consumer = Path(base)/"derived", Path(base)/"next"
+            source.mkdir()
+            consumer.mkdir()
+
+            def save(where, key, data):
+                (where/(key+".json")).write_text(json.dumps(data))
+            manifest = dict(verifier=dict(commit="a", dirty=False, scripts={"audit":"exact"}),
+                            stage="derived", source_sha256="s", source_tree="tree", profile="prod",
+                            tools={"python":"native"}, backend={"versions":[1]}, runtime="p", agent="a",
+                            suite="sdk", games=["example"], config={}, official={"game":"v"}, machine="m")
+            save(source, "manifest", manifest)
+            seal = dict(stage="derived", complete=True, manifest=file_digest(source/"manifest.json"),
+                        started_ns=1, ended_ns=5)
+            save(source, "status", seal)
+            save(consumer, "status", dict(stage="refine", started_ns=6))
+            following = dict(manifest, stage="refine")
+            save(consumer, "manifest", following)
+            checked = source_binding(source, consumer, "refine")
+            self.assertEqual(checked["commit"], "a")
+            (source/"trial-001.jsonl.gz").write_bytes(b"alternate branch")
+            self.assertNotEqual(source_binding(source, consumer, "refine")["artifacts"], checked["artifacts"])
+            for k in ("official", "source_tree", "profile", "backend", "runtime", "source_sha256", "agent", "games"):
+                save(consumer, "manifest", dict(following, **{k:"other"}))
+                self.assertRaises(ValueError, source_binding, source, consumer, "refine")
+            for k in ("commit", "scripts", "dirty"):
+                wrong = deepcopy(following)
+                wrong["verifier"][k] = "other"
+                save(consumer, "manifest", wrong)
+                self.assertRaises(ValueError, source_binding, source, consumer, "refine")
+            building = dict(manifest, stage="constructions", extensions={"native":"y"})
+            del building["official"]
+            save(consumer, "manifest", building)
+            save(consumer, "status", dict(stage="constructions", started_ns=6))
+            self.assertEqual(source_binding(source, consumer, "constructions")["commit"], "a")
+            save(consumer, "status", dict(stage="constructions", started_ns=6, complete=False))
+            self.assertRaises(ValueError, source_binding, source, consumer, "constructions")
+            save(consumer, "status", dict(stage="constructions", started_ns=4))
+            self.assertRaises(ValueError, source_binding, source, consumer, "constructions")
+            save(consumer, "status", dict(stage="constructions", started_ns=6))
+            save(source, "status", dict(seal, complete=False))
+            self.assertRaises(ValueError, source_binding, source, consumer, "constructions")

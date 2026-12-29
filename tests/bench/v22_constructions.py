@@ -8,11 +8,11 @@ from time import perf_counter_ns
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/"python/src"), str(ROOT), str(ROOT/"scripts")]
 
-from scripts.v21_collect import save
-from scripts.v22_cap_extensions import overlay
-from scripts.v22_operational import digest, require
-from scripts.v22_reader_receipts import verified
-from tests.bench.v22_partition_audit import canonical, kernel
+from scripts.v21_collect import save  # noqa: E402
+from scripts.v22_cap_extensions import overlay  # noqa: E402
+from scripts.v22_operational import digest, require  # noqa: E402
+from scripts.v22_reader_receipts import source_binding, verified  # noqa: E402
+from tests.bench.v22_partition_audit import canonical, kernel  # noqa: E402
 
 
 def constructions(talk):
@@ -132,11 +132,11 @@ def exercise(talk, source, exhaustive):
 
 
 def run(ctx, source):
-    source = verified(source)
-    out = ctx.output
+    origin, out = source, ctx.output
+    source = verified(origin, consumer=out, stage="constructions")
     path = out/"overlay.toml"
     launch = overlay(ctx.settings, path)
-    save(out/"maps.json", dict(source={k: source[k] for k in ("commit", "source", "seal", "arms")},
+    save(out/"maps.json", dict(source={k: source[k] for k in ("commit", "source", "seal", "arms", "binding")},
                                squares=diagrams(source), launch=launch))
     trials = []
     for run in range(2):
@@ -149,8 +149,10 @@ def run(ctx, source):
             and all(a[k] == b[k] for k in ("local", "signed", "restored"))
             and all([(x["first"], x["proof"]) for x in a["result"][k]] ==
                     [(x["first"], x["proof"]) for x in b["result"][k]] for k in a["result"]), "restart drift")
+    require(source_binding(origin, out, "constructions") == source["binding"], "changed construction source")
     summary = a["result"]["observed"]
-    return dict(restarts=1, source=source["source"], exhaustive=a["exhaustive"], questions=len(a["signed"]["values"]),
+    return dict(restarts=1, source=source["source"], binding=source["binding"], exhaustive=a["exhaustive"],
+                questions=len(a["signed"]["values"]),
                 conflicts=len(a["signed"]["conflicts"]), supported=len(a["local"]["union"]),
                 restored=a["restored"]["status"], cases=len(a["result"]),
                 compositions=[r["invoked"] for r in summary], first=summary[0]["first"],
