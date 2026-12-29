@@ -139,7 +139,7 @@ def settle(arms, actual, reply, sample):
 
 
 @contextmanager
-def stream(output, inspect):
+def stream(output, inspect, *, program=None):
     trace = output/"responses.jsonl.gz"
     if inspect:
         with gzip.open(trace, "rb") as records:
@@ -152,7 +152,8 @@ def stream(output, inspect):
         return
     from tddesc_tools.run import julia_command, julia_environment, runtime_paths
     rt = runtime_paths(ROOT)
-    cmd = julia_command(ROOT, rt, "-O0", "--compiled-modules=existing", str(Path(__file__).with_suffix(".jl")))
+    program = program or Path(__file__).with_suffix(".jl")
+    cmd = julia_command(ROOT, rt, "-O0", "--compiled-modules=existing", str(program))
     output.mkdir()
     with (output/"native.log").open("x") as log, trace.open("xb") as recorded, \
             gzip.GzipFile(filename="", fileobj=recorded, mode="wb", compresslevel=3, mtime=0) as records, \
