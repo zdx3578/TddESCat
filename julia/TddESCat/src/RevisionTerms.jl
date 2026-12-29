@@ -42,6 +42,8 @@ mutable struct RevisionReadings
     histories::IdDict{Dict{String,Symbol},Bool}
     groups::Dict{Vector{Int},Vector{ScalarEffectExpression}}
     projections::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    ordered_ids::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    term_text::Vector{String}
     # These buffers belong to freshly sorted, read-only groups in this
     # receipt only. Row evidence and condition order remain model-local.
     version_text::IdDict{Vector{ScalarEffectExpression},JSON.JSONText}
@@ -53,7 +55,7 @@ mutable struct RevisionReadings
     columns::Int
     claims::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
 
 # A single private workspace for the two encodings. Every preimage is
 # written from offset zero. Only the digest escapes, never a slice of the
@@ -66,12 +68,47 @@ function revision_digest!(writer,work,value)
 end
 revision_json(io,value)=JSON.json(io,value;bufsize=16384)
 
+# The version tuple is produced locally by mechanism_version. JSONText
+# columns are complete arrays. Write those bytes directly, preserving all
+# commas, surrounding arrays, optional fields and the original port order.
+function revision_version_json(io,fields)
+    write(io,'[')
+    for (i,field) in pairs(fields)
+        i==1 || write(io,',')
+        if field isa Tuple && length(field)==3 && field[2] isa JSON.JSONText
+            write(io,'[')
+            revision_json(io,field[1])
+            write(io,',',field[2].value,',')
+            revision_json(io,field[3])
+            write(io,']')
+        else
+            revision_json(io,field)
+        end
+    end
+    write(io,']')
+end
+
 # A version uses field order. A meaning uses the canonical key order.
 # Neither representation is accepted from the caller as raw text.
 function revision_version_column!(work,terms)
     terms isa Vector{ScalarEffectExpression} || return terms
     get!(work.version_text,terms) do
-        JSON.JSONText(JSON.json(terms))
+        ids=get(work.ordered_ids,terms,nothing)
+        isnothing(ids) && return JSON.JSONText(JSON.json(terms))
+        # A term can occur in many different columns. Lower its syntax
+        # once in this receipt, independent of eligibility and row evidence.
+        while length(work.term_text)<length(work.expressions)
+            push!(work.term_text,JSON.json(work.expressions[length(work.term_text)+1]))
+        end
+        size=2+max(0,length(ids)-1)+sum(i->sizeof(work.term_text[i]),ids;init=0)
+        io=IOBuffer(;sizehint=size)
+        write(io,'[')
+        for (j,id) in pairs(ids)
+            j==1 || write(io,',')
+            write(io,work.term_text[id])
+        end
+        write(io,']')
+        JSON.JSONText(String(take!(io)))
     end
 end
 
@@ -127,22 +164,30 @@ function revision_row!(work,row)
     work.rows[frozen]=numeric_row_version(row)
 end
 
+# Specialize on the concrete program, guard and claim layout at the
+# boundary of ScalarFrontier.claims, whose public table is heterogeneous.
+function revision_claim_slot!(work,frontier,key,claim)
+    valid_numeric_claim(frontier,claim,work.histories) || return 0
+    key isa ScalarClaimKey || return -1
+    slot=get(work.indices,key,0)
+    if slot==0
+        term,guard=key
+        expr=(code=string(term.code),ports=term.ports,guard)
+        expr isa ScalarEffectExpression || return -1
+        push!(work.expressions,expr)
+        slot=length(work.expressions)
+        work.indices[key]=slot
+    end
+    slot
+end
+
 function revision_reading!(work,frontier)
     ids=Int[]
-    # Check each witness before consulting the shared expression index.
-    # Visit the original typed entries, without a second generator of pairs.
+    sizehint!(ids,length(frontier.claims))
     for (key,claim) in frontier.claims
-        valid_numeric_claim(frontier,claim,work.histories) || continue
-        key isa ScalarClaimKey || return numeric_meaning(frontier)
-        slot=get(work.indices,key,0)
-        if slot==0
-            term,guard=key
-            expr=(code=string(term.code),ports=term.ports,guard)
-            expr isa ScalarEffectExpression || return numeric_meaning(frontier)
-            push!(work.expressions,expr)
-            slot=length(work.expressions)
-            work.indices[key]=slot
-        end
+        slot=revision_claim_slot!(work,frontier,key,claim)::Int
+        slot==0 && continue
+        slot>0 || return numeric_meaning(frontier)
         push!(ids,slot)
     end
     work.columns+=1
@@ -152,7 +197,10 @@ function revision_reading!(work,frontier)
         rank=rank_revision_terms!(work)
         # The group key stays in slot order. Only its private image is
         # permuted for publication.
-        work.expressions[sort(ids;by=i->rank[i])]
+        ordered=sort(ids;by=i->rank[i])
+        terms=work.expressions[ordered]
+        work.ordered_ids[terms]=ordered
+        terms
     end
 end
 

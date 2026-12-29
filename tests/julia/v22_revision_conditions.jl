@@ -328,3 +328,35 @@ end
     @test previous.role===role
 end
 end
+
+module V22RevisionEncoding
+using Test,TddESCat
+const T=TddESCat
+
+@testset "修订的字段原文保持异构槽位、转义与空数值列" begin
+    work=T.RevisionReadings()
+    shared=T.ScalarFrontier()
+    push!(shared.order,"真")
+    empty_terms=T.revision_reading!(work,shared)
+    empty_text=T.revision_version_column!(work,empty_terms)
+    @test T.JSON.json(empty_text)=="[]"
+    prior=nothing
+    for i in 1:4
+        for j in 1:300
+            term=T.ScalarProgram(big(13)^j,(string(i),"折\n\t\"\\"))
+            shared.claims[term,(("图像",j),)]=(;answers=Dict("真"=>:positive))
+        end
+        terms=T.revision_reading!(work,shared)
+        text=T.revision_version_column!(work,terms)
+        @test T.JSON.json(text)==T.JSON.json(T.numeric_meaning(shared))
+        @test length(work.term_text)==length(work.expressions)==300i
+        fields=Any["机制",[(;label=:符号,items=["转义\n\t"])],false,true,["scope"],
+            (["真"],text,String[]),(["\""],empty_text,[""]),(["新"],text,["读数"])]
+        @test T.revision_digest!(T.revision_version_json,work,fields)==T.content_hash(T.JSON.json(fields))
+        @test String(copy(work.scratch))==T.JSON.json(fields)
+        isnothing(prior) || @test T.JSON.json(T.revision_version_column!(work,prior))==T.JSON.json(prior)
+        prior=terms
+    end
+    @test T.JSON.json(T.revision_version_column!(work,copy(prior)))==T.JSON.json(prior)
+end
+end
