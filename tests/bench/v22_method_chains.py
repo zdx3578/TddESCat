@@ -45,7 +45,7 @@ class History:
 
     def delete(self, label, record, plan, args, minimum):
         seq, before, _, _, command, frame, _, _, decision, _ = args
-        inputs = (frame, *clients(decision, before, command, frame))
+        inputs = (frame, *clients(decision, before, command, frame, bounded=self.ledger.version >= 5))
         branch = independent_ablation(self.ledger, plan, record, minimum=minimum, inputs=inputs)
         if branch is None:
             return
@@ -57,13 +57,13 @@ class History:
         require(all(invalid.isdisjoint(t["dependencies"]) for t in branch.active.values()),
                 "ancestor survives through a previously closed gap")
         old_count = len(left)
-        alt = branch.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
+        alt = branch.forecast(seq, before, command, frame, *clients(decision, before, command, frame, bounded=self.ledger.version >= 5))
         require(label not in self.deletions and record["after"] == alt["seal"], "changed ticket after deletion")
         kept = {demand(branch.active[c["id"]], n) for c in alt["calls"] for n in c["members"]}
         gone = [c for c in plan["calls"] if c["id"] not in branch.active]
         keys = [demand(self.ledger.active[c["id"]], n) for c in gone for n in c["members"]]
         whole, same_shape = withdrawn_copy(self.ledger, record["child"], shape=True)
-        reduced = whole.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
+        reduced = whole.forecast(seq, before, command, frame, *clients(decision, before, command, frame, bounded=self.ledger.version >= 5))
         require(set(record["disabled"]).issubset(same_shape)
                 and all(c["id"] in branch.active for c in reduced["calls"]), "erasure restored an answer")
         self.deletions[label] = dict(record, sequence=seq, members=len(keys), unknown=alt["unknown"],
@@ -102,7 +102,7 @@ class History:
             self.metrics["unavailable"] += plan["unknown"]
         self.ledger.verify(*args[:8], plan, paid, decision, check)
         old = dict(self.direct.active)
-        direct_plan = self.direct.forecast(seq, before, command, frame, *clients(decision, before, command, frame))
+        direct_plan = self.direct.forecast(seq, before, command, frame, *clients(decision, before, command, frame, bounded=self.ledger.version >= 5))
         if self.controls:
             delayed_cost(self.direct.library, direct_plan, self.controls.delayed["direct"])
         _, direct = self.direct.simulate(*args)
@@ -172,10 +172,12 @@ class History:
 
 def aggregate(rows, omit=None):
     def summarize(selected):
-        control = Counter()
+        control, notices = Counter(), Counter()
         for k in selected:
+            notices.update(rows[k].get("notifications", {}).get("counts", {}))
             control.update(rows[k].get("binding_controls", {}).get("counts", {}))
         return dict(games=len(selected), binding_controls=dict(control),
+                    notifications=dict(notices),
                     repayments=dict(sum((Counter(rows[k].get("repayments", {})) for k in selected), Counter())),
                     shapes={s: n for k in selected for s, n in rows[k]["shapes"].items()},
                     **{name: dict(sum((Counter(rows[k][name]) for k in selected), Counter()))

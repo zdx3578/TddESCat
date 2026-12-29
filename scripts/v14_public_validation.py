@@ -13508,7 +13508,7 @@ def empty_policy_source(event, decision, digest):
     return None
 
 
-def prior_policy_input(public, previous, no_policy, receipt, decision_at):
+def prior_policy_input(public, previous, no_policy, receipt, decision_at, *, descriptor_sha256=None):
     """Reuse only the absence of a policy on this exact, reverified predecessor."""
     if not previous["action"]["id"]:
         return {}
@@ -13516,9 +13516,12 @@ def prior_policy_input(public, previous, no_policy, receipt, decision_at):
         return decision_at(previous["event_id"])
     event, command, digest = no_policy
     if ((event, command) != (previous["event_id"], previous["command_ref"])
+            or descriptor_sha256 is not None and read_public_file(
+                public, Path("events") / (event + ".json"), digest=True)[0] != descriptor_sha256
+            or (previous.get("dispatch") or {}).get("decision_sha256", digest) != digest
             or receipt(event)[0] != previous
             or read_public_file(public, Path("decisions") / (command + ".json"), digest=True)[0] != digest):
-        raise ValueError("Prior goal source changed during category audit")
+        raise ValueError("Prior goal source changed during audit")
     return {}
 
 
@@ -13538,7 +13541,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
 
     if ((category_progress is not None and not category_only)
             or (category_only and (window_snapshot is None or not window_summary or archive_windows))):
-        raise ValueError("Only a category summary can use the compact prior goal")
+        raise ValueError("Only a category summary can use the compact category report")
     no_policy = None
     window_rows = None
     if window_snapshot is None:
@@ -14178,11 +14181,11 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             binding_key = (context, action["id"], action.get("x"), action.get("y"))
             first_binding = binding_key not in attempted
             attempted.add(binding_key)
-            decision_bytes = (public / "decisions" / (command + ".json")).read_bytes()
+            decision_bytes = read_public_file(public, Path("decisions") / (command + ".json"))[0]
             decision, prediction = read_public_decision_and_prediction(public, command + ".json", decision_bytes=decision_bytes)
             decision_digest = hashlib.sha256(decision_bytes).hexdigest()
             del decision_bytes
-            if category_only and public_goal_plan_version:
+            if public_goal_plan_version:
                 next_no_policy = empty_policy_source(event, decision, decision_digest)
             from scripts.v21_dispatch_contract import raw_measurement
             scoped_dispatch = checked_dispatch_uses(closure_session, decision, event, frozen_construction_proof)
@@ -14632,11 +14635,13 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 from scripts.v14_control_qualification import checked_goal_recheck
 
                 prior_event = previous[0]
-                prior_decision = prior_policy_input(public, prior_event, no_policy, receipt, decision_at)
+                # A missing policy has no goal or preparation. Reopen both originals
+                # before using this fact, even if the event is still in the receipt cache.
+                prior_decision = prior_policy_input(public, prior_event, no_policy, receipt, decision_at,
+                                                    descriptor_sha256=receipt_hashes[-2]["descriptor_sha256"])
                 if category_progress is not None and prior_event["action"]["id"]:
                     prior_lookup = "verified_absence" if no_policy is not None else "full_decision"
-                if category_only:
-                    no_policy = next_no_policy
+                no_policy = next_no_policy
                 prior_check = (effect_check_at(event["before_ref"])
                                if (prior_decision.get("policy") or {}).get("goal_plan") else {})
                 goal_recheck=checked_goal_recheck(decision,prediction,event,prior_event,prior_decision,prior_check)

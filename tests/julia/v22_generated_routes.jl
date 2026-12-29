@@ -37,10 +37,12 @@ function freeze(route;base=role)
     order
 end
 prepare(book,rows,requires=();o=obs(),before="before",commands=menu,remaining=8,kw...)=
-    G.prepare(book,o,before,commands,rows,requires,remaining;kw...)
+    G.prepare(book,o,before,commands,rows,requires,remaining;assess_returns=true,kw...)
 
+include("v22_generated_outcome.jl")
 function test_routes()
     N.begin_dispatch!()
+    test_handoff_outcome()
     a=effect("a",1,2,"u")
     r=effect("r",2,1,"v";guards=[(0,0,2),(1,0,2),(2,0,3)])
     clash=effect("rival",1,2,"u";other=7)

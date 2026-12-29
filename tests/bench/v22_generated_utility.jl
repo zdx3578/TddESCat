@@ -35,6 +35,7 @@ function preview(route,commands,d,reference,remaining)
         candidates=[(;action=G.action(c)) for c in commands])
 end
 function replay()
+    returns=ARGS==["handoffs"]
     first=T.parse_json(readline())
     book=G.Memory()
     d=D.History()
@@ -51,17 +52,33 @@ function replay()
         standard in commands || error("Unadmitted reference action")
         forecasts=T.discovery_forecasts(d,obs,before,commands)
         needs=remaining>1 ? T.discovery_requirements(d,obs,before) : ()
-        build(memory)=G.prepare(memory,obs,before,commands,forecasts,needs,remaining;observations=d.samples)
-        active=build(book)
-        ablated=deepcopy(book)
-        empty!(ablated.opportunities)
-        other=isempty(active.rested) ? active : build(ablated)
-        original=other
-        if request["version"]==1 && !isempty(ablated.returned)
-            empty!(ablated.returned)
-            original=build(ablated)
+        build(memory,assess=false)=G.prepare(memory,obs,before,commands,forecasts,needs,remaining;
+            observations=d.samples,assess_returns=assess)
+        active=build(book,returns)
+        if returns
+            nonempty=any(hasproperty(t,:result) for t in values(book.stats))
+            compare=nonempty && !isnothing(active.offer) && active.offer.kind=="prepare"
+            other=compare ? build(book) : active
+            if request["version"]==3
+                original=other
+            else
+                legacy=deepcopy(book)
+                empty!(legacy.opportunities)
+                request["version"]==1 && empty!(legacy.returned)
+                original=build(legacy)
+            end
+        else
+            ablated=deepcopy(book)
+            empty!(ablated.opportunities)
+            compare=!isempty(active.rested)
+            other=compare ? build(ablated) : active
+            original=other
+            if request["version"]==1 && !isempty(ablated.returned)
+                empty!(ablated.returned)
+                original=build(ablated)
+            end
         end
-        branch=isempty(active.rested) ? nothing :
+        branch=!compare ? nothing :
             (;with=preview(active,commands,d,standard,remaining),
               without=preview(other,commands,d,standard,remaining))
         scope=isnothing(original.offer) ? nothing : original.offer.scope
@@ -76,7 +93,7 @@ function replay()
         entered=(;event=Dict("event_id"=>before),observation=obs)
         projections=[(;command=r.command,r.before,r.effects) for r in forecasts if r.command==selected]
         length(projections)==1 || error("Original action lost its projection")
-        order=(;version=3,before,selected,served=payment["served"],question=payment["question"],
+        order=(;version=returns ? 4 : 3,before,selected,served=payment["served"],question=payment["question"],
             original.offer,predictions=projections)
         result=G.settle!(book,order,entered,(;event=arrived,observation=next))
         result.boundary=="continuous" || error("Opening study crossed an episode boundary")

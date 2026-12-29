@@ -337,6 +337,18 @@ class Ancestry:
                 if r["method"]:
                     self.outcome(r, u, restored, neutral)
         require(not calls, "unsettled pre-action call")
+        for c, u in zip(plan.get("challenges", ()), paid.get("challenges", ()), strict=True):
+            rid = c["id"]
+            r = self.readers[rid]
+            site, = c["members"]
+            self.counts["withheld_"+u["status"]] += 1
+            if u["status"] == "refuted":
+                key = event, r["method"], r["purpose"], tuple(r["events"]), site
+                require(key not in self.failures and c["expected"] != u["actual"] and seq > r["sequence"]
+                        and paid["group"] not in r["groups"] and event not in r["events"], "invalid screened refutation")
+                self.failures[key] = dict(id=rid, sequence=seq, ordinal=self.counts["events"], before=plan["before"],
+                    event=event, group=paid["group"], command=plan["command"], member=site,
+                    inputs=c["inputs"], expected=c["expected"], actual=u["actual"], status="refuted", withheld=True)
         for p in paid["publications"]:
             self.publication(review, p, seq)
         for item in paid["repairs"]:

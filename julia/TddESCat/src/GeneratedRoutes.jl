@@ -218,6 +218,7 @@ end
 include("GeneratedExperiments.jl")
 include("GeneratedUtility.jl")
 include("GeneratedHandoffs.jl")
+include("GeneratedOutcomes.jl")
 include("GeneratedSettlement.jl")
 end
 

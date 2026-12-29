@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+from scripts.v22_generated_outcomes import assess_handoff, fulfilled_scope, verify_priority
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
 
@@ -47,7 +48,7 @@ def verify_service(decision, contract, event, check):
     issue, paid = decision["generated_route"], check["generated_route"]
     probe = probe_for(issue["before"], issue["offer"])
     companion(issue, decision["task_arbitration"])
-    require(issue["version"] in (1, 2, 3) and issue["served"] is True and paid["served"] is True
+    require(issue["version"] in (1, 2, 3, 4) and issue["served"] is True and paid["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_generated_route"
             and contract["subject"] == [probe["scope"]] and contract["queries"] == []
             and contract["before_ref"] == issue["before"] == paid["before"] == event["before_ref"]
@@ -147,7 +148,7 @@ def paid_readings(issue, frames):
     return out
 
 
-def rebuild_guards(frame, samples, caller, sites, prior, value):
+def rebuild_guards(frame, samples, caller, sites, prior, value, *, allow_absent=False):
     """Replay joint deletion from raw images, never from the claimed port list."""
     positive, bad = [], []
     for row in samples:
@@ -187,6 +188,8 @@ def rebuild_guards(frame, samples, caller, sites, prior, value):
             guards.append([x, y, int(current[k])])
             drops.append(dict(guard=guards[-1], source=source.event, counterexample=counterexample))
         return guards, drops, support
+    if allow_absent:
+        return None
     raise ValueError("no surviving external guard")
 
 
@@ -398,6 +401,7 @@ class RouteReview:
         self.failed = set()
         self.retired = {}
         self.returned = {}
+        self.fulfilled = {}
         self.paid = set()
         self.pending = {}
         self.opportunities = {}
@@ -521,9 +525,10 @@ class RouteReview:
         before, selected = event["before_ref"], list(action(event["action"]))
         if self.version is None:
             self.version = issue["version"]
-        require(issue["version"] == self.version and self.version in (1, 2, 3)
+        require(issue["version"] == self.version and self.version in (1, 2, 3, 4)
                 and ("answered" in issue) == (self.version >= 2)
-                and ("rested" in issue) == (self.version == 3), "changed generated route journal")
+                and ("rested" in issue) == (self.version >= 3)
+                and ("reconsidered" in issue) == (self.version == 4), "changed generated route journal")
         require(issue["before"] == before and issue["selected"] == selected
                 and selected[0] in range(1, 7) and legal(selected, frame, menu)
                 and list(action(arb["choice"]["action"])) == selected, "wrong route prefix or command")
@@ -570,10 +575,12 @@ class RouteReview:
 
             proof = binding_proof(self.live, before, reads, admitted, frame, projection)
             require(issue.get("rebind") == proof, "different successor binding or omitted failed generator")
-        if self.version == 3:
+        if self.version >= 3:
             self.rested(decision, frame, samples, projections, prefix, reads)
         if self.version >= 2:
             self.resolutions(issue, decision, frame, samples, projections, prefix, reads)
+        if self.version == 4:
+            verify_priority(self, decision, frame, menu, samples, projections, prefix, reads)
         if offer:
             p, = candidates
             probe = probe_for(before, offer)
@@ -747,7 +754,8 @@ class RouteReview:
         frames = [np.asarray(f, dtype=np.uint8) for f in data["frame"]]
         checks = [] if cut else paid_readings(issue, frames)
         damage = []
-        error = outside = None
+        error = outside = outcome = None
+        progress = data["levels_completed"]-prior["levels_completed"]
         if not cut:
             whole = render(frame, projections[tuple(selected)].values())
             error = int(np.count_nonzero(whole != frames[-1]))
@@ -768,11 +776,22 @@ class RouteReview:
                         self.live = dict(event=event_id, effect=paid["effect"], sources=sorted({event_id, *p["sources"]}),
                                          plan=p, target=paid["effect"]["id"], command=selected,
                                          leg=self.confirmed(issue, checks))
+                        if self.version == 4:
+                            e = paid["effect"]
+
+                            def hits(field):
+                                return sum(int(field[y, x]) == e["value"] for x, y in e["members"])
+
+                            self.live.update(before=issue["before"], prior=hits(frame), ready=hits(frames[-1]))
             if paid["kind"] == "continue":
                 met = any(r["id"] == paid["effect"]["id"] and r["matched"] is True for r in checks)
                 status = "boundary" if cut else "executed" if met else "refuted"
                 if status == "executed":
                     self.finish(live, issue, checks, event_id)
+                    if self.version == 4:
+                        observed = next(c["observed"] for c in checks if c["id"] == paid["effect"]["id"])
+                        outcome = assess_handoff(live, selected, event_id, observed, progress)
+                        self.fulfilled[fulfilled_scope(live["effect"], live["plan"])] = outcome
             if not cut:
                 changes = frames[-1] != frame
                 for x, y in target:
@@ -781,7 +800,7 @@ class RouteReview:
         withdrawn = paid["proof"] if paid and status in ("violated", "refuted") else None
         if withdrawn:
             self.failed.add(withdrawn)
-        if not cut and self.version == 3:
+        if not cut and self.version >= 3:
             self.account(issue, checks, event_id)
         previous = self.pending.copy()
         closed, reused = self.close(issue, event_id, checks, cut, data["available_actions"])
@@ -793,9 +812,11 @@ class RouteReview:
             self.retired.pop(paid["scope"], None)
         if cut:
             self.reset()
-        progress = data["levels_completed"]-prior["levels_completed"]
+        handoff = dict(status=status, opened=opened)
+        if self.version == 4:
+            handoff.update(outcome=outcome)
         answer = dict(event=event_id, before=issue["before"], selected=selected, served=issue["served"],
-                      question=issue["question"], checks=checks, handoff=dict(status=status, opened=opened),
+                      question=issue["question"], checks=checks, handoff=handoff,
                       damage=damage, outside=outside, error=error, progress=progress, boundary=boundary,
                       withdrawn=withdrawn, reused=reused, closed=closed, pending=len(self.pending))
         require(digest(answer) == digest(check["generated_route"]), "fabricated generated verification")
@@ -814,10 +835,18 @@ class RouteReview:
                    withdrawn=withdrawn, menu=prior["available_actions"], evidence=evidence,
                    answered=len(issue.get("answered", ())), version=issue["version"],
                    companion=issue.get("companion", False))
-        if self.version == 3:
+        if self.version >= 3:
             row["rested"] = len(issue["rested"])
             row["redirected"] = sum("redirect" in r for r in issue["rested"])
             evidence["rested"] = next(iter(issue["rested"]), None)
+        if self.version == 4:
+            proof = issue["reconsidered"]
+            moved = bool(proof and proof["redirect"])
+            evidence.update(outcome=outcome, reconsidered=proof)
+            row.update(reconsidered=int(bool(proof)), transferred=int(moved),
+                       reconsidered_by_action={proof["command"][0]: 1} if proof else {},
+                       transferred_by_action={issue["offer"]["command"][0]: 1} if moved else {},
+                       handoff_net=outcome and outcome["net"])
         self.issued.append(row)
         return row
 
@@ -892,6 +921,9 @@ def summary(rows):
                       outside=r["outside"] or 0, scoped=int(r["outside"] is not None))
         if "rested" in r:
             counts.update(rested=r["rested"], redirected=r["redirected"])
+        if "reconsidered" in r:
+            counts.update(reconsidered=r["reconsidered"], transferred=r["transferred"],
+                          handoff_restored=int(r["handoff_net"] == 0), handoff_net=r["handoff_net"] or 0)
         if r["mode"]:
             counts["paired_"+r["mode"]] += 1
         if r["kind"]:
@@ -912,7 +944,7 @@ def by_action(rows):
                     and row["generated_route"]["selected"][0] == code]
         scores = summary(selected)
         for key in list(scores):
-            if key.startswith("offered_") or key in ("closed", "answered"):
+            if key.startswith("offered_") or key in ("closed", "answered", "reconsidered", "transferred"):
                 del scores[key]
         scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
                       no_answer=0, incomparable=0, declined=0, excluded=0)
@@ -926,7 +958,11 @@ def by_action(rows):
         # A missing command can close a previous experiment. A confirmed
         # inverse can release an unrelated command. Attribute both to the
         # original question even if a different command won this round.
-        for key in ("answered", "closed"):
+        # Attribute a handoff review to the displaced producer and the
+        # opportunity to its new producer, separately from issued actions.
+        for key in ("answered", "closed", "reconsidered", "transferred"):
+            if key not in audit:
+                continue
             owners = audit.get(key+"_by_action", {audit["selected"][0]: audit.get(key, 0)})
             require(sum(owners.values()) == audit.get(key, 0), "lost source of a closed question")
             for code, n in owners.items():

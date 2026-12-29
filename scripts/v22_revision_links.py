@@ -19,7 +19,10 @@ class RevisionLinks:
         """Call only after reconstructing the ticket and payments independently."""
         seq, event = plan["sequence"], paid["event"]
         issued = {(c["id"], i): (c["inputs"], c["expected"]) for c in plan["calls"] for i in c["members"]}
-        for u in paid["uses"]:
+        for challenge in plan.get("challenges", ()):
+            for n in challenge["members"]:
+                issued[challenge["id"], n] = challenge["inputs"], challenge["expected"]
+        for u in [*paid["uses"], *paid.get("challenges", ())]:
             if u["status"] == "unknown":
                 continue
             reader = self.readers[u["id"]]
@@ -28,9 +31,13 @@ class RevisionLinks:
                     "incorrect or simultaneous witness")
             outcome = dict(sequence=seq, event=event, inputs=inputs, expected=expected, actual=u["actual"],
                            status=u["status"], member=u["members"][0], command=plan["command"])
+            if "replacement" in u:
+                outcome["withheld"] = True
             if u["status"] == "refuted" and (u["method"] or plan["version"] >= 4):
                 for site in u["members"]:
                     self.refutations[event, u["method"], u["purpose"], tuple(reader["events"]), site] = (reader, outcome)
+            if "replacement" in u:
+                continue
             if u["status"] == "supported" and not u["method"]:
                 scope = digest(dict(reader=reader["scope"], site=outcome["member"]))
                 self.teachers.setdefault(scope, dict(reader=reader, use=outcome))
