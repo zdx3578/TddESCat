@@ -553,12 +553,19 @@ active_id(model::ActiveMechanism)=mechanism_version(model,nothing)
 
 numeric_row_version(r)=semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads])
 
+# These fields are the entire non-numeric prefix of the version. The
+# receipt comparison and the final digest must use exactly the same data.
+function mechanism_version_prefix(model::ActiveMechanism,atoms)
+    fields = Any[model.rule.id,atoms,model.condition.feasible,model.condition.complete]
+    isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
+    isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    fields
+end
+
 # A revision needs the ordered numeric alternatives both for its identity and
 # for its semantic evidence. Ordinary version checks still stream one effect.
 function mechanism_version(model::ActiveMechanism,numeric,readings=nothing)
-    fields = Any[model.rule.id,predicate_records(model.condition.atoms),model.condition.feasible,model.condition.complete]
-    isempty(model.condition.origins) || push!(fields,contrast_revisions(model.condition))
-    isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    fields = mechanism_version_prefix(model,predicate_records(model.condition.atoms))
     index=0
     for effect in model.rule.effects
         if !isnothing(effect.numeric)
