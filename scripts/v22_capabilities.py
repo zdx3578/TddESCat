@@ -504,6 +504,7 @@ PYTHON_PROBES = {
     "test_v22_lifecycle.": (75, 76, 77), "test_v22_generated_routes.": (26, 29),
     "test_v22_guarded_preparations.": (28, 29), "test_v22_generated_successors.": (27, 29, 78),
     "test_v22_generated_delay.": (27, 78), "test_v22_method_chains.": (72, 73, 74),
+    "test_v22_revision_binding.": (71, 72, 73),
     "test_v22_collection_io.": (75,),
     "test_v22_reading_effects.": (8, 11, 12, 16, 17, 19),
     "test_v22_goal_effects.": (26, 27, 28, 39, 78),

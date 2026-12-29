@@ -53,7 +53,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_generated_experiments.", "test_v22_generated_follow.", "test_v22_choice_growth.", "test_v22_route_scope.",
           "test_v22_generated_control.", "test_v22_generated_routes.",
           "test_v22_guarded_preparations.", "test_v22_generated_successors.", "test_v22_generated_delay.",
-          "test_v22_method_chains.", "test_v22_lifecycle.",
+          "test_v22_method_chains.", "test_v22_revision_binding.", "test_v22_lifecycle.",
           "test_v22_growth_effects.",
           "test_v22_self_effects.",
           "test_v21_order_replay.", "test_v21_origin_derivations.", "test_v22_origin_routes.", "test_v22_fibre_synthesis.",

@@ -5,7 +5,7 @@ members on a single command and same-role payments must remain distinguishable.
 """
 from collections import Counter, defaultdict
 
-from scripts.v22_generated_methods import definition, project, syntax, table
+from scripts.v22_generated_methods import method_definition, project, syntax, table
 from scripts.v22_operational import require
 from tests.bench.v14_computation_process import digest
 
@@ -107,7 +107,7 @@ class Ancestry:
             require(r["method"] is None and use["sequence"] <= seq and not support.intersection(local)
                     and r["parent"] == p["parent"] and use["status"] == "supported"
                     and digest(dict(reader=r["scope"], site=use["member"])) == example["scope"]
-                    and shape(r["program"]) == m["arity"] and p["definition"] == definition(m["arity"]),
+                    and shape(r["program"]) == m["arity"] and p["definition"] == method_definition(m["arity"], p.get("discovery")),
                     "dependent, renamed or reassigned demonstration")
             support.update(local)
             teachers.append(use)
@@ -119,7 +119,16 @@ class Ancestry:
         self.counts[p["status"]] += 1
         if p["status"] == "published":
             self.methods[p["id"]] = row
-            self.counts["new_method_shape_in_game"] += int(p["definition"] not in self.shapes)
+            self.counts["new_method_shape_in_game"] += int(m["arity"] not in self.shapes.values())
+            if "discovery" in p:
+                # Keep graph novelty separate from a new ordering/address in a known family.
+                self.counts["new_definition_in_game"] += int(p["definition"] not in self.shapes)
+                self.counts["same_shape_new_parameters"] += int(m["arity"] in self.shapes.values()
+                                                                and p["definition"] not in self.shapes)
+                for step in p["discovery"]["steps"]:
+                    self.counts["search_with_anchor"] += int(bool(step["anchor"]))
+                    self.counts["search_with_test"] += int(bool(step["tests"]))
+                    self.counts["search_with_preferences"] += int(bool(step["prefer"] or step["postpone"]))
             self.shapes[p["definition"]] = m["arity"]
         if p["parent"]:
             ancestor = self.methods[p["parent"]]
@@ -164,6 +173,27 @@ class Ancestry:
                 and row["third"] == r["cross_purpose"] and row["rebound"] == r["unseen"]
                 and all(shape(r["program"]) == shape(t["program"]) for t in teachers),
                 "changed claim, role, binding or generated architecture")
+        if review.version >= 3:
+            search = r["search"]
+            require(search["ports"] == r["ports"] and p["discovery"], "missing learned binding")
+            self.counts["bound"] += 1
+            for field in ("probes", "comparisons", "predicates"):
+                self.counts["binding_"+field] += search[field]
+            if search["site"]:
+                self.counts["extended"] += 1
+                self.counts["wide_probes"] += search["probes"]
+            retained = (r["failure"] or {}).get("ports", [])
+            width = len(r["rows"][0])-int(bool(search["site"]))
+            standard = None
+            for col in range(1, width):
+                if col in retained:
+                    continue
+                self.counts["literal_probes"] += 1
+                if table(r["rows"], r["target"], [*retained, col]) is not None:
+                    standard = [*retained, col]
+                    break
+            self.counts["different_from_concrete"] += int(standard != r["ports"])
+            row["changed"] = standard != r["ports"]
         self.counts["rebound" if row["rebound"] else "same_binding"] += 1
         self.counts["third_readers"] += int(row["third"])
         self.counts["descendant_readers"] += int(r["generation"] > 1)
@@ -201,6 +231,13 @@ class Ancestry:
         c = self.counts
         self.paid_methods.add(r["method"])
         c["used"] += 1
+        if r.get("changed"):
+            c["changed_binding_payments"] += 1
+            c["changed_binding_"+u["status"]] += 1
+            self.remember("changed_binding", u)
+        if r.get("search", {}).get("site"):
+            c["extended_"+u["status"]] += 1
+            self.remember("extended", u)
         c[u["status"]] += 1
         key = demand(r, u["member"])
         change = u["direct"]

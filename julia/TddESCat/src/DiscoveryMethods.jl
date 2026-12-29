@@ -523,4 +523,5 @@ include("OnlineRoleCovers.jl")
 
 # Typed edits are learned from disjoint, independently replayed corrections.
 include("RevisionPrograms.jl")
+include("RevisionBindings.jl")
 include("RevisionInduction.jl")
