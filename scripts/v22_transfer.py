@@ -14,7 +14,7 @@ from scripts import v22_window_archive as archive
 from scripts.v22_transfer_seal import extract, public_stream
 from scripts.v22_transfer_target import prepare_target, run_target, check_case
 from tests.bench.v22_transfer_audit import digest, family, require, verify_frozen
-from tests.bench.v22_transfer_evidence import collection, recorded_case, terminal
+from tests.bench.v22_transfer_evidence import collection, recorded_case, terminal, verify_receipt_files
 from tests.bench.v22_transfer_receipts import audit_target
 
 ARMS = ("cold", "sealed")
@@ -72,6 +72,7 @@ def check_source(work):
             and receipt["last_prefix"] == ledger.prefix and receipt["game"] == game
             and census["actions"] == receipt["actions"] and census["template"] == seal["agent"],
             "changed original payment or partial audit")
+    verify_receipt_files(folder/"checks"/game, seal, receipt)
     methods = verified_methods(receipt, read(folder/"checks"/game/"receipts/steps.json"), ledger.rows)
     return dict(game=game, public=str(public), selected=original["selected"], paid=paid, generated_methods=methods,
                 actions=row["receipts"]["actions"], attempts=attempts, original=digest(original),
@@ -166,6 +167,7 @@ def recheck(job, pin):
             and census["template"] == job["seal"]["agent"] and census["state"] == audit["terminal"]
             and census["actions"] == audit["counts"]["actions"] == status["receipts"]["actions"],
             "changed receipt summary")
+    verify_receipt_files(directory, job["seal"], status["receipts"])
     attempts = status["original"]["attempts"]
     paid = terminal(public, status["original"], census, game, job["seal"]["budget"])
     # Raw command receipts may include a discarded transport attempt.

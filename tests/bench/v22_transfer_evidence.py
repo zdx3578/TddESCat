@@ -15,6 +15,27 @@ def load(directory, relative, checksum=None):
     return data
 
 
+def verify_receipt_files(checks, launch, receipt):
+    """Reopen the signed public300 or target files, preserving the writer's order."""
+    if "receipt_evidence" not in receipt:
+        if receipt["protocol"] < 57:
+            return
+        # V57 predated file seals. Only a pinned older writer may omit them.
+        import re
+        import subprocess
+        commit = launch.get("commit", "")
+        require(receipt["protocol"] == 57 and re.fullmatch("[0-9a-f]{40}", commit),
+                "missing receipt evidence")
+        writer = subprocess.check_output(["git", "show", commit+":scripts/v22_receipts.py"],
+                                         cwd=Path(__file__).resolve().parents[2])
+        require(sha256(writer).hexdigest() == launch["verifier"]["scripts"]["v22_receipts.py"]
+                and b"def receipt_evidence(" not in writer, "missing or unbound receipt evidence")
+        return
+    names = ("steps.json", "uses.json", "deletions.json", "law_history.json", "handoffs.json")
+    observed = [[name, read_public_file(checks, Path("receipts")/name, digest=True)[0]] for name in names]
+    require(digest(observed) == receipt["receipt_evidence"], "changed receipt files")
+
+
 def public_review_keys(config, stage, launch):
     """Bounded public collectors alone issue completion and self-review proofs."""
     if config["solver_protocol"] < 57:

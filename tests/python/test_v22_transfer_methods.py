@@ -202,5 +202,51 @@ class MethodReview(unittest.TestCase):
                 recheck_methods(root, root, receipt)
 
 
+class ReceiptFiles(unittest.TestCase):
+    def test_reopen_all_source_and_target_files_in_order(self):
+        from tempfile import TemporaryDirectory
+        from scripts.v22_receipts import receipt_evidence
+        from tests.bench.v22_transfer_evidence import verify_receipt_files
+        with TemporaryDirectory() as tmp:
+            checks = Path(tmp)
+            directory = checks/"receipts"
+            directory.mkdir()
+            names = ("steps", "uses", "deletions", "law_history", "handoffs")
+            for i, name in enumerate(names):
+                (directory/(name+".json")).write_text(f"[{i}]\n")
+            receipt = dict(protocol=57, receipt_evidence=receipt_evidence(directory))
+            verify_receipt_files(checks, {}, receipt)
+            for name in names:
+                file = directory/(name+".json")
+                original = file.read_bytes()
+                file.write_bytes(original+b" ")
+                self.assertRaises(ValueError, verify_receipt_files, checks, {}, receipt)
+                file.unlink()
+                self.assertRaises(FileNotFoundError, verify_receipt_files, checks, {}, receipt)
+                other = directory/(name+".saved")
+                other.write_bytes(original)
+                file.symlink_to(other)
+                self.assertRaises(OSError, verify_receipt_files, checks, {}, receipt)
+                file.unlink()
+                file.write_bytes(original)
+                verify_receipt_files(checks, {}, receipt)
+
+    def test_unsealed_v57_needs_a_genuine_older_writer(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from tests.bench.v22_transfer_evidence import verify_receipt_files
+        old = b"def inspect(): pass"
+        new = old+b"\ndef receipt_evidence(directory): pass"
+        seal = dict(commit="1"*40, verifier=dict(scripts={"v22_receipts.py": sha256(old).hexdigest()}))
+        verify_receipt_files(None, {}, dict(protocol=56))
+        with patch("subprocess.check_output", return_value=old):
+            verify_receipt_files(None, seal, dict(protocol=57))
+            self.assertRaises(ValueError, verify_receipt_files, None, seal, dict(protocol=58))
+        with patch("subprocess.check_output", return_value=new):
+            self.assertRaises(ValueError, verify_receipt_files, None, seal, dict(protocol=57))
+            seal["verifier"]["scripts"]["v22_receipts.py"] = sha256(new).hexdigest()
+            self.assertRaises(ValueError, verify_receipt_files, None, seal, dict(protocol=57))
+
+
 if __name__ == "__main__":
     unittest.main()
