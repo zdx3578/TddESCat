@@ -45,9 +45,9 @@ function transfer_program(changes)
         origins=Point[i.origin for i in instances]
         readings=NamedTuple[]
         for key in sort!(collect(common))
-            rows=collect(Iterators.flatten(i.answers[key] for i in instances))
-            answers=sort!(unique(last.(rows)))
-            support=sort!(first.(rows))
+            measured=FinitePresentations.measured_outputs([i.answers[key] for i in instances],events)
+            answers=measured.answers
+            support=measured.support
             push!(readings,(;key,answers,support))
         end
         id=semantic_hash((shape,origins,readings,events))
@@ -70,17 +70,14 @@ function transfer_apply(program,frame,commands)
                     x,y=u+dx,v+dy
                     0<=x<width && 0<=y<height && Int(frame[y+1,x+1])==value
                 end || continue
-                members=Point[(u+dx,v+dy) for (dx,dy,_) in chart.shape]
+                # A template uses chart order. A real frame arrives in
+                # raster order and two equal colours need not play the
+                # same role. Return only the checked local section.
+                observed=sort!(Point[(u+dx,v+dy) for (dx,dy,_) in chart.shape];by=t->(last(t),first(t)))
+                slots=Guard[(x-u,y-v,Int(frame[y+1,x+1])) for (x,y) in observed]
+                transfer=FinitePresentations.bind_roles(chart.shape,slots)
+                members=observed[transfer.binding]
                 sources=program.events[r.support]
-                # The columns are rebased along actual member positions.
-                # Bijection is required locally, never asserted globally.
-                expected=Int[t[3] for t in chart.shape]
-                values=Int[frame[y+1,x+1] for (x,y) in members]
-                length(members)==length(unique(members)) || error("Ambiguous transport")
-                codomain=1+max(maximum(expected),maximum(values))
-                old=FinitePresentations.arrow(length(expected),codomain,expected .+ 1)
-                new=FinitePresentations.arrow(length(values),codomain,values .+ 1)
-                FinitePresentations.over(new,old,FinitePresentations.unit(length(members)))
                 value=length(r.answers)==1 ? only(r.answers) : nothing
                 push!(claims,(;chart=chart.id,r.key,members,value,r.answers,sources,
                     new_binding=(u,v) ∉ chart.origins,control=false))

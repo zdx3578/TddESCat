@@ -1,5 +1,6 @@
 """Frozen historical method study and same-build method accounting."""
 from collections import Counter
+from copy import deepcopy
 import gzip
 import json
 import subprocess
@@ -8,6 +9,11 @@ from time import perf_counter_ns
 from scripts.v21_capture_identity import ROOT, file_digest
 from scripts.v21_collect import save
 from scripts.v22_generated_methods import MethodReview, method_totals
+from scripts import v22_method_clients as client
+from scripts.v22_generated_reads import GeneratedReadAudit
+from scripts.v22_finite_capabilities import FiniteAudit
+from scripts.v22_revision_schedules import review_schedules
+from scripts.v22_revision_links import RevisionLinks
 from scripts.v22_operational import digest, require
 from tddesc_tools.resource_watch import watch_resources
 from tddesc_tools.run import julia_command, julia_environment
@@ -16,76 +22,169 @@ from tests.bench.v22_gain_tasks import population
 from tests.bench.v22_task_cut import archive
 
 
-def independent_ablation(ledger, plan, result):
-    """Withhold the entire ancestral method, including equivalent live names."""
-    chosen = next((c for c in plan["calls"] if c["generation"] > 1), None)
-    if chosen is None:
-        require(result is None, "withdrawal without a descendant")
-        return False
-    methods = ledger.library.methods
-    ancestor = chosen["method"]
-    while methods[ancestor]["parent"] is not None:
-        ancestor = methods[ancestor]["parent"]
+def public_fields(observation):
+    fields = ("frame", "state", "levels_completed", "win_levels", "action_input", "available_actions", "full_reset")
+    return {k: observation[k] for k in fields if k in observation}
+
+
+def withdrawn_copy(ledger, child):
+    """Remove a root and every descendant, including equivalent live names."""
+    copy = deepcopy(ledger)
+    methods = copy.library.methods
+    ancestor, visited = child, set()
+    while True:
+        require(ancestor in methods and ancestor not in visited, "absent or circular method parent")
+        visited.add(ancestor)
+        parent = methods[ancestor]["parent"]
+        if parent is None:
+            break
+        ancestor = parent
     blocked = {k for k, m in methods.items() if m["definition"] == methods[ancestor]["definition"]}
     disabled = sorted(blocked)
-    for key, row in methods.items():
-        if row["parent"] in blocked:
-            blocked.add(key)
-    remaining = [c for c in plan["calls"] if c["method"] not in blocked]
+    while True:
+        descendants = {k for k, m in methods.items() if m["parent"] in blocked} - blocked
+        if not descendants:
+            break
+        blocked.update(descendants)
+    copy.library.methods = {k: m for k, m in methods.items() if k not in blocked}
+    copy.active = {key: u for key, u in copy.active.items() if u["method"] not in blocked}
+    return copy, disabled
+
+
+def independent_ablation(ledger, plan, result, minimum=2):
+    chosen = next((c for c in plan["calls"] if c["generation"] >= minimum), None)
+    if chosen is None:
+        require(result is None, "withdrawal without a descendant")
+        return None
+    shadow, disabled = withdrawn_copy(ledger, chosen["method"])
+    remaining = [c for c in plan["calls"] if c["id"] in shadow.active]
     require(result and result["reader"] == chosen["id"] and result["child"] == chosen["method"]
             and result["disabled"] == disabled and result["removed"] == len(plan["calls"])-len(remaining) > 0
             and result["retained"] == len(remaining) and result["before"] == plan["seal"]
             and result["after"] != result["before"], "incomplete revision ablation")
-    return True
+    return shadow
+
+
+def verify_tickets(decision, check, event, prior, response, boundary, reads, finite):
+    require(decision["before_ref"] == event["before_ref"] and decision["action"] == event["action"] and
+            decision["scoped_use_version"] == 6 and ("generated_reads" in decision) == (1 <= event["action"]["id"] <= 6),
+            "replaced or unpaid method client")
+    reads.verify(event, decision, check, prior, response, boundary)
+    finite.verify(event, decision, check, prior, response, boundary, reads.predictions)
+
+
+def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check, plan, receipt):
+    """Opaque event, definition and issue identities cannot affect a search choice."""
+    other = {}
+    review = {}
+    for key in ("generated_reads", "capability"):
+        if key in decision:
+            other[key] = dict(decision[key], before=str(i-1))
+            review[key] = dict(check[key], event=str(i))
+    if "capability" in other:
+        q, a = other["capability"], review["capability"]
+        title = q["proof"]["definition"]
+        title = digest([title, "name"]) if title else None
+        q["proof"] = dict(q["proof"], definition=title, question="unnamed")
+        q["seal"] = str(i)
+        a.update(before=str(i-1), seal=str(i), definition=title)
+    alt_plan, alt_payment = renamed.simulate(i, str(i-1), str(i), str(i), cmd, prior["frame"][-1], response["frame"],
+                                             continuous, other, review)
+
+    def outputs(issue, paid):
+        return ([tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
+                 for c in issue["calls"]],
+                [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
+                [(x["generation"], x["status"]) for x in paid["publications"]],
+                [(x["expected"], x["actual"], x["status"], x.get("cross_purpose")) for x in paid["uses"]])
+    require(outputs(alt_plan, alt_payment) == outputs(plan, receipt), "origin labels changed a method decision")
 
 
 def replay_game(game, source, transact, trace):
     ledger, renamed = MethodReview(), MethodReview()
+    links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
+    reads, finite = GeneratedReadAudit(), FiniteAudit()
     readings = []
     costs = Counter()
-    prior = before = None
-    inspected = False
+    prior = before = shadow = None
+    disabled, rebuilt, seen = set(), set(), set()
+    checked = False
     for i, row in enumerate(archive(game, source)):
         cmd = row["action"]
         response = dict(game_id=game, guid=source) | row["response"]
         event = digest([source, i])
         if not cmd[0]:
-            ready = transact(dict(op="start", fresh=i == 0, event=event, frame=response["frame"][-1]))
+            ready = transact(dict(op="start", fresh=i == 0, event=event, visible=public_fields(response)))
             require(ready == dict(ready=event), "missing cold start or crossed archive")
+            reads.reset()
         else:
             require(prior and cmd[0] in prior["available_actions"], "unavailable method command")
-            # Do not send labels, game, level, posterior phase count, deadline
-            # or a failure marker in the generation request.
             answer = transact(dict(op="issue", command=cmd, sequence=i))
-            plan = answer["plan"]
-            expected = ledger.forecast(i, before, cmd, prior["frame"][-1])
+            plan, decision = answer["plan"], answer["ticket"]
+            issue = client.clients(decision, before, cmd, prior["frame"][-1])
+            expected = ledger.forecast(i, before, cmd, prior["frame"][-1], *issue)
             require(expected == plan, "method changed the pre-action domain")
-            if not inspected:
-                inspected = independent_ablation(ledger, plan, answer["withdrawal"])
+            costs.update(review_schedules(seen, ledger, plan, answer["schedules"]))
+            if not checked:
+                checked = independent_ablation(ledger, plan, answer["withdrawal"]) is not None
+                if checked:
+                    withdrawal["descendant"] = dict(answer["withdrawal"], sequence=i, prefix=before)
             else:
-                require(answer["withdrawal"] is None, "repeated ablation")
-            continuous = classify(prior, {"action": {"id": cmd[0]}}, response) == "continuous"
-            # This older corpus identifies paid command receipts only. No
-            # confirmation or independence across games is inferred from it.
-            reply = transact(dict(op="close", event=event, group=event, boundary=continuous,
-                                  frame=response["frame"][-1]))
+                require(answer["withdrawal"] is None, "repeated descendant ablation")
+            if shadow is None:
+                shadow = independent_ablation(ledger, plan, answer["initial"], minimum=1)
+                if shadow:
+                    disabled.update(answer["initial"]["disabled"])
+                    withdrawal["initial"] = dict(answer["initial"], sequence=i, prefix=before)
+                    require(answer["other"]["seal"] == answer["initial"]["after"], "changed ablated program")
+            else:
+                require(answer["initial"] is None, "repeated initial ablation")
+            if shadow:
+                require(answer["other"] == shadow.forecast(i, before, cmd, prior["frame"][-1], *issue),
+                        "withdrawn program still offered")
+            else:
+                require(answer["other"] is None, "unrequested alternative")
+            action = dict(id=cmd[0])
+            if cmd[0] == 6:
+                action.update(x=cmd[1], y=cmd[2])
+            entry = dict(event_id=event, before_ref=before, sequence=i, action=action)
+            boundary = classify(prior, entry, response)
+            continuous = boundary == "continuous"
+            # This historical corpus has distinct paid receipt identities.
+            # It does not establish independent confirmation groups.
+            reply = transact(dict(op="close", event=event, group=event, visible=public_fields(response)))
             start = perf_counter_ns()
-            report = ledger.verify(i, before, event, event, cmd, prior["frame"][-1],
-                                   response["frame"], continuous, plan, reply["receipt"])
-            alt_plan, alt_payment = renamed.simulate(i, str(i-1), str(i), str(i), cmd,
-                                                     prior["frame"][-1], response["frame"], continuous)
-            def outputs(issue, paid):
-                return ([tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
-                         for c in issue["calls"]],
-                        [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
-                        [(x["generation"], x["status"]) for x in paid["publications"]])
-            require(outputs(alt_plan, alt_payment) == outputs(plan, reply["receipt"]),
-                    "origin labels changed a method decision")
+            require(reply["boundary"] == boundary, "different public domain")
+            verify_tickets(decision, reply["check"], entry, prior, response, boundary, reads, finite)
+            inputs = (i, before, event, event, cmd, prior["frame"][-1], response["frame"], continuous)
+            report = ledger.verify(*inputs, plan, reply["receipt"], decision, reply["check"])
+            links.note(ledger, plan, reply["receipt"])
+            check_renamed(renamed, i, cmd, prior, response, continuous, decision, reply["check"], plan, reply["receipt"])
+            if shadow:
+                paid = reply["alternative"]
+                shadow.verify(*inputs, answer["other"], paid, decision, reply["check"])
+                for call in paid["uses"]:
+                    require(call["method"] not in disabled, "revived a withdrawn authorization")
+                    if call["method"] in rebuilt and call["status"] != "unknown":
+                        costs["after_rebuild"] += len(call["members"])
+                        costs["rebuilt_" + call["status"]] += len(call["members"])
+                        withdrawal["reapplied"].setdefault(call["status"], dict(call, sequence=i, event=event))
+                for publication in paid["publications"]:
+                    old = {ledger.library.methods[k]["definition"] for k in disabled}
+                    if publication["definition"] in old:
+                        require(publication["id"] not in disabled and event in publication["support"],
+                                "reinstated a rule without a fresh witness")
+                        rebuilt.add(publication["id"])
+                        withdrawal["republished"].setdefault(publication["id"], dict(publication, sequence=i))
+            else:
+                require(reply["alternative"] is None, "surplus alternative payment")
             costs["renamed_checks"] += 1
+            costs["windows"] += len(response["frame"])
             readings.append(report)
             costs["independent_settlement_ns"] += perf_counter_ns()-start
             costs.update(reply["paid"])
-            for key in ("freeze_ns", "freeze_bytes", "withdrawal_ns"):
+            for key in ("freeze_ns", "freeze_bytes", "withdrawal_ns", "clients_ns", "clients_bytes",
+                        "schedule_ns", "schedule_bytes"):
                 costs[key] += answer[key]
             print(json.dumps(dict(event=event, issue=answer, closed=reply, checked=report),
                              separators=(",", ":")), file=trace)
@@ -93,8 +192,13 @@ def replay_game(game, source, transact, trace):
     check = transact(dict(op="end"))
     require(check["verified"] and len(readings) == 50, "open proof or incomplete archive")
     costs["restore_ns"] += check["restore_ns"]
-    costs["ablations"] = int(inspected)
-    return readings, costs
+    costs["ablations"] = int(checked)
+    costs["initial_ablations"] = int(shadow is not None)
+    costs["rebuilt"] = len(rebuilt)
+    chains = links.finish()
+    require(chains["descendant_outputs"] == sum(r["successor"] for r in readings), "lost generation from archive")
+    costs["after_cross_purpose"] = chains["after_cross_purpose"]
+    return readings, costs, dict(chains, withdrawal=withdrawal)
 
 
 def revision_trials(ctx, pop):
@@ -103,10 +207,12 @@ def revision_trials(ctx, pop):
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
     registration = dict(command=command, captures=cases, source=pop["archive"], scope="paid_receipts_only",
-                        answers="raw_frames_after_issue", reset_per_capture=True, authority="pure_calculation")
+                        answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
+                        reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
+                        ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")
     save(root/"frozen.json", registration)
     seal = file_digest(root/"frozen.json")
-    games, detail = {}, {}
+    games, detail, lineages = {}, {}, {}
     book = root/"review.jsonl.gz"
     with (root/"kernel.log").open("xb") as log, gzip.open(book, "xt", encoding="utf-8") as trace:
         with subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -124,7 +230,7 @@ def revision_trials(ctx, pop):
 
                     for game, source in sorted(cases.items()):
                         service = Counter()
-                        rows, costs = replay_game(game, source, transact, trace)
+                        rows, costs, lineages[game] = replay_game(game, source, transact, trace)
                         games[game] = rows
                         detail[game] = costs+service
                 require(not proc.stdout.read() and proc.wait() == 0, "native method replay failed")
@@ -134,13 +240,19 @@ def revision_trials(ctx, pop):
     costs = sum(detail.values(), Counter())
     require(len(games) == 25 and totals["payments"] == 1250 and totals["published"] > 0
             and totals["used"] and totals["unseen"] and totals["revised"]
-            and totals["successor"] and costs["ablations"] and costs["requests"],
+            and totals["successor"] and costs["ablations"] and costs["requests"]
+            and costs["rebuilt"] and costs["after_rebuild"] and totals["cross_purpose"] and costs["after_cross_purpose"]
+            and costs["schedules"] == 9*costs["schedule_programs"] > 0,
             "missing observed generational link")
+    save(root/"lineages.json", lineages)
     report = dict(scope=registration["scope"], seal=seal, trace=file_digest(book),
+                  lineages=file_digest(root/"lineages.json"),
                   metrics=metrics, costs=detail, total_cost=costs,
                   without_macros="closed_set_of_observed_rules", automatic_promotion=False)
     save(root/"report.json", report)
     return dict(totals=totals, ablations=costs["ablations"], report=file_digest(root/"report.json"),
+                after_cross_purpose=costs["after_cross_purpose"], after_rebuild=costs["after_rebuild"],
+                schedules=costs["schedules"],
                 scope=registration["scope"], control=False)
 
 

@@ -40,7 +40,14 @@ function feedback_plan(d,index,c)
                 value!=OMIT && value!=last(g) && observed(d,source,g)
             end
             isnothing(k) && continue
-            guard=m.removed[k]
+            ports=[m.short;m.removed[k]]
+            rows=(source,failure)
+            measured=Int[read_at(d,i,get_port(g)) for i in rows,g in ports]
+            outputs=[Int[paint(get(d.samples[i].writes,site,0),m.prior) for site in m.sites] for i in rows]
+            all(==(m.value),first(outputs)) && all(==(m.prior),last(outputs)) ||
+                error("Correction source or failure changed")
+            correction=FinitePresentations.restore_guard(measured,outputs)
+            guard=ports[correction.inserted]
             revision="generated-correction/"*semantic_hash((m.id,guard))
             push!(process,(;notice=m.id,m.loss,guard,revision))
         else
