@@ -761,40 +761,60 @@ def replay_evidence(public, summary, width=5):
     return audit.finish(summary)
 
 
-def evidence_batch(rows):
-    """Recompute aggregates from the per-attempt audit. Historical contracts stay unchanged."""
-    reports = [row["health"].get("evidence") for row in rows]
-    if not any(reports):
-        return {}
+def _evidence_state(row):
+    """Check each physical issue against this game's actual events before returning to the batch."""
+    report = row["health"].get("evidence")
+    game, receipts = row["game"], row["receipts"]
+    require(report and report["version"] == VERSION and report["game"] == game == report["attempt"]["game"]
+            and report["actions"] == receipts["actions"] and report["resets"] == receipts["resets"]
+            and report["last_prefix"] == receipts["last_prefix"],
+            "75 wrong game, attempt, or prefix")
+    events = report["events"]
+    require(len(events) == report["actions"]+report["resets"]
+            and len({e["event"] for e in events}) == len({e["command"] for e in events}) == len(events)
+            and sum(not e["action"][0] for e in events) == report["resets"]
+            and [e["step"] for e in events if e["action"][0]] == list(range(1, report["actions"]+1)),
+            "03 event count changed")
+    stamps = set()
+    for i, event in enumerate(events):
+        require(event["before"] == (events[i-1]["event"] if i else None), "06 broken batch predecessor")
+        if i:
+            token = event["session"], event["issue"]
+            require(token not in stamps, "75 reused physical issue")
+            stamps.add(token)
+    expected = summarize(events, report["handoffs"], report["width"], report["duplicates"], report["pending"],
+                         report.get("duty_revisions"))
+    require(not expected["blocked"] and all(report[k] == v for k, v in expected.items()),
+            "75 missing consumption or changed audit rates "+game)
+    return dict(game=game, proof=identity(report), actions=report["actions"], resets=report["resets"],
+                last_prefix=report["last_prefix"], stamps=stamps,
+                counts={task: reading["counts"] for task, reading in expected["tasks"].items()})
+
+
+def _combine_evidence(rows, states):
+    """Recheck attribution and issue uniqueness across every game, then pool the denominators."""
     totals, stamps, games = defaultdict(Counter), set(), {}
-    for row, report in zip(rows, reports, strict=True):
-        game, receipts = row["game"], row["receipts"]
-        require(report and report["version"] == VERSION and report["game"] == game == report["attempt"]["game"]
-                and report["actions"] == receipts["actions"] and report["resets"] == receipts["resets"]
-                and report["last_prefix"] == receipts["last_prefix"] and game not in games,
+    for row, state in zip(rows, states, strict=True):
+        game = row["game"]
+        require(state["game"] == game and game not in games
+                and all(state[k] == row["receipts"][k] for k in ("actions", "resets", "last_prefix")),
                 "75 wrong game, attempt, or prefix")
-        events = report["events"]
-        require(len(events) == report["actions"]+report["resets"]
-                and len({e["event"] for e in events}) == len({e["command"] for e in events}) == len(events)
-                and sum(not e["action"][0] for e in events) == report["resets"]
-                and [e["step"] for e in events if e["action"][0]] == list(range(1, report["actions"]+1)),
-                "03 event count changed")
-        for i, event in enumerate(events):
-            require(event["before"] == (events[i-1]["event"] if i else None), "06 broken batch predecessor")
-            if i:
-                token = event["session"], event["issue"]
-                require(token not in stamps, "75 reused physical issue")
-                stamps.add(token)
-        expected = summarize(events, report["handoffs"], report["width"], report["duplicates"], report["pending"],
-                             report.get("duty_revisions"))
-        require(not expected["blocked"] and all(report[k] == v for k, v in expected.items()),
-                "75 missing consumption or changed audit rates "+game)
-        games[game] = identity(report)
-        for task, reading in expected["tasks"].items():
-            totals[task].update(reading["counts"])
+        require(len(state["stamps"]) == max(0, state["actions"]+state["resets"]-1)
+                and stamps.isdisjoint(state["stamps"]), "75 missing or reused physical issue")
+        stamps.update(state["stamps"])
+        games[game] = state["proof"]
+        for task, counts in state["counts"].items():
+            totals[task].update(counts)
     metrics = {k: v for task, counts in totals.items() for k, v in rates(task, counts).items()}
     return dict(evidence=dict(version=VERSION, games=games, counts={k: dict(v) for k, v in totals.items()},
                               rates=metrics, status="awaiting_batch", net_gain=None))
+
+
+def evidence_batch(rows):
+    """Recompute aggregates from the per-attempt audit. Historical contracts stay unchanged."""
+    if not any(row["health"].get("evidence") for row in rows):
+        return {}
+    return _combine_evidence(rows, map(_evidence_state, rows))
 
 
 def verify_source_tree(files, launch):
@@ -997,7 +1017,7 @@ def _review_attempt(work):
     row["health"] = read_health(root, row, seal)
     result = dict(game=game, attempts=verify_attempt(root, row, seal))
     if referenced(seal):
-        result["evidence"] = row["health"]["evidence"]
+        result["evidence"] = _evidence_state(row)
     return result
 
 
@@ -1045,11 +1065,10 @@ def verify_collection(root, rows, *, launch=None, jobs=1, journal=None):
     del persisted, batch
     completed_reviews = review_cases(root/"captures", work, _review_attempt, jobs, journal)
     if referenced(seal):
-        # Reuse only the evidence that the independent worker has just
-        # reopened, authenticated and checked against that game's journal.
-        reports = [dict(game=row["game"], receipts=row["receipts"], health=dict(evidence=result.pop("evidence")))
-                   for row, result in zip(rows, completed_reviews, strict=True)]
-        require(evidence_batch(reports), "75 missing independent game readings")
+        for result in completed_reviews:
+            selected = [a["proof"] for a in result["attempts"] if a["selected"]]
+            require(selected == [result["evidence"]["proof"]], "75 changed independent game proof")
+        _combine_evidence(rows, (result["evidence"] for result in completed_reviews))
     attempts = [a for result in completed_reviews for a in result["attempts"]]
     require(len({tuple(a["service"]) for a in attempts}) == len(attempts), "75 reused native process")
     completed = sum(a["complete"] for a in attempts)
