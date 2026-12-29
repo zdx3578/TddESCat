@@ -135,3 +135,61 @@ end
     push!(first(first(unsafe)),2)
     @test T.pack_cognition(unsafe;epoch).incremental.changed_slots==1
 end
+
+@testset "检查点页的有序特征列、工作队列和物理边界" begin
+    T=TddESCat
+    cells=Tuple{String,Int}[("键"*string(i),i-40) for i in 1:64]
+    reversed=reverse(cells)
+    revised=[(k,-v) for (k,v) in cells]
+    pair=(T.ScalarWireRef(7),T.ScalarWireRef(8))
+    work=T.ScalarWirePair[pair,reverse(pair),pair]
+    rows=Any[Any["dict",1,cells],Any["dict",1,revised],Any["dict",1,reversed],
+             Any["scalar_work",work],nothing,Any["dict",2,revised]]
+    before=T.JSON.json(rows)
+    packed=T.cognitive_page_columns(rows)
+    @test T.JSON.json(rows)==before
+    @test packed[1][3]==first.(cells) && packed[2][3]==1
+    @test packed[3][3]==first.(reversed) && packed[6][3]==first.(cells)
+    @test packed[4][2]==[(7,8),(8,7),(7,8)]
+    @test T.JSON.json(T.restore_page_columns!(T.parse_json(T.JSON.json(packed))))==before
+    @test T.JSON.json(T.restore_page_columns!(T.parse_json(before)))==before
+    for item in (["integer_columns_v1",1,1,[1]],["integer_columns_v1",1,true,[1]],
+                 ["integer_columns_v1",1,["x","x"],[1,2]],["integer_columns_v1",1,["x"],[false]],
+                 ["integer_columns_v1",1,["x"],Int[]],["scalar_work_slots_v1",[[1]]],
+                 ["scalar_work_slots_v1",[[1,false]]],["scalar_work_slots_v1",[[0,1]]])
+        @test_throws ErrorException T.restore_page_columns!(Any[item])
+    end
+    for invalid in (Any["integer_columns_v1",2,1,[1]],Any["integer_columns_v1",1,2,[1]])
+        @test_throws ErrorException T.restore_page_columns!(Any[
+            Any["integer_columns_v1",1,["x"],[1]],Any["integer_columns_v1",1,1,[2]],invalid])
+    end
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        event=Dict("event_id"=>"columns","sequence"=>1,"response_blob"=>"raw")
+        T.atomic_json(T.store_path(store,"events","columns.json"),event)
+        build=(;kind="page-columns")
+        epoch=T.CognitiveEpoch()
+        save(tables,writer=epoch)=T.parse_json(String(T.read_blob(store,
+            T.checkpoint_cognition!(store,event,(;tables),build;epoch=writer))))
+        tables=[Dict(cells) for _ in 1:1100]
+        initial=save(tables)
+        @test T.unpack_epoch_graph(store,initial["graph"])["tables"]==tables
+        tables[2]["键1"]=4
+        tables[4]["键1"]=9
+        delta=save(tables)
+        @test haskey(first(delta["graph"]["pages"]),"base")
+        loaded=T.recover_cognition(store,[(;event)];build,reuse_epoch=true)
+        changed=loaded.owners["tables"]
+        @test changed==tables && changed[2]!==changed[4]
+        changed[4]["键1"]=11
+        @test changed[2]["键1"]==4
+        repeated=save(changed,loaded.epoch)
+        @test T.unpack_epoch_graph(store,repeated["graph"])["tables"]==changed
+        @test T.unpack_epoch_graph(store,delta["graph"])["tables"]==tables
+        @test T.unpack_epoch_graph(store,initial["graph"])["tables"][2]==Dict(cells)
+        changed[3][repeat("x",T.COGNITIVE_BLOCK_BYTES)]=1
+        huge=save(changed,loaded.epoch)
+        @test first(huge["graph"]["pages"])["codec"]!=T.COGNITIVE_PACK
+        @test T.unpack_epoch_graph(store,huge["graph"])["tables"]==changed
+    end
+end
