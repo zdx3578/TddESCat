@@ -150,11 +150,13 @@ def follow_measurement(history, record):
                 - history[first-1]["response"]["levels_completed"])
 
 
-def continuation(folder, seed, row, p, index, identities, seal, bundle=None):
+def continuation(folder, seed, row, p, index, identities, seal, bundle=None, *, inputs=None):
     """Each new prefix uses a separate scorecard. Submitted commands are frozen."""
     game, history = seed["game"], seed["history"]
     root = folder/game/"generated"
-    wire_seal = file_digest(root/"scheduled.json")
+    if inputs is None:
+        tag = file_digest(root/"scheduled.json")
+        inputs = {key: (root/key/(str(index)+".jsonl.gz"), tag) for key in ("selected", "alternative")}
     first, last = row["step"], row["closed"]
     evidence, outcomes = {}, {}
     with ExitStack() as stack:
@@ -163,7 +165,7 @@ def continuation(folder, seed, row, p, index, identities, seal, bundle=None):
             sub.mkdir()
             endpoint = stack.enter_context(official(bundle, sub))
         for label in ("selected", "alternative"):
-            original, after = read_arm(game, history[:first], p[label], root/label/(str(index)+".jsonl.gz"), wire_seal)
+            original, after = read_arm(game, history[:first], p[label], *inputs[label])
             evidence[label] = [original]
             outcomes[label] = None
             if original["status"] != "aligned":
