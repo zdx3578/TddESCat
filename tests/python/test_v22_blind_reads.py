@@ -1,10 +1,13 @@
 """破坏离线对照，不给在线进程任何参考编号或答案。"""
 
 from copy import deepcopy
+import json
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from scripts.v22_blind_reads import Measurements, parse_table, resolution
+from scripts.v22_blind_reads import Measurements, parse_table, resolution, trajectories
 
 
 class BlindExperiments(unittest.TestCase):
@@ -35,6 +38,22 @@ class BlindExperiments(unittest.TestCase):
                        table.replace("01、02", "02"), table.replace("01 | 读出", "02 | 读出")):
             self.assertRaises(ValueError, parse_table, broken, sizes=(2, 1, 1, 1, 2))
 
+    def test_archived_commitment_and_tail_window_survive_independently(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            rows = [dict(step=1, before="a", event="b", boundary="continuous", action=[1, -1, -1])]
+            fingerprint = sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            totals = dict(game="unit", actions=1, partial=False, trusted_source="archived_dispatch_only",
+                          commitments=fingerprint, windows=[dict(first=1, last=1, checked=1, tail=True)])
+            (path/"steps.json").write_text(json.dumps(rows))
+            (path/"summary.json").write_text(json.dumps(totals))
+            _, files = trajectories(path)
+            self.assertEqual(files[0]["game"], "unit")
+            for edit in (dict(commitments="revoked"), dict(partial=True), dict(windows=[]),
+                         dict(generated_reads={"reused": 1})):
+                (path/"summary.json").write_text(json.dumps(dict(totals, **edit)))
+                self.assertRaises(ValueError, trajectories, path)
+
     def test_alternative_is_not_a_mandatory_dependency(self):
         ledger = Measurements()
         source = dict(kind="pixel", lag=0, replacement="alias", direct_collision=False, loss="output",
@@ -57,6 +76,34 @@ class BlindExperiments(unittest.TestCase):
         self.assertRaises(ValueError, ledger.impact, dict(site, lag_origin=None), where)
         ledger.impact(dict(site, direct_collision=True), where)
         self.assertEqual(resolution(ledger.dimensions, "状态记忆")["status"], "equivalent")
+
+    def test_semantic_alignment_requires_different_measured_values(self):
+        ledger = Measurements()
+        source = dict(kind="pixel", lag=0, replacement=None, direct_collision=False, loss="output",
+                      source="old", conflict="other", id="claim", count=1, measured=[1, 0], value=1,
+                      priors=[2, 2], outputs=[3, 4], lost_supports=1, complete=True)
+        where = dict(game="g", event="action", step=3)
+        ledger.impact(source, where)
+        self.assertEqual(resolution(ledger.dependencies, ("参照系", "属性生成"))["status"], "equivalent")
+        self.assertEqual(resolution(ledger.dependencies, ("发生身份", "证据来源"))["status"], "equivalent")
+        self.assertRaises(ValueError, ledger.impact, dict(source, measured=[1, 1]), where)
+        self.assertRaises(ValueError, ledger.impact, dict(source, outputs=[3, 3]), where)
+        self.assertRaises(ValueError, ledger.impact, dict(source, lost_supports=0), where)
+        incomplete = Measurements()
+        incomplete.impact(dict(source, complete=False), where)
+        self.assertEqual(resolution(incomplete.dependencies, ("属性生成", "抽象粗细"))["status"], "partial")
+
+    def test_ordered_pair_needs_one_endpoint_and_two_different_intermediates(self):
+        ledger = Measurements()
+        pair = dict(points=[[0, 0], [2, 0]], phase=1, prior=1, endpoint=1, observed=[2, 1])
+        hidden = dict(point=[0, 0], phase=1, prior=1, endpoint=1, observed=2)
+        case = dict(event="a", equal_frames=True, hidden=hidden, pair=pair)
+        where = dict(game="g", event="a", step=1)
+        ledger.window(case, where)
+        self.assertEqual(resolution(ledger.dependencies, ("时序与相位", "组成尺度"))["status"], "equivalent")
+        self.assertRaises(ValueError, ledger.window, dict(case, pair=dict(pair, observed=[1, 1])), where)
+        self.assertRaises(ValueError, ledger.window, dict(case, event="later"), where)
+        self.assertRaises(ValueError, ledger.window, dict(case, hidden=dict(hidden, endpoint=2)), where)
 
     def test_notification_needs_processing_and_later_use_at_another_prefix(self):
         feedback = dict(received=[dict(id="r", source="a", loss="b", scope="s", sites=[1])], processed=[], reused=[])

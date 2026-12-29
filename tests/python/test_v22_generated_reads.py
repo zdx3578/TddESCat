@@ -36,6 +36,11 @@ class GeneratedReadTests(unittest.TestCase):
         self.assertEqual(audit.predictions, ([1, 1, 1, 0, 0, 0], [1, 1, 1, 0, 0, 0]))
         self.assertEqual(report["counts"]["candidates"], 1)
         self.assertEqual(report["counts"]["omissions"], 1)
+        evidence = report["window_loss"]
+        self.assertEqual(evidence["event"], "e1")
+        self.assertEqual(evidence["hidden"], dict(point=[2, 0], phase=1, prior=1, observed=3, endpoint=1))
+        self.assertIsNone(evidence["pair"])
+        self.assertFalse(evidence["equal_frames"])
         self.assertEqual(report["counts"]["uses"], 0)
         self.assertEqual(report["counts"]["no_samples"], 1)
         self.assertRaises(ValueError, audit.verify, **src)
@@ -85,6 +90,19 @@ class GeneratedReadTests(unittest.TestCase):
             broken = deepcopy(case)
             broken[key] = value
             self.assertRaises(ValueError, validate_conditions, broken, bad)
+
+    def test_dropping_phase_or_member_restores_an_actual_ambiguity(self):
+        from scripts.v22_generated_reads import window_loss
+        event = dict(event_id="current", before_ref="prior")
+        frame = np.array([4, 4, 4, 1], dtype=np.uint8)
+        path = [np.array([6, 6, 2, 1], dtype=np.uint8), frame]
+        row = original(event, [1, -1, -1], frame, path)
+        kept = window_loss(row, 2)
+        self.assertEqual(kept["event"], "current")
+        self.assertTrue(kept["equal_frames"])
+        self.assertEqual(kept["pair"], dict(points=[[0, 0], [0, 1]], phase=1, prior=4,
+                                             observed=[6, 2], endpoint=4))
+        self.assertIsNone(window_loss(original(event, [1, -1, -1], frame, [frame]), 2))
 
     def test_no_circuit_for_isolated_or_boundary(self):
         src = first_public()

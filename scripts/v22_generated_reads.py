@@ -136,6 +136,30 @@ def resulting(sample, width):
     return omitted, candidates
 
 
+def window_loss(sample, width):
+    """Find an endpoint collision with an actual, different ordered reading."""
+    first, hidden, pair = {}, None, None
+    for site, word in sorted(sample.words.items()):
+        prior, endpoint = word[0][1], word[-1][2]
+        if hidden is None:
+            for phase, _, value in word:
+                if value not in (prior, endpoint):
+                    hidden = dict(point=points(width, [site])[0], phase=phase, prior=prior,
+                                  observed=value, endpoint=endpoint)
+                    break
+        old = first.setdefault((prior, endpoint), site)
+        if pair is None and word != sample.words[old]:
+            phase, a, b = next((i, int(frame[old-1]), int(frame[site-1]))
+                               for i, frame in enumerate(sample.windows, 1) if frame[old-1] != frame[site-1])
+            pair = dict(points=points(width, [old, site]), phase=phase, prior=prior, observed=[a, b],
+                        endpoint=endpoint)
+        if hidden and pair:
+            break
+    if hidden is None and pair is None:
+        return None
+    return dict(event=sample.event, equal_frames=not sample.edits, hidden=hidden, pair=pair)
+
+
 def partition(values):
     """Represent each equal-value fiber by its exact set of sample indices."""
     bits = {}
@@ -159,6 +183,7 @@ class Prefix:
         self.pairs = {}
         self.fibers = {}
         self.port_groups = {}
+        self.lost_supports = {}
         self.group_index = {}
         self.group_values = {}
         self.command_column = None
@@ -381,7 +406,14 @@ class Prefix:
         bad = {i+1: {j for j, (a, b, value) in enumerate(guards, 1)
                      if self.column((a, b))[i] not in (-1, value)} for i in dissent}
         validate_conditions(proof, bad, originals=minimal)
-        return proof["status"]
+        counts = Counter()
+        if proof["keys"]:
+            primary = set(proof["keys"][0])
+            for edge in bad.values():
+                hit = primary & edge
+                if len(hit) == 1:
+                    counts[next(iter(hit))] += 1
+        return proof["status"], counts
 
     def repairs(self, steps, values, sites):
         old = []
@@ -451,9 +483,19 @@ class Prefix:
                     require(a0.command == b0.command and np.array_equal(a0.prior, b0.prior),
                             "history used before a direct collision")
                 kind = "command" if not slot else "pixel" if slot > 0 else "ordered"
-                profile = (kind, lag, alternative, difference, direct_collision)
+                complete = all(self.column(tuple(proof["guards"][k-1][:2]))[old-1] != -1
+                               for k in primary if k != guard)
+                matches = self.lost_supports[ordinal][guard]
+                profile = (kind, lag, alternative, difference, direct_collision, complete, matches == 1)
                 if profile not in witnesses:
+                    readings = [self.column((lag, slot))[k-1] for k in (row["support"][0], old)]
+                    require(matches and readings[0] == value and readings[1] not in (value, -1),
+                            "unmeasured deletion witness")
                     witnesses[profile] = dict(row=ordinal, guard=guard, id=row["id"], kind=kind, lag=lag,
+                                              measured=readings, lost_supports=matches, complete=complete,
+                                              point=points(self.width, [site])[0], members=len(row["sites"]),
+                                              priors=[int(x.prior[site-1]) for x in (left, right)],
+                                              outputs=[int(x.windows[-1][site-1]) for x in (left, right)],
                                               value=value, slot=slot, source=left.event, conflict=right.event,
                                               replacement=alternative, alternative=substitute,
                                               alias=aliases[1] if len(aliases) > 1 else None,
@@ -465,7 +507,7 @@ class Prefix:
         repairs, ports, touched = [], set(), 0
         groups = list(self.groups())
         require(len(issue["rows"]) == len(groups), "omitted generated query")
-        for (sites, values), row in zip(groups, issue["rows"], strict=True):
+        for ordinal, ((sites, values), row) in enumerate(zip(groups, issue["rows"], strict=True), 1):
             q, created, withdrawn = self.rebound_query(values, sites, retired)
             status, path, support, steps, conflict = q
             repairs.extend(created)
@@ -481,7 +523,7 @@ class Prefix:
             ports.update((a, b) for a, b, _ in path)
             proof = row["conditions"]
             if status == "known":
-                coverage = self.validate_guards(proof, values, path, support, steps)
+                coverage, self.lost_supports[ordinal] = self.validate_guards(proof, values, path, support, steps)
                 counts["factored"] += int(coverage == "factored")
                 if coverage not in ("complete", "factored"):
                     status, value = coverage, None
@@ -708,10 +750,12 @@ class GeneratedReadAudit:
         expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
                         repairs=[], uses=[], failures=[], omissions=[], candidates=[], trials=[], waiting=0, dropped=[])
         received = []
+        phase_evidence = None
         if active:
             sample = original(event, command, frame.ravel(),
                               [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]])
             expected["omissions"], expected["candidates"] = resulting(sample, prefix.width)
+            phase_evidence = window_loss(sample, prefix.width)
             expected["uses"], expected["failures"] = uses_and_failures(issue, sample, prefix.width)
             expected["trials"] = settle_trials(issue, sample, carry, expected["failures"], prefix.width,
                                                self.waiting, received)
@@ -748,11 +792,13 @@ class GeneratedReadAudit:
         changes = [dict(id=r["id"], conflict=r["conflict"], added=r["added"], consumed=r["id"] in paid)
                    for r in result["repairs"]]
         feedback = expected["feedback"]
-        counts.update(essential=sum(i["count"] for i in impacts if i["replacement"] is None),
-                      replaced=sum(i["count"] for i in impacts if i["replacement"] is not None),
+        counts.update(essential=sum(i["count"] for i in impacts if i["complete"] and i["replacement"] is None),
+                      replaced=sum(i["count"] for i in impacts if i["complete"] and i["replacement"] is not None),
+                      unmeasured=sum(i["count"] for i in impacts if not i["complete"]),
                       received=len(feedback["received"]), processed=len(feedback["processed"]),
                       used_again=len(feedback["reused"]), pending_feedback=feedback["waiting"],
                       revised_gain=sum(t["improved"] for t in feedback["reused"]),
                       revised_loss=sum(t["regressed"] for t in feedback["reused"]))
         return dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
-                    changes=changes, feedback=feedback, impacts=impacts, registered=len(self.registered))
+                    changes=changes, feedback=feedback, impacts=impacts, window_loss=phase_evidence,
+                    registered=len(self.registered))

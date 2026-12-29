@@ -110,6 +110,7 @@ class Measurements:
         self.revisions = {}
         self.completed = set()
         self.classes = {}
+        self.collisions = {}
         self.totals = Counter()
         self.layers = {}
 
@@ -117,27 +118,75 @@ class Measurements:
         for name in names:
             register(self.dimensions, name, status, evidence)
 
+    def window(self, trace, where):
+        """Project away order and compare the raw observations in that fiber."""
+        require(trace["event"] == where["event"], "unbound window")
+        example = dict(where, projection=trace)
+        hidden, pair = trace["hidden"], trace["pair"]
+        require(hidden is not None or pair is not None, "empty window evidence")
+        if hidden is not None:
+            require(hidden["phase"] > 0 and hidden["observed"] not in (hidden["prior"], hidden["endpoint"])
+                    and (not trace["equal_frames"] or hidden["prior"] == hidden["endpoint"]),
+                    "no actual omitted value")
+            self.observe(example, "可观察性", "时序与相位", status="equivalent")
+            register(self.dependencies, ("时序与相位", "转移语义"), "equivalent", example)
+            self.totals["events_with_intermediate_loss"] += 1
+            if trace["equal_frames"]:
+                self.totals["equal_frames_with_loss"] += 1
+                self.collisions.setdefault("equal_frames", example)
+        if pair is not None:
+            require(pair["phase"] > 0 and len(pair["points"]) == len(pair["observed"]) == 2 and
+                    pair["points"][0] != pair["points"][1] and pair["observed"][0] != pair["observed"][1] and
+                    (not trace["equal_frames"] or pair["prior"] == pair["endpoint"]),
+                    "pair has no observed member distinction")
+            self.observe(example, "组成尺度", "时序与相位", status="equivalent")
+            register(self.dependencies, ("时序与相位", "组成尺度"), "equivalent", example)
+            register(self.dependencies, ("组成尺度", "关系结构"), "partial", example)
+            self.totals["events_with_split_members"] += 1
+            self.collisions.setdefault("different_words", example)
+
     def impact(self, record, where):
         example = dict(where, witness=record)
         unique = record["replacement"] is None
+        complete = record.get("complete", True)
         require(record["source"] != record["conflict"] and record["loss"] in ("output", "domain") and
                 record["replacement"] in (None, "alias", "key") and record["count"] > 0, "invalid guard deletion")
-        grade = "equivalent" if unique else "uncovered"
+        grade = "partial" if not complete else "equivalent" if unique else "uncovered"
+        if "measured" in record:
+            measured, prior, output = record["measured"], record["priors"], record["outputs"]
+            require(len(measured) == len(prior) == len(output) == 2 and measured[0] == record["value"] and
+                    measured[1] not in (measured[0], -1) and record["lost_supports"] >= 1 and
+                    ((prior[0] != prior[1]) if record["loss"] == "domain" else
+                     (prior[0] == prior[1] and output[0] != output[1])), "changed loss witness")
+            if record["kind"] == "pixel":
+                register(self.dependencies, ("参照系", "属性生成"), grade, example)
+            if record["loss"] == "domain":
+                register(self.dependencies, ("适用范围", "抽象粗细"), grade, example)
+            if record["lost_supports"] == 1:
+                # This is the sole old row requiring the guard under the
+                # retained key. Other keys still prevent a necessity claim.
+                register(self.dependencies, ("发生身份", "证据来源"), grade, example)
+            if unique and complete:
+                register(self.dependencies, ("证明义务", "数据依赖"), "partial", example)
         register(self.dependencies, ("属性生成", "抽象粗细"), grade, example)
-        self.totals["essential_guards" if unique else "substituted_guards"] += record["count"]
-        if unique:
+        key = "unmeasured_guards" if not complete else "essential_guards" if unique else "substituted_guards"
+        self.totals[key] += record["count"]
+        if unique and complete:
             self.observe(example, "属性生成", "抽象粗细", status="equivalent")
         if record["lag"] > 0:
             self.observe(example, "时序与相位", "状态记忆")
             origin = record.get("lag_origin")
             require(origin and len(set(origin)) == 2, "history used before a direct input collision")
-            if unique and record["direct_collision"]:
+            if unique and complete and record["direct_collision"]:
                 self.observe(example, "状态记忆", status="equivalent")
                 register(self.dependencies, ("时序与相位", "状态记忆"), "equivalent", example)
                 register(self.dependencies, ("时序与相位", "属性生成"), "equivalent", example)
-        key = (record["kind"], record["lag"], record["loss"], record["replacement"])
+                register(self.dependencies, ("抽象粗细", "状态记忆"), "equivalent", example)
+                self.collisions.setdefault("state", example)
+        key = (record["kind"], record["lag"], record["loss"], record["replacement"], complete)
         group = self.classes.setdefault(key, dict(kind=record["kind"], lag=record["lag"], loss=record["loss"],
-                                                 substitute=record["replacement"], count=0, example=example))
+                                                 substitute=record["replacement"], complete=complete,
+                                                 count=0, example=example))
         group["count"] += record["count"]
 
     def notice(self, feedback, where):
@@ -150,6 +199,8 @@ class Measurements:
             register(self.feedback, link, "partial", dict(where, received=r))
             register(self.feedback, ("抽象粗细", "知识维护"), "partial", dict(where, received=r))
             self.observe(where, "知识维护", "修订对象")
+            for prior in ("适用范围", "证据来源", "判断状态"):
+                register(self.dependencies, (prior, "知识维护"), "partial", dict(where, received=r))
         for r in feedback["processed"]:
             source = game, r["notice"]
             key = game, r["revision"]
@@ -158,6 +209,8 @@ class Measurements:
                     r["processed"] == event, "unbound feedback processing")
             self.revisions[key] = step, r
             self.observe(where, "学习规则", "反馈闭合")
+            register(self.dependencies, ("实际结果", "修订对象"), "partial", dict(where, processed=r))
+            register(self.dependencies, ("修订对象", "学习规则"), "partial", dict(where, processed=r))
         for use in feedback["reused"]:
             key = game, use["revision"]
             require(key in self.revisions and key not in self.completed, "unprocessed or repeated correction")
@@ -172,6 +225,10 @@ class Measurements:
             self.completed.add(key)
             evidence = dict(where, received=origin, processed=r, reused=use)
             register(self.feedback, link, "equivalent", evidence)
+            register(self.feedback, ("抽象粗细", "知识维护"), "equivalent", evidence)
+            register(self.dependencies, ("知识维护", "反馈闭合"), "equivalent", evidence)
+            register(self.dependencies, ("独立对照", "学习规则"), "partial", evidence)
+            self.collisions.setdefault("correction", evidence)
             self.observe(evidence, "反馈闭合", "独立对照", "改善归因")
             self.totals.update(revision_improved=use["improved"], revision_regressed=use["regressed"])
 
@@ -187,7 +244,7 @@ class Measurements:
             self.observe(where, "角色绑定", "索引与召回", "物理表示")
         if row.get("refused"):
             self.observe(where, "资格判断", "效应约束", "决定权限")
-        if row.get("payments"):
+        if row.get("payments") or row.get("pairs"):
             self.observe(where, "目标来源", "备选生成")
         if row.get("changes"):
             self.observe(where, "可观察性", "转移语义", "时序与相位")
@@ -217,6 +274,8 @@ class Measurements:
             if counts.get("reused"):
                 self.observe(evidence, "知识维护", "索引与召回")
                 register(self.layers, "知识组织", "partial", evidence)
+            if read.get("window_loss") is not None:
+                self.window(read["window_loss"], evidence)
             for item in read.get("impacts", []):
                 self.impact(item, evidence)
             self.notice(read.get("feedback", dict(received=[], processed=[], reused=[])), where)
@@ -276,9 +335,17 @@ def trajectories(directory):
         require(game not in seen and not totals["partial"], "repeated or partial game")
         seen.add(game)
         rows = json.loads(path.read_bytes())
+        if totals.get("trusted_source") == "archived_dispatch_only":
+            data = json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+            require(sha256(data).hexdigest() == totals["commitments"], "different archived reader commitments")
+        elif path.with_name("audit.json").is_file():
+            audit = json.loads(path.with_name("audit.json").read_bytes())
+            require(audit["game"] == game and audit["commitment_sha256"] == totals["commitments"],
+                    "detached game commitments")
         require(len(rows) == totals["actions"] and len({r["event"] for r in rows}) == len(rows) and
                 all(r["step"] == i for i, r in enumerate(rows, 1)), "missing, repeated or reordered step")
         require(len(totals["windows"]) == (len(rows)+4)//5, "wrong window coverage")
+        accumulated = Counter()
         for i, w in enumerate(totals["windows"]):
             first, last = 5*i+1, min(5*i+5, len(rows))
             require((w["first"], w["last"], w["checked"], w["tail"]) ==
@@ -287,16 +354,21 @@ def trajectories(directory):
             for row in rows[first-1:last]:
                 actual.update((row.get("generated_reads") or {}).get("counts", {}))
             require(actual == Counter(w.get("generated_reads", {})), "lost window evidence")
+            accumulated.update(actual)
             where = dict(game=game, first=first, last=last)
             ledger.observe(where, "监控时机", "执行调度")
             if w.get("phases_ns"):
                 ledger.observe(where, "资源代价")
+        require("generated_reads" not in totals or accumulated == Counter(totals["generated_reads"]),
+                "detached generated-reader totals")
         known = set()
         for row in rows:
             read = row.get("generated_reads") or {}
             for item in read.get("impacts", ()):
                 origins = set(item.get("lag_origin") or ())
                 require({item["source"], item["conflict"]} | origins <= known, "future or absent source")
+            for notice in read.get("feedback", {}).get("received", ()):
+                require(notice["source"] in known, "feedback without a prior actual use")
             ledger.consume(game, row)
             known.add(row["event"])
         require(hashes == [digest(path), digest(summary)], "audit source changed while scanning")
@@ -330,10 +402,11 @@ def report(ledger, reference, layers, modes):
                   for k, ids in sorted(reference["tools"].items())]
     unexpected = dict(dependencies=relations(ledger.dependencies, set(ledger.dependencies)-reference["dependencies"]),
                       feedback=relations(ledger.feedback, set(ledger.feedback)-reference["feedback"]),
-                      concrete_programs=list(ledger.classes.values()),
+                      concrete_programs=list(ledger.classes.values()), projections=ledger.collisions,
                       prior_program_exhaustion="unverified", new_math_primitive="unverified")
     root = Path(__file__).resolve().parents[1]
-    references = ["julia/TddESCat/src/RevisionPrograms.jl", "tests/julia/v22_generated_methods.jl"]
+    references = ["julia/TddESCat/src/RevisionPrograms.jl", "tests/julia/v22_generated_methods.jl",
+                  "julia/TddESCat/src/RevisionPublication.jl", "tests/julia/v22_revision_publication.jl"]
     recursion = dict(modes=modes, status="requires_independent_method_regression",
                      references={p: digest(root/p) if (root/p).is_file() else None for p in references})
     return dict(grades=dict(equivalent="在给定用途和实测支持上独立复得删项影响或完整反馈",
