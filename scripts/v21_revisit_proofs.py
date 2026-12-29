@@ -141,6 +141,38 @@ def interrupted_revisit(contract, decision, check, event, receipt, decision_at, 
     return "pending", "needs_observation"
 
 
+def _program_port_offer(task, question, action):
+    """Return the issued plan, which may share the primary experiment's command."""
+    from tests.bench.check_real_public import planning_service
+
+    choice = task["choice"]
+    if choice["question"] == question and "goal_ticket_question" not in task:
+        return choice  # Prior to separate goal tickets only a primary offer could be proved.
+    primary = choice["question"]
+    candidates = task.get("candidates", ())
+    plans = [p for p in candidates if p["question"] == question]
+    leaders = [p for p in candidates if p["question"] == primary]
+    served = task["served"]
+    if (task.get("goal_ticket_question") != question or len(plans) != 1 or leaders != [choice]
+            or choice["action"] != action or plans[0]["action"] != action
+            or choice.get("ready") is not True or plans[0].get("ready") is not True
+            or served.count(question) != 1 or served.count(primary) != 1):
+        raise ValueError("Missing or ambiguous program observation ticket")
+    plan = plans[0]
+    service = plan.get("planning_service") or {}
+    ranked = set(task.get("ranking_ready", ()))
+    if (question not in ranked or not ranked <= set(task["ready"])
+            or set(service) != {"linked", "binding"} or service["linked"] is not False
+            or service["binding"] is not False):
+        raise ValueError("Unqualified program observation ticket")
+    group = [p for p in candidates if p["action"] == action and p.get("ready") is True]
+    expected = planning_service(group, choice, ranked)
+    awarded = {p["question"] for p in group if "planning_service" in p} & set(served)
+    if question not in expected or expected != awarded:
+        raise ValueError("Incompatible program observation service")
+    return plan
+
+
 def pending_program_port(contract, decision, check, prediction, event, receipt, decision_at, check_at):
     """Rebuild an experiment caused by competing predicates, without awarding a role.
 
@@ -154,7 +186,7 @@ def pending_program_port(contract, decision, check, prediction, event, receipt, 
     task = decision["task_arbitration"]
     note = decision.get("policy") or {}
     question, action = contract["question"], event["action"]
-    if (task["choice"].get("question") != question or note.get("operation") != "observe_program_binding"
+    if (note.get("operation") != "observe_program_binding"
             or note.get("observes_selection") is not False or "command_role_query" in note
             or contract.get("program_binding") or contract.get("queries") or contract.get("model") is not None):
         return None
@@ -162,16 +194,16 @@ def pending_program_port(contract, decision, check, prediction, event, receipt, 
     observation = status.get("observation_receipt")
     goal = semantic_digest([note["program"], note["origin"], note["step"], "required_port_binding"])
     subject = [goal, note["operation"], [action["id"], action.get("x", -1), action.get("y", -1)]]
-    choice = task["choice"]
+    offer = _program_port_offer(task, question, action)
     if (note.get("status") != "experimental" or note["goal"] != dict(definition=goal, relation="required_program_binding")
             or contract["source"] != "public_goal" or contract["subject"] != subject
             or contract["reason"] != note["operation"] or contract["action"] != action
             or contract["before_ref"] != event["before_ref"] or decision["before_ref"] != event["before_ref"]
             or decision["action"] != action or event["completion"] != "confirmed" or check["event_ref"] != event["event_id"]
             or question != semantic_digest(["public_goal", subject]) or question not in task["served"]
-            or choice.get("control") is not False or choice.get("contrast") is not True
-            or any(choice.get(k) != contract[k] for k in ("source", "subject", "reason", "action"))
-            or choice.get("program_binding_scope") is not None or question in task.get("program_binding_questions", ())
+            or offer.get("control") is not False or offer.get("contrast") is not True
+            or any(offer.get(k) != contract[k] for k in ("source", "subject", "reason", "action"))
+            or offer.get("program_binding_scope") is not None or question in task.get("program_binding_questions", ())
             or any(r["question"] == question for r in check.get("program_binding_observations", ()))
             or prediction["predicted_values"].get("question-"+question) != contract
             or observation is None or status != dict(note, observation_receipt=observation)
