@@ -132,6 +132,137 @@ class PublicArchive(TestCase):
         with self.assertRaises(ValueError):
             archive.PublicArchive(self.dest, sha256(index.read_bytes()).hexdigest()).verify()
 
+    def test_original_codec_has_no_native_library_dependency(self):
+        self.supervision("FINISHED")
+        self.write("plain", b"reader")
+        with patch.object(archive.codecs.ct, "CDLL", side_effect=OSError):
+            reader = self.pack()
+            self.assertEqual(reader.read("plain"), b"reader")
+            attested = reader.verify(public=self.public)
+            attested["source"]["root"]["mode"] = -1
+            self.assertNotEqual(reader.verify()["source"], attested["source"])
+            for name in ("libdeflate", "zstd", "unrecognized"):
+                self.dest = self.base/name
+                with self.assertRaises(ValueError):
+                    self.pack(codec=name)
+                self.assertFalse((self.dest/archive.INDEX).exists())
+
+    def require_library(self, name):
+        try:
+            archive.codecs.ct.CDLL(name)
+        except OSError:
+            self.skipTest("Optional native codec unavailable: " + name)
+
+    def test_libdeflate_archive_uses_ordinary_gzip_including_streaming_fallback(self):
+        self.require_library("libdeflate.so.0")
+        self.supervision("FINISHED")
+        self.write("empty", b"")
+        self.write("exact", os.urandom(2048))
+        self.write("over", os.urandom(2049))
+        with (patch.object(archive.codecs, "GZIP_LIMIT", 2048),
+              patch.object(archive, "write_gzip", wraps=archive.write_gzip) as fallback):
+            self.pack(codec="libdeflate")
+            self.assertEqual(fallback.call_count, 1)
+        index = (self.dest/archive.INDEX).read_bytes()
+        data = (self.dest/archive.DATA).read_bytes()
+        self.assertEqual(json.loads(index)["format"], archive.FORMAT)
+        with patch.object(archive.codecs, "_load", side_effect=AssertionError):
+            reader = archive.PublicArchive(self.dest, sha256(index).hexdigest())
+            for entry in json.loads(index)["entries"]:
+                self.assertNotIn("frames", entry)
+                start = entry["offset"]
+                expected = (self.public/entry["path"]).read_bytes()
+                self.assertEqual(decompress(data[start:start+entry["packed"]]), expected)
+                self.assertEqual(reader.read(entry["path"]), expected)
+            reader.verify(public=reader.restore(self.base/"copy"))
+        with archive.codecs.deflater() as encode:
+            self.assertEqual(decompress(encode(b"closed").tobytes()), b"closed")
+        with self.assertRaises(ValueError):
+            encode(b"closed")
+
+    def test_zstd_exact_frame_sizes_and_independent_members(self):
+        self.require_library("libzstd.so.1")
+        self.supervision("FINISHED")
+        chunk = archive.ZSTD_BLOCK
+        for size in (0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk):
+            self.write(str(size), os.urandom(size))
+        reader = self.pack(codec="zstd")
+        index = json.loads((self.dest/archive.INDEX).read_bytes())
+        self.assertEqual(index["format"], archive.ZSTD_FORMAT)
+        for row in reversed(index["entries"]):
+            name = row["path"]
+            self.assertEqual(len(row["frames"]), max(1, (row["size"] + chunk - 1) // chunk))
+            self.assertEqual(reader.read(name), (self.public/name).read_bytes())
+            self.assertEqual(reader.read(name, digest_only=True), row["sha256"])
+        reader.verify(public=reader.restore(self.base/"copy"))
+        payload = self.dest/archive.PAYLOAD[archive.ZSTD_FORMAT]
+        original = payload.read_bytes()
+        (self.dest/archive.DATA).write_bytes(b"ambiguity")
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            reader.verify()
+        (self.dest/archive.DATA).unlink()
+        for wrong in (original[:-1], original+b"x"):
+            payload.write_bytes(wrong)
+            with self.assertRaises(ValueError):
+                reader.verify()
+        item = next(row for row in index["entries"] if len(row["frames"]) == 3)
+        at = item["offset"]
+        for length in item["frames"]:
+            damaged = bytearray(original)
+            damaged[at + length // 2] ^= 65
+            payload.write_bytes(damaged)
+            with self.assertRaises(ValueError):
+                reader.read(item["path"])
+            with self.assertRaises(ValueError):
+                reader.verify()
+            self.assertEqual(reader.read("0"), b"")
+            at += length
+        with self.assertRaises(ValueError):
+            reader.restore(self.base/"partial")
+        self.assertFalse((self.base/"partial/public").exists())
+
+    def test_zstd_resealed_truncation_splicing_and_lossy_substitutions_are_rejected(self):
+        self.require_library("libzstd.so.1")
+        self.supervision("FINISHED")
+        self.write("z", b"A" * archive.ZSTD_BLOCK + b"B" * 1024)
+        self.pack(codec="zstd")
+        index = self.dest/archive.INDEX
+        manifest = index.read_bytes()
+        payload = self.dest/archive.PAYLOAD[archive.ZSTD_FORMAT]
+        original = payload.read_bytes()
+        last = json.loads(manifest)["entries"][-1]
+        one, two = last["frames"]
+        data = original[last["offset"]:]
+        prefix = original[:last["offset"]]
+        zstd = archive.codecs.Zstd()
+        empty = bytes(zstd.encode(b""))
+
+        def reject(blob, lengths, **edits):
+            changed = json.loads(manifest)
+            changed["entries"][-1].update(frames=lengths, packed=len(blob),
+                                          packed_sha256=sha256(blob).hexdigest(), **edits)
+            changed["bytes"] = len(prefix) + len(blob)
+            payload.write_bytes(prefix + blob)
+            new_index = archive.encode(changed)
+            index.write_bytes(new_index)
+            with self.assertRaises(ValueError):
+                archive.PublicArchive(self.dest, sha256(new_index).hexdigest()).verify()
+
+        for lengths in ([], [one + two], [one, two - 1], [one, True], [one - 1, two + 1],
+                        [one + 1, two - 1], [one, two, 0], [one, two * 100], None):
+            reject(data, lengths)
+        reject(data[:-1], [one, two - 1])
+        reject(data + empty, [one, two + len(empty)])
+        reject(data + empty, [one, two, len(empty)])
+        reject(data[one:] + data[:one], [two, one])
+        reject(data, [one, two], size=last["size"] - 1)
+        reject(data, [one, two], size=last["size"] + 1)
+        other = bytes(zstd.encode(b"C" * 1024))
+        reject(data[:one] + other, [one, len(other)])
+        # A skippable frame has a zero content size but is not an encoded empty file.
+        skipped = b"\x50\x2a\x4d\x18\x00\x00\x00\x00"
+        reject(skipped, [len(skipped)], size=0, sha256=sha256(b"").hexdigest())
+
     def test_fail_closed_on_races_foreign_blobs_symlinks_and_non_regular_files(self):
         self.supervision("FINISHED")
         self.write("checks/a", b"old")
