@@ -234,6 +234,7 @@ class Checks:
             (self.bench, "v22_authority_trial", out/"authority"),
             (self.jl, "v22_kernel"),
             (self.jl, "v22_finite_capabilities"),
+            (self.jl, "v22_finite_payments"),
             (self.jl, "v22_finite_lineage"),
             (self.jl, "v22_finite_feedback"),
             (self.jl, "v22_portfolio", out/"portfolio.json"),

@@ -29,21 +29,15 @@ end
 # Only the region on which the forecasts agree is sent to this reader.
 # Unknown rows remain outside the paid count even on the swapped check.
 function consume!(k,r,proof,reader)
-    selected=sort!([(a,b,c,n) for ((a,b,c),n) in r.counts if a==b])
-    args=(;r.decision,selected)
-    T.call_finite!(k,proof.definition,scope,reader,r.at,r.before,r.command,args,[3];reads=[r.event]) do query
-        agreed=missed=unknown=0
-        for (a,b,c,n) in query.arguments.selected
-            agreed+=n
-            answer=T.execute_finite(proof.program,[a,b,c])
-            if isnothing(answer)
-                unknown+=n
-            else
-                missed+=only(answer[query.selected])*n
-            end
-        end
-        (;agreed,missed,unknown)
-    end
+    selected=filter(pair->first(pair)[1]==first(pair)[2],r.counts)
+    request=(;reader,selected=[3],arguments=(;r.decision))
+    batch=T.apply_finite_counts!(k,proof.definition,scope,r.at,r.before,r.command,[request],selected;reads=[r.event])
+    isempty(batch.uses) && return (;batch.status,value=nothing,receipt=nothing)
+    use=only(batch.uses)
+    use.status==:read || return use
+    # The consumer formats the verified projection after payment.
+    (;use.status,use.receipt,value=(;agreed=sum(values(selected)),missed=only(use.value.counts),
+        unknown=use.value.missing))
 end
 
 function swapped(p,counts)
