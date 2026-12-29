@@ -86,6 +86,36 @@ def verified_payload(descriptor, blob, blocks=None):
     return json.loads(verified_bytes(descriptor, blob, blocks))
 
 
+def decoded_construction_release(release, blob):
+    """Expand a committed cursor owner without mutating the physical manifest."""
+    pending = release.get("pending", {})
+    if "open_construction" not in pending:
+        return release
+    construction = pending["open_construction"]
+    marker = construction["cursors"]
+    if isinstance(marker, list):
+        return release
+    require(isinstance(marker, dict) and set(marker) == {"format", "source", "count"} and
+            marker["format"] == "construction-cursors/v1" and
+            type(marker["count"]) is int and marker["count"] > 0, "Invalid construction cursor directory")
+    source = marker["source"]
+    require(isinstance(source, dict) and source.get("codec") in ("gear-v2", "zlib-gear-v1"),
+            "Unknown construction cursor codec")
+    fields = {"codec", "bytes", "sha256", "chunks"}
+    if source["codec"] == "gear-v2":
+        fields.add("raw_chunks")
+        raw = source.get("raw_chunks")
+        require(isinstance(raw, list) and raw and all(type(i) is int for i in raw) and raw == sorted(set(raw)),
+                "Invalid raw construction cursor chunks")
+    require(set(source) == fields and type(source["bytes"]) is int and source["bytes"] > 0 and
+            isinstance(source["chunks"], list) and source["chunks"], "Invalid construction cursor owner")
+    rows = verified_payload(source, blob)
+    require(isinstance(rows, list) and len(rows) == marker["count"] and
+            all(isinstance(row, dict) and "id" in row and "execution" in row for row in rows),
+            "Changed construction cursor rows")
+    return dict(release, pending=dict(pending, open_construction=dict(construction, cursors=rows)))
+
+
 def decoded_document(descriptor, blob):
     """Policy inputs are whole graphs. Page columns and sparse replacements do not apply."""
     require(isinstance(descriptor, dict) and descriptor.get("codec") in ("gear-v2", "zlib-gear-v1")
