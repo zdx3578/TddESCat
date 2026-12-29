@@ -88,3 +88,83 @@ class Review(unittest.TestCase):
         report["build"] = "solver"
         add_evidence(report, 0, (1,), ["intervention"], public=dict(build="solver"))
         self.assertEqual(report["items"][0]["observed"]["intervention"], 1)
+
+
+class GeneratedIntervention(unittest.TestCase):
+    def test_scheduled_pair_and_empty_windows_rebuilt_from_http(self):
+        """A generated experiment can be the only pair in a public50 collection.
+
+        Fixtures replace the solved trajectories and the HTTP transport,
+        retaining the real schedule, grouping, summaries and wire rereader.
+        """
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import numpy as np
+        from scripts import v22_forks
+        from scripts.v22_generated_routes import paired_request
+        from tests.bench import v22_fork_review
+
+        games = ["example", *(f"g{i}" for i in range(24))]
+        launch = dict(games=games, budget=50, commit="fixture")
+        rows = [dict(game=g, receipts=dict(plans=0)) for g in games]
+        options = dict(bootstrap_seed=3, bootstrap_replicates=10)
+        initial = observation(data())
+        history = [dict(action=RESET, command="c1", event="reset", response=initial),
+                   dict(action=(1, -1, -1), command="c2", decision="d", step=1, prefix="p",
+                        response=observation(data(1)))]
+        selected = [1, -1, -1]
+        other = [5, -1, -1]
+        effect = dict(members=[[0, 0]], value=9, phase=0, guards=[[1, 1, 8]])
+        offer = dict(kind="experiment", command=selected, effect=effect, scope="s", proof="v")
+        issue = dict(offer=offer, selected=selected, before="reset", without=other, served=True, changed=True)
+        event = dict(command_ref="c2", dispatch=dict(decision_sha256="d"))
+        predictions = {tuple(selected): {"goal": effect}, tuple(other): {}}
+        task = paired_request(event, issue, np.asarray(initial["frame"][-1]), predictions, 1, "p")
+
+        def selected_rows(folder, seal, row):
+            active = row["game"] == "example"
+            reader = SimpleNamespace(issued=[True], scheduled=[task] if active else [])
+            return folder/row["game"], SimpleNamespace(route_review=reader, pairs=[], uses=[])
+
+        def capture(base, game, prefix, action, path, seal):
+            self.assertEqual((game, prefix), ("example", history[:1]))
+            side = path.parent.name
+            card = side+"-card"
+            echo = action[0]
+            records = [request("scorecard/open"), exchange({"card_id": card}),
+                       request("cmd/RESET", game_id=game, card_id=card), exchange(dict(data(), guid=side)),
+                       request("cmd/ACTION"+str(echo), game_id=game, guid=side), exchange(dict(data(echo), guid=side)),
+                       request("scorecard/close", card_id=card), exchange({})]
+            with gzip.open(path, "wt") as out:
+                for row in records:
+                    if "seal" in row:
+                        row["seal"] = seal
+                    out.write(json.dumps(row)+"\n")
+
+        with TemporaryDirectory() as folder:
+            root, source = Path(folder), Path(folder)/"source"
+            ctx = SimpleNamespace(bundle=None, output=root, games=games, config=dict(stages=options), jobs=1)
+            with patch.object(v22_forks, "original", return_value=(source, launch, rows)), \
+                    patch.object(v22_forks, "select", side_effect=selected_rows), \
+                    patch.object(v22_forks, "timeline", return_value=history), \
+                    patch.object(v22_forks, "capture_arm", side_effect=capture), \
+                    patch.object(v22_forks, "official", side_effect=lambda *a: nullcontext(None)):
+                result = v22_forks.intervention(ctx, source)
+            status = dict(summary=json.loads(json.dumps(result)))
+            with patch.object(v22_fork_review, "select", side_effect=selected_rows), \
+                    patch.object(v22_fork_review, "timeline", return_value=history):
+                verified = v22_fork_review.review(root, status, source, launch, rows, options)
+                report = verified["generated_route"]
+                self.assertEqual((result["planned"], result["exercised"]), (0, False))
+                self.assertEqual((report["counts"]["planned"], report["extra_arms"]), (1, 2))
+                self.assertEqual(len(report["by_game"]), 25)
+                self.assertEqual(report["by_mode"]["changed"]["guard_visits"], 2)
+                self.assertTrue(report["exercised"])
+                self.assertEqual(report["by_kind"]["experiment"]["comparable"], 1)
+                self.assertEqual(report["by_kind"]["prepare"]["planned"], 0)
+                wire = root/"example"/"generated"/"selected"/"0.jsonl.gz"
+                wire.write_bytes((wire.parent.parent/"alternative"/wire.name).read_bytes())
+                with self.assertRaises(ValueError):
+                    v22_fork_review.review(root, status, source, launch, rows, options)

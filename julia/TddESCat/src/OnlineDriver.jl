@@ -4,8 +4,11 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+import ..TddESCat
+using ..TddESCat: GeneratedRoutes
+using ..TddESCat: freeze_generated_methods
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
-using ..TddESCat: GeneratedReads, freeze_generated_reads
+using ..TddESCat: GeneratedReads, freeze_generated_reads, generated_prediction_pair, freeze_portfolio
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
@@ -44,7 +47,7 @@ using ..TddESCat: ENDPOINT_HISTORY_VERSION, PREFIX_HISTORY_VERSION, register_cli
     experiment_entry, experiment_event, failure_retry!, family_control, finalize_learning!, finish_startup!,
     frame_key, freeze_circuit_prediction, freeze_construction_use_lineage, freeze_control_use,
     CONFIRMATION_SOURCE_VERSION, SCOPED_USE_VERSION, freeze_scoped_uses, attach_scoped_history!, finalize_scoped_uses!,
-    UNCLAIMED_VERSION, pending_observations, member_forecast, member_reads, frontier_forecast, frontier_reads, freeze_exact_response,
+    UNCLAIMED_VERSION, OBSERVATION_SERVICE_VERSION, pending_observations, served_observations, member_forecast, member_reads, frontier_forecast, frontier_reads, freeze_exact_response,
     freeze_control_uses, freeze_spatial_replications!, freeze_effect_choice_adoptions, freeze_effect_values!, freeze_history_prediction,
     freeze_parent_predictions, freeze_policy_inputs, freeze_prefix_responses, freeze_program_probe,
     freeze_action_opportunities, freeze_question_contracts, freeze_residual_omissions, frontier_preparation, frontier_preparation_reads,
@@ -395,11 +398,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     discovery=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION ?
         GeneratedReads.History() : nothing
     position_cache=Ref{Any}(nothing)
+    generated_enabled=!isnothing(discovery)
+    generated_routes=isnothing(restored) ? GeneratedRoutes.Memory() :
+        get(restored.state,:generated_routes,GeneratedRoutes.Memory())
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
     current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
-        common_control,numeric_history_version=NUMERIC_HISTORY_VERSION,
+        common_control,generated_routes,numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
         confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
@@ -880,7 +886,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         empty_followups=object_probes && relation_tasks ? Set{PublicActionKey}() : nothing
         interventions = if object_probes
             intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
-                explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
+                explore=!frozen,goal_learning=relation_goals,confirmed_count=count,adaptive=generated_enabled,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view,empty_followups)
         elseif !frozen && services.allow.primitive
@@ -1040,8 +1046,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
         observe_omissions=relation_tasks && get(session_contract,"unclaimed_version",0) in 1:UNCLAIMED_VERSION
+        observation_services=observe_omissions && get(session_contract,"observation_service_version",0)===OBSERVATION_SERVICE_VERSION ?
+            Dict{NTuple{3,Int},Vector{NamedTuple}}() : nothing
         observation_readers=observe_omissions ? pending_observations(knowledge.dependencies,obs,rec.before_ref;
-            rebind=get(session_contract,"unclaimed_version",0)>=4) : ()
+            rebind=get(session_contract,"unclaimed_version",0)>=4,services=observation_services) : ()
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
             residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation,
             observation_readers) : ()
@@ -1139,6 +1147,15 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             GeneratedReads.refresh!(discovery,knowledge,obs,rec.before_ref)
         end
         arbitration_phase!("effect_invention")
+        generated=if generated_enabled
+            commands=[action_key(r.action) for r in decision.ranked]
+            GeneratedRoutes.align!(generated_routes,discovery.anchor)
+            forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
+            needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()
+            GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;
+                invalid=knowledge.dependencies.invalid,observations=discovery.samples)
+        end
+        generated_offers=isnothing(generated) ? () : generated.offers
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
                 admitted_only=get(session_contract,"phase_branch_version",0) in (1,2),
@@ -1165,7 +1182,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             finite_route=action_comparison && compact_version==2,action_tradeoffs=action_comparison_version>=2,
             protect_opportunities=action_comparison && action_comparison_version==3,remaining_actions=remaining,
             joint_service=!frozen && revision_service_version>=3,
-            control_collection,construction_offers,effect_offers,window_history,preservation,preservation_feedback_version,
+            control_collection,construction_offers,effect_offers,generated_offers,window_history,preservation,preservation_feedback_version,
             service_projection=isnothing(endpoint_projections) ? nothing : NativeActionCategory.projection,
             control_routing,revisits,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
@@ -1199,6 +1216,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("prediction")
         prediction_started = time_ns()
         selected = arbitration.choice
+        generated_record=isnothing(generated) ? nothing : GeneratedRoutes.freeze(generated,arbitration;
+            lookup=extra->TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,extra))
         if !isnothing(comparison) && selected.action != comparison.action
             comparison = nothing
         end
@@ -1317,6 +1336,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
+        isnothing(generated_record) || union!(plan_reads,generated_record.reads)
         effect_cursor=goal_selected ? get(arbitration.goal_offer,:effect_cursor,nothing) : nothing
         if !isnothing(effect_cursor)
             for model in knowledge.active
@@ -1591,6 +1611,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        isnothing(generated_record) || (decision_record["generated_route"]=generated_record)
         isnothing(task_review) || (decision_record["controller_review"]=task_review)
         if !isnothing(role_admission)
             decision_record["operational_domain"]=freeze_response_domain(role_admission,decision.ranked)
@@ -1721,6 +1742,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !isnothing(reader)
                 decision_record["generated_read_version"]=reader.version
                 decision_record["generated_reads"]=reader
+                if get(session_contract,"scoped_use_version",0)==6
+                    forecasts=generated_prediction_pair(discovery,rec.before_ref,item.action)
+                    decision_record["capability"]=freeze_portfolio(knowledge,last(obs.frames),rec.before_ref,item.action,
+                        rec.next_sequence,forecasts,reader.reads)
+                end
             end
         end
         member_version=get(session_contract,"unclaimed_version",0)
@@ -1761,10 +1787,16 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         isnothing(research) || (decision_record["regulation_research"]=research)
         if observe_omissions
-            passive=findfirst(p->p.mode!="repeat" && p.action==item.action,observation_readers)
-            isnothing(passive) || (decision_record["observation_forecast"]=observation_readers[passive])
+            if isnothing(observation_services)
+                forecasts=[p for p in observation_readers if p.mode!="repeat" && p.action==item.action]
+                isempty(forecasts) || (decision_record["observation_forecast"]=only(forecasts))
+            else
+                forecasts=served_observations(knowledge.dependencies,obs,item.action,rec.before_ref,contracts,
+                    observation_services;rebind=member_version>=4)
+                isempty(forecasts) || (decision_record["observation_forecast"]=forecasts)
+            end
         end
-        if !isempty(contracts)
+        if !isempty(contracts) || haskey(decision_record,"capability") || haskey(decision_record,"observation_forecast")
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
                     "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
@@ -1823,7 +1855,11 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if haskey(decision_record,"observation_forecast")
                 outlook=decision_record["observation_forecast"]
                 prediction.payload["predicted_values"]["observation_forecast"]=outlook
-                union!(prediction.payload["event_reads"],outlook.events)
+                for reader in (outlook isa AbstractVector ? outlook : (outlook,))
+                    union!(prediction.payload["event_reads"],reader.events)
+                    role=get(reader,:role_rebinding,nothing)
+                    isnothing(role) || union!(prediction.payload["event_reads"],role.events)
+                end
             end
             for c in contracts
                 if hasproperty(c,:observation_probe)
@@ -1896,6 +1932,12 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                         prediction.payload["predicted_values"]["meter-"*m.id]=m
                     end
                 end
+            end
+            if haskey(decision_record,"capability")
+                cap=decision_record["capability"]
+                union!(prediction.payload["event_reads"],cap.reads,cap.proof.sources)
+                prediction.payload["predicted_values"]["capability"]=(;cap.seal,cap.selected,
+                    edits=isnothing(cap.selected) ? nothing : cap.edits[cap.selected])
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
@@ -2248,6 +2290,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 primary=hasproperty(selected,:effect_probe),served=any(c->hasproperty(c,:effect_probe),contracts))
         end
         finalize_scoped_uses!(decision_record,knowledge.dependencies;memory=adjacent_memory)
+        if !frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION &&
+                !haskey(decision_record,"isolated_probe")
+            methods=freeze_generated_methods(knowledge,last(obs.frames),rec.before_ref,
+                action_key(item.action),rec.next_sequence;decision_record)
+            decision_record["generated_methods"]=methods
+            isnothing(prediction) || union!(prediction.payload["event_reads"],methods.reads)
+        end
         bind_self_forecast!(decision_record,session_contract,rec.store,epoch.parent,state,obs)
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)
@@ -2289,7 +2338,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         execution_stage!("pre_dispatch_checkpoint")
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
-            frozen,commit=commit_intervention)
+            frozen,commit=commit_intervention,discovery)
         isnothing(settled) && break
         if hasproperty(settled,:withdrawal)
             (;continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,pending_policy,

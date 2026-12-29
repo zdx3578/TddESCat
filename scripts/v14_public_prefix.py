@@ -164,7 +164,7 @@ class VerifiedRevisionHeader(dict):
     """Both meaning digests were verified. No editable meaning tree is attached."""
 
 
-def _ordered_meaning_digest(meaning, columns, encoded, canonical):
+def _ordered_meaning_digest(meaning, columns, encoded, canonical, *, conditions=None):
     # Stream the exact canonical JSON of one meaning. Validate ordinals and
     # first-use ordering before this pass. Bound the temporary join size.
     proof = hashlib.sha256(b"{")
@@ -173,6 +173,9 @@ def _ordered_meaning_digest(meaning, columns, encoded, canonical):
             proof.update(b",")
         proof.update(canonical(name))
         proof.update(b":")
+        if name == "conditions" and conditions is not None:
+            proof.update(conditions)
+            continue
         if name != "numeric":
             proof.update(canonical(meaning[name]))
             continue
@@ -189,6 +192,90 @@ def _ordered_meaning_digest(meaning, columns, encoded, canonical):
         proof.update(b"]")
     proof.update(b"}")
     return proof.hexdigest()
+
+
+def _revision_slots(words, limit, remaining):
+    if not isinstance(words, list):
+        raise ValueError("Expected revision runs")
+    slots = []
+    continued = False
+    for word in words:
+        if type(word) is not int:
+            raise ValueError("Invalid revision run")
+        if word > 0:
+            if word > limit or (slots and slots[-1]+1 == word) or len(slots) >= remaining:
+                raise ValueError("Invalid revision slot")
+            slots.append(word)
+            continued = False
+        else:
+            if not slots or continued or word == 0 or slots[-1]-word > limit or len(slots)-word > remaining:
+                raise ValueError("Invalid revision run length")
+            slots.extend(range(slots[-1]+1, slots[-1]-word+1))
+            continued = True
+    return slots
+
+
+def _revision_ordinal(index, used, limit):
+    if type(index) is not int or not 1 <= index <= min(used+1, limit):
+        raise ValueError("Invalid revision column reference")
+    return max(used, index)
+
+
+def restore_revision_columns(check):
+    """Read v2 as a v1 view. No semantic validation is skipped on the expanded view."""
+    table = check.get("revision_terms")
+    if not isinstance(table, dict) or table.get("format") != "mechanism-numeric-terms/v2":
+        return check
+    if (set(table) != {"format", "count", "terms", "columns", "conditions"}
+            or type(table["count"]) is not int or table["count"] < 8 * 2048
+            or not isinstance(table["terms"], list) or not 0 < 2 * len(table["terms"]) <= table["count"]
+            or not isinstance(table["columns"], list) or not isinstance(table["conditions"], list)):
+        raise ValueError("Invalid revision column table")
+
+    remaining = table["count"]
+    columns = []
+    seen = set()
+    for words in table["columns"]:
+        slots = _revision_slots(words, len(table["terms"]), remaining)
+        # Runs have exactly one canonical coding, so test the shorter sequences.
+        key = tuple(words)
+        if key in seen:
+            raise ValueError("Duplicate revision column")
+        seen.add(key)
+        remaining -= len(slots)
+        columns.append(slots)
+    conditions = table["conditions"]
+    if (any(not isinstance(c, list) for c in conditions)
+            or len({json.dumps(c, allow_nan=False) for c in conditions}) != len(conditions)):
+        raise ValueError("Invalid or duplicate revision conditions")
+
+    remaining = table["count"]
+    used_columns = used_conditions = 0
+    rows = []
+    for row in check["revisions"]:
+        output = dict(row)
+        for name in ("parent_meaning", "replacement_meaning"):
+            meaning = row[name]
+            index = meaning.get("conditions")
+            used_conditions = _revision_ordinal(index, used_conditions, len(conditions))
+            ref = meaning.get("numeric")
+            if not isinstance(ref, dict) or set(ref) != {"columns"} or not isinstance(ref["columns"], list):
+                raise ValueError("Missing revision column references")
+            slots = []
+            for k in ref["columns"]:
+                used_columns = _revision_ordinal(k, used_columns, len(columns))
+                remaining -= len(columns[k-1])
+                if remaining < 0:
+                    raise ValueError("Excess revision occurrences")
+                slots.append(columns[k-1])
+            # The read-only window writer can share both. Independent editable
+            # trees are detached below when a full meaning is actually retained.
+            output[name] = dict(meaning, numeric=dict(slots=slots), conditions=conditions[index-1])
+        rows.append(output)
+    if remaining or used_columns != len(columns) or used_conditions != len(conditions):
+        raise ValueError("Missing or unused revision columns")
+    catalog = dict(format="mechanism-numeric-terms/v1", count=table["count"], terms=table["terms"])
+    return dict(check, revisions=rows, revision_terms=catalog)
 
 
 def expand_revision_terms(check, *, revision_headers=False):
@@ -208,7 +295,8 @@ def expand_revision_terms(check, *, revision_headers=False):
     def canonical(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
-    table = check["revision_terms"]
+    source = restore_revision_columns(check)
+    table = source["revision_terms"]
     if (not isinstance(table, dict) or set(table) != {"format", "count", "terms"}
             or table["format"] != "mechanism-numeric-terms/v1" or type(table["count"]) is not int
             or table["count"] <= 2048 or not isinstance(table["terms"], list)
@@ -222,7 +310,11 @@ def expand_revision_terms(check, *, revision_headers=False):
         raise ValueError("Invalid or duplicate numeric revision term")
     used = total = 0
     revisions = []
-    for row in check["revisions"]:
+    # A v2 column has exactly one immutable ordinal in this validated
+    # receipt. No witness or result is shared between distinct receipts.
+    packed = source is not check
+    seen_columns, conditions, meanings = set(), {}, {}
+    for index, row in enumerate(source["revisions"]):
         omit = revision_headers and not row.get("refuted_queries")
         restored = VerifiedRevisionHeader(row) if omit else dict(row)
         for side in ("parent", "replacement"):
@@ -232,21 +324,45 @@ def expand_revision_terms(check, *, revision_headers=False):
             if not isinstance(ref, dict) or set(ref) != {"slots"} or not isinstance(ref["slots"], list):
                 raise ValueError("Missing numeric revision slots")
             columns = ref["slots"]
-            for slots in columns:
+            if packed:
+                original = check["revisions"][index][field]
+            for position, slots in enumerate(columns):
                 if not isinstance(slots, list):
                     raise ValueError("Expected an ordered revision column")
                 total += len(slots)
+                if packed:
+                    ordinal = original["numeric"]["columns"][position]
+                    # First-use bounds only grow. A repeated reference has
+                    # already passed the stricter bounds at its first use.
+                    if ordinal in seen_columns:
+                        continue
+                    seen_columns.add(ordinal)
                 for slot in slots:
                     if type(slot) is not int or not 1 <= slot <= len(terms) or slot > used + 1:
                         raise ValueError("Invalid numeric revision ordinal")
                     if slot > used:
                         used = slot
-            if omit:
+            if omit and packed:
+                # Include every field of the compressed meaning, including
+                # ordered columns and conditions. The digest is still over
+                # the complete original JSON, and compared on every side.
+                key = canonical(original)
+                if key not in meanings:
+                    number = original["conditions"]
+                    if number not in conditions:
+                        conditions[number] = canonical(meaning["conditions"])
+                    meanings[key] = _ordered_meaning_digest(
+                        meaning, columns, encoded, canonical, conditions=conditions[number])
+                digest = meanings[key]
+                del restored[field]
+            elif omit:
                 digest = _ordered_meaning_digest(meaning, columns, encoded, canonical)
                 del restored[field]
             else:
                 numeric = [[_copy_json_tree(terms[k - 1]) for k in slots] for slots in columns]
                 restored[field] = dict(meaning, numeric=numeric)
+                if source is not check:
+                    restored[field]["conditions"] = _copy_json_tree(meaning["conditions"])
                 digest = hashlib.sha256(canonical(restored[field])).hexdigest()
             if digest != row[side + "_semantics"]:
                 raise ValueError("Numeric revision meaning changed")

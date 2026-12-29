@@ -161,6 +161,20 @@ end
     @test result.meaning.numeric[2].slots!==result.meaning.numeric[3].slots
     @test result.meaning.numeric[2].slots==result.meaning.numeric[3].slots
     @test collect.(result.meaning.numeric)==[b,c,a]
+    @test work.slot_reuses==length(b)
+    @test length(work.public_ids)==length(work.expressions)
+    # Private ranking belongs to the comparison. A new public table can
+    # begin from a different column and supply its own numbering.
+    other_syntax=T.RevisionSyntax()
+    published=T.revision_evidence!(other_syntax,changed,nothing,work)
+    @test other_syntax.terms==a
+    @test published.meaning.numeric[1].slots==collect(eachindex(a))
+    @test collect.(published.meaning.numeric)==[a,c,b]
+    @test published.digest==swapped.digest
+    @test syntax.terms[1:length(b)]==b && collect.(result.meaning.numeric)==[b,c,a]
+    again=T.revision_evidence!(syntax,meaning,nothing,work)
+    @test T.JSON.json(again.meaning)==T.JSON.json(result.meaning)
+    @test again.digest==result.digest
     empty!(first.claims)
     @test isempty(T.revision_reading!(work,first))
     @test T.revision_reading!(work,rebound)===c
@@ -326,5 +340,37 @@ end
     push!(alt.alternatives[2],role)
     @test isnothing(T.ranking_guard_leaves!(T.relation_leaf_cache(),withrole).role)
     @test previous.role===role
+end
+end
+
+module V22RevisionEncoding
+using Test,TddESCat
+const T=TddESCat
+
+@testset "修订的字段原文保持异构槽位、转义与空数值列" begin
+    work=T.RevisionReadings()
+    shared=T.ScalarFrontier()
+    push!(shared.order,"真")
+    empty_terms=T.revision_reading!(work,shared)
+    empty_text=T.revision_version_column!(work,empty_terms)
+    @test T.JSON.json(empty_text)=="[]"
+    prior=nothing
+    for i in 1:4
+        for j in 1:300
+            term=T.ScalarProgram(big(13)^j,(string(i),"折\n\t\"\\"))
+            shared.claims[term,(("图像",j),)]=(;answers=Dict("真"=>:positive))
+        end
+        terms=T.revision_reading!(work,shared)
+        text=T.revision_version_column!(work,terms)
+        @test T.JSON.json(text)==T.JSON.json(T.numeric_meaning(shared))
+        @test length(work.term_text)==length(work.expressions)==300i
+        fields=Any["机制",[(;label=:符号,items=["转义\n\t"])],false,true,["scope"],
+            (["真"],text,String[]),(["\""],empty_text,[""]),(["新"],text,["读数"])]
+        @test T.revision_digest!(T.revision_version_json,work,fields)==T.content_hash(T.JSON.json(fields))
+        @test String(copy(work.scratch))==T.JSON.json(fields)
+        isnothing(prior) || @test T.JSON.json(T.revision_version_column!(work,prior))==T.JSON.json(prior)
+        prior=terms
+    end
+    @test T.JSON.json(T.revision_version_column!(work,copy(prior)))==T.JSON.json(prior)
 end
 end

@@ -752,7 +752,7 @@ class GeneratedReadAudit:
         excluded = not 1 <= command[0] <= 6 or "isolated_probe" in decision
         if excluded or issue is None:
             require(issue is None and result is None and "generated_read_version" not in decision and
-                    (excluded or version < 57), "missing or prohibited generated read")
+                    (excluded or (not self.strict_regions and version < 57)), "missing or prohibited generated read")
             # An isolated probe earns no use. Its actual, continuous public
             # action still belongs to the same trial archive.
             if boundary == "isolated_probe" and 1 <= command[0] <= 6:
@@ -832,7 +832,8 @@ class GeneratedReadAudit:
         self.predictions = predictions
         require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
         for field, expected_value in expected.items():
-            require(result[field] == expected_value, "incorrect discovery " + field)
+            same = digest(result[field]) == digest(expected_value) if field == "region" else result[field] == expected_value
+            require(same, "incorrect discovery " + field)
         counts.update(checked=1, settled=int(active), boundary=int(not active), waiting=result["waiting"])
         counts.update({k: len(result[k]) for k in ("uses", "failures", "repairs", "omissions", "candidates")})
         counts.update(u["status"] for u in result["uses"])

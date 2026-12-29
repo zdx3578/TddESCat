@@ -231,7 +231,7 @@ class ProofEffects:
         self.offered_revisions = defaultdict(list)
         self.lengths = defaultdict(set)
         self.seen = set()
-        self.enabled = self.session.get("scoped_use_version") == 5 and not self.session["frozen"]
+        self.enabled = self.session.get("scoped_use_version") in (5, 6) and not self.session["frozen"]
         self.publication = None
         self.result = None
 

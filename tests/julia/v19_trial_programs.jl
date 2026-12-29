@@ -47,3 +47,41 @@ using Test,TddESCat
     @test isnothing(T.trial_consensus!(T.TrialProgramCache(),f,state(nothing,1),2,nothing,"g"))
     @test T.trial_consensus!(T.TrialProgramCache(),f,state(nothing,1),2,nothing,"other")==2
 end
+
+@testset "同一历史的独立守卫、未知输入、反例及校准在所属范围内分别核实" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    f.order=["a","b"]
+    f.rows["a"]=(;reads=["p","a"],guard_input=(instance="p",meters=()))
+    f.rows["b"]=(;reads=["a","b"],guard_input=(instance="p",meters=()))
+    shared=T.NumericHistory(Dict("a"=>:positive,"b"=>:unresolved),false)
+    one,three=T.ScalarProgram(0),T.ScalarProgram(T.scalar_constant(3))
+    f.claims[(one,())]=(;answers=copy(shared),contrast_only=2)
+    f.claims[(one,(("x",1),))]=(;answers=copy(shared))
+    f.claims[(three,(("y",2),))]=(;answers=copy(shared),cover_only=true,numeric_cover=(literals=(),))
+    cache=T.TrialProgramCache()
+    state=(features=Dict("y"=>2),slots=Dict{String,Int}())
+    @test T.trial_consensus!(cache,f,state,2,nothing,"p")==3
+    @test isnothing(T.trial_consensus!(cache,f,state,3,nothing,"p"))
+    @test isnothing(T.trial_consensus!(cache,f,state,2,nothing,"other"))
+    for x in (nothing,1,2,3), a in (nothing,0,1), b in (nothing,1,2), instance in ("p","other")
+        features=Dict{String,Int}()
+        isnothing(a) || (features["x"]=a)
+        isnothing(b) || (features["y"]=b)
+        s=(;features,state.slots)
+        @test T.trial_consensus!(cache,f,s,x,nothing,instance)===
+            T.numeric_consensus(T.numeric_successors(f,s,x;instance))
+    end
+    answers=f.claims[(one,())].answers
+    peer=f.claims[(three,(("y",2),))].answers
+    blocks=T.NumericReadBlocks()
+    @test T.numeric_read_prefix!(blocks,f,answers,false)==("p","a")
+    @test T.numeric_read_prefix!(blocks,f,peer,true)==("p","a","b")
+    @test length(blocks.omissions)==1
+    answers["b"]=:positive
+    @test T.numeric_read_prefix!(blocks,f,answers,false)==("p","a","b")
+    @test T.numeric_read_prefix!(blocks,f,peer,false)==("p","a")
+    peer["b"]=:counterexample
+    @test isnothing(T.trial_consensus!(T.TrialProgramCache(),f,state,2,nothing,"p"))
+    @test !T.valid_numeric_claim(f,f.claims[(three,(("y",2),))])
+end

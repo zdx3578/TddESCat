@@ -14,7 +14,8 @@ from tests.bench.v22_object_closure import reference
 
 def replay(public):
     start = monotonic()
-    ledger = Receipts()
+    from scripts.v22_phase_contract import public_contract
+    ledger = Receipts(strict_regions=public_contract(public))
     monitor = GoalEffects(public, 5)
 
     def collect(*args):

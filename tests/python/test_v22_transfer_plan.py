@@ -79,6 +79,51 @@ class RolePlan(unittest.TestCase):
             ticket[path.name] = file_digest(path)
             self.assertRaisesRegex(ValueError, "misassigned", checked, root, ticket)
 
+    def test_capability_index_replays_the_signed_last_frame(self):
+        import gzip
+        from scripts import v22_capabilities as index
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ticket = make(root)
+            plan = checked(root, ticket)
+            actual = {(6, 2, 0): [[0, 0, 2, 2, 0, 0]], (6, 1, 0): [[0, 0, 7, 7, 0, 0]]}
+            scope = settle(plan, plan.commitment, actual)
+            before = dict(action=[0, -1, -1], response=dict(frame=[plan.request["frame"]]))
+            schedule = dict(prefix=index.digest([before]), commands=plan.request["commands"],
+                            generated=ticket, scope=plan.commitment)
+
+            def save(name, data):
+                (root/name).write_text(json.dumps(data))
+                return file_digest(root/name)
+
+            save("manifest.json", dict(verifier=dict(benchmarks={"v22_transfer_plan.jl": "bound"})))
+            summary = dict(plan=save("plan.json", schedule), verified_prefix=2, confirmed=2, scope=scope)
+
+            def replay():
+                arms = []
+                for i, (command, frame) in enumerate(actual.items(), 1):
+                    path = root/f"trial-{i:03d}.jsonl.gz"
+                    events = []
+                    for step, (cmd, reply) in enumerate(((before["action"], before["response"]),
+                                                         (list(command), dict(frame=[plan.request["frame"], frame])))):
+                        t = dict(step=step, source="PublicSDK", arm=path.name, seal=summary["plan"],
+                                 game="sample", command=cmd)
+                        events.extend([dict(ticket=t, sent_ns=3), dict(reply=reply, received_ns=5,
+                                                                      digest=index.digest(reply))])
+                    path.write_bytes(gzip.compress(b"\n".join(json.dumps(e).encode() for e in events)))
+                    arms.append(dict(arm=path.name, sha256=file_digest(path), status="aligned", verified=1,
+                                     receipt=events[-1]["digest"]))
+                save("outcomes.json", dict(answers=[[], []], trials=arms, scope=scope))
+                output = {}
+                index.interventions(root, "refine", summary, lambda *a, **kw: output.update(kw))
+                return output["role_scope"]
+
+            self.assertEqual(replay(), index.digest(scope))
+            actual[(6, 2, 0)][0][2] = 7
+            with self.assertRaisesRegex(ValueError, "changed role scope"):
+                replay()
+
     def test_component_edges_and_hash_control_are_signed_before_settlement(self):
         from scripts.v22_partial_roles import compile_roles, partitions
         with TemporaryDirectory() as directory:

@@ -4,6 +4,77 @@ from scripts.v19_action_category import action_category, category_report, checke
 
 
 class ActionCategoryTests(unittest.TestCase):
+    def test_policy_absence_reopens_both_originals_before_every_use(self):
+        from hashlib import sha256
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v14_public_validation import empty_policy_source, prior_policy_input
+
+        def unexpected(_):
+            self.fail("Unneeded full decision decode")
+
+        for record in ({}, {"policy": None}):
+            with self.subTest(record=record), TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root/"events/e.json"
+                decision = root/"decisions/c.json"
+                source.parent.mkdir()
+                decision.parent.mkdir()
+                raw = json.dumps(record).encode()
+                decision.write_bytes(raw)
+                digest = sha256(raw).hexdigest()
+                previous = dict(event_id="e", command_ref="c", action=dict(id=6),
+                                dispatch=dict(decision_sha256=digest))
+                event_bytes = json.dumps(previous).encode()
+                source.write_bytes(event_bytes)
+                event_digest = sha256(event_bytes).hexdigest()
+                absence = empty_policy_source(previous, record, digest)
+
+                def confirmed(event=previous, sha=event_digest):
+                    return prior_policy_input(root, event, absence, lambda _: (event, {}),
+                                              unexpected, descriptor_sha256=sha)
+
+                self.assertEqual(confirmed(), {})
+                # Even a cached receipt for the same key cannot authorize changed bytes.
+                for path, original in ((source, event_bytes), (decision, raw)):
+                    for invalid in (b"", original+b" ", b"{", b'{"policy":{"goal_plan":{"rank":1}}}'):
+                        path.write_bytes(invalid)
+                        self.assertRaisesRegex(ValueError, "Prior goal source", confirmed)
+                    path.unlink()
+                    self.assertRaises(FileNotFoundError, confirmed)
+                    swapped = path.with_suffix(".other")
+                    swapped.write_bytes(original)
+                    path.symlink_to(swapped)
+                    self.assertRaises(OSError, confirmed)
+                    path.unlink()
+                    path.write_bytes(original)
+                    self.assertEqual(confirmed(), {})
+
+                altered = dict(previous, dispatch=dict(decision_sha256="1"*64))
+                changed = json.dumps(altered).encode()
+                source.write_bytes(changed)
+                self.assertRaisesRegex(ValueError, "Prior goal source", confirmed, altered, sha256(changed).hexdigest())
+                legacy = dict(previous)
+                del legacy["dispatch"]
+                source.write_bytes(json.dumps(legacy).encode())
+                self.assertEqual(confirmed(legacy, sha256(source.read_bytes()).hexdigest()), {})
+                # RESET severs the predecessor regardless of a cached prior fact.
+                source.unlink()
+                decision.unlink()
+                self.assertEqual(confirmed(dict(previous, action=dict(id=0))), {})
+
+    def test_previous_goal_validation_is_unchanged_for_missing_or_null_policy(self):
+        from scripts.v14_control_qualification import checked_goal_recheck
+
+        for prior in ({}, dict(policy=None)):
+            self.assertIsNone(checked_goal_recheck({}, {}, {}, {}, prior, {}))
+            for invalid in (dict(public_goal_recheck={}), dict(policy=dict(prepared_goal="changed")),
+                            dict(task_arbitration=dict(candidates=[dict(goal_continuation=True)]))):
+                self.assertRaisesRegex(ValueError, "no original confirmed preparation",
+                                       checked_goal_recheck, invalid, {}, {}, {}, prior, {})
+
+
     def test_policy_absence_is_bound_to_one_confirmed_decision(self):
         from hashlib import sha256
         from pathlib import Path

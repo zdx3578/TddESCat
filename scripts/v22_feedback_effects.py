@@ -19,12 +19,14 @@ from scripts.v14_public_diagnosis_audit import (
 )
 from scripts.v14_public_prefix import (
     checked_payment_index, checked_payment_seal, confirmed_public_response, continuous_history, ordered_event_paths,
-    public_blob, read_public_file,
+    expand_effect_question_lists, public_blob, read_public_file,
 )
 from scripts.v14_public_windows import history_contract
+from scripts.v21_dispatch_contract import raw_measurement
 from scripts.v21_dispatch_inventory import checked_inventory
 from scripts.v21_process_audit import pixels
 from scripts.v21_projection import ProjectionAudit, public_state
+from scripts.v22_effect_metrics import FEEDBACK as TASK_RATES
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_window_effects import command, first_publication_use, publication_key, routes
 from tddesc_tools.window_observer import window_identity
@@ -33,7 +35,6 @@ from tests.bench.v14_computation_process import history_question_verifier
 
 
 VERSION = 1
-from scripts.v22_effect_metrics import FEEDBACK as TASK_RATES
 
 
 def _stamp(row, step):
@@ -74,6 +75,14 @@ def _task(task, counts, events):
             trend.update(step, ok)
         history.append(dict(segment=segment, action=action, kind=kind, scope=scope, **trend.read()))
     return dict(events=events, rates=_rates(task, counts), first_failure=first, history=history)
+
+
+def _dispatch_inventory(public, session, decision, event, prior):
+    """A legal action can serve either mode. Bind the probe to its pre-action registration."""
+    raw = read_public_file(public, Path("predictions") / (event["command_ref"] + ".json"))[0]
+    require(sha256(raw).hexdigest() == event["dispatch"]["prediction_sha256"], "changed feedback prediction")
+    isolated = raw_measurement(session, decision, json.loads(raw)) and "isolated_probe" in decision
+    return checked_inventory(decision, event, prior, isolated=isolated)
 
 
 class _Originals:
@@ -126,7 +135,12 @@ class _Originals:
         checked_payment_seal(self.public, self.session, decision, e, signed, r["check"])
         record_confirmation_group(self.groups, e, decision, check, self.receipt)
         if self.session.get("dispatch_inventory_version") == 1:
-            checked_inventory(decision, e, prior, isolated=e["action"]["id"] == 7)
+            _dispatch_inventory(self.public, self.session, decision, e, prior)
+        # A large query vector is stored by digest in the signed decision but
+        # paid in order in the receipt. Expand only these vectors after verifying
+        # the original decision bytes, never the entire declaration portfolio.
+        if "effect_question_storage" in decision:
+            decision = expand_effect_question_lists(self.public, decision)
         return _stamp(r, step), e, prior, response, decision, check
 
 
@@ -182,13 +196,12 @@ class _Pending:
     def step(self, stamp, prior, decision, check, answers, history):
         arb = decision["task_arbitration"]
         paid = check["question_settlement"]
+        require(set(paid["before"]) == self.after, "pending work lost between public receipts")
         if self.segment != stamp["segment"]:
             for problem in self.open.values():
                 problem["state"] = "reset"
             self.open.clear()
             self.segment = stamp["segment"]
-            self.after = set(paid["before"])
-        require(set(paid["before"]) == self.after, "pending work lost between public receipts")
         self.after = set(paid["after"])
         recovered = {x["question"] for x in paid.get("recovered", ())}
         retired = {x["question"] for x in arb.get("retired_controls", ())}

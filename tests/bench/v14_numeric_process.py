@@ -298,6 +298,8 @@ def joint_term(terms):
 
 
 def grounded_inputs(public,*,original=None):
+    from scripts.v14_public_prefix import read_public_check
+
     source=original or public
     by_event=defaultdict(list)
     for path in (public/"learning").glob("*/observations.json"):
@@ -310,7 +312,9 @@ def grounded_inputs(public,*,original=None):
             checked=source/"checks"/(original["command_ref"]+".json")
             if not checked.is_file():
                 continue
-            captured=load(checked).get("evidence",{})
+            # This consumer uses only the original effects. Authenticate all revision
+            # slots and both meaning digests without copying unrelated syntax trees.
+            captured=read_public_check(source, checked.name, revision_headers=True).get("evidence",{})
             if captured.get("event_ref")!=event or captured.get("before_ref")!=original["before_ref"]:
                 continue
             # Local slices can omit unrelated residual effects, but every
@@ -2029,8 +2033,8 @@ def construction_sources(public,*,original=None):
 def edge_value(claim, before, after, groups):
     color, old, new = claim["color"], tuple(claim["source"]), tuple(claim["box"])
     def rect(b):
-        l, t, r, d = b
-        return {(x, y) for x in range(l, r+1) for y in range(t, d+1)}
+        left, top, right, bottom = b
+        return {(x, y) for x in range(left, right+1) for y in range(top, bottom+1)}
     a, b = rect(old), rect(new)
     if any(y < 0 or y >= len(f) or x < 0 or x >= len(f[y]) for x, y in a | b for f in (before, after)):
         return None
@@ -2102,8 +2106,8 @@ def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
             measured = raw
     elif kind == "edge":
         source, target, color = operand[1:]
-        groups = [(ink, frozenset((x, y) for x in range(l, r + 1) for y in range(t, b + 1)))
-                  for (l, t, r, b), ink in after_boxes.items() if ink == color]
+        groups = [(ink, frozenset((x, y) for x in range(left, right + 1) for y in range(top, bottom + 1)))
+                  for (left, top, right, bottom), ink in after_boxes.items() if ink == color]
         if variable := query.get("variable"):
             edge = variable[3] - 1
             candidates = [box for box, ink in after_boxes.items() if ink == color and

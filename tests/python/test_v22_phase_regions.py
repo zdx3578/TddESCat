@@ -35,6 +35,9 @@ class PhaseRegionTests(unittest.TestCase):
         prefix, issue = fixture()
         claim = audit_region(prefix, issue, (), strict=True)
         self.assertEqual(claim, issue["region"])
+        copy = deepcopy(issue)
+        copy["region"]["control"] = 0
+        self.assertRaises(ValueError, audit_region, prefix, copy, (), strict=True)
         for key, changed in (("kind", "product"), ("proof", ["e1", "e3"]), ("phases", 4),
                              ("added", 1), ("bounds", [0, 1, 3, 3]), ("words", [[9, [[2, 0, 2]]]])):
             copy = deepcopy(issue)
@@ -78,6 +81,12 @@ class PhaseRegionTests(unittest.TestCase):
         settlement["source"] = issue["seal"] = digest(issue)
         self.assertRaisesRegex(ValueError, "missing ordered response", inspect, True)
         self.assertNotIn("region", inspect(False))
+        # Downgrading the version in the individual decision cannot select
+        # an older issuer, even when the entire parent field is removed.
+        decision.clear()
+        decision["adjacent_effect"] = dict(version=56)
+        self.assertRaisesRegex(ValueError, "missing or prohibited", GeneratedReadAudit().verify,
+                               event, decision, {}, prior, data, "continuous")
 
     def test_blocked_and_competing_supports_stay_distinct(self):
         prefix, issue = fixture()

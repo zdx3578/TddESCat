@@ -40,7 +40,13 @@ function archive_unissued!(rec,entry,ticket,change)
         get(decision,"unsent_revisions",[])==prior || error("Crossed unsent decision")
     cause=parse_json(JSON.json(change))
     all(r->r["cause"]!=cause,prior) || error("Reinserted expired qualification")
-    if change.reason===:response_sources
+    if change.reason===:generated_sources
+        proof=decision["generated_route"]
+        change.previous==proof["scope"]==semantic_hash(proof["reads"]) &&
+            !isempty(change.excluded) && issubset(change.excluded,proof["reads"]) &&
+            change.current==semantic_hash(setdiff(proof["reads"],change.excluded)) ||
+            error("Withdrawn evidence outside a generated route")
+    elseif change.reason===:response_sources
         scope=decision["adjacent_effect"]["operational"]["scope"]
         change.previous==scope["version"] && all(in(scope["roots"]),change.excluded) ||
             error("Withdrawn sources do not belong to this ticket")
@@ -68,7 +74,7 @@ function membership_change(state,record;include_valid=false)
     (;reason=:member_methods,previous=semantic_hash(ballot.methods),current=semantic_hash(methods),methods)
 end
 
-function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
+function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config;discovery=nothing)
     lock(rec.mutex)
     try
         # No other owner may send, close or reset during this last check.
@@ -83,14 +89,16 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
             review=review_ticket(rec,entry,state,ticket)
             isnothing(review.change) || return archive_unissued!(rec,entry,ticket,review.change)
             return Base.ScopedValues.with(NATIVE_PERMISSION=>review) do
-                authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+                authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
             end
         end
         change=V22Transfer.revision(state.knowledge,entry,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
+        change=GeneratedRoutes.revision(state.knowledge,entry,ticket.decision_record)
+        isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
-        authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+        authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
     finally
         unlock(rec.mutex)
     end

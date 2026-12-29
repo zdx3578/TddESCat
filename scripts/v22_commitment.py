@@ -238,6 +238,14 @@ def audit_unsent(public, decision, event, roots):
                         and cause["current"] == digest([ids, current])
                         and cause["current_count"] == decision["operational_domain"]["stamp"]["trials"],
                         "reused an excluded response")
+        elif cause["reason"] == "generated_sources":
+            proof = old["generated_route"]
+            excluded = set(cause["excluded"])
+            require(cause["previous"] == proof["scope"] == digest(proof["reads"]) and excluded
+                    and excluded <= set(proof["reads"])
+                    and cause["current"] == digest(sorted(set(proof["reads"]) - excluded))
+                    and excluded.isdisjoint((decision.get("generated_route") or {}).get("reads", ())),
+                    "reused withdrawn discovery evidence")
         elif cause["reason"] == "transfer_sources":
             proof = old["adjacent_effect"]["transport"]
             require(proof["version"] == 2 and cause["previous"] == digest([proof["active"], proof["archived"]])

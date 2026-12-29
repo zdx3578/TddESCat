@@ -25,14 +25,26 @@ def rates(task, counts):
     return result
 
 
-def _guards(row, counts, qualified, used):
+def _guards(row, counts, qualified, used, sequence):
     kind, status = row["kind"], row["status"]
     if kind == "omitted":
         counts["missing"] += 1
         return None, status
     if kind == "guard":
         key = row["partition"]
-        require(row["snapshot"] == row["event"] and key not in qualified, "repeated guard partition")
+        require(key not in qualified, "repeated guard partition")
+        if "submission" in row:
+            proof = row["submission"]
+            snapshot, recorded = row["snapshot"], row["event"]
+            require(status != "verified" and proof["snapshot"] == snapshot and proof["recorded_at"] == recorded
+                    and snapshot in sequence and sequence[snapshot] < sequence[recorded]
+                    and len(set(proof["checkpoints"])) == len(proof["checkpoints"])
+                    == 2 * (sequence[recorded]-sequence[snapshot])
+                    and all(isinstance(k, str) and len(k) == 64 for k in [proof["input"], *proof["checkpoints"]]),
+                    "unbound delayed guard refusal")
+            counts["delayed_refusals"] += 1
+        else:
+            require(row["snapshot"] == row["event"], "relocated policy refusal")
         qualified[key] = row["version"] if status == "verified" else None
         require((status != "verified" or row["eligible"] and row["operands"] > 0 and row["held"] >= 2
                  and row["fit"] >= 2 and row["holdout"] == ["matched"] * row["held"]) and
@@ -142,6 +154,12 @@ def _expressions(row, step, counts, groups, seen, failures):
     require(row["first"] is (independent and key not in seen), "repeated or omitted first independent reading")
     counts.update(declarations=row["declarations"], expressions=1, selected_readers=row["selected"],
                   control_readers=row["controlled"], withdrawals=int("withdrawal" in row))
+    if "dependent_unknown" in row["votes"]:
+        unresolved = row["votes"]["dependent_unknown"]
+        require(type(unresolved) is int and 0 < unresolved <= row["declarations"]
+                and type(row["expected"]) is type(row["actual"]) is int
+                and (not comparable or unresolved < row["declarations"]), "invalid dependent quantity")
+        counts["dependent_unknown"] += unresolved
     for polarity in ("refuted", "supported", "unknown"):
         if "exclusion_" + polarity not in row["votes"]:
             continue
@@ -191,6 +209,8 @@ def summarize(task, rows, steps, resets, width):
     seen, used, independent = set(), set(), set()
     paths, guards, failures, histories = {}, {}, {}, {}
     groups = {r["event"]: None for r in resets}
+    delayed = task == "47" and any("submission" in r for r in rows)
+    sequence = {r["event"]: r["sequence"] for r in steps} if delayed else {}
     signals = defaultdict(list)
     previous = 0
     for row in rows:
@@ -206,7 +226,7 @@ def summarize(task, rows, steps, resets, width):
         require(key not in seen, "duplicate numeric evidence")
         seen.add(key)
         if task == "47":
-            hit, reason = _guards(row, counts, guards, used)
+            hit, reason = _guards(row, counts, guards, used, sequence)
         elif task == "48":
             hit, reason = _plans(row, step, counts, paths)
         else:

@@ -1,10 +1,13 @@
 """Finite scalar programs and their conflict matrices. No environment receipts."""
 from copy import deepcopy
+from itertools import product
 import unittest
+from unittest.mock import patch
 
 from scripts.v18_numeric_cover import (
-    checked_expressions, checked_numeric_covers, role_supported, source_evidence_reader, term_proofs,
+    checked_expressions, checked_numeric_covers, required_singletons, role_supported, source_evidence_reader, term_proofs,
 )
+from tests.bench.v14_numeric_process import digest
 
 
 def scalar_row(label, x, y, *, slots=None, **features):
@@ -67,6 +70,41 @@ class TestNumericCover(unittest.TestCase):
             self.assertEqual([dict(column=1, source="n3")], proof["cover"]["deletion"])
         with self.assertRaises(ValueError):
             checked_expressions(self.rows, found[::-1])
+
+    def test_requested_singletons_match_full_enumeration_on_missing_and_repeated_values(self):
+        expressions = [dict(code="0", ports=[], guard=[["k", n]]) for n in (0, 1)]
+        requested = required_singletons(expressions)["0", ()]
+        wanted = set(map(digest, expressions))
+        for values in product((None, 0, 1), repeat=4):
+            rows = [scalar_row(str(i), 0, i // 2, **({} if v is None else {"k": v}), other=i)
+                    for i, v in enumerate(values)]
+            full = term_proofs(rows, "0", [])
+            filtered = term_proofs(rows, "0", [], singletons=requested)
+            self.assertEqual(filtered, {k: v for k, v in full.items() if k in wanted})
+        bad = dict(expressions[0], guard=[[]])
+        with self.assertRaisesRegex(ValueError, "Malformed"):
+            required_singletons([bad])
+
+    def test_project_only_cited_singletons_and_keep_joint_fallback_for_the_whole_term(self):
+        from scripts.v14_public_validation import minimal_distinction_cover
+
+        proof, = proofs(self.rows)
+        single = dict(proof["expression"], guard=[["missing", 7]])
+        for entries in ([single, proof["expression"]], [proof["expression"], single]):
+            self.assertIsNone(required_singletons(entries)["0", ()])
+        for row in self.rows:
+            row["state"]["features"].update({str(index): int(row["before"] == row["after"]) for index in range(40)})
+        full = proofs(self.rows)
+        self.assertEqual(len(full), 40)
+        with patch("scripts.v14_public_validation.minimal_distinction_cover", wraps=minimal_distinction_cover) as replay:
+            checked_expressions(self.rows, iter(full[:1]))
+            self.assertEqual(replay.call_count, 1)
+        changed = deepcopy(full[0])
+        changed["anchor"] = "p1"
+        with self.assertRaises(ValueError):
+            checked_expressions(self.rows, [changed])
+        with self.assertRaises(ValueError):
+            checked_expressions(self.rows, [proof])
 
     def test_confirmed_counterexample_is_not_an_unreadable_feature(self):
         rows = [scalar_row("p", 0, 0, a=3, b=1), scalar_row("n", 1, 2, a=2),

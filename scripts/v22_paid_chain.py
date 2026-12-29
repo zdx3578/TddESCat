@@ -276,7 +276,7 @@ def sha256_file(stream):
     return h.hexdigest()
 
 
-def reread(public, rows, prior, *, on_payment=None):
+def reread(public, rows, prior, *, on_payment=None, on_verified=None):
     """Re-extract from signed decisions, including receipts from before this probe."""
     from tests.bench.v21_common_online import audit
     by_event = {row["event"]: row for row in rows}
@@ -297,6 +297,8 @@ def reread(public, rows, prior, *, on_payment=None):
         else:
             reconstructed += 1
             row["paid_chain"] = piece
+        if on_verified is not None:
+            on_verified(prior["game"], row, event, decision, check, previous, data)
         if on_payment is not None:
             on_payment(event, decision, check, row)
 
@@ -308,7 +310,30 @@ def reread(public, rows, prior, *, on_payment=None):
     return dict(checked=len(observed), reconstructed=reconstructed)
 
 
-def review(directory, *, captures=None, preview=False, challenge=False):
+def selected_capture(captures, receipts, game, *, preview):
+    """Resolve the issued attempt. Never read the discarded transport arm."""
+    require(type(game) is str and game not in ("", ".", "..") and Path(game).name == game,
+            "unsafe game reference")
+    parent = captures.resolve(strict=True)/game/game
+    status = receipts.parent/"status.json"
+    if preview and not status.exists():
+        require(not (parent/"transport-retry").exists(), "unsealed retry selection")
+        return parent/"public"
+    require(receipts.name == "receipts" and receipts.parent.name == game and status.is_file(),
+            "unidentified collection member")
+    row = json.loads(status.read_bytes())
+    name = row["original"]["selected"]
+    attempts = row["original"]["attempts"]
+    expected = ["initial"] if name == "initial" else ["initial", "transport-retry"]
+    require(row["game"] == game and row["status"] == "audited" and name == expected[-1] and
+            [a["attempt"] for a in attempts] == expected and attempts[-1]["selected"] is True and
+            all(a["selected"] is False for a in attempts[:-1]), "unverified or ambiguous selected attempt")
+    public = parent/("transport-retry" if name == "transport-retry" else "")/"public"
+    require(public == Path(row["public"]) == public.resolve(strict=True), "substituted selected capture")
+    return public
+
+
+def review(directory, *, captures=None, preview=False, challenge=False, on_verified=None):
     """Read one receipt directory or the checks tree of one batch."""
     require(not challenge or captures, "raw challenge requires captures")
     games, counts = {}, Counter()
@@ -327,14 +352,15 @@ def review(directory, *, captures=None, preview=False, challenge=False):
             require(fingerprint == summary["receipt_evidence"], "changed sealed receipts")
         rows = json.loads(path.read_bytes())
         require(len(rows) == summary["actions"], "lost commands")
-        reread_counts = reread(captures/game/game/"public", rows, audit) if captures else None
+        public = selected_capture(captures, root, game, preview=preview) if captures else None
+        reread_counts = reread(public, rows, audit, on_verified=on_verified) if captures else None
         result = inspect_rows(rows)
         counts.update(result["counts"])
         games[game] = dict(**result, actions=len(rows), reread=reread_counts, files=fingerprint,
                            sealed=summary.get("receipt_evidence") == fingerprint, partial=summary["partial"])
         if challenge and result["example"]:
             from scripts.v22_paid_challenge import reopen
-            games[game]["raw_challenge"] = reopen(captures/game/game/"public", rows, audit, result["example"])
+            games[game]["raw_challenge"] = reopen(public, rows, audit, result["example"])
     require(games, "no independently verified receipts")
     return dict(preview=preview, games=games, counts=counts,
                 method_closure=any(g["status"] == "method_closure" for g in games.values()),

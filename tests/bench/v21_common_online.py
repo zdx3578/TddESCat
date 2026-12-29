@@ -994,7 +994,7 @@ def grade_prefix(plans, active, control, actual, frames, initial_frame, boundary
         state["abort"] = actual["relation"] if boundary == "continuous" else boundary
 
 
-def audit(public, *, partial=False, on_receipt=None, event_limit=None):
+def audit(public, *, partial=False, on_receipt=None, event_limit=None, revision_headers=False):
     require(event_limit is None or partial is True and type(event_limit) is int and event_limit > 0,
             "a bounded audit is always partial")
     prior = active = None
@@ -1014,7 +1014,7 @@ def audit(public, *, partial=False, on_receipt=None, event_limit=None):
     peak = 0
     session = json.loads((public/"learning/session.json").read_bytes())
     version = session.get("common_action_version")
-    require(version in range(2, 57), "not a common control run")
+    require(version in range(2, 58), "not a common control run")
     from scripts.v21_process_audit import ProcessAudit
     process_audit = ProcessAudit()
     from scripts.v22_operational import OperationalAudit
@@ -1056,7 +1056,7 @@ def audit(public, *, partial=False, on_receipt=None, event_limit=None):
         require(sha256(decision_bytes).hexdigest() == event["dispatch"]["decision_sha256"], "unsealed dispatch")
         digest.update(bytes.fromhex(event["dispatch"]["decision_sha256"]))
         decision = json.loads(decision_bytes)
-        check = read_public_check(public, name)
+        check = read_public_check(public, name, revision_headers=revision_headers)
         check_common_admission(decision, prior, deadlines)
         schedule = (check.get("intervention_feedback") or {}).get("schedule")
         if schedule:

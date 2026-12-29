@@ -189,6 +189,9 @@ def score_programs(decision, applications, before, after, truth):
         if item["role"] == "replaced":
             counts["replaced"] += 1
             continue
+        if item["role"] == "settlement":
+            counts["capability_pending"] += 1
+            continue
         if item["reader"] == "phase":
             counts["phase_pending"] += 1
             continue

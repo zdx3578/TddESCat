@@ -1,0 +1,433 @@
+{
+  "scope": "measured_public50_review_costs_v1",
+  "actions_per_game": 50,
+  "commit": "a281f00b12f1786bd2fded3bb063b4dcebb18a67",
+  "source": "public50-10 with lossless TN36 v2 repacking and one archived health.json per game. Times measured in independent reviews on 82.",
+  "games": {
+    "ar25-e3c63847": {
+      "payload_bytes": {
+        "json-gzip-v1": 51965466,
+        "json-gzip-v2": 51965466
+      },
+      "numeric_claims": 0,
+      "window_bytes": 6263408,
+      "other_bytes": 44266577,
+      "review_seconds": {
+        "verify": 549.752,
+        "windows": 210.898,
+        "category": 194.494,
+        "receipts": 188.04371881484985,
+        "native": 352.911113825,
+        "attempt": 14.529851476
+      }
+    },
+    "bp35-0a0ad940": {
+      "payload_bytes": {
+        "json-gzip-v1": 89437400,
+        "json-gzip-v2": 89437400
+      },
+      "numeric_claims": 0,
+      "window_bytes": 20864751,
+      "other_bytes": 51130729,
+      "review_seconds": {
+        "verify": 887.503,
+        "windows": 415.061,
+        "category": 357.182,
+        "receipts": 298.48611283302307,
+        "native": 801.925531331,
+        "attempt": 21.945511041
+      }
+    },
+    "cd82-fb555c5d": {
+      "payload_bytes": {
+        "json-gzip-v1": 48392976,
+        "json-gzip-v2": 48392976
+      },
+      "numeric_claims": 1400,
+      "window_bytes": 5265936,
+      "other_bytes": 70178844,
+      "review_seconds": {
+        "verify": 498.036,
+        "windows": 190.664,
+        "category": 175.112,
+        "receipts": 534.0417046546936,
+        "native": 398.955580384,
+        "attempt": 13.293163884
+      }
+    },
+    "cn04-65d47d14": {
+      "payload_bytes": {
+        "json-gzip-v1": 55192682,
+        "json-gzip-v2": 55192682
+      },
+      "numeric_claims": 0,
+      "window_bytes": 5185014,
+      "other_bytes": 72250613,
+      "review_seconds": {
+        "verify": 423.97,
+        "windows": 178.236,
+        "category": 148.115,
+        "receipts": 171.67966723442078,
+        "native": 404.431697956,
+        "attempt": 14.08563693
+      }
+    },
+    "dc22-4c9bff3e": {
+      "payload_bytes": {
+        "json-gzip-v1": 15557839,
+        "json-gzip-v2": 15557839
+      },
+      "numeric_claims": 0,
+      "window_bytes": 2680933,
+      "other_bytes": 17687556,
+      "review_seconds": {
+        "verify": 285.82,
+        "windows": 82.799,
+        "category": 77.931,
+        "receipts": 75.31709933280945,
+        "native": 169.890069495,
+        "attempt": 5.071608786
+      }
+    },
+    "ft09-0d8bbf25": {
+      "payload_bytes": {
+        "json-gzip-v1": 210788901,
+        "json-gzip-v2": 210788901
+      },
+      "numeric_claims": 1281,
+      "window_bytes": 25901155,
+      "other_bytes": 175206507,
+      "review_seconds": {
+        "verify": 655.643,
+        "windows": 374.854,
+        "category": 249.171,
+        "receipts": 170.91392946243286,
+        "native": 542.014818863,
+        "attempt": 36.77428284
+      }
+    },
+    "g50t-5849a774": {
+      "payload_bytes": {
+        "json-gzip-v1": 97621692,
+        "json-gzip-v2": 97621692
+      },
+      "numeric_claims": 14108,
+      "window_bytes": 22905356,
+      "other_bytes": 36237419,
+      "review_seconds": {
+        "verify": 640.871,
+        "windows": 288.139,
+        "category": 253.344,
+        "receipts": 225.05569434165955,
+        "native": 546.944352958,
+        "attempt": 23.596014926
+      }
+    },
+    "ka59-9f096b4a": {
+      "payload_bytes": {
+        "json-gzip-v1": 18266886,
+        "json-gzip-v2": 18266886
+      },
+      "numeric_claims": 2588,
+      "window_bytes": 3056394,
+      "other_bytes": 23315255,
+      "review_seconds": {
+        "verify": 572.757,
+        "windows": 211.487,
+        "category": 209.989,
+        "receipts": 166.70113611221313,
+        "native": 444.013382486,
+        "attempt": 6.796853974
+      }
+    },
+    "lf52-271a04aa": {
+      "payload_bytes": {
+        "json-gzip-v1": 29363488,
+        "json-gzip-v2": 29363488
+      },
+      "numeric_claims": 294,
+      "window_bytes": 4390833,
+      "other_bytes": 19893472,
+      "review_seconds": {
+        "verify": 313.693,
+        "windows": 101.346,
+        "category": 89.195,
+        "receipts": 75.0514018535614,
+        "native": 183.459616106,
+        "attempt": 5.617442541
+      }
+    },
+    "lp85-305b61c3": {
+      "payload_bytes": {
+        "json-gzip-v1": 14596234,
+        "json-gzip-v2": 14596234
+      },
+      "numeric_claims": 0,
+      "window_bytes": 2089145,
+      "other_bytes": 15149168,
+      "review_seconds": {
+        "verify": 525.351,
+        "windows": 189.963,
+        "category": 181.965,
+        "receipts": 68.00301432609558,
+        "native": 363.741028192,
+        "attempt": 3.500608907
+      }
+    },
+    "ls20-9607627b": {
+      "payload_bytes": {
+        "json-gzip-v1": 459784763,
+        "json-gzip-v2": 459784763
+      },
+      "numeric_claims": 5434031,
+      "window_bytes": 157008695,
+      "other_bytes": 288460921,
+      "review_seconds": {
+        "verify": 2386.326,
+        "windows": 1312.224,
+        "category": 1022.496,
+        "receipts": 878.5860891342163,
+        "native": 2628.468584573,
+        "attempt": 164.973592064
+      }
+    },
+    "m0r0-dadda488": {
+      "payload_bytes": {
+        "json-gzip-v1": 20213925,
+        "json-gzip-v2": 20213925
+      },
+      "numeric_claims": 0,
+      "window_bytes": 1716887,
+      "other_bytes": 18065597,
+      "review_seconds": {
+        "verify": 352.257,
+        "windows": 109.173,
+        "category": 105.047,
+        "receipts": 97.41098380088806,
+        "native": 204.529682627,
+        "attempt": 4.063695329
+      }
+    },
+    "r11l-aa269680": {
+      "payload_bytes": {
+        "json-gzip-v1": 131960866,
+        "json-gzip-v2": 131960866
+      },
+      "numeric_claims": 993,
+      "window_bytes": 13023044,
+      "other_bytes": 222603602,
+      "review_seconds": {
+        "verify": 1123.23,
+        "windows": 580.516,
+        "category": 491.147,
+        "receipts": 468.51532673835754,
+        "native": 1205.660413147,
+        "attempt": 30.473765018
+      }
+    },
+    "re86-4e57566e": {
+      "payload_bytes": {
+        "json-gzip-v1": 17423175,
+        "json-gzip-v2": 17423175
+      },
+      "numeric_claims": 0,
+      "window_bytes": 1712327,
+      "other_bytes": 24614875,
+      "review_seconds": {
+        "verify": 617.783,
+        "windows": 206.086,
+        "category": 215.574,
+        "receipts": 126.24414157867432,
+        "native": 387.232781515,
+        "attempt": 4.93288239
+      }
+    },
+    "s5i5-a48e4b1d": {
+      "payload_bytes": {
+        "json-gzip-v1": 15737482,
+        "json-gzip-v2": 15737482
+      },
+      "numeric_claims": 294,
+      "window_bytes": 2549034,
+      "other_bytes": 14213308,
+      "review_seconds": {
+        "verify": 214.925,
+        "windows": 78.895,
+        "category": 69.598,
+        "receipts": 40.22429370880127,
+        "native": 152.746127583,
+        "attempt": 4.046925086
+      }
+    },
+    "sb26-7fbdac44": {
+      "payload_bytes": {
+        "json-gzip-v1": 16596888,
+        "json-gzip-v2": 16596888
+      },
+      "numeric_claims": 521,
+      "window_bytes": 7877854,
+      "other_bytes": 13707409,
+      "review_seconds": {
+        "verify": 299.888,
+        "windows": 76.22,
+        "category": 62.985,
+        "receipts": 115.46627044677734,
+        "native": 142.269372559,
+        "attempt": 3.570665531
+      }
+    },
+    "sc25-f9b21a2f": {
+      "payload_bytes": {
+        "json-gzip-v1": 93981780,
+        "json-gzip-v2": 93981780
+      },
+      "numeric_claims": 37861,
+      "window_bytes": 39452943,
+      "other_bytes": 29523842,
+      "review_seconds": {
+        "verify": 527.599,
+        "windows": 213.329,
+        "category": 187.872,
+        "receipts": 207.7768771648407,
+        "native": 487.363761143,
+        "attempt": 22.295350811
+      }
+    },
+    "sk48-41055498": {
+      "payload_bytes": {
+        "json-gzip-v1": 60497767,
+        "json-gzip-v2": 60497767
+      },
+      "numeric_claims": 4231,
+      "window_bytes": 15985913,
+      "other_bytes": 21977822,
+      "review_seconds": {
+        "verify": 410.196,
+        "windows": 161.471,
+        "category": 139.953,
+        "receipts": 184.0727288722992,
+        "native": 371.151489936,
+        "attempt": 11.786402134
+      }
+    },
+    "sp80-0ee2d095": {
+      "payload_bytes": {
+        "json-gzip-v1": 89336605,
+        "json-gzip-v2": 89336605
+      },
+      "numeric_claims": 1923,
+      "window_bytes": 10768085,
+      "other_bytes": 58897440,
+      "review_seconds": {
+        "verify": 692.262,
+        "windows": 309.416,
+        "category": 278.794,
+        "receipts": 317.3618485927582,
+        "native": 660.937336595,
+        "attempt": 27.546893011
+      }
+    },
+    "su15-4c352900": {
+      "payload_bytes": {
+        "json-gzip-v1": 230883490,
+        "json-gzip-v2": 230883490
+      },
+      "numeric_claims": 188,
+      "window_bytes": 20921139,
+      "other_bytes": 236456142,
+      "review_seconds": {
+        "verify": 1915.503,
+        "windows": 1093.284,
+        "category": 967.862,
+        "receipts": 936.2139992713928,
+        "native": 2420.38691031,
+        "attempt": 50.070878384
+      }
+    },
+    "tn36-ab4f63cc": {
+      "payload_bytes": {
+        "json-gzip-v1": 1677801747,
+        "json-gzip-v2": 1173366157
+      },
+      "numeric_claims": 64934196,
+      "window_bytes": 541498569,
+      "other_bytes": 351280614,
+      "review_seconds": {
+        "verify": 2490.944,
+        "windows": 3753.808,
+        "category": 1152.938,
+        "receipts": 1293.6557893753052,
+        "native": 4610.292330829,
+        "attempt": 502.983504398
+      }
+    },
+    "tr87-cd924810": {
+      "payload_bytes": {
+        "json-gzip-v1": 267247805,
+        "json-gzip-v2": 267247805
+      },
+      "numeric_claims": 0,
+      "window_bytes": 51061525,
+      "other_bytes": 42059706,
+      "review_seconds": {
+        "verify": 1317.666,
+        "windows": 592.439,
+        "category": 535.834,
+        "receipts": 479.4262127876282,
+        "native": 1295.353724758,
+        "attempt": 66.731313759
+      }
+    },
+    "tu93-2b534c15": {
+      "payload_bytes": {
+        "json-gzip-v1": 160417211,
+        "json-gzip-v2": 160417211
+      },
+      "numeric_claims": 630,
+      "window_bytes": 23413085,
+      "other_bytes": 65958720,
+      "review_seconds": {
+        "verify": 1338.616,
+        "windows": 600.15,
+        "category": 558.286,
+        "receipts": 468.5750479698181,
+        "native": 1212.784275036,
+        "attempt": 30.874160603
+      }
+    },
+    "vc33-9851e02b": {
+      "payload_bytes": {
+        "json-gzip-v1": 30862054,
+        "json-gzip-v2": 30862054
+      },
+      "numeric_claims": 779,
+      "window_bytes": 3472716,
+      "other_bytes": 43017036,
+      "review_seconds": {
+        "verify": 371.701,
+        "windows": 151.41,
+        "category": 137.968,
+        "receipts": 210.78783178329468,
+        "native": 323.389175332,
+        "attempt": 8.703628166
+      }
+    },
+    "wa30-ee6fef47": {
+      "payload_bytes": {
+        "json-gzip-v1": 231668703,
+        "json-gzip-v2": 231668703
+      },
+      "numeric_claims": 612180,
+      "window_bytes": 252380425,
+      "other_bytes": 379977906,
+      "review_seconds": {
+        "verify": 1279.778,
+        "windows": 863.226,
+        "category": 596.14,
+        "receipts": 911.2534110546112,
+        "native": 1484.813463268,
+        "attempt": 196.351782875
+      }
+    }
+  }
+}

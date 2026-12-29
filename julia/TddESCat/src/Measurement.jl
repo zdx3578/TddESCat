@@ -138,22 +138,72 @@ end
 # A single observation extends an entire family of identical histories.
 # The guard and verdict are always decided separately. Share only the
 # new column for an identical old image and verdict, within this event.
+# Independent seeds can produce the exact same sequence of verdicts through
+# different paths. Group only read-only sources during one event. Keep the
+# ordered dictionary image as well as every event and verdict. Dictionaries
+# with a different insertion layout could diverge on a later append.
+struct NumericSourceImage
+    entries::Dict{String,Symbol}
+end
+
+function Base.hash(image::NumericSourceImage,h::UInt)
+    # Verdict sequence only narrows the candidates. Check all events in isequal.
+    for v in values(image.entries)
+        h=hash(v,h)
+    end
+    h
+end
+
+function Base.isequal(x::NumericSourceImage,y::NumericSourceImage)
+    a,b=x.entries,y.entries
+    a===b && return true
+    length(a)==length(b) || return false
+    # Dict.copy preserves these fields in the pinned Julia runtime. If a
+    # future runtime changes the representation, retain identity reuse only.
+    @static if all(k->hasfield(Dict{String,Symbol},k),(:slots,:maxprobe,:ndel))
+        a.maxprobe==b.maxprobe && a.ndel==b.ndel && a.slots==b.slots || return false
+        return all(left==right for (left,right) in zip(a,b))
+    else
+        return false
+    end
+end
+
+# Extension outcomes form a very short list, usually just one outcome.
+# Storing an entire second hash table per source would dominate small rows.
+mutable struct NumericExtensionBranch
+    verdict::Symbol
+    entries::Dict{String,Symbol}
+    other::Union{Nothing,NumericExtensionBranch}
+end
+
+function numeric_extension(original,event,answer)
+    updated=copy(original)
+    updated[event]=answer
+    NumericExtensionBranch(answer,updated,nothing)
+end
+
 struct NumericExtensions
     event::String
-    branches::IdDict{Dict{String,Symbol},Dict{Symbol,Dict{String,Symbol}}}
+    branches::IdDict{Dict{String,Symbol},NumericExtensionBranch}
+    images::Dict{NumericSourceImage,NumericExtensionBranch}
 end
-NumericExtensions(event)=NumericExtensions(event,IdDict())
+NumericExtensions(event)=NumericExtensions(event,IdDict(),Dict())
+
 function record_numeric_verdict!(extensions,h,event,answer)
     if h isa NumericHistory && h.shared && !isnothing(extensions)
         event==extensions.event || error("Unrelated numeric observation")
         get(h,event,nothing)===answer && return
         original=h.entries
-        branch=get!(Dict{Symbol,Dict{String,Symbol}},extensions.branches,original)
-        h.entries=get!(branch,answer) do
-            result=copy(original)
-            result[event]=answer
-            result
+        branch=get!(extensions.branches,original) do
+            get!(extensions.images,NumericSourceImage(original)) do
+                numeric_extension(original,event,answer)
+            end
         end
+        while branch.verdict!==answer
+            isnothing(branch.other) && (branch.other=numeric_extension(original,event,answer))
+            branch=branch.other
+        end
+        h.entries=branch.entries
     else
         h[event]=answer
     end
@@ -335,13 +385,81 @@ struct NumericGuardSchedule
     opportunities::Int
 end
 
+# The rows of one batch have a fixed language and a fixed observation order.
+# Keep field presence separate from value equality. Missing is not a contrast.
+struct NumericGuardIndex
+    atoms::Vector{NumericAtom}
+    fields::Vector{Int}
+    present::Dict{String,BitSet}
+    matches::Dict{String,BitSet}
+    vocabulary::Set{NumericAtom}
+end
+
+function numeric_guard_index(f)
+    atoms=NumericAtom[]
+    fields=Int[]
+    codes=Dict{NumericAtom,Int}()
+    ids=Dict{String,Int}()
+    present=Dict{String,BitSet}()
+    matches=Dict{String,BitSet}()
+    for e in f.order
+        features=f.rows[e].state.features
+        features isa Dict{String,Int} || return nothing
+        domain=present[e]=BitSet()
+        observed=matches[e]=BitSet()
+        for (key,value) in features
+            field=get!(ids,key,length(ids)+1)
+            push!(domain,field)
+            atom=(key,value)
+            code=get!(codes,atom) do
+                push!(atoms,atom)
+                push!(fields,field)
+                length(atoms)
+            end
+            push!(observed,code)
+        end
+    end
+    NumericGuardIndex(atoms,fields,present,matches,Set(f.literals))
+end
+
+function numeric_conflicts(index,negatives)
+    domain=copy(index.present[first(negatives)])
+    matches=BitSet()
+    for event in negatives
+        intersect!(domain,index.present[event])
+        union!(matches,index.matches[event])
+    end
+    (;index,domain,matches)
+end
+
+# An eligible singleton is present in the positive row, defined on every
+# negative row and equal on none. Compute this *before* filtering by language.
+# Even a singleton outside the language suppresses the joint cover branch.
+function numeric_singletons(conflicts,anchor)
+    (;index,domain,matches)=conflicts
+    remaining=setdiff!(copy(index.matches[anchor]),matches)
+    sort!(NumericAtom[index.atoms[i] for i in remaining if index.fields[i] in domain])
+end
+
+# All such singletons prove the very same one-column incidence matrix.
+# The solver still receives each original negative row in order. Only its
+# immutable proof is common. Selection has size one, so it cannot contribute
+# a multi-column discovery trace.
+function singleton_guard_cover(negatives)
+    proof=minimal_distinction_cover(fill(BitSet([1]),length(negatives));sources=negatives)
+    proof.status===:covered && proof.selected==[1] || error("Invalid singleton proof")
+    freeze_numeric_cover(merge(proof,(status="covered",)))
+end
+
 mutable struct NumericPartitionBatch
     eligible::Union{Nothing,Bool}
     schedules::Dict{Vector{String},NumericGuardSchedule}
     same_cardinality::Union{Nothing,Bool}
     images::Union{Nothing,GuardImages}
+    index::Union{Nothing,NumericGuardIndex}
+    retiring::Bool
 end
-numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing)
+numeric_partition_batch() = NumericPartitionBatch(nothing,Dict(),nothing,nothing,nothing,false)
 Base.length(batch::NumericPartitionBatch) = sum(s->length(s.anchors),values(batch.schedules);init=0)
 
 function numeric_cover_domain(f,batch)
@@ -367,30 +485,50 @@ end
 # variable while applying the frozen partition would box each alternative.
 numeric_mask_order(literals,guard)=length(guard)==1 ? guard : Tuple(x for x in literals if x in guard)
 
-function numeric_guard_schedule(f,negatives)
+function numeric_guard_schedule(f,negatives,batch=nothing)
     anchors=Tuple{String,NamedTuple}[]
     visits=Tuple{Int,Int}[]
     seen=Set{Tuple}()
     opportunities=0
     features=[f.rows[e].state.features for e in negatives]
+    conflicts=if !isnothing(batch) && !isempty(negatives)
+        isnothing(batch.index) && (batch.index=numeric_guard_index(f))
+        isnothing(batch.index) ? nothing : numeric_conflicts(batch.index,negatives)
+    end
+    singleton=nothing
     for anchor in f.order
         anchor in negatives && continue
-        proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
         alternatives=NamedTuple[]
-        for proof in proofs
-            guard=Tuple(proof.literals[proof.cover.selected])
-            all(in(f.literals),guard) || continue
-            mask_order=numeric_mask_order(f.literals,guard)
-            push!(alternatives,(;proof,guard,mask_order))
-            opportunities+=1
-            in!(guard,seen) || push!(visits,(length(anchors)+1,length(alternatives)))
+        atoms=isnothing(conflicts) ? nothing : numeric_singletons(conflicts,anchor)
+        if isnothing(atoms) || isempty(atoms)
+            proofs=numeric_guard_distinctions(f.rows[anchor].state.features,features,negatives;origin=anchor)
+            for proof in proofs
+                guard=Tuple(proof.literals[proof.cover.selected])
+                all(in(f.literals),guard) || continue
+                mask_order=numeric_mask_order(f.literals,guard)
+                push!(alternatives,(;proof,guard,mask_order))
+            end
+            partition=freeze_numeric_partition(negatives,alternatives)
+        else
+            isnothing(singleton) && (singleton=singleton_guard_cover(negatives))
+            for atom in atoms
+                atom in conflicts.index.vocabulary || continue
+                guard=(atom,)
+                proof=(path="singleton",literals=FrozenProofColumn{NumericAtom}(guard),cover=singleton)
+                push!(alternatives,(;proof,guard,mask_order=guard))
+            end
+            partition=(;negatives=FrozenProofColumn{String}(negatives),alternatives)
         end
-        push!(anchors,(anchor,freeze_numeric_partition(negatives,alternatives)))
+        for (i,alternative) in pairs(alternatives)
+            opportunities+=1
+            in!(alternative.guard,seen) || push!(visits,(length(anchors)+1,i))
+        end
+        push!(anchors,(anchor,partition))
     end
     NumericGuardSchedule(anchors,visits,opportunities)
 end
 
-function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
+function numeric_cover_plan(f,answers,batch)
     length(answers)==length(f.order) && numeric_cover_domain(f,batch) || return
     negatives=String[]
     for event in f.order
@@ -402,7 +540,7 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     (isempty(negatives) || length(negatives)==length(f.order)) && return
     plan=isnothing(batch) ? nothing : get(batch.schedules,negatives,nothing)
     if isnothing(plan)
-        plan=numeric_guard_schedule(f,negatives)
+        plan=numeric_guard_schedule(f,negatives,batch)
         isnothing(batch) || (batch.schedules[negatives]=plan)
         count_work!("numeric_cover_schedules")
     else
@@ -410,9 +548,28 @@ function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
     end
     count_work!("numeric_cover_proof_opportunities",plan.opportunities)
     count_work!("numeric_cover_guard_visits",length(plan.visits))
+    return plan
+end
+
+function seed_numeric_covers!(f,term,answers;source=nothing,batch=nothing)
+    plan=numeric_cover_plan(f,answers,batch)
+    isnothing(plan) || apply_numeric_plan!(f,term,plan,source,batch)
+    return nothing
+end
+
+function apply_numeric_plan!(f,term,plan,source,batch)
     code=nothing
     for (i,j) in plan.visits
         anchor,partition=plan.anchors[i]
+        # Most guards have just one literal. Recover that concrete type
+        # at the point where the heterogeneous proof list is indexed.
+        if partition isa FrozenGuardPartition
+            alternative=partition.alternatives[j]
+            if alternative isa FrozenSingleGuard
+                code=apply_numeric_cover!(f,term,anchor,partition.negatives,alternative,source,batch,code)
+                continue
+            end
+        end
         code=apply_numeric_cover!(f,term,anchor,partition.negatives,partition.alternatives[j],source,batch,code)
     end
 end
@@ -433,11 +590,26 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
         schedule_numeric!(f,term,guard;immediate=true,source,cover_only=true,projection=batch)
         claim=f.claims[key]
     end
+    retiring=batch isa NumericPartitionBatch && batch.retiring
+    return complete_numeric_cover!(f,term,term.ports,anchor,negatives,proof,guard,claim,code,retiring)
+end
+
+# A claim can come from a legacy dictionary or a shared private history,
+# with or without prior proof fields. Dispatch once on the actual claim
+# and port tuple after resolving omissions and completing missing rows.
+function complete_numeric_cover!(f,term,ports,anchor,negatives,proof,guard,claim,code,retiring=false)
     answers=claim.answers
     answers[anchor]==:positive && all(e->answers[e]==:outside,negatives) ||
         error("Numerical cover did not separate its original conflict")
+    if retiring
+        # The next new row withdraws every cover before any publication.
+        # Keep the key, answer history, guard status and eventual record
+        # layout. Only the short-lived presentation of the proof is absent.
+        f.claims[(term,guard)]=haskey(claim,:numeric_cover) ? claim : merge(claim,(;numeric_cover=nothing))
+        return code
+    end
     isnothing(code) && (code=string(term.code))
-    expression=(;code,ports=term.ports,guard)
+    expression=(;code,ports,guard)
     # Reuse the frozen proof fields in order. Keep the general
     # expansion for extended proofs so no future witness can be dropped.
     numeric_cover=if proof isa NamedTuple{(:path,:literals,:cover)}
@@ -445,7 +617,7 @@ function apply_numeric_cover!(f,term,anchor,negatives,alternative,source,batch,c
     else
         (;expression,anchor,negatives,proof...)
     end
-    f.claims[key]=merge(claim,(;numeric_cover))
+    f.claims[(term,guard)]=merge(claim,(;numeric_cover))
     code
 end
 
@@ -488,12 +660,20 @@ mutable struct NumericSeedBatch
     patterns::Dict{Vector{Pair{String,Symbol}},Vector{NumericSeed}}
     reuses::Int
     projected::Int
+    completed::Int
+    partitions::Int
     same_cardinality::Union{Nothing,Bool}
     vocabulary::Union{Nothing,Set{NumericAtom}}
     eligible::Dict{String,Vector{NumericAtom}}
     images::Union{Nothing,GuardImages}
 end
-NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,nothing,nothing,Dict(),nothing)
+NumericSeedBatch()=NumericSeedBatch(Dict(),0,0,0,0,nothing,nothing,Dict(),nothing)
+
+function report_singleton_work!(seeds)
+    seeds isa NumericSeedBatch || return
+    seeds.completed>0 && count_work!("numeric_completed_singletons",seeds.completed)
+    seeds.partitions>0 && count_work!("numeric_partition_singletons",seeds.partitions)
+end
 
 # The batch lives only while the observation prefix and language are
 # fixed. Terms can disagree about positives and negatives, while sharing
@@ -515,7 +695,23 @@ function eligible_numeric_atoms(f,event,seeds)
     return atoms
 end
 
-function seed_singletons!(f,term,claim,source,seeds)
+# A completed ordinary seed is already scheduled. A cover-only claim
+# still needs its ordinary promotion, and an unfinished claim must read
+# its missing rows even if another term has an identical partition.
+function issued_singleton!(f,term,atom,source,seeds,initial=nothing)
+    guard=(atom,)
+    current=get(f.claims,(term,guard),nothing)
+    if isnothing(current)
+        isnothing(initial) || (seeds.projected+=1)
+    elseif !get(current,:cover_only,false) && length(current.answers)>=length(f.order)
+        seeds.completed+=1
+        return current.answers
+    end
+    key=schedule_numeric!(f,term,guard;immediate=true,source,projection=seeds,initial_answers=initial)
+    return f.claims[key].answers
+end
+
+function seed_singletons!(f,term,claim,source,seeds,plan=nothing)
     keyset=if !isnothing(seeds) && length(claim.answers)==length(f.order) && all(e->haskey(claim.answers,e),f.order)
         # The ordered observation prefix owns witness priority. Reopening a
         # checkpoint can move a colliding answer to a different bucket.
@@ -526,13 +722,28 @@ function seed_singletons!(f,term,claim,source,seeds)
         if !isnothing(cached)
             seeds.reuses+=1
             for (atom,answers) in cached
-                !haskey(f.claims,(term,(atom,))) && (seeds.projected+=1)
-                schedule_numeric!(f,term,(atom,);immediate=true,source,initial_answers=answers)
+                issued_singleton!(f,term,atom,source,seeds,answers)
             end
             return
         end
     end
     planned=isnothing(keyset) ? nothing : NumericSeed[]
+    # A complete positive/negative partition already visited every
+    # sufficient singleton in first-witness order. Keep joint proofs and
+    # alias handling separate from the ordinary grammar.
+    if !isnothing(plan) && !isnothing(planned)
+        seeds.partitions+=1
+        for (i,j) in plan.visits
+            guard=plan.anchors[i][2].alternatives[j].guard
+            guard isa Tuple{NumericAtom} || continue
+            atom=only(guard)
+            member_alias(f,atom...,seeds) && continue
+            answers=issued_singleton!(f,term,atom,source,seeds)
+            push!(planned,(atom,answers))
+        end
+        seeds.patterns[keyset]=planned
+        return
+    end
     negatives = [f.rows[e].state.features for e in f.order if get(claim.answers,e,nothing)==:counterexample]
     seen=Set{NumericAtom}()
     for event in f.order
@@ -561,8 +772,20 @@ mutable struct RefitSingletons
     issued::Dict{ScalarProgram,BitSet}
     requested::Int
     scheduled::Int
+    boundary::Union{Nothing,String}
 end
-RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0)
+RefitSingletons(f::ScalarFrontier)=RefitSingletons(f,Dict(),0,0,nothing)
+
+function pending_numeric_retraction(f,run)
+    isnothing(run) && return false
+    f===run.owner || error("Unowned numeric refit")
+    !isnothing(run.boundary) && !haskey(f.rows,run.boundary)
+end
+
+function check_numeric_refit(f,run)
+    pending_numeric_retraction(f,run) && error("Missing final numeric observation")
+    nothing
+end
 
 struct RefitAtomRow
     witnesses::Vector{Int}
@@ -661,6 +884,12 @@ end
 function seed_numeric_guards!(f,term;source=nothing,batch=nothing,seeds=nothing)
     claim = f.claims[(term,())]
     any(==(:counterexample),values(claim.answers)) || return
+    if NUMERIC_GUARD_COVER[] && !isnothing(batch) && seeds isa NumericSeedBatch
+        plan=numeric_cover_plan(f,claim.answers,batch)
+        seed_singletons!(f,term,claim,source,seeds,isnothing(batch.index) ? nothing : plan)
+        isnothing(plan) || apply_numeric_plan!(f,term,plan,source,batch)
+        return
+    end
     seed_singletons!(f,term,claim,source,seeds)
     NUMERIC_GUARD_COVER[] && seed_numeric_covers!(f,term,claim.answers;source,batch)
 end
@@ -717,11 +946,7 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     end
     # Invalidate the old partitions before changing their answers. An
     # unreadable replacement cannot inherit a cover from the previous row.
-    for (key,claim) in f.claims
-        if !isnothing(get(claim,:numeric_cover,nothing))
-            f.claims[key]=merge(claim,(;numeric_cover=nothing))
-        end
-    end
+    map!(withdraw_numeric_cover,values(f.claims))
     # A row did not change between the guards of the same program.
     # Keep a separate answer cell (including :outside) for each formula.
     results=Dict{ScalarProgram,Symbol}()
@@ -749,10 +974,12 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
         end
     end
     batch=NUMERIC_GUARD_COVER[] ? numeric_partition_batch() : nothing
+    isnothing(batch) || (batch.retiring=pending_numeric_retraction(f,refit))
     seeds=length(f.terms)<=1 ? nothing : isnothing(refit) ? NumericSeedBatch() : RefitSeedBatch(refit)
     for term in f.terms
         seed_numeric_guards!(f,term;batch,seeds)
     end
+    report_singleton_work!(seeds)
     return true
 end
 
@@ -906,6 +1133,7 @@ function advance_numeric!(f,work;source=nothing)
         length(claim.answers) < length(f.order) && push!(f.work,key)
         length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source,batch,seeds)
     end
+    report_singleton_work!(seeds)
     return f
 end
 
@@ -919,14 +1147,17 @@ function advanced_numeric_frontier(source,work)
     return advance_numeric!(f,work;source)
 end
 
+# The keys do not change. Mapping the values visits the same ordered
+# claims without hashing the large program/guard keys again for assignment.
+withdraw_numeric_cover(c)=isnothing(get(c,:numeric_cover,nothing)) ? c : merge(c,(;numeric_cover=nothing))
+detach_numeric_answers(c)=merge(c,(answers=copy(c.answers),))
+
 # Continue on a new owner just like advanced_numeric_frontier. A refit
 # can write every old answer, so detach all answer maps up front. Old
 # observations, syntax and published proofs are only read or replaced.
 function refit_numeric_frontier(source)
     f=advanced_numeric_frontier(source,0)
-    for (key,claim) in f.claims
-        f.claims[key]=merge(claim,(answers=copy(claim.answers),))
-    end
+    map!(detach_numeric_answers,values(f.claims))
     return f
 end
 
@@ -965,23 +1196,28 @@ numeric_order_key(x)=(length(x.code),x.code,x.ports,x.guard)
 # Do not share this lossy view with planning, qualifications or feedback.
 struct TrialProgramIndex
     programs::Vector{ScalarProgram}
-    guards::Vector{Tuple{Tuple,Bool,Vector{Int}}}
-    contrast::Vector{Union{Nothing,Int}}
+    guards::Vector{Tuple{Tuple,Bool,BitSet}}
+    contrast::Dict{Int,BitSet}
 end
 
 function TrialProgramIndex(f::ScalarFrontier)
     programs=ScalarProgram[]
     ids=Dict{ScalarProgram,Int}()
-    groups=Dict{Tuple{Tuple,Bool},Vector{Int}}()
-    for ((term,guard),claim) in numeric_claims(f)
+    groups=Dict{Tuple{Tuple,Bool},BitSet}()
+    histories=IdDict{Dict{String,Symbol},Bool}()
+    for ((term,guard),claim) in numeric_claims(f,histories)
         id=get!(ids,term) do
             push!(programs,term)
             length(programs)
         end
         key=(guard,get(claim,:cover_only,false))
-        push!(get!(Vector{Int},groups,key),id)
+        push!(get!(BitSet,groups,key),id)
     end
-    contrast=Union{Nothing,Int}[get(get(f.claims,(term,()),(;)),:contrast_only,nothing) for term in programs]
+    contrast=Dict{Int,BitSet}()
+    for (id,term) in pairs(programs)
+        blocked=get(get(f.claims,(term,()),(;)),:contrast_only,nothing)
+        isnothing(blocked) || push!(get!(BitSet,contrast,blocked),id)
+    end
     return TrialProgramIndex(programs,[(k[1],k[2],members) for (k,members) in groups],contrast)
 end
 
@@ -989,20 +1225,23 @@ const TrialProgramCache = IdDict{ScalarFrontier,TrialProgramIndex}
 
 function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
     index=get!(() -> TrialProgramIndex(f),cache,f)
-    active=falses(length(index.programs))
+    # 同一程序的多个已证守卫只决定一次启用。未知守卫单独保留否决权，
+    # 即使相同程序在其他守卫下已生效，只有该组全因当前输入被排除才可跳过。
+    active=BitSet()
+    blocked=get(index.contrast,input,nothing)
     for (guard,restricted,ids) in index.guards
         restricted && f.rows[first(f.order)].guard_input.instance!=instance && continue
         truth=scalar_guard(guard,state)
         truth==disproven && continue
-        for id in ids
-            !isnothing(index.contrast[id]) && isequal(index.contrast[id],input) && continue
-            truth==proven || return nothing
-            active[id]=true
+        if truth==proven
+            union!(active,ids)
+        elseif isnothing(blocked) || !issubset(ids,blocked)
+            return nothing
         end
     end
+    isnothing(blocked) || setdiff!(active,blocked)
     expected=nothing
-    for i in eachindex(active)
-        active[i] || continue
+    for i in active
         value=scalar_value(index.programs[i],input,state.slots)
         (isnothing(value) || value<0 || (!isnothing(upper) && value>upper)) && return nothing
         if isnothing(expected)
@@ -1015,7 +1254,8 @@ function trial_consensus!(cache::TrialProgramCache,f,state,input,upper,instance)
 end
 
 function numeric_meaning(f)
-    return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f)];
+    histories=IdDict{Dict{String,Symbol},Bool}()
+    return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f,histories)];
         by=numeric_order_key)
 end
 
@@ -1163,13 +1403,15 @@ function bound_numeric_successors(f,state,input,evaluations;lower=0,upper=nothin
         # guard has one truth in this call. A missing reading still has to
         # compete, and this temporary map never survives a new binding.
         guards=Dict{Tuple,Truth}()
+        # 只有在本次绑定内全部消费的投影才共用历史判定。惰性读取可能中途让出控制权。
+        histories=isnothing(evaluations) ? nothing : IdDict{Dict{String,Symbol},Bool}()
         function required(key,claim)
             term,guard=key
             truth=get!(() -> scalar_guard(guard,state),guards,guard)
             truth==disproven && return false
             !isnothing(input) && isequal(get(get(f.claims,(term,()),(;)),:contrast_only,nothing),input) &&
                 return false
-            valid_numeric_claim(f,claim) || return false
+            valid_numeric_claim(f,claim,histories) || return false
             return !get(claim,:cover_only,false) || f.rows[first(f.order)].guard_input.instance==instance
         end
         return (successor(key[1],key[2],claim,guards[key[2]])
@@ -1186,11 +1428,12 @@ end
 # instance. Only these immutable snapshots are shared. Assertions, answer
 # cells, and the vectors exposed to downstream readers stay private.
 mutable struct NumericReadBlocks
+    omissions::IdDict{Dict{String,Symbol},Tuple}
     prefixes::Dict{Tuple,Tuple{Vararg{String}}}
     calibration::Union{Nothing,Tuple{Vararg{String}}}
     roles::Dict{String,Tuple{Vararg{String}}}
 end
-NumericReadBlocks()=NumericReadBlocks(Dict(),nothing,Dict())
+NumericReadBlocks()=NumericReadBlocks(IdDict(),Dict(),nothing,Dict())
 
 function numeric_read_omissions(order,answers)
     omitted=nothing
@@ -1218,7 +1461,13 @@ function training_block!(blocks,f,omitted)
 end
 
 function numeric_read_prefix!(blocks,f,answers,covered)
-    omitted=numeric_read_omissions(f.order,answers)
+    omitted=if answers isa NumericHistory && answers.shared
+        get!(blocks.omissions,answers.entries) do
+            numeric_read_omissions(f.order,answers)
+        end
+    else
+        numeric_read_omissions(f.order,answers)
+    end
     prefix=training_block!(blocks,f,omitted)
     covered || return prefix
     # An unresolved row excluded by the initial mask can return as a
@@ -1578,18 +1827,18 @@ mutable struct RelationNumericInputs
 end
 RelationNumericInputs()=RelationNumericInputs(IdDict{ScalarFrontier,Dict{Any,NamedTuple}}(),nothing,Dict{Tuple,String}())
 
-function relation_numeric_scene!(inputs,frame,groups,meters)
+function relation_numeric_scene!(inputs,frame,groups,meters;trial=false)
     previous=inputs.scene
     bindings=Tuple(meters)
     if !isnothing(previous) && previous.source===frame && previous.pixels==frame &&
             previous.bindings==bindings && length(groups)==length(previous.members) &&
             all(previous.members[i]===groups[i] && previous.cells[i]==groups[i] for i in eachindex(groups))
-        count_work!("relation_numeric_scene_reuses")
+        count_work!(trial ? "trial_numeric_scene_reuses" : "relation_numeric_scene_reuses")
         return previous.readings
     end
     readings=meter_role_projection(frame,groups,meters)
     inputs.scene=(;source=frame,pixels=copy(frame),bindings,members=copy(groups),cells=copy.(groups),readings)
-    count_work!("relation_numeric_scene_builds")
+    count_work!(trial ? "trial_numeric_scene_builds" : "relation_numeric_scene_builds")
     return readings
 end
 

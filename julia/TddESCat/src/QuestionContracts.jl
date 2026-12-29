@@ -231,6 +231,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 probe.answer!=probe.rival && !isempty(probe.facts) && p.subject==[probe.scope] ||
                 error("Observation probe has no competing before-bound reading")
             String[]
+        elseif hasproperty(p,:generated_probe)
+            probe=p.generated_probe
+            probe.before==before_ref && probe.command==action_key(item.action) && p.subject==[probe.scope] &&
+                probe.question==p.question && p.reason=="test_generated_route" &&
+                p.source==:effect_discrimination && !p.control || error("Unbound generated route")
+            String[]
         elseif hasproperty(p,:effect_probe)
             probe=p.effect_probe
             probe.before==before_ref && probe.command==action_key(item.action) && p.subject==probe.definitions &&
@@ -322,6 +328,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:regulation_probe) && (record=merge(record,(;p.regulation_probe)))
         hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
         hasproperty(p,:operational_probe) && (record=merge(record,(;p.operational_probe)))
+        hasproperty(p,:generated_probe) && (record=merge(record,(;p.generated_probe)))
         hasproperty(p,:effect_probe) && (record=merge(record,(;p.effect_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
@@ -566,6 +573,13 @@ function question_result(contract,checks,observations;event=nothing)
             row.target==contract.operational_probe.target || error("Mismatched operational settlement")
         return isnothing(row.hit) ? (:pending,:operational_boundary) :
             (:resolved,row.hit ? :operational_supported : :operational_refuted)
+    end
+    if hasproperty(contract,:generated_probe)
+        verdict=observations.generated
+        verdict.served && verdict.event==event && verdict.question==contract.question &&
+            verdict.selected==contract.generated_probe.command || error("Unsettled generated offer")
+        return verdict.boundary=="continuous" ? (:resolved,:generated_response) :
+            (:pending,:generated_boundary)
     end
     if hasproperty(contract,:effect_probe)
         probe=contract.effect_probe

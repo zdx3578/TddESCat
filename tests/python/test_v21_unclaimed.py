@@ -108,6 +108,59 @@ class FirstObservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "subsequent"):
             self.audit.verify(self.session, missing, None, check, received(6), self.prior, self.after)
 
+    def test_paid_audience_reconstructed_without_additional_votes(self):
+        source = dict(self.decision, response_operator=dict(status="forecast", parts=[dict(writes=[[0, 1, 4, 3]])]))
+        previous = dict(self.check, public_relation_feedback={})
+        result = self.audit.settle(self.prior, self.after, received(2), source, previous, [])
+        self.assertEqual(len(result["missed"]["rows"]), 4)
+        event = received(4)
+        deliveries = []
+        active, = self.audit.pending(self.prior, "e3", rebind=True, command={"id": 1}, deliveries=deliveries)
+        self.assertEqual(len(deliveries), 3)
+        if self.case:
+            self.assertEqual(self.case["batch"], dict(missed=result["missed"], active=active,
+                                                     deliveries=deliveries))
+        self.assertEqual([active], self.audit.pending(self.prior, "e3", rebind=True))
+        other = []
+        self.audit.pending(self.prior, "e3", rebind=True, command={"id": 2}, deliveries=other)
+        self.assertFalse(other)
+        key = digest(["effect_discrimination", ["unclaimed", active["scope"], active["facts"]]])
+        probe = dict(action={"id": 1}, question=key, observation_probe=active, queries=[],
+                     reason="test_unclaimed_observation", source="effect_discrimination", subject=[active["scope"]])
+        arb = dict(candidates=[dict(probe, ready=True, control=False)], choice=dict(question="primary"),
+                   ranking_ready=["primary"], served=["primary", key], ready=["primary", key],
+                   observation_companions=[key])
+        selectors = dict(unclaimed_version=4, observation_service_version=1)
+        session = dict(self.session, **selectors)
+        decision = dict(selectors, task_arbitration=arb, question_contracts=[probe], observation_forecast=deliveries)
+        prediction = dict(predicted_values={"question-" + key: probe, "observation_forecast": deliveries},
+                          event_reads=["e2"])
+        check = dict(previous, coverage=dict(confirmation_group="g4"))
+        uses = [(key, active)] + [(None, p) for p in deliveries]
+        check["unclaimed"] = deepcopy(self.audit).settle(self.prior, self.after, event, decision, check, uses)
+        replay = deepcopy(self.audit)
+        replay.verify(session, decision, prediction, check, event, self.prior, self.after)
+        self.assertEqual([replay.stats[s] for s in ("offers", "companion_reads", "passive_reads", "actual_read")],
+                         [1, 1, 3, 4])
+        later = []
+        ranked = replay.pending(self.prior, "e5", command={"id": 1}, deliveries=later)
+        self.assertEqual(len(ranked), 1)
+        self.assertTrue(all(p["mode"] == "subsequent" for p in later))
+        self.assertEqual(len(later), 4)
+        for change in (deliveries[:-1], deliveries[::-1], deliveries + [active], deliveries + deliveries,
+                       [dict(deliveries[0], events=["e4"]), *deliveries[1:]], [], deliveries[0]):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                altered = dict(decision, observation_forecast=change)
+                forged = dict(prediction, predicted_values=dict(prediction["predicted_values"], observation_forecast=change))
+                deepcopy(self.audit).verify(session, altered, forged, check, event, self.prior, self.after)
+        for field in (dict(observation_service_version=0), dict(observation_service_version=True),
+                      dict(observation_service_version=2), dict(isolated_probe={})):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                deepcopy(self.audit).verify(session, dict(decision, **field), prediction, check, event,
+                                            self.prior, self.after)
+        with self.assertRaises(ValueError):
+            self.audit.verify(session, decision, dict(prediction, event_reads=[]), check, event, self.prior, self.after)
+
     def test_window_reports_unanswered_and_read_separately(self):
         result = self.audit.settle(self.prior, self.after, received(2), self.decision, self.check, [])
         gap, = result["missed"]["rows"]

@@ -712,7 +712,7 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
         end
     end
     if !committed_control && isempty(history_continuations) && isempty(branch_continuations)
-        union!(round_ready,(p.question for p in available if hasproperty(p,:endpoint_repetition)))
+        union!(round_ready,(p.question for p in available if fresh_measurement(p)))
         union!(round_ready,(p.question for p in available if hasproperty(p,:common_probe)))
         # A never-issued complete command can still test an old binding.
         # Repeated commands wait for their normal round.
@@ -730,7 +730,13 @@ function service_domain(available,service,endpoint_pending,protect_opportunities
         visual_continuations,branch_continuations)
 end
 
+# An unresolved generated effect has the same one-shot opportunity to be
+# measured as an endpoint repetition. The two keep independent suppliers.
+fresh_measurement(p)=hasproperty(p,:endpoint_repetition) ||
+    hasproperty(p,:generated_probe) && p.generated_probe.fresh
+
 function proposal_source(p;phase=false)
+    hasproperty(p,:generated_probe) && return :generated_route
     p.source===:operational && return :operational
     phase && hasproperty(p,:effect_probe) && return :phase_relation
     hasproperty(p,:regulation_probe) && return :regulation
@@ -755,7 +761,50 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
                           control_routing=false,endpoint_preview=_->nothing,revisits=nothing,service_projection=nothing,
-                          construction_offers=(),effect_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+                          construction_offers=(),effect_offers=(),generated_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
+    # 可选来源及证明结构经同一个入口计票，避免每次形状变化都重新编译整个仲裁函数。
+    return AgendaBallot.select((;
+        item, spatial, intervention, relation, experiment, program, continuing_contact, conditional,
+        object_probes, policy, continuing_policy, policy_yield, frontier, confirmation, operational_offers,
+        program_offers, goal_offers, motion_priority, withhold_priority, comparison, endpoint, contrast,
+        circuit, open_questions, repair_offers, information_routing, information_order, distinguish_outputs,
+        service, qualify, assess_use, evidence_frame, science_scope, qualify_control_uses, spatial_use,
+        control_index, spatial_services, literal_worker, literal_available, receipt_goal, projected_predecessor,
+        compatible_service_votes, receipt_frontier_routes, action_comparison, action_tradeoffs,
+        control_collection, compact_distinction, finite_route, protect_opportunities, joint_service,
+        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits,
+        service_projection, construction_offers, effect_offers, generated_offers, window_history,
+        permutation_routes, source_routes, phase_routes, share_observations, scope_rotation_version,
+        coverage_service, spatial_start_version, preservation, preservation_feedback_version))
+end
+
+module AgendaBallot
+Base.Experimental.@compiler_options infer=false optimize=0
+import ..TddESCat as Parent
+using ..TddESCat:
+    PublicActionKey, ServiceRound, active_control_grant, as_offers, bound_effect_question,
+    bound_literal_comparison, click_action, compare_permutation_routes, compute_digest, compute_has_value,
+    contact_retry_witness, control_preflight, control_refutation, control_service_outputs, control_use_summary,
+    decide_experiment_round, frontier_offers, frontier_preparation, frontier_preparation_identity,
+    information_routes, literal_prediction_cases, motion_priority_read, observed_failure_index,
+    observes_visual_frontier, plan_channels, planning_service, proposal_source, prospective_history_ticket,
+    relation_ref, select_action_group, semantic_hash, service_domain, service_question_key,
+    spatial_recheck_source, strict_integer
+
+Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
+    (;
+        item, spatial, intervention, relation, experiment, program, continuing_contact, conditional,
+        object_probes, policy, continuing_policy, policy_yield, frontier, confirmation, operational_offers,
+        program_offers, goal_offers, motion_priority, withhold_priority, comparison, endpoint, contrast,
+        circuit, open_questions, repair_offers, information_routing, information_order, distinguish_outputs,
+        service, qualify, assess_use, evidence_frame, science_scope, qualify_control_uses, spatial_use,
+        control_index, spatial_services, literal_worker, literal_available, receipt_goal, projected_predecessor,
+        compatible_service_votes, receipt_frontier_routes, action_comparison, action_tradeoffs,
+        control_collection, compact_distinction, finite_route, protect_opportunities, joint_service,
+        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits,
+        service_projection, construction_offers, effect_offers, generated_offers, window_history,
+        permutation_routes, source_routes, phase_routes, share_observations, scope_rotation_version,
+        coverage_service, spatial_start_version, preservation, preservation_feedback_version)=ballot_inputs
     experiment_deadline_version===0 || (experiment_deadline_version===1 && protect_opportunities &&
         action_comparison && compatible_service_votes && coverage_service) ||
         error("Experimental deadlines require protected, compatible coverage arbitration")
@@ -782,15 +831,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         unscored=false
         if !isnothing(scientific)
             request=scientific.request
-            digest=response_digest(request)
+            digest=Parent.response_digest(request)
             record=(;science_scope...,action,request)
-            vote=response_digest(record)
+            vote=Parent.response_digest(record)
             scientific_questions[vote]=record
             if !isempty(scientific.tests)
                 get!(scientific_tests,vote,scientific.tests)
                 union!(get!(Set{String},scientific_sources,vote),scientific.reads)
             end
-            identity=(action_key(action),digest)
+            identity=(Parent.action_key(action),digest)
             measure=(;request.kind,target=digest)
             if !isnothing(literal_available) && action["id"] in literal_available &&
                     (action["id"]!=6 || all(k->strict_integer(action[k]) && 0<=action[k]<64,("x","y")))
@@ -799,7 +848,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                     separation=evaluated.separation
                     measure=evaluated.domain
                     literal=only(p for p in evaluated.literals if p.bit==evaluated.bit)
-                    marker=(proof=response_digest(evaluated),literal.bit,literal.reader,literal.value)
+                    marker=(proof=Parent.response_digest(evaluated),literal.bit,literal.reader,literal.value)
                     literal_markers[vote]=marker
                 elseif haskey(literal_routes,vote)
                     unscored=true
@@ -826,7 +875,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         comparison_domain=(;unit=string(unit),target=measure)
         direct_definitions=source==:effect_discrimination && reason=="distinguish_effect_definitions" && measure isa Vector{String}
         comparison_scope=direct_definitions ?
-            compute_digest(Dict("unit"=>comparison_domain.unit,"target"=>measure)) : response_digest(comparison_domain)
+            compute_digest(Dict("unit"=>comparison_domain.unit,"target"=>measure)) : Parent.response_digest(comparison_domain)
         p=(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
             information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0))
         push!(proposals,isnothing(vote) ? p : merge(p,(scientific_question=vote,)))
@@ -849,7 +898,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     add_circuit(circuit)
     for c in as_offers(contrast)
-        ids = discrimination_definitions(c.forecasts)
+        ids = Parent.discrimination_definitions(c.forecasts)
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     for q in open_questions
@@ -869,6 +918,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             identity=("phase_writes",p.command,p.definitions))
         proposals[end]=merge(last(proposals),(effect_probe=p,))
     end
+    for offer in generated_offers
+        p=offer.probe
+        add(:effect_discrimination,offer.action,"test_generated_route",[p.scope];
+            identity=offer.identity,measure=p.scope,contrast=true)
+        p.question==last(proposals).question || error("Changed generated question")
+        proposals[end]=merge(last(proposals),(generated_probe=p,))
+    end
     for offer in construction_offers
         add(:effect_discrimination,offer.action,"observe_construction_source",offer.question_family;
             identity=offer.id)
@@ -883,7 +939,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         p=last(proposals)
         if available
             proposals[end]=merge(p,(repair_probe=offer.observation,))
-            repair_tickets[(p.question,action_key(p.action))]=offer
+            repair_tickets[(p.question,Parent.action_key(p.action))]=offer
         else
             repair_blocked[p.question]=r
             proposals[end]=merge(p,(repair_request=r,))
@@ -899,7 +955,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     else
         NamedTuple[]
     end
-    subject=(item.reason,action_key(item.action))
+    subject=(item.reason,Parent.action_key(item.action))
     identity=isempty(model_outputs) ? subject :
         (subject,[(q.port,q.channel,q.definition,q.definition_version,q.semantic_digest) for q in model_outputs])
     if !isnothing(receipt_goal)
@@ -914,12 +970,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     isnothing(receipt_goal) || (proposals[end]=merge(last(proposals),(;receipt_goal)))
     baseline = last(proposals)
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
-    ticket_key(p) = (p.question,action_key(p.action))
+    ticket_key(p) = (p.question,Parent.action_key(p.action))
     control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
     control_rank_reads=Set{String}()
     prior_services=Dict{Tuple{String,String},NamedTuple}()
     previews=Dict{PublicActionKey,Any}()
-    preview(action)=get!(() -> endpoint_preview(action),previews,action_key(action))
+    preview(action)=get!(() -> endpoint_preview(action),previews,Parent.action_key(action))
     function bind_control_use(use,refutation=control_refutation(control_index,use);item=nothing,origin=nothing)
         isnothing(use) && return
         p=last(proposals)
@@ -955,7 +1011,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             if hasproperty(use,:return_receipt)
                 union!(control_rank_reads,[use.return_receipt.previous,use.return_receipt.event])
                 p=merge(p,(;use.return_receipt))
-                if motion_priority && p.reason==REVISIT_SPATIAL_CONTROL && p.ready && p.control
+                if motion_priority && p.reason==Parent.REVISIT_SPATIAL_CONTROL && p.ready && p.control
                     priority=motion_priority_read(control_index,p.question,use.scope,use.return_receipt,withhold_priority)
                     get!(prior_services,(p.question,use.scope),priority)==priority || error("Different priority aliases")
                     union!(control_rank_reads,(f.event for f in priority.issued))
@@ -985,7 +1041,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             (!compute_has_value(role) || get(role.value,"entailed",false)!==true)
         missing=missing_role ? :role_binding : !isnothing(resource) && resource.status!=:proven ?
             :resource_output : :control_proof
-        evidence=describe_control_evidence(owner,it,use,chosen,indices,missing,evidence_frame)
+        evidence=Parent.describe_control_evidence(owner,it,use,chosen,indices,missing,evidence_frame)
         add(owner,it.action,"await_required_control_proof",use;identity,available=false)
         original=last(proposals).question
         request=merge(evidence,(;original))
@@ -995,7 +1051,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             # A public observation can finish while the control premise is still open.
             # The original owner consumes its receipt on the next eligibility check.
             version=[(;r.port,r.channel,r.definition,r.definition_version,r.semantic_digest) for r in evidence.outputs]
-            signature=semantic_hash([original,string(missing),action_key(it.action),version,evidence.roles,evidence.ports,evidence.reads])
+            signature=semantic_hash([original,string(missing),Parent.action_key(it.action),version,evidence.roles,evidence.ports,evidence.reads])
             prior=get(service.blocked,original,nothing)
             if get(something(prior,(;)),:observed_scope,nothing)!=signature
                 query=(;original,owner,missing,ports=evidence.ports)
@@ -1009,8 +1065,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         purpose = isnothing(p.forecast) ? nothing : (p.forecast.contract,p.forecast.target)
         use = (get(p.note,"service_question",p.note["use_scope"]),purpose)
         numeric = hasproperty(p.item,:program_numeric_probe)
-        identity = numeric ? (use,action_key(p.item.action),
-            [(f.instance,f.basis) for f in program_fragments(p.item)]) : use
+        identity = numeric ? (use,Parent.action_key(p.item.action),
+            [(f.instance,f.basis) for f in Parent.program_fragments(p.item)]) : use
         experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
         interface=get(p.item,:program_interface,nothing)
         if !isnothing(interface)
@@ -1037,11 +1093,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     goal_rejections=NamedTuple[]
     for g in goal_offers
         purpose = g.note["goal"]["definition"]
-        use = (purpose,g.note["operation"],action_key(g.item.action))
+        use = (purpose,g.note["operation"],Parent.action_key(g.item.action))
         binding=get(g.note,"command_role_query",nothing)
         scope=isnothing(binding) ? nothing : get(binding,:scope,nothing)
         identity=isnothing(scope) ? use : (use,scope)
-        distinction=projected_distinction_marker(g.note)
+        distinction=Parent.projected_distinction_marker(g.note)
         isnothing(distinction) || (identity=(use,distinction.question,distinction.phase,distinction.digest,distinction.node))
         scoped=get(g,:control_use,nothing)
         linked=haskey(g.note,"goal_plan") || haskey(g.note,"prepared_goal")
@@ -1060,7 +1116,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if lifting
             isnothing(scoped) && isnothing(scope) && !linked && !probing && !isnothing(distinction) &&
                 g.note["operation"]=="test_control_abstraction" && g.note["status"]=="experimental" &&
-                Tuple(g.note["lift_probe"]["action"])==Tuple(g.note["command"]) ||
+                Tuple(g.note["lift_probe"]["action"])==Tuple(g.note["command"])==Parent.action_key(g.item.action) ||
                 error("A joint distinction cannot grant control")
         end
         # An experimental contrast compares frozen public replies.
@@ -1128,7 +1184,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scope=get(spatial,:probe_scope,nothing)
         subject=isnothing(scope) ? site : (site...,scope)
         identity=hasproperty(spatial,:survey_domain) ? (subject...,spatial.survey_domain) :
-            isnothing(scope) ? subject : (subject...,action_key(action))
+            isnothing(scope) ? subject : (subject...,Parent.action_key(action))
         if !isnothing(control_index) && !isnothing(spatial_use)
             identity=(identity,spatial_use.scope)
         end
@@ -1141,7 +1197,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         survey_gate=if !isnothing(frontier) && spatial.reason=="inspect_unseen_neighborhood"
             agenda=frontier.agenda
-            failed=observed_failure_index(agenda,frontier.context,action_key(action),agenda.previous)
+            failed=observed_failure_index(agenda,frontier.context,Parent.action_key(action),agenda.previous)
             (;survey=get(spatial,:survey,nothing),failed=isnothing(failed) ? nothing : relation_ref(agenda.samples[failed]))
         end
         survey_ready=isnothing(survey_gate) || (!isnothing(survey_gate.survey) && isnothing(survey_gate.failed))
@@ -1183,8 +1239,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         use,origin=row.use,row.origin
         d=use.definition
         grant=active_control_grant(control_index,use.scope)
-        grant==use.grant && d.owner==:spatial && response_digest(d)==use.scope &&
-            !isnothing(grant)==(origin.reason==REVISIT_SPATIAL_CONTROL) ||
+        grant==use.grant && d.owner==:spatial && Parent.response_digest(d)==use.scope &&
+            !isnothing(grant)==(origin.reason==Parent.REVISIT_SPATIAL_CONTROL) ||
             error("Spatial service lost its original permission")
         subject=(origin.reason,origin.frontier)
         add(:spatial,d.action,origin.reason,subject;identity=(subject,use.scope),
@@ -1216,7 +1272,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         candidate=get(option,:candidate,nothing)
         binding = isnothing(candidate) ? nothing : candidate.instance
         purpose = get(option,:effect_experiment,get(option,:changed_context,nothing))
-        subject = (option.reason,action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
+        subject = (option.reason,Parent.action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
             get(something(purpose,(;)),:producers,nothing),get(something(purpose,(;)),:context,nothing))
         if option.reason=="distinguish_changed_object_context"
             # A context digest alone cannot establish which earlier public
@@ -1227,21 +1283,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             bound_effect_question(purpose,get(option,:tests,()))
         add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
         if hasproperty(option,:common_probe)
-            key=action_key(option.action)
+            key=Parent.action_key(option.action)
             key==option.common_probe.command && isnothing(option.goal) &&
                 (key[1]==6 && option.reason=="probe_visible_object" && !isnothing(candidate) &&
                     candidate.point==key[2:3] && get(option,:probe,nothing)==:representative ||
-                 CommonControl.measured_coordinate(option,key) ||
+                 Parent.CommonControl.measured_coordinate(option,key) ||
                  1<=key[1]<=5 && option.reason=="sample_action_alternative") ||
                 error("Common experiment requires a legal uncommitted binding")
             proposals[end]=merge(last(proposals),(;option.common_probe))
         end
         if hasproperty(option,:placement_probe)
-            ordinary_click(last(proposals)) || error("Placement comparison requires a visible intervention")
+            Parent.ordinary_click(last(proposals)) || error("Placement comparison requires a visible intervention")
             proposals[end]=merge(last(proposals),(;option.placement_probe))
         end
         if hasproperty(option,:form_probe)
-            ordinary_click(last(proposals)) || error("Form contrast requires a visible intervention")
+            Parent.ordinary_click(last(proposals)) || error("Form contrast requires a visible intervention")
             proposals[end]=merge(last(proposals),(;option.form_probe))
         end
         if hasproperty(option,:motion_probe)
@@ -1282,11 +1338,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
         trials=get(task,:transitions,())
         carrier=get!(carriers,trials) do
-            transition_carrier(trials)
+            Parent.transition_carrier(trials)
         end
         ids=carrier.ids
         question_id=nothing
-        subject = (task.intent,action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
+        subject = (task.intent,Parent.action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
             get(task,:obligation,nothing))
         obligation=something(get(task,:obligation,nothing),(;))
         preparation=get(task,:preparation,nothing)
@@ -1301,7 +1357,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         domain=if port
             # The target port owns the question. Do not build the general
             # command-wide identity just to replace it below.
-            (task.intent,action_key(task.action),obligation.endpoint_variable,obligation.predicate,
+            (task.intent,Parent.action_key(task.action),obligation.endpoint_variable,obligation.predicate,
                 String[m.definition for m in obligation.models])
         elseif !isnothing(scoped)
             (task.intent,scoped.scope)
@@ -1320,11 +1376,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         elseif task.intent==:test_history_response && hasproperty(obligation,:transfer)
             basis=obligation.transfer.basis
             (:history_projection,obligation.context,basis.cutoff,basis.proof,obligation.current,
-                action_key(task.action),obligation.observed_response)
+                Parent.action_key(task.action),obligation.observed_response)
         elseif task.intent==:prepare_history_response
             (task.intent,obligation.model_ref,obligation.column,obligation.prefix,obligation.step)
         else
-            (task.intent,action_key(task.action),ids,subject[4],
+            (task.intent,Parent.action_key(task.action),ids,subject[4],
                 [(k,get(obligation,k,nothing)) for k in (:context,:previous_context,:target,:producer,:producers,
                     :scope,:sought,:relation,:expected,:binding,:region,:step,:first,:next,:action,:failure) if haskey(obligation,k)],
                 history_identity,
@@ -1341,7 +1397,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             end
             previous=get(service.pending,id,nothing)
             if !isnothing(previous) && get(previous,:observation,nothing)!==nothing &&
-                    previous.observation.attempt==endpoint_question_attempt(obligation)
+                    previous.observation.attempt==Parent.endpoint_question_attempt(obligation)
                 ready=false
                 endpoint_blocked[id]=:unchanged_endpoint_evidence
             end
@@ -1369,14 +1425,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         hasproperty(task,:action_object_read) && (proposals[end]=merge(last(proposals),(;task.action_object_read)))
         # The frozen role question reads the receipt alongside the ordinary relation task.
         if isnothing(role_binding)
-            relation_tickets[(last(proposals).question,action_key(task.action))] = task
+            relation_tickets[(last(proposals).question,Parent.action_key(task.action))] = task
         end
     end
     experiment_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for offer in as_offers(experiment)
         purpose=get(offer,:obligation,nothing)
         scope=isnothing(purpose) ? (:public_parameters,offer.round) : (:prefix_contrast,purpose.prefix,purpose.baseline)
-        add(:experiment,offer.action,"distinguish_public_experiment",(scope,action_key(offer.action));
+        add(:experiment,offer.action,"distinguish_public_experiment",(scope,Parent.action_key(offer.action));
             contrast=!isnothing(purpose),unvisited=isnothing(purpose))
         experiment_tickets[ticket_key(last(proposals))]=offer
     end
@@ -1401,7 +1457,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 residual_search=get(frontier,:residual_search,nothing))
             scope=task.obligation
             preparation=get(task,:preparation,nothing)
-            subject=(task.intent,action_key(task.action),get(scope,:context,frontier.context),
+            subject=(task.intent,Parent.action_key(task.action),get(scope,:context,frontier.context),
                 get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing))
             identity=isnothing(preparation) ? subject : frontier_preparation_identity(preparation)
             if !isnothing(preparation)
@@ -1473,7 +1529,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     supplier(p)=proposal_source(p;phase=phase_routes)
     replay_sources=source_routes && any(p->!isnothing(supplier(p)),available)
     trace_information=information_routing && (!isnothing(information_order) || any(p->p.source==:circuit,proposals))
-    grouped=command_groups(available)
+    grouped=Parent.command_groups(available)
     original=decide_experiment_round(available,round_ready,context_round;grouped,record=compare_routes || replay_sources || trace_information)
     circuit_routes=trace_information ?
         information_routes(proposals,information_order,service,domain,context_for,original,primary) : nothing
@@ -1549,7 +1605,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 error("Unqualified observation companion")
             push!(observation_companions,p.question)
         end
-        length(observation_companions)<=1 || error("Several observation roots for one pending command")
+        allunique(observation_companions) || error("Repeated observation companion")
+        sort!(observation_companions)
     end
     regulation_companions=String[p.question for p in group if hasproperty(p,:regulation_probe) &&
         p.question ∉ round_ready]
@@ -1619,6 +1676,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     replay_sources && without_source(:regulation)
     replay_sources && phase_routes && without_source(:phase_relation)
     replay_sources && without_source(:operational)
+    replay_sources && without_source(:generated_route)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal
@@ -1628,11 +1686,27 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         sort!(served)
     end
     selected_tickets=plan.questions
-    filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
+    filter!(q->!haskey(tickets,(q,Parent.action_key(choice.action))) || q in selected_tickets,served)
+    # Ranking, protected continuations, planning tickets and deletion replay
+    # are all fixed here. An experiment can read this very command, never a
+    # preparation or a request to continue an unselected plan.
+    if compatible_service_votes && any(c->c.source===:generated_route && !c.changed_command,contrasts)
+        for p in group
+            hasproperty(p,:generated_probe) && p.generated_probe.kind=="experiment" &&
+                p.question ∉ round_ready || continue
+            p.ready && p.source==:effect_discrimination && p.reason=="test_generated_route" &&
+                !p.control && !hasproperty(p,:control_use) && p.action==choice.action &&
+                p.generated_probe.command==Parent.action_key(choice.action) && p.question ∉ served ||
+                error("Invalid unranked generated experiment")
+            push!(ready,p.question)
+            push!(served,p.question)
+        end
+        sort!(served)
+    end
     control_offers=NamedTuple[]
     if control_collection
         for q in served
-            source=get(control_tickets,(q,action_key(choice.action)),nothing)
+            source=get(control_tickets,(q,Parent.action_key(choice.action)),nothing)
             isnothing(source) && continue
             i=findfirst(p->p.question==q && p.ready,group)
             isnothing(i) && continue
@@ -1655,8 +1729,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     relation_offer = same_action_ticket(relation_tickets)
     experiment_offer = same_action_ticket(experiment_tickets)
     if !isnothing(experiment_offer)
-        duties=[(;question=q,proposal=experiment_tickets[(q,action_key(choice.action))]) for q in served
-            if haskey(experiment_tickets,(q,action_key(choice.action)))]
+        duties=[(;question=q,proposal=experiment_tickets[(q,Parent.action_key(choice.action))]) for q in served
+            if haskey(experiment_tickets,(q,Parent.action_key(choice.action)))]
         experiment_offer=merge(experiment_offer,(;duties))
     end
     frontier_task = same_action_ticket(frontier_tickets)
@@ -1678,8 +1752,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         nothing
     end
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
-    repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
-        if haskey(repair_tickets,(q,action_key(choice.action))))
+    repair_bindings=Dict(q=>repair_tickets[(q,Parent.action_key(choice.action))].fragments for q in served
+        if haskey(repair_tickets,(q,Parent.action_key(choice.action))))
     scientific_readers=Dict(p.scientific_question=>(;record=scientific_questions[p.scientific_question],
             tests=scientific_tests[p.scientific_question],reads=sort!(collect(scientific_sources[p.scientific_question])),
             literal_count=get(literal_markers,p.scientific_question,nothing))
@@ -1702,6 +1776,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         goal_ticket_question=isnothing(goal_ticket) ? nothing : goal_ticket.question,
         coverage_start,source_replay,circuit_routes,without_comparison,without_query,without_joint_method,without_circuit)
 end
+end # module AgendaBallot
 
 function open_repair_offers(knowledge,decision,obs,history,meters,before)
     offers=NamedTuple[]

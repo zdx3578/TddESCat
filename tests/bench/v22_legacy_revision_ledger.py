@@ -141,7 +141,8 @@ def check_rows(public, event):
     raw = (public/"checks"/(command + ".json")).read_bytes()
     if hashlib.sha256(raw).hexdigest() != source["check_sha256"] or source["format"] != "checked-revision-rows/v1":
         raise ValueError("Different revision source")
-    check = json.loads(raw)
+    from scripts.v14_public_prefix import restore_revision_columns
+    check = restore_revision_columns(json.loads(raw))
     originals = check["revisions"]
     n = len(originals)
     if type(source["count"]) is not int or not 0 < n == source["count"] <= len(rows):
@@ -181,6 +182,7 @@ def compare(index, fresh, public):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     if len(sys.argv) == 3:
         save_index(Path(sys.argv[1]), Path(sys.argv[2]))
     else:

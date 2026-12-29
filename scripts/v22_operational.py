@@ -299,6 +299,27 @@ def check_program(p, history, patterns, by_event, *, translated_frame=None):
     return pattern, origins, rows, inputs, values, classes, cls, blocked
 
 
+def _axis_agreement(inputs, values, alternatives):
+    """Reconstruct each reached projection once from this offer's checked history."""
+    tables = {}
+
+    def agrees(point, expected):
+        for names in alternatives:
+            key = tuple(names)
+            if key not in tables:
+                table = defaultdict(set)
+                for row, value in zip(inputs, values, strict=True):
+                    table[projection(row, key)].add(value)
+                tables[key] = table
+            # Conflicting, unobserved and unresolved fibres must all fail
+            # independently, even if the other alternatives agree.
+            if tables[key].get(projection(point, key)) != {expected}:
+                return False
+        return True
+
+    return agrees
+
+
 def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False):
     pattern, origins, rows, inputs, values, classes, cls, blocked = proof
     axes = p["axes"]
@@ -321,16 +342,8 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
         current = generated_sections(p["reader"], pattern, points, values, (cmd[1]-origin[0], cmd[2]-origin[1]))
         require(current["answer"] is not None and current["answer"] == values[cls.index(group)],
                 "incomplete or contradictory reader family")
-    def agreement(point, expected):
-        if "axis_agreement" not in p:
-            return True
-        for key in p["alternatives"]:
-            at = projection(point, key)
-            results = {v for row, v in zip(inputs, values, strict=True) if projection(row, key) == at}
-            if results != {expected}:
-                return False
-        return True
-
+    alternatives = p["alternatives"] if "axis_agreement" in p else ()
+    agreement = _axis_agreement(inputs, values, alternatives)
     require(agreement(f, values[cls.index(group)]), "incompatible sufficient readings")
     positive, negative = [], []
     ref = tuple(c for _, _, c in pattern)
@@ -341,12 +354,14 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
                     for r, site in rows if site in origins and r["command"][0] in menu}
         require(contrast == {True, False}, "missing structural transfer contrast")
     inverse = False
+    generated = "generated" in axes or any("generated" in k for k in alternatives)
+    rivals = {}
     for i, (r, site) in enumerate(rows):
         a, x, y = r["command"]
         if cls[i] == group and a == cmd[0]:
             positive.append(i)
         same = ((x-site[0], y-site[1]) == (cmd[1]-origin[0], cmd[2]-origin[1])
-                if "generated" in axes or ("axis_agreement" in p and any("generated" in k for k in p["alternatives"]))
+                if generated
                 else inputs[i]["offsets"] == f["offsets"])
         if (a == cmd[0] and same and values[i] is not None and values[i] != ref
                 and site in origins):
@@ -355,8 +370,10 @@ def check_offer(offer, p, proof, frame, menu, last, attempts, *, rejected=False)
             continue
         alt = (a, x+origin[0]-site[0], y+origin[1]-site[1]) if a == 6 else (a, -1, -1)
         if alt != cmd and legal(alt, frame, menu):
-            rival = features(pattern, origin, alt, prev, p.get("reader"))
-            if classes.get(projection(rival, axes)) == cls[i] and agreement(rival, ref):
+            if (alt, cls[i]) not in rivals:
+                rival = features(pattern, origin, alt, prev, p.get("reader"))
+                rivals[alt, cls[i]] = classes.get(projection(rival, axes)) == cls[i] and agreement(rival, ref)
+            if rivals[alt, cls[i]]:
                 negative.append((i, alt))
     require(inverse and positive and negative and offer["positive"] == len(positive)
             and offer["negative"] == len(negative), "missing preimage or rival")

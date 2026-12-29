@@ -60,6 +60,7 @@ class PaidEvidence:
         self.served = {}
         self.failed = {}
         self.instructions = {}
+        self.outcome_history = {}
         self.probes = Counter()
         self.opportunities = Counter()
         self.samples = {}
@@ -479,6 +480,33 @@ class PaidEvidence:
         if translated.get("matched"):
             self.ledger.observe(dict(summary, translations=translated), "迁移与泛化", "参照系")
 
+    def outcomes(self, game, rows, uses, proofs):
+        """Record a later risk measurement without granting a control vote."""
+        from scripts.v22_outcome_history import review
+        require(game not in self.outcome_history, "duplicate response review")
+        history = self.outcome_history[game] = review(rows, uses, proofs)
+        self.module_rows["outcome_review"] += len(rows)
+        for name, n in history["counts"].items():
+            self.ledger.totals["outcome_"+name] += n
+        priced = history["forecasts"]
+        matches = [x for x in history["contrasts"] if x["status"] != "changed_design"]
+        self.need("不确定性与校准", len(priced), dict(game=game))
+        self.need("规律变化", len(matches), dict(game=game))
+        # These are audit-only comparisons. Keep their authority separate
+        # from a production reader which can trigger a revision or vote.
+        for item in priced:
+            example = dict(game=game, audit_only=True, **item)
+            self.ledger.observe(example, "不确定性与校准")
+            if item["plan"]["prior"] != item["plan"]["pooled"]:
+                self.edge("转移语义", "不确定性与校准", example)
+        for item in matches:
+            if item["status"] == "unknown":
+                self.unresolved["unknown_across_segments"] += 1
+                continue
+            example = dict(game=game, audit_only=True, **item)
+            self.ledger.observe(example, "规律变化")
+            self.edge("转移语义", "规律变化", example)
+
     def objects(self, game, rows, uses, proofs, laws, transfers):
         """Link every paid producer to its own deletion and later consumers."""
         from types import SimpleNamespace
@@ -582,6 +610,7 @@ class PaidEvidence:
                 "missing payment, deletion or buyer")
         if laws is not None:
             require(stream_shape(history_report(uses)) == stream_shape(laws), "different issued laws")
+            self.outcomes(game, rows, uses, proofs)
             self.ledger.totals.update(object_chain=laws["complete"], object_reissued=laws["reissued"])
         if transfers is None:
             return

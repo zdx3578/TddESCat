@@ -85,7 +85,7 @@ def audit_region(prefix, issue, retired, *, strict):
     expected = projection(prefix, issue)
     if expected and expected["id"] in retired:
         expected = None
-    require(("region" in issue) == bool(expected) and issue.get("region") == expected,
+    require(("region" in issue) == bool(expected) and (not expected or digest(issue["region"]) == digest(expected)),
             "foreign, changed or missing ordered response")
     return expected
 

@@ -286,6 +286,7 @@ def read(path):
 
 
 def original(context, requested):
+    from scripts.v22_collection_io import check_reference_contract, verify_health_references
     from tests.bench.check_public25 import source_manifest
     if requested is None:
         root = context.settings.parent/"v22"
@@ -309,6 +310,8 @@ def original(context, requested):
     pins = source_manifest(context.bundle/"offline_public_games_manifest.json", context.bundle/"environment_files",
                            context.games)
     require(pins == seal["official"], "external game build changed")
+    check_reference_contract(seal)
+    verify_health_references(folder, final["rows"], seal)
     return folder, seal, final["rows"]
 
 
@@ -324,13 +327,23 @@ def select(folder, seal, row):
     verify_windows(folder/"checks"/game, seal, row)
     target = case/game/("transport-retry" if current["selected"] == "transport-retry" else "")/"public"
     require(Path(row["public"]).resolve() == target.resolve() and target.is_dir(), "incorrect selected attempt")
-    ledger = Receipts()
+    from scripts.v22_phase_contract import contract_for_launch
+    ledger = Receipts(strict_regions=contract_for_launch(seal))
     verified = audit(target, on_receipt=ledger)
     previous = folder/"checks"/game/"receipts"
     require(verified["game"] == game and verified["commitment_sha256"] == row["receipts"]["commitments"]
             and verified["totals"]["actions"] == row["receipts"]["actions"]
             and ledger.pairs == read(previous/"plans.json") and ledger.prefix == row["receipts"]["last_prefix"],
             "post-selection or incomplete decisions")
+    if ledger.route_review.issued:
+        require(ledger.route_review.scheduled == read(previous/"generated-plans.json"),
+                "changed generated comparison or missing pre-action contrast")
+        if ledger.route_review.version in (2, 3, 4):
+            from scripts.v22_generated_routes import summary
+            counts = summary(ledger.rows)
+            require(counts == row["receipts"]["generated_route"]
+                    and counts["paired"] == len(ledger.route_review.scheduled),
+                    "changed public experiment counts or missing handoffs")
     return target, ledger
 
 
@@ -338,25 +351,38 @@ def intervention(ctx, requested):
     from concurrent.futures import ThreadPoolExecutor
     folder, seal, rows = original(ctx, requested)
     out = ctx.output
+    from scripts import v22_generated_forks as generated
     from scripts.v22_object_history import history_report, pair_chains
     approved, proof = [], {}
     # Rebuild the entire schedule before opening either branch of any game.
     for row in rows:
         target, ledger = select(folder, seal, row)
         proof[row["game"]] = history_report(ledger.uses)
-        approved.append(dict(public=str(target), game=row["game"], plans=ledger.pairs))
+        job = dict(public=str(target), game=row["game"], plans=ledger.pairs)
+        if ledger.route_review.issued:
+            job["generated"] = ledger.route_review.scheduled
+        approved.append(job)
     save(out/"schedule.json", dict(source=str(folder), commit=seal["commit"], attempts=approved))
     schedule = file_digest(out/"schedule.json")
 
     def per_game(job):
         require(file_digest(out/"schedule.json") == schedule, "global schedule changed")
         game = job["game"]
-        series = timeline(Path(job["public"]), game) if job["plans"] else []
-        return compare(ctx.bundle, out/game, game, series, job["plans"])
+        series = timeline(Path(job["public"]), game) if job["plans"] or job.get("generated") else []
+        legacy = compare(ctx.bundle, out/game, game, series, job["plans"])
+        if "generated" in job:
+            require(file_digest(out/"schedule.json") == schedule, "changed before generated contrast")
+            generated.run(ctx.bundle, out/game, game, series, job["generated"])
+        return legacy
 
     with ThreadPoolExecutor(max_workers=ctx.jobs) as executor:
         reports = list(executor.map(per_game, approved))
     result = statistics(reports, ctx.config["stages"])
+    additions = [read(out/job["game"]/"generated"/"summary.json") for job in approved if "generated" in job]
+    if additions:
+        result["generated_route"] = generated.statistics(additions, ctx.config["stages"])
+        require(result["generated_route"]["counts"]["planned"] == sum(len(job.get("generated", ()))
+                for job in approved), "truncated generated plan set")
     links = []
     for report in reports:
         game = report["game"]
