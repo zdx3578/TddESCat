@@ -1,0 +1,188 @@
+{
+  "games": 5,
+  "streams": 6,
+  "histories": 248,
+  "raw": {
+    "calls": 292,
+    "agreed": 1193213,
+    "missed": 6673,
+    "unknown": 98,
+    "swapped_open": 1315,
+    "swapped_changed": 1602,
+    "one_live": 21,
+    "all_withdrawn": 23,
+    "one_withdrawn": 2
+  },
+  "distinct": {
+    "calls": 243,
+    "agreed": 993392,
+    "missed": 6099,
+    "unknown": 49,
+    "swapped_open": 763,
+    "swapped_changed": 1222,
+    "one_live": 17,
+    "all_withdrawn": 18,
+    "one_withdrawn": 1
+  },
+  "records": [
+    {
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "game": "g50t-5849a774",
+      "commitment": "8cdf4587b9f6bf14165567944aba986d67f58e2e1c1f978764679ec639e7a806",
+      "count": 51,
+      "phases": {
+        "reset": 1,
+        "learning": 1,
+        "partial": 4,
+        "settled": 45
+      },
+      "inputs": "a2f2cfbf9263f7fe37fa3f8374dced797c06f2932644935240e0ab40c50639db",
+      "compared": {
+        "one_live": 4,
+        "all_withdrawn": 5,
+        "one_withdrawn": 1,
+        "calls": 49,
+        "agreed": 199821,
+        "missed": 574,
+        "unknown": 49,
+        "swapped_open": 552,
+        "swapped_changed": 380
+      },
+      "target": 50,
+      "result": "dd70bbbdf62f87327032beddb3028c074aecc7d2eac25eeddb619c1249795878",
+      "prefixes": "1dbc42d8c214fc0bc621bf07cf8514b632481ab52ebc0d3df6250999ca7a673a"
+    },
+    {
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "game": "su15-4c352900",
+      "commitment": "31fbcd479d6b59de5a6a36ec6d5cf117852640b2871d4372095e58fd3b26f4da",
+      "count": 52,
+      "phases": {
+        "reset": 2,
+        "learning": 1,
+        "settled": 48,
+        "boundary": 1
+      },
+      "inputs": "e3f022f3d4fb68929cb01ef5ff1229135b63f5facbaec41fe6eaa2a7294c0f6c",
+      "compared": {
+        "one_live": 2,
+        "all_withdrawn": 2,
+        "calls": 48,
+        "agreed": 196608,
+        "missed": 633,
+        "unknown": 0,
+        "swapped_open": 0,
+        "swapped_changed": 0
+      },
+      "target": 49,
+      "result": "016d4b6924588ee5e7ff4ae759ff1133266e66fe4f9624f6bc013984188b0d30",
+      "prefixes": "767e77b0c9711391d1dd93984357713bb4701eae06fcadd567f148cee18deaeb"
+    },
+    {
+      "producer": "7f4304fcf2ca8d086c218b899600d016155d06ae",
+      "game": "wa30-ee6fef47",
+      "commitment": "0017aaf424040c58c11a35fef20850862093f1d626c5de52439e5a6181c670d3",
+      "count": 51,
+      "phases": {
+        "reset": 1,
+        "learning": 1,
+        "settled": 47,
+        "partial": 2
+      },
+      "inputs": "61f1c1eda33ff486f1612efb51d1305d4db2b8840d00db11a3caf3d132545033",
+      "compared": {
+        "one_live": 4,
+        "all_withdrawn": 4,
+        "calls": 49,
+        "agreed": 200318,
+        "missed": 984,
+        "unknown": 0,
+        "swapped_open": 32,
+        "swapped_changed": 354
+      },
+      "target": 50,
+      "result": "980a17ad40a50d3dfb127f5c5891c601da2dc0c54979604b84a4157ed210776a",
+      "prefixes": "abce1242d54eb0b85212c92f23c8d8593ba1ec65c7ac81ac2ebc3f66266f8518"
+    },
+    {
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "game": "ar25-e3c63847",
+      "commitment": "b776ed545e5d2e57b73d579d2934d79b3672c99597c41b375e5738edbaa701f2",
+      "count": 51,
+      "phases": {
+        "reset": 1,
+        "learning": 1,
+        "settled": 47,
+        "unavailable": 1,
+        "partial": 1
+      },
+      "inputs": "0f566a2e5a80501ea39a00e68fb2454c3dddf9076b3a9f180fa6617803abc80b",
+      "compared": {
+        "one_live": 3,
+        "all_withdrawn": 3,
+        "calls": 48,
+        "agreed": 196482,
+        "missed": 3605,
+        "unknown": 0,
+        "swapped_open": 126,
+        "swapped_changed": 0
+      },
+      "target": 49,
+      "result": "b0e088b619292c15a2bb3fbb4daae5a3f97d94d90b8f6d4e0341167462925281",
+      "prefixes": "07f986ba2df6f43e927c168939e6f84394dcacf4c5a9c1cff3da5b01b0b3cd87"
+    },
+    {
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "game": "g50t-5849a774",
+      "commitment": "7d63c3c25f82b1298c4aa56dc2c431d5d86c6cbe36011fa051f380e0a6ff407b",
+      "count": 51,
+      "phases": {
+        "reset": 1,
+        "learning": 1,
+        "partial": 4,
+        "settled": 45
+      },
+      "inputs": "4939ce3b9e2b9987e1ae35037e4b799a4f969263ae1dbd42646f49a1db52ff43",
+      "compared": {
+        "one_live": 4,
+        "all_withdrawn": 5,
+        "one_withdrawn": 1,
+        "calls": 49,
+        "agreed": 199821,
+        "missed": 574,
+        "unknown": 49,
+        "swapped_open": 552,
+        "swapped_changed": 380
+      },
+      "target": 50,
+      "result": "da6670e2e2fb8b17fbcbaf8891a315f0a3eddd0afd8968e7b8d8dfba14c63436",
+      "prefixes": "1dbc42d8c214fc0bc621bf07cf8514b632481ab52ebc0d3df6250999ca7a673a"
+    },
+    {
+      "producer": "3f5d3e34cb6ceb5630f27898df587ea2a2534408",
+      "game": "tr87-cd924810",
+      "commitment": "18fd9e3550f000aaa3bfab67b44076726e786555379ea97b0130cde840039bfb",
+      "count": 51,
+      "phases": {
+        "reset": 1,
+        "learning": 1,
+        "settled": 47,
+        "partial": 2
+      },
+      "inputs": "b3ff19359a2f92f0b93078c5cc9c1b10c1c2e6a842e85672b226880717ada633",
+      "compared": {
+        "one_live": 4,
+        "all_withdrawn": 4,
+        "calls": 49,
+        "agreed": 200163,
+        "missed": 303,
+        "unknown": 0,
+        "swapped_open": 53,
+        "swapped_changed": 488
+      },
+      "target": 50,
+      "result": "5b3a5e68e8489f3b55b178ce81dbf1450d0f2102a7b4c184308f76ff8284df87",
+      "prefixes": "8263586e36f7f744f3567db6642dd7f53cba11c21cc6868ce9b142b0fe77c530"
+    }
+  ]
+}
