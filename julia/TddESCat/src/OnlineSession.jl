@@ -481,15 +481,14 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
             compared_candidates+=same.total-same.shared
             continue
         end
-        prior_numeric=revision_readings!(readings,prior)
-        next_numeric=revision_readings!(readings,model)
-        parent=mechanism_version(prior,prior_numeric,readings)
-        replacement=mechanism_version(model,next_numeric,readings)
+        left=revision_side!(readings,prior)
+        right=revision_side!(readings,model)
+        parent,replacement=left.version,right.version
         parent==replacement && continue
         rejected=Any[]
         push!(get!(Vector{Vector{Any}},readers,parent),rejected)
-        prior_evidence=revision_evidence!(syntax,mechanism_meaning(prior,prior_numeric),conditions,readings)
-        next_evidence=revision_evidence!(syntax,mechanism_meaning(model,next_numeric),conditions,readings)
+        prior_evidence=revision_side_evidence!(syntax,left,conditions,readings)
+        next_evidence=revision_side_evidence!(syntax,right,conditions,readings)
         push!(revisions,Dict("withdrawn"=>parent,"replacement"=>replacement,
             "parent_meaning"=>prior_evidence.meaning,"replacement_meaning"=>next_evidence.meaning,
             "parent_semantics"=>prior_evidence.digest,"replacement_semantics"=>next_evidence.digest,
@@ -500,6 +499,8 @@ function mechanism_revisions!(syntax,pairs_to_check,checks,event_id,new_scene)
     end
     count_work!("revision_numeric_rows",readings.seen_rows)
     count_work!("revision_numeric_row_encodings",length(readings.rows)+readings.separate_rows)
+    count_work!("revision_public_slot_reuses",readings.slot_reuses)
+    count_work!("revision_guard_record_reuses",readings.guard_reuses)
     count_work!("revision_numeric_columns",readings.columns)
     count_work!("revision_numeric_sorts",length(readings.groups))
     count_work!("revision_numeric_history_images",length(readings.histories))
