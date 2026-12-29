@@ -98,6 +98,9 @@ function revision_materials(sources,interventions)
 end
 
 include("GeneratorLineage.jl")
+include("RevisionPublication.jl")
+include("RevisionRequests.jl")
+include("RevisionRuntime.jl")
 include("CoverReaderRevisions.jl")
 include("ReceiptGuardReaders.jl")
 include("ModifierPublication.jl")

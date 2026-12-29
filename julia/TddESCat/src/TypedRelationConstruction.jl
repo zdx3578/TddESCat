@@ -405,8 +405,10 @@ mutable struct RelationConstructionBank
     effect_seeds::Dict{Tuple,NamedTuple}
     # Full binding, surface and failed receipt. No lookup scans other commands.
     effect_failures::Dict{Tuple,Vector{NamedTuple}}
+    # Proven generators and their pending applications have no enumeration cursor.
+    method_tasks::Dict{String,NamedTuple}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""

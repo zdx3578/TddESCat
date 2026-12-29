@@ -108,8 +108,9 @@ function revision_sharing(pattern,left_args,right_args)
     occurrences
 end
 
-revision_definition(body)=response_digest((;version=1,pattern=term_shape(body.pattern),body.sorts,
-                                           body.bindings,body.occurrences,body.phase,body.effect))
+revision_material(body)=(;version=1,pattern=term_shape(body.pattern),body.sorts,body.bindings,
+                         body.occurrences,body.phase,body.effect)
+revision_definition(body)=response_digest(revision_material(body))
 
 function discover_revision_method(a,b;visible=typemax(Int),parent=nothing)
     roots=[revision_roots_for(x) for x in (a,b)]

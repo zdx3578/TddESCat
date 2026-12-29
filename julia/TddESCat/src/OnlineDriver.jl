@@ -4,6 +4,7 @@
 module OnlineDriver
 Base.Experimental.@compiler_options infer=false optimize=0
 
+using ..TddESCat: freeze_generated_methods
 using ..TddESCat: unsent_revisions, resolve_response_round, preview_operational, freeze_response_commitment, verify_response_prefix
 using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
@@ -2231,6 +2232,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 primary=hasproperty(selected,:effect_probe),served=any(c->hasproperty(c,:effect_probe),contracts))
         end
         finalize_scoped_uses!(decision_record,knowledge.dependencies;memory=adjacent_memory)
+        if !frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION &&
+                !haskey(decision_record,"isolated_probe")
+            methods=freeze_generated_methods(knowledge,last(obs.frames),rec.before_ref,
+                action_key(item.action),rec.next_sequence)
+            decision_record["generated_methods"]=methods
+            isnothing(prediction) || union!(prediction.payload["event_reads"],methods.reads)
+        end
         bind_self_forecast!(decision_record,session_contract,rec.store,epoch.parent,state,obs)
         execution_stage!("persist_decision")
         frozen || freeze_relation_reads!(rec.store,knowledge,decision_record)

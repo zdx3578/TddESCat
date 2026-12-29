@@ -1,0 +1,181 @@
+# The two adjoining transitions have the same pre-colour at a position iff
+# the older transition left it fixed. A sparse inverse delta suffices for
+# obtaining every potential distinguishing read of that transition.
+const REVISION_HISTORY="revision-history"
+const REVISION_OFFSETS=((-1,0),(0,-1),(1,0),(0,1))
+const REVISION_WIDTH=3+length(REVISION_OFFSETS)
+revision_command(c)=(c[1]*65+c[2]+1)*65+c[3]+1
+revision_point(n,w)=divrem(n-1,w).+(1,1)
+revision_at(frame,n)=Int(frame[revision_point(n,size(frame,2))...])
+
+function revision_observation(frame,n,command,earlier;delta=nothing,ports=1:REVISION_WIDTH-1)
+    h,w=size(frame)
+    row,col=revision_point(n,w)
+    at(p)=isnothing(delta) ? revision_at(frame,p) : get(delta,p,revision_at(frame,p))
+    values=fill(-1,REVISION_WIDTH)
+    values[1]=at(n)
+    for i in ports
+        if i==1
+            values[2]=revision_command(command)
+        elseif i==REVISION_WIDTH-1
+            isnothing(earlier) || (values[i+1]=revision_command(earlier))
+        else
+            dr,dc=REVISION_OFFSETS[i-1]
+            1<=row+dr<=h && 1<=col+dc<=w && (values[i+1]=at(n+dr*w+dc))
+        end
+    end
+    values
+end
+
+function revision_history(knowledge)
+    get(knowledge.constructions.method_tasks,REVISION_HISTORY,
+        (;kind=:revision_history,previous=nothing,active=Dict{String,NamedTuple}(),
+           waiting=Dict{String,Vector{NamedTuple}}(),sequence=0))
+end
+
+# No answer field in a request. Only assigned slots are evaluated. An
+# unmatched key is an explicit gap, never a prediction of the old colour.
+function revision_calls(history,frame,command,invalid)
+    calls=NamedTuple[]
+    unknown=0
+    reads=String[]
+    for id in sort!(collect(keys(history.active)))
+        item=history.active[id]
+        id in invalid && continue
+        f=item.functor
+        keys_seen=Dict{Any,Int}()
+        for (row,y) in zip(item.rows,item.target)
+            key=revision_key(f,row)
+            get!(keys_seen,key,y)==y || error("Contradictory revision program")
+        end
+        groups=Dict{Tuple,Vector{Int}}()
+        for n in item.members
+            values=revision_observation(frame,n,command,history.previous.command;ports=item.ports)
+            inputs=values[vcat(1,item.ports .+ 1)]
+            if -1 in inputs
+                unknown+=1
+                continue
+            end
+            push!(get!(Vector{Int},groups,Tuple(inputs)),n)
+        end
+        for key in sort!(collect(keys(groups)))
+            members=groups[key]
+            values=fill(-1,REVISION_WIDTH)
+            values[vcat(1,item.ports .+ 1)].=key
+            expected=get(keys_seen,revision_key(f,values),nothing)
+            if isnothing(expected)
+                unknown+=length(members)
+                continue
+            end
+            push!(calls,(;id,item.method,item.generation,item.purpose,inputs=collect(key),expected,members))
+            append!(reads,item.events)
+        end
+    end
+    (;calls,unknown,reads=sort!(unique!(reads)))
+end
+
+function freeze_generated_methods(knowledge,frame,before,command,sequence)
+    history=revision_history(knowledge)
+    prev=history.previous
+    continuous=!isnothing(prev) && before==prev.event && size(frame)==prev.size &&
+        sequence==history.sequence+1 && first(command) ∉ (0,7)
+    invalid=knowledge.dependencies.invalid
+    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid) :
+        (;calls=NamedTuple[],unknown=0,reads=String[])
+    base=(;version=1,before,command,sequence,frozen...)
+    (;base...,seal=response_digest(base))
+end
+
+function check_method_permission(index,plan,before,command)
+    plan.version==1 && plan.before==before && plan.command==command &&
+        response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
+        error("Revision request changed after issue")
+    all(x->haskey(index.owners,x.id) && x.id ∉ index.invalid &&
+            index.owners[x.id].origin.kind===:revision_reader &&
+            index.owners[x.id].origin.method==x.method &&
+            (isnothing(x.method) || x.method ∉ index.invalid),plan.calls) ||
+        error("Withdrawn revision at issue")
+    true
+end
+
+# Select a visible discriminator on the conflicting rows only. Neither
+# output value (nor a test event) is a legal input to the emitted program.
+function revision_extension(rows,target,ports)
+    missing=Int[i for i in 1:length(first(rows))-1 if i ∉ ports]
+    for i in 2:length(rows),j in 1:i-1
+        target[i]!=target[j] && rows[i][1]==rows[j][1] &&
+            all(p->rows[i][p+1]==rows[j][p+1],ports) || continue
+        filter!(missing) do p
+            a,b=rows[i][p+1],rows[j][p+1]
+            a!=-1 && b!=-1 && a!=b
+        end
+        isempty(missing) && return nothing
+    end
+    filter!(p->all(r->r[p+1]!=-1,rows),missing)
+    isempty(missing) ? nothing : first(missing)
+end
+
+function revision_scope(r,members,ports)
+    response_digest((;r.at,r.events,r.groups,r.dependencies,r.purpose,members,ports,r.rows,r.target,r.failure,r.parent))
+end
+
+# Publish an invocation only if it actually regenerated the requested
+# graph and can distinguish the observed conflicting rows. Before the
+# first rule is available the concrete repair remains a teaching example.
+function revision_attempt!(knowledge,history,receipt,request)
+    (;events,groups,dependencies,at,rows,target,members,purpose,ports,parent,failure)=request
+    roots=sort!(unique(String[events;groups;dependencies]))
+    index=knowledge.dependencies
+    isdisjoint(roots,index.invalid) && allunique(groups) || return
+    port=revision_extension(rows,target,ports)
+    isnothing(port) && return
+    selected=[ports;port]
+    scope=revision_scope(request,members,selected)
+    old=Slot(0)
+    tasks=knowledge.constructions.method_tasks
+    generation=0
+    method=definition=invocation=nothing
+    origin=isnothing(parent) ? :literal : :correction
+    unseen=new_role=false
+    teaching=String[]
+    width=length(first(rows))
+    generated=nothing
+    for id in revision_publications(knowledge)
+        t=tasks[id]
+        t.parent==parent || continue
+        length(first(t.proofs).a.ports)==length(selected) || continue
+        call=use_revision!(knowledge,id,old,selected,width,scope,at,roots)
+        call.status===:generated || continue
+        proof=revision_proof(tasks,t,index.invalid,roots,at).proof
+        teaching=proof.rule.roots
+        unseen=all(x->x.ports!=selected,(proof.a,proof.b))
+        new_role=all(x->get(x,:purpose,nothing)!=purpose,(proof.a,proof.b))
+        generation=call.generation
+        method=id
+        definition=call.definition
+        invocation=call.receipt.id
+        generated=call
+        origin=:generated
+        break
+    end
+    if isnothing(generated)
+        term=revision_term(old,selected)
+        functor=method_functor(term,width)
+    else
+        term=generated.term
+        functor=generated.functor
+    end
+    key=Dict{Any,Int}()
+    for (row,y) in zip(rows,target)
+        get!(key,revision_key(functor,row),y)==y || error("Revision failed its obstruction")
+    end
+    id="revision-reader/"*response_digest((;scope,method,events,invocation,program=term_shape(term)))
+    id in index.invalid && return
+    reads=isnothing(invocation) ? roots : [roots;invocation]
+    register_consumer!(index,id,(;kind=:revision_reader,scope,method,invocation);reads)
+    program=(;request...,id,scope,initial=members,ports=selected,origin,method,definition,invocation,
+        generation,unseen,new_role,teaching,old,new=term,functor,checked=false)
+    history.active[id]=program
+    push!(receipt.repairs,(;id,scope,method,definition,invocation,generation,purpose,origin,
+        events,groups,members,ports=selected,program=term_shape(term),parent,failure,unseen,new_role))
+end
