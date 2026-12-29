@@ -91,6 +91,7 @@ class SharedTransitions(unittest.TestCase):
         with TemporaryDirectory() as d:
             directory = Path(d)
             issued, signed = compile_plan(directory, compiler, plans, query)
+            self.assertTrue(all(file_digest(directory/(k+".json")) == v for k,v in signed.items()))
             self.assertEqual(compile_plan(directory, None, plans, query), (issued, signed))
             self.assertEqual(issued["forecasts"][0]["edits"], [[1, 0, 9, 3]])
             issued["forecasts"][0]["edits"][0][3] = 2
@@ -116,3 +117,23 @@ class SharedTransitions(unittest.TestCase):
         seen = result["difference"]
         self.assertEqual((seen["exact_gained"], seen["exact_lost"], seen["dropped"], seen["unknown"]), (1, 1, 1, 1))
         self.assertEqual(result["revised"]["combined"]["withheld"], 1)
+
+    def test_disjoint_fit_chooses_only_from_first_cohort(self):
+        from scripts.v22_whole_trials import fit_choice, apply_choice
+        commands = [[6, i, 0] for i in range(5)]
+        shared = [[1, 0, 9, 3]]
+        extra = [2, 0, 7, 1]
+        plan = dict(proposal=dict(study=commands[:2], held=commands[2:]),
+                    forecasts=[dict(command=c, roles=i+1, edits=shared+[extra] if i != 4 else shared)
+                               for i, c in enumerate(commands)], common=dict(edits=shared, missing=[]))
+        frame = [[0, 9, 7, 7, 7]]
+        real = [[0, 3, 7, 7, 7]]
+        actual = {tuple(commands[0]): real, tuple(commands[1]): None}
+        fit = fit_choice(plan, frame, actual)
+        self.assertEqual([(x["n"], x["whole"], x["common"], x["choice"]) for x in fit],
+                         [(1, 0, 1, "common"), (1, 0, 1, "common"), (0, 0, 0, None)])
+        self.assertEqual([x["edits"] for x in apply_choice(plan, fit)], [shared, shared, None])
+        both = fit_choice(plan, frame, {**actual, tuple(commands[1]): [[0, 3, 1, 7, 7]]})
+        self.assertEqual(both[0]["choice"], "whole")
+        self.assertRaisesRegex(ValueError, "leak", fit_choice, plan, frame, {**actual, tuple(commands[2]): real})
+        self.assertRaisesRegex(ValueError, "order", apply_choice, plan, list(reversed(fit)))

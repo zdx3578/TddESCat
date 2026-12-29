@@ -13,7 +13,7 @@ from scripts.v22_operational import digest, require
 from scripts.v22_partial_roles import measure
 from scripts.v22_reader_isolation import identity, interval, load, review
 from scripts.v22_sdk_branches import TrialEnvironments, read_arm, versions
-from scripts.v22_whole_role import combine, compare, discover
+from scripts.v22_whole_role import combine, compare, discover, edits
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,7 +102,7 @@ def compile_plan(directory, compiler, panels, request):
                     **discover(panels, request))
     require(issued == expected and training == file_digest(source) and application == file_digest(target),
             "changed whole-frame program or inputs")
-    return issued, dict(training=training, application=application, issued=file_digest(result))
+    return issued, dict(training=training, request=application, issued=file_digest(result))
 
 
 def charge(directory, sdk, game, prefix, command_list, header, after):
@@ -151,6 +151,52 @@ def variants(issued, query):
         roles.append(dict(command=c, **combine(query["frame"], [], claims[key])))
         total.append(rows[key])
     return dict(common=invariant, roles=roles, combined=total)
+
+
+def fit_choice(issued, frame, actual):
+    """Fit exact-cover frequencies from aligned first-cohort replies only."""
+    proposal = issued["proposal"]
+    train = list(map(tuple, proposal["study"]))
+    held = list(map(tuple, proposal["held"]))
+    require(train == list(actual) and set(train).isdisjoint(held), "calibration leak or lost reply")
+    whole = {tuple(r["command"]): r for r in issued["forecasts"]}
+    common = None if issued["common"]["missing"] else issued["common"]["edits"]
+    groups = defaultdict(Counter)
+
+    def role(key):
+        row = whole[key]
+        return row["edits"] != common, row["roles"]
+
+    for key, reply in actual.items():
+        if reply is None or common is None or whole[key]["edits"] is None:
+            continue
+        changes = edits(frame, reply)
+        match = role(key)
+        for bucket in (match, match[:1]):
+            groups[bucket].update(n=1, whole=whole[key]["edits"] == changes, common=common == changes)
+    forecasts = []
+    for cmd in held:
+        match = role(cmd)
+        bucket = match if match in groups else match[:1]
+        seen = groups.get(bucket, Counter())
+        choice = None
+        if seen["n"] and whole[cmd]["edits"] is not None:
+            choice = "common" if seen["common"] > seen["whole"] else "whole"
+        forecasts.append(dict(command=list(cmd), key=list(match), depth=len(bucket) if seen else 0,
+                              n=seen["n"], whole=seen["whole"], common=seen["common"], choice=choice))
+    return forecasts
+
+
+def apply_choice(issued, fitted):
+    require([f["command"] for f in fitted] == issued["proposal"]["held"], "changed forecast order")
+    whole = {tuple(r["command"]): r for r in issued["forecasts"]}
+    common = None if issued["common"]["missing"] else issued["common"]["edits"]
+    rows = []
+    for row in fitted:
+        cmd = row["command"]
+        options = {"whole": whole[tuple(cmd)]["edits"], "common": common, None: None}
+        rows.append(dict(command=cmd, edits=options[row["choice"]]))
+    return rows
 
 
 def contrast(query, committed, updated, images):
@@ -214,7 +260,11 @@ def collect(source, directory, compiler, sdk):
     initial = {k: compare(q, rows, actual) for k, rows in variants(plan, q).items()}
     require(all(file_digest(first/(k+".json")) == v for k, v in artifacts.items()), "altered first cohort")
     target = dict(q, commands=held)
+    fitted = fit_choice(plan, request["frame"], actual)
+    choices = apply_choice(plan, fitted)
+    fit = seal(second/"calibration.json", dict(source=paid, estimates=fitted, choices=choices), fresh)
     new, revised = compile_plan(second, compiler, [*panels, dict(frame=q["frame"], arms=arms)], target)
+    revised["calibration"] = fit
     paid2, _, truth = charge(second, sdk, game, prefix, held,
                              dict(intent=intent, original=artifacts["issued"], previous=paid, **revised), paid["end"])
     require(all(file_digest(arm/(k+".json")) == v for arm, files in ((first, artifacts), (second, revised))
@@ -223,6 +273,7 @@ def collect(source, directory, compiler, sdk):
     shadow = contrast(target, plan, new, unbound)
     require(shadow["difference"]["unknown"] == len(held), "unobserved reply counted as paid")
     score = contrast(target, plan, new, truth)
+    score["calibrated"] = compare(target, choices, truth)
     require(source_prefix(source)[0] == meta and file_digest(directory/"intent.json") == intent, "changed input")
     summary = dict(**init, offered={k: v for k, v in declared.items() if k not in ("study", "held")},
                    common=plan["common"], shared_rules=[r["id"] for r in plan["invariants"]],
