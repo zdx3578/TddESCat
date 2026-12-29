@@ -19,7 +19,7 @@ from tests.bench.v22_constraint_effects import answers, assess, compare, residua
 from tests.bench.v22_gain_tasks import population
 from tests.bench.v22_method_chains import Direct, History
 from tests.bench.v22_method_public_chain import review_public
-from tests.bench.v22_revision_review import review_revisions
+from tests.bench.v22_revision_review import legacy_argument, review_revisions
 from tests.bench.v22_task_cut import archive
 
 
@@ -334,14 +334,14 @@ def summarize(games):
                 without_best=totals(games.keys()-{best}), games=games)
 
 
-def historical(directory):
+def historical(directory, *, legacy=None):
     pop = population()
     pins = {p: file_digest(p) for p in (directory/"frozen.json", directory/"lineages.json",
                                         directory/"report.json", directory/"review.jsonl.gz")}
     frozen = json.loads((directory/"frozen.json").read_bytes())
     version = frozen["method_protocol"]
     require(version in (4, 6), "expected original v4 or candidate v6 history")
-    proof = review_revisions(directory, pop, Path(frozen["command"][-1]).parents[1])
+    proof = review_revisions(directory, pop, Path(frozen["command"][-1]).parents[1], legacy=legacy)
     games = {}
     with gzip.open(directory/"review.jsonl.gz") as stream:
         for game, source in sorted(pop["captures"].items()):
@@ -422,12 +422,14 @@ def main():
     commands = parser.add_subparsers(dest="source", required=True)
     trial = commands.add_parser("history")
     trial.add_argument("path", type=Path)
+    legacy_argument(trial)
     trials = commands.add_parser("public")
     for name in ("--case", "--familiar"):
         trials.add_argument(name, nargs=3, type=Path, action="append", required=name == "--case",
                             default=[], metavar=("PUBLIC", "RECEIPTS", "MANIFEST"))
     options = parser.parse_args()
-    result = historical(options.path) if options.source == "history" else public(options.case, options.familiar)
+    result = (historical(options.path, legacy=options.legacy_source) if options.source == "history"
+              else public(options.case, options.familiar))
     print(json.dumps(result, allow_nan=False, sort_keys=True, separators=(",", ":")))
 
 

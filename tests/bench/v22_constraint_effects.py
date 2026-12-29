@@ -16,7 +16,7 @@ from scripts.v22_operational import digest, require
 from tests.bench.v22_gain_tasks import population
 from tests.bench.v22_method_chains import Direct
 from tests.bench.v22_projection_limits import envelope
-from tests.bench.v22_revision_review import review_revisions
+from tests.bench.v22_revision_review import legacy_argument, review_revisions
 from tests.bench.v22_task_cut import archive
 
 
@@ -299,15 +299,15 @@ def inspect_case(game, source, first, second):
                 changes={k:dict(v) for k,v in changes.items()}, witnesses=details)
 
 
-def inspect(earlier, candidate):
+def inspect(earlier, candidate, *, previous_legacy=None, candidate_legacy=None):
     pins = []
     pop = population()
-    for directory, expected in ((earlier, 4), (candidate, 5)):
+    for directory, expected, legacy in ((earlier, 4, previous_legacy), (candidate, 5, candidate_legacy)):
         frozen = json.loads((directory/"frozen.json").read_bytes())
         require(frozen["method_protocol"] == expected, "wrong policy order")
         pins.extend((p, file_digest(p)) for p in (directory/"frozen.json", directory/"lineages.json",
                                                   directory/"report.json", directory/"review.jsonl.gz"))
-        review_revisions(directory, pop, Path(frozen["command"][-1]).parents[1])
+        review_revisions(directory, pop, Path(frozen["command"][-1]).parents[1], legacy=legacy)
     cases = {}
     with gzip.open(earlier/"review.jsonl.gz") as a, gzip.open(candidate/"review.jsonl.gz") as b:
         for game, source in sorted(pop["captures"].items()):
@@ -329,5 +329,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("candidate", type=Path)
+    legacy_argument(parser, flag="--previous-legacy")
+    legacy_argument(parser, flag="--candidate-legacy")
     args = parser.parse_args()
-    print(json.dumps(inspect(args.previous, args.candidate), sort_keys=True, allow_nan=False, ensure_ascii=False))
+    print(json.dumps(inspect(args.previous, args.candidate, previous_legacy=args.previous_legacy,
+                             candidate_legacy=args.candidate_legacy), sort_keys=True, allow_nan=False, ensure_ascii=False))

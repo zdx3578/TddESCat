@@ -9,6 +9,78 @@ from tests.bench.v18_checkpoint_costs import checked_pages
 
 
 class CognitivePages(unittest.TestCase):
+    def test_construction_cursor_owner_binds_every_row_and_chunk(self):
+        from scripts.v19_cognitive_pages import decoded_construction_release
+
+        rows = [dict(id="α", execution=dict(program="P", source="S", position=42)),
+                dict(id="β", execution=None)]
+        packed = json.dumps(rows, ensure_ascii=False).encode()
+        chunks = {"a": zlib.compress(packed[:9]), "b": packed[9:]}
+        owner = dict(codec="gear-v2", chunks=list(chunks), bytes=len(packed), raw_chunks=[2],
+                     sha256=sha256(packed).hexdigest())
+        marker = dict(format="construction-cursors/v1", count=2, source=owner)
+        def release(cursors):
+            return dict(library={}, generation=9, target_generation=11, target_withdrawals=["withdrawn"],
+                        pending=dict(open_construction=dict(cursors=cursors, role_problems=["q"])))
+
+        def decode(value):
+            return decoded_construction_release(release(value), chunks.__getitem__)
+
+        self.assertEqual(decode(rows), release(rows))
+        self.assertEqual(decode(marker), release(rows))
+        self.assertEqual(marker["source"], owner)
+        self.assertEqual(decode([dict(id="legacy")]), release([dict(id="legacy")]))
+        for invalid in (None, 3, {}, dict(marker, format="construction-cursors/v2"),
+                        dict(marker, count=True), dict(marker, count=1), dict(marker, extra=False)):
+            with self.assertRaises(ValueError):
+                decode(invalid)
+        for changed in (dict(codec=CODEC), dict(bytes=True), dict(bytes=len(packed)-1),
+                        dict(sha256="0"*64), dict(raw_chunks=[True]), dict(raw_chunks=[]),
+                        dict(raw_chunks=[2, 2]), dict(chunks=["b"]), dict(base=owner)):
+            with self.assertRaises(ValueError):
+                decode(dict(marker, source=dict(owner, **changed)))
+        chunks["a"] += b"extra"
+        with self.assertRaises(ValueError):
+            decode(marker)
+        for bad in ([dict(id="q")], [dict(execution=None)], {}, "abc"):
+            chunks["b"] = raw = json.dumps(bad).encode()
+            forged = dict(owner, bytes=len(raw), chunks=["b"], raw_chunks=[1], sha256=sha256(raw).hexdigest())
+            with self.assertRaises(ValueError):
+                decode(dict(marker, count=1, source=forged))
+
+    def test_construction_cursor_ancestry_reopens_older_owners(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v14_public_prefix import committed_action_verdicts
+
+        with TemporaryDirectory() as root:
+            public = Path(root)
+            blobs = public / "blobs"
+            blobs.mkdir()
+            def store(raw):
+                digest = sha256(raw).hexdigest()
+                (blobs / digest).write_bytes(raw)
+                return digest
+            rows = [dict(id="older", execution=None)]
+            payload = json.dumps(rows).encode()
+            part = store(zlib.compress(payload))
+            owner = dict(codec="zlib-gear-v1", chunks=[part], bytes=len(payload), sha256=sha256(payload).hexdigest())
+            marker = dict(format="construction-cursors/v1", count=1, source=owner)
+            def epoch(event, parent, cursors):
+                release = dict(pending=dict(open_construction=dict(cursors=cursors)))
+                return store(json.dumps(dict(event=event, parent=parent, knowledge_release=release, sequence=1,
+                                             cognitive_progress=dict(confirmed=event, counts={}, open=[]),
+                                             changes=dict(phase="settled"))).encode())
+            older = epoch("older", None, marker)
+            head = epoch("latest", older, [])
+            observations = dict(watermarks={}, audit_head=None, manifest_order={})
+            self.assertEqual(committed_action_verdicts(public, head, observations=observations), {})
+            observed = observations["watermarks"]["older"]["knowledge"]
+            self.assertEqual(observed["pending"]["open_construction"]["cursors"], rows)
+            (blobs / part).write_bytes(b"broken")
+            with self.assertRaisesRegex(ValueError, "blob changed"):
+                committed_action_verdicts(public, head)
+
     def test_indexed_pages_restore_every_grammar_and_retain_only_requested_rows(self):
         first, second = ["ref", 3], ["ref", 77]
         rows = [["scalar_work", [[first, second], [second, first]]],

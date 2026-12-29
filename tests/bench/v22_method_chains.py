@@ -18,7 +18,7 @@ from tests.bench.v22_gain_tasks import population
 from tests.bench.v22_binding_controls import BindingControls, delayed_cost
 from tests.bench.v22_method_ancestry import Ancestry, answered, demand
 from tests.bench.v22_method_review import check as check_methods
-from tests.bench.v22_revision_review import review_revisions
+from tests.bench.v22_revision_review import legacy_argument, review_revisions
 from tests.bench.v22_task_cut import archive
 
 
@@ -234,9 +234,10 @@ def replay(directory, omit):
     return result
 
 
-def checked_history(path, omit):
+def checked_history(path, omit, *, legacy=None):
     """Use the corresponding full verifier first. Reopen the same bytes for causal accounting."""
     methods = (path/"manifest.json").is_file()
+    require(not methods or legacy is None, "cannot override the signed methods producer")
     directory = path/"revisions" if methods else path
     files = [directory/name for name in ("frozen.json", "report.json", "lineages.json", "review.jsonl.gz")]
     if methods:
@@ -254,7 +255,7 @@ def checked_history(path, omit):
         root = Path(original["command"][-1]).parents[1]
         pop = population()
         authority = dict(commit=None, archived_study=pop["archive"],
-                         observed=review_revisions(directory, pop, root), equivalent_gain_edits=None)
+                         observed=review_revisions(directory, pop, root, legacy=legacy), equivalent_gain_edits=None)
     result = replay(directory, omit)
     require(all(file_digest(f) == expected for f, expected in pins.items()), "trial changed during accounting")
     return dict(scope="frozen_commands", claim="paired_on_observed_commands_only", control_authority=False,
@@ -270,6 +271,7 @@ def main():
     historical = commands.add_parser("history", help="complete methods directory or original revisions directory")
     historical.add_argument("path", type=Path)
     historical.add_argument("--omit", help="also recompute all margins without this game")
+    legacy_argument(historical)
     trial = commands.add_parser("public", help="check the settled prefix of signed commands")
     trial.add_argument("public", type=Path)
     trial.add_argument("receipts", type=Path)
@@ -277,7 +279,7 @@ def main():
     trial.add_argument("--focus", help="trace a particular generated reader and its actual counterexamples")
     args = parser.parse_args()
     if args.source == "history":
-        data = checked_history(args.path.resolve(strict=True), args.omit)
+        data = checked_history(args.path.resolve(strict=True), args.omit, legacy=args.legacy_source)
     else:
         data = review_public(args.public, args.receipts, args.manifest, History, args.focus)
     print(json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")))

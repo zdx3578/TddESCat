@@ -26,7 +26,9 @@ from tests.bench.v21_quotient_live import verify_bundle  # noqa: E402
 
 def extract(public, count):
     """Stop at the predetermined boundary even if more outcomes now exist."""
-    m2, m3 = GeneratedReadAudit(), RouteReview()
+    from scripts.v22_phase_contract import public_contract
+    strict = public_contract(public)
+    m2, m3 = GeneratedReadAudit(strict_regions=strict), RouteReview()
     game = public.parent.name
     history, signed = [], {}
     prefix = digest([game])

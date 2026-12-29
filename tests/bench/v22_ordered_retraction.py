@@ -11,6 +11,7 @@ from scripts.v22_generated_methods import MethodReview
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_method_clients import clients
 from scripts.v22_operational import digest, require
+from scripts.v22_phase_contract import verify_version
 from scripts.v22_revision_study import public_fields, verify_tickets
 from tests.bench.v14_computation_process import digest as typed_digest
 from tests.bench.v21_common_online import classify
@@ -70,6 +71,7 @@ def branches(live, actions, replies, plan, paid):
 
 def run_case(directory, game, output):
     frozen = json.loads((directory/"frozen.json").read_bytes())
+    verify_version(frozen, True)
     report = json.loads((directory/"report.json").read_bytes())
     pins = {p: file_digest(p) for p in (directory/"frozen.json", directory/"review.jsonl.gz",
                                        directory/"report.json", directory/"lineages.json")}
@@ -81,7 +83,7 @@ def run_case(directory, game, output):
     runtime = runtime_paths(ROOT)
     command = julia_command(ROOT, runtime, "-O0", str(Path(__file__).with_suffix(".jl")))
     ledger = MethodReview(7)
-    reads, finite = GeneratedReadAudit(), FiniteAudit()
+    reads, finite = GeneratedReadAudit(strict_regions=True), FiniteAudit()
     observations = []
     intervention = None
     prior = previous = None

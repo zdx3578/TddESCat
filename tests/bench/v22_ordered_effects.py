@@ -13,7 +13,7 @@ from scripts.v22_visible_maps import visible_view
 from tests.bench.v22_constraint_effects import assess, compare, residual
 from tests.bench.v22_gain_tasks import population
 from tests.bench.v22_method_chains import Direct
-from tests.bench.v22_revision_review import review_revisions
+from tests.bench.v22_revision_review import legacy_argument, review_revisions
 from tests.bench.v22_task_cut import archive
 from tests.bench.v22_visible_map_effects import join, map_votes, overlay
 
@@ -241,13 +241,13 @@ class Audit:
                     scan_work=self.control.cost, cached_work=self.control.cached)
 
 
-def inspect(directory):
+def inspect(directory, *, legacy=None):
     pop = population()
     pins = {p: file_digest(p) for p in (directory/"frozen.json", directory/"lineages.json",
                                        directory/"report.json", directory/"review.jsonl.gz")}
     contract = json.loads((directory/"frozen.json").read_bytes())
     require(contract["method_protocol"] in (6, 7), "non-comparable order study")
-    reviewed = review_revisions(directory, pop, Path(contract["command"][-1]).parents[1])
+    reviewed = review_revisions(directory, pop, Path(contract["command"][-1]).parents[1], legacy=legacy)
     results = {}
     with gzip.open(directory/"review.jsonl.gz") as stream:
         for game, source in sorted(pop["captures"].items()):
@@ -285,5 +285,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("history", type=Path)
+    legacy_argument(parser)
     options = parser.parse_args()
-    print(json.dumps(inspect(options.history), sort_keys=True, separators=(",", ":"), allow_nan=False))
+    print(json.dumps(inspect(options.history, legacy=options.legacy_source), sort_keys=True,
+                     separators=(",", ":"), allow_nan=False))

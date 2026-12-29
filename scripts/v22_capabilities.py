@@ -1355,6 +1355,8 @@ def public_batch(root, kind, status, record, destination):
     reviewed, ledgers, usages, histories = [], [], [], []
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
+    from scripts.v22_phase_contract import contract_for_launch
+    strict_regions = contract_for_launch(launch)
     sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")
     has_traffic, expected_version, require_modes = launch_accounting(manifest)
     collector = git("show", launch["commit"]+":scripts/v22_acceptance.py") if version is not None else b""
@@ -1420,7 +1422,7 @@ def public_batch(root, kind, status, record, destination):
         out = destination/game
         health = v22_health_review.Review(public, manifest["config"]["stages"]["diagnosis"]) if observed else None
         actual = inspect(public, out, require_projections=True, require_native=True, require_modes=require_modes,
-                         **(dict(health_review=health) if observed else {}))
+                         strict_regions=strict_regions, **(dict(health_review=health) if observed else {}))
         if observed:
             verified = health.finish(actual)
             if not measured_reads:

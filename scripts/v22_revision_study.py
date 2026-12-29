@@ -141,7 +141,7 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
 def replay_game(game, source, transact, trace, *, version=4):
     ledger, renamed = MethodReview(version), MethodReview(version)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
-    reads, finite = GeneratedReadAudit(), FiniteAudit()
+    reads, finite = GeneratedReadAudit(strict_regions=True), FiniteAudit()
     readings = []
     costs = Counter()
     peak = dict(snapshots=0, pixels=0, pending=0)
@@ -258,7 +258,7 @@ def revision_trials(ctx, pop, *, version=4):
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
     cases = pop["captures"]
-    registration = dict(command=command, method_protocol=version, captures=cases, source=pop["archive"], scope="paid_receipts_only",
+    registration = dict(command=command, phase_region_version=1, method_protocol=version, captures=cases, source=pop["archive"], scope="paid_receipts_only",
                         answers="all_public_windows_after_issue", clients=["generated_reads", "capability"],
                         reset_per_capture=True, authority="pure_calculation", early_withdrawal="first_use",
                         ancestor_withdrawal="first_descendant", schedules="first_issue_per_shape")

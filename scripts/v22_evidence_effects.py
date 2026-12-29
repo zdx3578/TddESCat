@@ -883,7 +883,9 @@ def verified_build(manifest, launch):
     sources.update({profile: launch["profile"], "config/v21_common_public25.toml": launch["agent"],
                     "config/acceptance/arc_public25.toml": launch["suite"]})
     files = snapshot(commit, SOURCE_ROOTS)
+    from scripts.v22_phase_contract import contract_from_files, verify_version
     verify_source_tree(files, launch)
+    verify_version(launch, contract_from_files(files))
     check_reference_contract(launch, files["scripts/v22_acceptance.py"])
     config = tomllib.loads(files[profile].decode())
     suite = tomllib.loads(files["config/acceptance/arc_public25.toml"].decode())

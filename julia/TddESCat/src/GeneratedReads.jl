@@ -399,6 +399,7 @@ include("GeneratedConditions.jl")
 include("GeneratedTransfers.jl")
 include("GeneratedFeedback.jl")
 include("GeneratedReadRegions.jl")
+include("GeneratedPhaseRegions.jl")
 include("GeneratedReadSettlement.jl")
 
 end

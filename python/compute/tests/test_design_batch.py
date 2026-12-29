@@ -45,6 +45,31 @@ def isolated(payload):
 
 
 class ProspectiveBatch(unittest.TestCase):
+    def test_fresh_query_process_reapplies_the_checkpoint_thread_count(self):
+        query = request()
+        encoded = stable_bytes(query)
+        expected = stable_bytes(posterior.query(query))
+        original = torch.get_num_threads()
+        try:
+            # Sampling and design queries can belong to different workers.
+            torch.set_num_threads(2)
+            self.assertEqual(stable_bytes(posterior.query(query)), expected)
+            self.assertEqual(torch.get_num_threads(), 1)
+            self.assertEqual(stable_bytes(query), encoded)
+            with patch.object(torch, "set_num_threads", wraps=torch.set_num_threads) as change:
+                self.assertEqual(stable_bytes(posterior.query(query)), expected)
+                change.assert_not_called()
+        finally:
+            torch.set_num_threads(original)
+
+    def test_invalid_query_threads_are_not_forwarded_to_the_runtime(self):
+        query = request()
+        with patch.object(torch, "set_num_threads") as change:
+            for bad in (True, 0, -1, 1.0, "1", None):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "posterior thread count"):
+                    posterior.query(dict(query, posterior=dict(query["posterior"], threads=bad)))
+            change.assert_not_called()
+
     def test_every_draw_and_projection_with_rebinding(self):
         for indicators in (False, True):
             query = request(indicators)

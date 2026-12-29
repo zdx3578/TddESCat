@@ -193,3 +193,123 @@ end
         @test T.unpack_epoch_graph(store,huge["graph"])["tables"]==changed
     end
 end
+
+@testset "构造游标的完整封存、撤证归属与跨步复用" begin
+    T=TddESCat
+    raw(value)=T.parse_json(T.JSON.json(value))
+    cursor(release)=release["pending"]["open_construction"]["cursors"]
+    mktempdir() do directory
+        store=T.RunStore(directory)
+        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("knowledge_release_version"=>1))
+        build=(;fixture="ordered-construction-cursors")
+        function record(i)
+            event=Dict("event_id"=>"e$i","sequence"=>i,"before_ref"=>(i==1 ? nothing : "e$(i-1)"),
+                "action"=>Dict("id"=>0),"response_blob"=>T.write_blob(store,codeunits("[[[$i]]]")))
+            T.atomic_json(T.store_path(store,"events","e$i.json"),event)
+            return (;event)
+        end
+        events=record.(1:3)
+        knowledge,relations=T.OnlineKnowledge(),T.RelationAgenda()
+        T.register_consumer!(relations.transitions.dependencies,"target",(kind=:target_revalidation,);reads=["e1"])
+        state=(;knowledge,relations,transfer_version=1,target_withdrawals=Set(["e1"]))
+        bank=knowledge.constructions
+        front=(;question="q",catalog="c",size=1,operator=1,partition=[1,2],arguments=[2,1],
+            seed_next=true,terms=String[],tested=String[])
+        accepted=Set(["initial"])
+        for i in 1:160
+            id=T.content_hash(string(i))
+            bank.tasks[id]=(;front,root=id,seeds=[i],accepted)
+            push!(bank.queue,id)
+        end
+        bank.evaluations[first(bank.queue)]=(;image=(program="active",),source="source",run=nothing)
+        original=raw(T.release_descriptor(state,Dict()))
+        function checkpoint(s,i,epoch)
+            T.with_knowledge_run(directory) do owner
+                T.checkpoint_cognition!(owner,events[i].event,(run=(state=s,ticket=nothing),),build;epoch)
+            end
+        end
+        reopen()=T.recover_cognition(T.RunStore(directory),events;build,reuse_epoch=true)
+        first_ref=checkpoint(state,1,T.CognitiveEpoch())
+        first_read=reopen()
+        original_marker=cursor(first_read.manifest["knowledge_release"])
+        @test original_marker["format"]=="construction-cursors/v1"
+        @test original_marker["count"]==length(bank.queue)
+        @test first_ref==first_read.digest && first_read.remaining==events[2:3]
+        logical=T.read_construction_cursors(store,first_read.manifest["knowledge_release"])
+        @test logical==original
+        @test cursor(logical)[1]["execution"]["program"]=="active"
+        @test cursor(first_read.manifest["knowledge_release"])===original_marker
+        @test T.read_construction_cursors(store,original)===original
+        legacy=Dict("pending"=>Dict{String,Any}())
+        @test T.read_construction_cursors(store,legacy)===legacy
+        for key in ("count","source","format","unknown")
+            bad=deepcopy(first_read.manifest["knowledge_release"])
+            cursor(bad)[key]=false
+            @test_throws ErrorException T.read_construction_cursors(store,bad)
+        end
+        for (key,value) in (("bytes",true),("sha256","0"^64),("raw_chunks",[false]),("chunks",String[]))
+            bad=deepcopy(first_read.manifest["knowledge_release"])
+            cursor(bad)["source"][key]=value
+            @test_throws ErrorException T.read_construction_cursors(store,bad)
+        end
+        restored=first_read.owners["run"].state
+        @test restored.knowledge.dependencies!==restored.relations.transitions.dependencies
+        restored_bank=restored.knowledge.constructions
+        @test restored_bank.tasks[bank.queue[1]].accepted===restored_bank.tasks[bank.queue[2]].accepted
+        @test restored_bank.tasks[bank.queue[1]].front.partition===restored_bank.tasks[bank.queue[2]].front.partition
+        push!(restored.target_withdrawals,"e2")
+        trace=T.ExecutionTrace(store)
+        second_ref=Base.ScopedValues.with(T.ACTIVE_EXECUTION=>trace) do
+            checkpoint(restored,2,first_read.epoch)
+        end
+        second=reopen()
+        @test get(trace.counters,"construction_cursor_owner_reuses",0)==1
+        @test second.digest==second_ref && second.manifest["parent"]==first_ref
+        @test cursor(second.manifest["knowledge_release"])==original_marker
+        @test second.manifest["knowledge_release"]["target_withdrawals"]==["e1","e2"]
+        @test second.owners["run"].state.target_withdrawals==Set(["e1","e2"])
+        @test logical["target_withdrawals"]==["e1"]
+        # Damage a previously certified owner before the next publication.
+        # Its successful read in the earlier process cannot license reuse.
+        path=T.blob_path(store,first(original_marker["source"]["chunks"]))
+        bytes=read(path)
+        write(path,bytes[1:end-1])
+        @test_throws ErrorException reopen()
+        @test_throws ErrorException checkpoint(second.owners["run"].state,3,second.epoch)
+        write(path,bytes)
+        restart=reopen()
+        @test restart.digest==second_ref && restart.remaining==events[3:3]
+        saved=restart.owners["run"].state
+        tasks=saved.knowledge.constructions
+        reverse!(tasks.queue)
+        pop!(tasks.queue)
+        push!(tasks.tasks[first(tasks.queue)].accepted,"revised")
+        checkpoint(saved,3,restart.epoch)
+        last_read=reopen()
+        @test isempty(last_read.remaining)
+        latest=T.read_construction_cursors(store,last_read.manifest["knowledge_release"])
+        @test latest==raw(T.release_descriptor(saved,Dict()))
+        @test last_read.manifest["parent"]==second_ref
+        @test cursor(last_read.manifest["knowledge_release"])["source"]["sha256"]!=original_marker["source"]["sha256"]
+        @test cursor(latest)[1]["accepted"]==["initial","revised"]
+        @test T.read_construction_cursors(store,first_read.manifest["knowledge_release"])==original
+        # Numeric equality in Julia accepts the integer 1 as true. A cursor
+        # whose serialized type changed must still be refused after rehashing.
+        forged=deepcopy(last_read.manifest)
+        marker=cursor(forged["knowledge_release"])
+        bytes=T.read_cognitive_owner(store,marker["source"])
+        altered=replace(String(bytes),"\"seed_next\":true"=>"\"seed_next\":1";count=1)
+        @test T.parse_json(altered)==cursor(latest)
+        marker["source"]=raw(T.write_cognitive_owner(store,codeunits(altered)))
+        changed=T.write_blob(store,codeunits(T.JSON.json(forged)))
+        T.atomic_json(T.store_path(store,"learning","cognitive-current.json"),(;manifest=changed))
+        @test_throws ErrorException reopen()
+        # A well-formed but stale owner with a freshly hashed manifest must
+        # still disagree with the recovered task graph.
+        wrong=deepcopy(last_read.manifest)
+        wrong["knowledge_release"]["pending"]["open_construction"]["cursors"]=original_marker
+        changed=T.write_blob(store,codeunits(T.JSON.json(wrong)))
+        T.atomic_json(T.store_path(store,"learning","cognitive-current.json"),(;manifest=changed))
+        @test_throws ErrorException reopen()
+    end
+end
