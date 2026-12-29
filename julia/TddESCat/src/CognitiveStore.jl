@@ -1139,13 +1139,29 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     return (;schema_version=1,types,nodes,root)
 end
 
+# Visit a heterogeneous row once, in wire order. A generator over these
+# values repeatedly widens its intermediate array and specializes on the
+# observed type sequence. Only the final tuple needs the concrete types.
+function restore_cognitive_tuple(unpack,fields)
+    fields isa AbstractVector || error("Invalid cognitive tuple fields")
+    # The native short-tuple path needs no scratch array.
+    length(fields)<=10 && firstindex(fields)==1 && return ntuple(i->unpack(fields[i]),length(fields))
+    values=Vector{Any}(undef,length(fields))
+    for (i,v) in enumerate(fields)
+        values[i]=unpack(v)
+    end
+    Tuple(values)
+end
+
 function unpack_cognition(wire;store=nothing,epoch=nothing)
     wire["schema_version"] == 1 || error("Unsupported cognitive checkpoint")
     types = restore_type.(wire["types"])
     nodes = wire["nodes"]
-    objects = Dict{Int,Any}()
+    # Row ids already address the node array. A slot is unassigned until
+    # its value is complete. Seen but unassigned means a back edge.
+    objects = Vector{Any}(undef,length(nodes))
     integer_images=IntegerImages()
-    visiting = BitSet()
+    seen = BitSet()
     edges = isnothing(epoch) ? nothing : [Int[] for _ in nodes]
     enclosing = Ref(0)
     function unpack(row)
@@ -1160,13 +1176,15 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         tag == "symbol" && return Symbol(row[2])
         tag == "enum" && return types[row[2]](row[3])
         tag == "number" && return parse(types[row[2]],row[3])
-        tag == "ref" || error("Invalid cognitive reference")
-        id = Int(row[2])
+        tag=="ref" && length(row)==2 || error("Invalid cognitive reference")
+        slot=row[2]
+        strict_integer(slot) && 1<=slot<=length(nodes) || error("Invalid cognitive reference")
+        id=Int(slot)::Int
         parent = enclosing[]
         isnothing(edges) || parent == 0 || push!(edges[parent],id)
-        haskey(objects,id) && return objects[id]
-        id in visiting && error("Cyclic cognitive data")
-        push!(visiting,id)
+        isassigned(objects,id) && return objects[id]
+        id in seen && error("Cyclic cognitive data")
+        push!(seen,id)
         enclosing[] = id
         entry = nodes[id]
         kind = entry[1]
@@ -1184,14 +1202,21 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             length(entry)==5 || error("Invalid cognitive dependency index")
             restore_dependency_index(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),entry[5])
         elseif kind == "named"
+            length(entry)==3 && entry[2] isa AbstractVector && entry[3] isa AbstractVector ||
+                error("Invalid cognitive record")
             labels=entry[2]
-            names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
-                unpack(labels) : Tuple(Symbol.(labels))
+            names = if length(labels)==2 && labels[1]=="ref" && strict_integer(labels[2])
+                unpack(labels)
+            else
+                all(v->v isa AbstractString,labels) || error("Invalid cognitive field label")
+                Tuple(Symbol.(labels))
+            end
             names isa Tuple{Vararg{Symbol}} && length(names)==length(entry[3]) ||
                 error("Invalid cognitive field names")
-            NamedTuple{names}(Tuple(unpack(v) for v in entry[3]))
+            NamedTuple{names}(restore_cognitive_tuple(unpack,entry[3]))
         elseif kind == "tuple"
-            Tuple(unpack(v) for v in entry[2])
+            length(entry)==2 || error("Invalid cognitive tuple")
+            restore_cognitive_tuple(unpack,entry[2])
         elseif kind == "proof_column"
             length(entry)==3 && strict_integer(entry[2]) && entry[3] isa AbstractVector ||
                 error("Invalid immutable proof column")
@@ -1315,29 +1340,29 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             error("Unknown cognitive data tag")
         end
         objects[id] = result
-        delete!(visiting,id)
         enclosing[] = parent
         return result
     end
     root = unpack(wire["root"])
     if !isnothing(epoch)
-        identities = IdDict{Any,Int}(object=>id for (id,object) in objects)
+        identities = IdDict{Any,Int}(objects[id]=>id for id in seen)
         # Decoder interning can make equal immutable values share an identity.
         # In that case retain the decoded graph and start a fresh writer.
-        if length(identities)==length(objects)
+        if length(identities)==length(seen)
             epoch.objects = identities
             epoch.nodes = nodes
             epoch.edges = edges
             epoch.free = Int[]
-            epoch.live=BitSet(keys(objects))
-            epoch.by_slot=Any[get(objects,i,nothing) for i in eachindex(nodes)]
+            epoch.live=seen
+            epoch.by_slot=objects
             epoch.private_tables=BitSet(i for i in epoch.live if
                 nodes[i][1]=="scalar_claims" && length(nodes[i])==7)
             empty!(epoch.leaf_values)
             update_leaf_index!(epoch,((typeof(objects[i]),nodes[i][4],1)
                 for i in epoch.live if objects[i] isa CheckedLeafVector))
             for slot in eachindex(nodes)
-                haskey(objects,slot) && continue
+                isassigned(objects,slot) && continue
+                objects[slot]=nothing
                 # Shared pages can still carry older, unreachable rows.
                 nodes[slot] = nothing
                 push!(epoch.free,slot)
