@@ -224,6 +224,24 @@ function nodes(d,c,block,q)
     (;ids,repairs)
 end
 
+# Removing one program is narrower than retracting a whole observation.
+# Retry the same conflict with the remaining measured inputs, while the
+# command-first comparison reader retains its separate qualification.
+function rebound_query(d,c,block,retired)
+    excluded=nothing
+    withdrawn=String[]
+    while true
+        q=query(d,c,block.answers;excluded)
+        created=nodes(d,c,block,q)
+        failed=findfirst(in(retired),created.ids)
+        isnothing(failed) && return (;q,created,withdrawn)
+        push!(withdrawn,created.ids[failed])
+        s=q.steps[failed]
+        isnothing(excluded) && (excluded=Set{Tuple{Int,Int,Port}}())
+        push!(excluded,(s.i,s.j,s.port))
+    end
+end
+
 required_id(sites,phase,prior,value)=semantic_hash((sites,phase,prior,value))
 function effect_row(d,sites,phase,prior,value,path,readings)
     width=size(d.frame,2)
@@ -243,7 +261,7 @@ function offer_rows(d,c)
         all(iszero,b.answers) && continue
         current=ink(d.frame,first(b.sites))
         all(i->ink(d.frame,i)==current,b.sites) || error("Unaligned history group")
-        q=query(d,c,b.answers)
+        q=isempty(d.retired) ? query(d,c,b.answers) : rebound_query(d,c,b,d.retired).q
         readings=Dict{Int,Vector{String}}()
         function add(rows)
             for i in rows
