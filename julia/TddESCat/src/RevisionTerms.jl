@@ -1,6 +1,7 @@
 # Revisions share syntax only. A witness, permission or refutation must never
 # transfer merely because two ports use the same arithmetic expression.
 const REVISION_TERM_FORMAT="mechanism-numeric-terms/v1"
+const REVISION_COLUMN_FORMAT="mechanism-numeric-terms/v2"
 const REVISION_SIDES=("parent","replacement")
 
 # A receipt owns the syntax table. Project a model as soon as its sorted
@@ -42,6 +43,8 @@ mutable struct RevisionReadings
     histories::IdDict{Dict{String,Symbol},Bool}
     groups::Dict{Vector{Int},Vector{ScalarEffectExpression}}
     projections::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    ordered_ids::IdDict{Vector{ScalarEffectExpression},Vector{Int}}
+    term_text::Vector{String}
     # These buffers belong to freshly sorted, read-only groups in this
     # receipt only. Row evidence and condition order remain model-local.
     version_text::IdDict{Vector{ScalarEffectExpression},JSON.JSONText}
@@ -53,7 +56,7 @@ mutable struct RevisionReadings
     columns::Int
     claims::Int
 end
-RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
+RevisionReadings()=RevisionReadings(Dict(),ScalarEffectExpression[],Int[],Int[],IdDict(),Dict(),IdDict(),IdDict(),String[],IdDict(),IdDict(),UInt8[],Dict(),0,0,0,0)
 
 # A single private workspace for the two encodings. Every preimage is
 # written from offset zero. Only the digest escapes, never a slice of the
@@ -66,12 +69,47 @@ function revision_digest!(writer,work,value)
 end
 revision_json(io,value)=JSON.json(io,value;bufsize=16384)
 
+# The version tuple is produced locally by mechanism_version. JSONText
+# columns are complete arrays. Write those bytes directly, preserving all
+# commas, surrounding arrays, optional fields and the original port order.
+function revision_version_json(io,fields)
+    write(io,'[')
+    for (i,field) in pairs(fields)
+        i==1 || write(io,',')
+        if field isa Tuple && length(field)==3 && field[2] isa JSON.JSONText
+            write(io,'[')
+            revision_json(io,field[1])
+            write(io,',',field[2].value,',')
+            revision_json(io,field[3])
+            write(io,']')
+        else
+            revision_json(io,field)
+        end
+    end
+    write(io,']')
+end
+
 # A version uses field order. A meaning uses the canonical key order.
 # Neither representation is accepted from the caller as raw text.
 function revision_version_column!(work,terms)
     terms isa Vector{ScalarEffectExpression} || return terms
     get!(work.version_text,terms) do
-        JSON.JSONText(JSON.json(terms))
+        ids=get(work.ordered_ids,terms,nothing)
+        isnothing(ids) && return JSON.JSONText(JSON.json(terms))
+        # A term can occur in many different columns. Lower its syntax
+        # once in this receipt, independent of eligibility and row evidence.
+        while length(work.term_text)<length(work.expressions)
+            push!(work.term_text,JSON.json(work.expressions[length(work.term_text)+1]))
+        end
+        size=2+max(0,length(ids)-1)+sum(i->sizeof(work.term_text[i]),ids;init=0)
+        io=IOBuffer(;sizehint=size)
+        write(io,'[')
+        for (j,id) in pairs(ids)
+            j==1 || write(io,',')
+            write(io,work.term_text[id])
+        end
+        write(io,']')
+        JSON.JSONText(String(take!(io)))
     end
 end
 
@@ -127,22 +165,30 @@ function revision_row!(work,row)
     work.rows[frozen]=numeric_row_version(row)
 end
 
+# Specialize on the concrete program, guard and claim layout at the
+# boundary of ScalarFrontier.claims, whose public table is heterogeneous.
+function revision_claim_slot!(work,frontier,key,claim)
+    valid_numeric_claim(frontier,claim,work.histories) || return 0
+    key isa ScalarClaimKey || return -1
+    slot=get(work.indices,key,0)
+    if slot==0
+        term,guard=key
+        expr=(code=string(term.code),ports=term.ports,guard)
+        expr isa ScalarEffectExpression || return -1
+        push!(work.expressions,expr)
+        slot=length(work.expressions)
+        work.indices[key]=slot
+    end
+    slot
+end
+
 function revision_reading!(work,frontier)
     ids=Int[]
-    # Check each witness before consulting the shared expression index.
-    # Visit the original typed entries, without a second generator of pairs.
+    sizehint!(ids,length(frontier.claims))
     for (key,claim) in frontier.claims
-        valid_numeric_claim(frontier,claim,work.histories) || continue
-        key isa ScalarClaimKey || return numeric_meaning(frontier)
-        slot=get(work.indices,key,0)
-        if slot==0
-            term,guard=key
-            expr=(code=string(term.code),ports=term.ports,guard)
-            expr isa ScalarEffectExpression || return numeric_meaning(frontier)
-            push!(work.expressions,expr)
-            slot=length(work.expressions)
-            work.indices[key]=slot
-        end
+        slot=revision_claim_slot!(work,frontier,key,claim)::Int
+        slot==0 && continue
+        slot>0 || return numeric_meaning(frontier)
         push!(ids,slot)
     end
     work.columns+=1
@@ -152,7 +198,10 @@ function revision_reading!(work,frontier)
         rank=rank_revision_terms!(work)
         # The group key stays in slot order. Only its private image is
         # permuted for publication.
-        work.expressions[sort(ids;by=i->rank[i])]
+        ordered=sort(ids;by=i->rank[i])
+        terms=work.expressions[ordered]
+        work.ordered_ids[terms]=ordered
+        terms
     end
 end
 
@@ -216,7 +265,7 @@ function revision_evidence!(syntax,meaning,conditions=nothing,work=nothing)
     return (;meaning=projected,digest)
 end
 
-function pack_revision_terms(check,syntax=nothing)
+function revision_slot_table(check,syntax=nothing)
     revisions=get(check,"revisions",())
     isempty(revisions) && return check
     n=sum(length(col) for r in revisions for side in REVISION_SIDES
@@ -243,6 +292,147 @@ function pack_revision_terms(check,syntax=nothing)
     return merge(check,Dict("revisions"=>packed,"revision_terms"=>catalog))
 end
 
+# The slot stream is ordered, with repeats. A negative word -n after slot s
+# is exactly s+1 through s+n, inclusive. A repeat or reversal starts a new run.
+function revision_runs(slots::Vector{Int})
+    words=Int[]
+    start=1
+    while start<=length(slots)
+        stop=start
+        while stop<length(slots) && slots[stop+1]==slots[stop]+1
+            stop+=1
+        end
+        push!(words,slots[start])
+        stop>start && push!(words,start-stop)
+        start=stop+1
+    end
+    words
+end
+
+function pack_revision_terms(check,syntax=nothing)
+    wire=revision_slot_table(check,syntax)
+    wire===check && return check
+    return pack_revision_columns(wire)
+end
+
+# Only an exact ordered column or complete serialized condition list is
+# shared. Every witness, query binding and semantic digest stays on its row.
+function pack_revision_columns(wire)
+    table=wire["revision_terms"]
+    table.count>=8EFFECT_DECLARATIONS_CHUNK_ROWS || return wire
+    columns=Vector{Int}[]
+    conditions=Any[]
+    ordinals=Dict{Vector{Int},Int}()
+    predicates=Dict{String,Int}()
+    records=Any[]
+    nrefs=0
+    for row in wire["revisions"]
+        output=copy(row)
+        for side in REVISION_SIDES
+            field=side*"_meaning"
+            meaning=row[field]
+            get(meaning,:conditions,nothing) isa AbstractVector || return wire
+            slots=meaning.numeric.slots
+            refs=Int[]
+            for col in slots
+                ordinal=get!(ordinals,col) do
+                    push!(columns,revision_runs(col))
+                    length(columns)
+                end
+                push!(refs,ordinal)
+            end
+            index=get!(predicates,JSON.json(meaning.conditions)) do
+                push!(conditions,meaning.conditions)
+                length(conditions)
+            end
+            nrefs+=1+length(refs)
+            output[field]=merge(meaning,(numeric=(columns=refs,),conditions=index))
+        end
+        push!(records,output)
+    end
+    # Do not add another table when there is little or no repetition.
+    2(nrefs+sum(length,columns))<=table.count || return wire
+    catalog=merge(table,(;format=REVISION_COLUMN_FORMAT,columns,conditions))
+    return merge(wire,Dict("revisions"=>records,"revision_terms"=>catalog))
+end
+
+function revision_slots(words,limit,remaining)
+    words isa AbstractVector || error("Expected revision runs")
+    result=Int[]
+    continued=false
+    for word in words
+        word isa Int || error("Invalid revision run")
+        if word>0
+            word<=limit && (isempty(result) || last(result)+1!=word) &&
+                length(result)<remaining || error("Invalid revision slot")
+            push!(result,word)
+            continued=false
+        else
+            word<0 && !isempty(result) && !continued || error("Unexpected revision run")
+            start=last(result)
+            # Check bounds before negation, even for typemin(Int).
+            word>=start-limit && word>=length(result)-remaining || error("Excess revision run")
+            append!(result,start+1:start-word)
+            continued=true
+        end
+    end
+    result
+end
+
+function revision_ordinal(k,used,limit)
+    k isa Int && 1<=k<=min(used+1,limit) || error("Invalid revision column reference")
+    max(used,k)
+end
+
+# Return a private v1 view, retaining the original on any validation failure.
+# The caller still checks every occurrence and both expanded meaning digests.
+function restore_revision_columns(check)
+    table=check["revision_terms"]
+    table isa AbstractDict && get(table,"format",nothing)==REVISION_COLUMN_FORMAT || return check
+    length(table)==5 && get(table,"count",nothing) isa Int && table["count"]>=8EFFECT_DECLARATIONS_CHUNK_ROWS &&
+        get(table,"terms",nothing) isa AbstractVector && 0<2length(table["terms"])<=table["count"] &&
+        get(table,"columns",nothing) isa AbstractVector && get(table,"conditions",nothing) isa AbstractVector ||
+        error("Invalid revision column table")
+    columns=Vector{Int}[]
+    remaining=table["count"]
+    for words in table["columns"]
+        slots=revision_slots(words,length(table["terms"]),remaining)
+        remaining-=length(slots)
+        push!(columns,slots)
+    end
+    conditions=table["conditions"]
+    allunique(columns) && all(c->c isa AbstractVector,conditions) && allunique(JSON.json,conditions) ||
+        error("Invalid or duplicate revision column")
+    used_conditions=used_columns=0
+    remaining=table["count"]
+    rows=Any[]
+    for row in check["revisions"]
+        output=copy(row)
+        for side in REVISION_SIDES
+            field=side*"_meaning"
+            meaning=row[field]
+            index=get(meaning,"conditions",nothing)
+            used_conditions=revision_ordinal(index,used_conditions,length(conditions))
+            ref=get(meaning,"numeric",nothing)
+            ref isa AbstractDict && length(ref)==1 && get(ref,"columns",nothing) isa AbstractVector ||
+                error("Missing revision column references")
+            slots=Vector{Int}[]
+            for k in ref["columns"]
+                used_columns=revision_ordinal(k,used_columns,length(columns))
+                remaining-=length(columns[k])
+                remaining>=0 || error("Excess revision occurrences")
+                push!(slots,columns[k])
+            end
+            output[field]=merge(meaning,Dict("numeric"=>Dict("slots"=>slots),"conditions"=>deepcopy(conditions[index])))
+        end
+        push!(rows,output)
+    end
+    remaining==0 && used_columns==length(columns) && used_conditions==length(conditions) ||
+        error("Missing or unused revision columns")
+    catalog=Dict("format"=>REVISION_TERM_FORMAT,"count"=>table["count"],"terms"=>table["terms"])
+    return merge(check,Dict("revisions"=>rows,"revision_terms"=>catalog))
+end
+
 function expand_revision_terms!(check)
     if !haskey(check,"revision_terms")
         for r in get(check,"revisions",()), side in REVISION_SIDES
@@ -252,7 +442,8 @@ function expand_revision_terms!(check)
         end
         return check
     end
-    table=check["revision_terms"]
+    source=restore_revision_columns(check)
+    table=source["revision_terms"]
     table isa AbstractDict && length(table)==3 && get(table,"format",nothing)==REVISION_TERM_FORMAT &&
         get(table,"count",nothing) isa Int && table["count"]>EFFECT_DECLARATIONS_CHUNK_ROWS &&
         get(table,"terms",nothing) isa AbstractVector || error("Invalid numeric revision catalog")
@@ -262,7 +453,7 @@ function expand_revision_terms!(check)
         error("Invalid or duplicate numeric revision term")
     used=total=0
     revisions=Any[]
-    for row in check["revisions"]
+    for row in source["revisions"]
         restored=copy(row)
         for side in REVISION_SIDES
             field=side*"_meaning"

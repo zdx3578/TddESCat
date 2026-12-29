@@ -74,7 +74,7 @@ function membership_change(state,record;include_valid=false)
     (;reason=:member_methods,previous=semantic_hash(ballot.methods),current=semantic_hash(methods),methods)
 end
 
-function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
+function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config;discovery=nothing)
     lock(rec.mutex)
     try
         # No other owner may send, close or reset during this last check.
@@ -89,7 +89,7 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
             review=review_ticket(rec,entry,state,ticket)
             isnothing(review.change) || return archive_unissued!(rec,entry,ticket,review.change)
             return Base.ScopedValues.with(NATIVE_PERMISSION=>review) do
-                authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+                authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
             end
         end
         change=V22Transfer.revision(state.knowledge,entry,ticket.decision_record)
@@ -98,7 +98,7 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
-        authorize_and_issue!(rec,entry,state,ticket,prediction,config)
+        authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
     finally
         unlock(rec.mutex)
     end

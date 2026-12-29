@@ -58,6 +58,8 @@ function resume_session(config,public_dir)
             error("Cannot resume a different endpoint history protocol")
         get(session,"receipt_dimensions_version",nothing)===TddESCat.RECEIPT_DIMENSIONS_VERSION ||
             error("Cannot resume a different receipt dimension protocol")
+        get(session,"observation_service_version",nothing)===(session["frozen"] ? 0 : TddESCat.OBSERVATION_SERVICE_VERSION) ||
+            error("Different paid observation services")
         get(session,"unclaimed_version",nothing)===TddESCat.observation_version(config,session["frozen"]) ||
             error("Cannot resume with different observation readers")
         get(session,"regulation_experiment_version",nothing)===(session["frozen"] ? 0 : 1) ||
@@ -358,6 +360,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,
                 "quotient_path_version"=>1,
                 "phase_partition_version"=>fitted_counts,"unclaimed_version"=>TddESCat.observation_version(config,frozen),
+                "observation_service_version"=>(frozen ? 0 : TddESCat.OBSERVATION_SERVICE_VERSION),
                 "open_program_version"=>fitted_counts,"role_resolution_version"=>fitted_counts,
                 "window_effect_reference_version"=>1,
                 "guard_method_generation_version"=>1,

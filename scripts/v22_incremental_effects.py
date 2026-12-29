@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from scripts.v14_public_prefix import read_public_file
+from scripts.v22_frame_sources import check_binding
 from scripts.v22_health import History, identity, rate, require
 from scripts.v22_incremental_counts import Counts, lineage
 from scripts.v22_incremental_tickets import source_ticket
@@ -67,7 +68,7 @@ def _ticket(row, counts, pending):
     return mismatch is None
 
 
-def _operations(tables, steps, shared, counts, pending, revisions, signals):
+def _operations(tables, steps, shared, counts, pending, revisions, signals, resets):
     index = {t["operation"]: t for t in tables}
     # A signed consumer of an earlier operation may have run before the replacement.
     # Only the current proof can establish a post-revision read.
@@ -82,10 +83,14 @@ def _operations(tables, steps, shared, counts, pending, revisions, signals):
     for t in lineage(tables):
         ref, cutoff = t["operation"], t["cutoff"]
         _digest(ref, t["snapshot"], t["support"], t["value"])
-        require(cutoff in steps and t["sources"] == sorted(set(t["sources"]))
-                and all(r in steps and steps[r]["step"] <= steps[cutoff]["step"] for r in t["sources"]),
-                "58 foreign or future source")
+        require(cutoff in steps and t["sources"] == sorted(set(t["sources"])), "58 foreign or future source")
         step = steps[cutoff]
+        if "reset_frame" in t:
+            require(t["reset_frame"][0] not in steps, "58 action rebound as RESET")
+            check_binding(t["reset_frame"], t["sources"], step["step"], resets)
+        else:
+            require(all(r in steps and steps[r]["step"] <= step["step"] for r in t["sources"]),
+                    "58 foreign or future source")
         _natural(t["rows"], t["groups"])
         status, delta, delivery = t["status"], t["delta"], t["delivery"]
         if status in ("missing_sources", "missing_predecessor", "missing_delivery"):
@@ -188,7 +193,7 @@ def _operations(tables, steps, shared, counts, pending, revisions, signals):
                     pending["reset_between_versions"] += 1
 
 
-def _task(events, width, shared):
+def _task(events, width, shared, resets=None):
     require(type(width) is int and width > 0, "58 invalid window")
     counts = Counter({k:0 for pair in TASK_RATES["58"].values() for k in pair})
     pending, signals, histories = Counter(), defaultdict(list), {}
@@ -213,7 +218,7 @@ def _task(events, width, shared):
         for t in row.get("counts", []):
             require(t["cutoff"] == ref, "58 count outside its capture event")
             tables.append(t)
-    _operations(tables, index, shared, counts, pending, revisions, signals)
+    _operations(tables, index, shared, counts, pending, revisions, signals, resets or {})
     for (n, purpose), outcomes in sorted(signals.items()):
         row = events[n-1]
         scope = str(row["segment"])+"/"+str(row["action"][0])+"/"+purpose
@@ -251,6 +256,7 @@ class Effects:
         self.sequence[ref] = event["sequence"]
         self.prefix = identity([self.prefix or identity([self.game]), command, observation(data)])
         if not command[0]:
+            self.counts.frames.observe(event, len(self.steps))
             self.resets += 1
             self.segment += 1
         else:
@@ -288,7 +294,7 @@ class Effects:
             for t in items:
                 require(t["cutoff"] in index, "58 unbound capture cutoff")
                 index[t["cutoff"]].setdefault(label, []).append(t)
-        task = _task(self.steps, self.width, shared)
+        task = _task(self.steps, self.width, shared, self.counts.frames.entries)
         self.result = dict(version=1, game=self.game, actions=len(self.steps), resets=self.resets,
                            last_prefix=self.prefix, width=self.width, tasks={"58":task},
                            control_gain=None, net_savings_ns=None)
@@ -317,7 +323,10 @@ def batch(rows):
                               if m.get("kind") == "CountDistinct")
             require(dict(sampled) == {k:v for k,v in omissions.items() if k.startswith("CountDistinct_")},
                     "58 missing count capture marker")
+        resets = {}
         if "evidence" in health:
+            resets = {r["event"]: (r["step"], r["response"]) for r in health["evidence"]["events"]
+                      if not r["action"][0] and r["boundary"] == "reset"}
             paid = [r for r in health["evidence"]["events"] if r["action"][0]]
             for r, s in zip(events, paid, strict=True):
                 require(all(r[k] == s[k] for k in ("event","step","action","before","command","decision",
@@ -329,7 +338,7 @@ def batch(rows):
             for t in e.get("counts", []):
                 require(t["operation"] not in operations, "58 reused count operation")
                 operations.add(t["operation"])
-        replay = _task(events, report["width"], task["shared"])
+        replay = _task(events, report["width"], task["shared"], resets)
         require(identity(replay) == identity(task) and
                 identity({k:v for k,v in report.items() if k != "seal"}) == report["seal"],
                 "58 altered denominator, trend, first error or seal")

@@ -1,3 +1,20 @@
+# A retired transition may still leave a valid raw observation at the start
+# of the contiguous suffix. It cannot then be used *as* a transition.
+function observation_anchor(record,p)
+    reader=get(record,"generated_reads",nothing)
+    isnothing(reader) && return nothing
+    origin=reader.anchor
+    !isempty(reader.reads) && first(reader.reads)==origin && last(reader.reads)==p.before ||
+        error("Unbound generated anchor")
+    o=p.offer
+    if !isnothing(o)
+        origin in o.effect.sources && return nothing
+        !isnothing(o.trial) && origin in o.trial.events && return nothing
+        !isnothing(o.plan) && origin in o.plan.sources && return nothing
+    end
+    any(origin in e.sources for r in p.predictions for e in r.effects) ? nothing : origin
+end
+
 # At the last effect-free edge a source can have disappeared since
 # precommitment. The permission handler compares both finite source sets.
 function revision(knowledge,entry,record;include_valid=false)
@@ -10,14 +27,16 @@ function revision(knowledge,entry,record;include_valid=false)
     index=knowledge.dependencies
     excluded=intersect(p.reads,index.invalid)
     if !isempty(index.invalid)
+        anchor=observation_anchor(record,p)
         for source in p.reads
+            source==anchor && continue
             action_object_owner(source) in index.invalid && push!(excluded,source)
         end
         if hasproperty(knowledge,:trials)
             refs=Set(p.reads)
             for t in knowledge.trials
                 id=t.sample.event_id
-                id in refs && haskey(index.owners,action_object_owner(id)) &&
+                id!=anchor && id in refs && haskey(index.owners,action_object_owner(id)) &&
                     isnothing(response_source_roots(index,t)) && push!(excluded,id)
             end
         end
@@ -62,10 +81,21 @@ function feedback(book,order,checks,event,boundary,available)
 end
 
 function clear!(book)
+    book.anchor=""
     book.live=nothing
     for table in (book.pending,book.stats,book.failed,book.attempted,book.paid)
         empty!(table)
     end
+end
+
+# This is triggered only by a change in M2's admitted history, not by
+# candidate enumeration. An old pending use cannot pay a new opportunity.
+function align!(book,anchor)
+    isempty(anchor) && error("Missing generated history anchor")
+    if !isempty(book.anchor) && book.anchor!=anchor
+        clear!(book)
+    end
+    book.anchor=anchor
 end
 
 function settle!(book,order,before,resulting)

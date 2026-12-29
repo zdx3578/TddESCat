@@ -207,6 +207,25 @@ function test_routes()
         empty!(index)
         push!(index,T.action_object_owner("v"))
         @test G.revision(knowledge,entry(obs(),"before"),record).excluded==["v"]
+        anchored=merge(record,Dict("generated_reads"=>(;anchor="start",reads)))
+        empty!(index)
+        push!(index,T.action_object_owner("start"))
+        @test isnothing(G.revision(knowledge,entry(obs(),"before"),anchored))
+        push!(index,"start")
+        @test G.revision(knowledge,entry(obs(),"before"),anchored).excluded==["start"]
+        empty!(index)
+        push!(index,T.action_object_owner("u"))
+        @test G.revision(knowledge,entry(obs(),"before"),anchored).excluded==["u"]
+        @test_throws ErrorException G.admissible((6,3,1),obs())
+        @test G.admissible(click,obs())
+        @test G.admissible((6,0,0),obs())
+        G.align!(book,"start")
+        book.pending["open"]=(;event="v")
+        G.align!(book,"start")
+        @test haskey(book.pending,"open") && !isempty(book.attempted)
+        G.align!(book,"v")
+        @test !haskey(book.pending,"open") && isempty(book.attempted) && isempty(book.paid)
+        @test book.last=="return"
         @test isnothing(G.freeze(prepare(G.Memory(),[]),(;choice=(;action=Dict("id"=>7)))))
     end
 end
@@ -215,3 +234,5 @@ N.with_backend(N.contract()) do
     test_routes()
 end
 end
+
+isempty(ARGS) || include(joinpath(@__DIR__, "..", "bench", "v22_generated_routes.jl"))

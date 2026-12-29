@@ -1,0 +1,84 @@
+"""Re-read the actual Julia/GAP experiment and preparation receipts, including negative cases."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT/"python/src"), str(ROOT/"scripts")]
+from scripts.v22_generated_reads import original  # noqa: E402
+from scripts.v22_generated_routes import RouteReview, summary, verify_service  # noqa: E402
+
+
+def replay(rows):
+    audit = RouteReview()
+    history, steps = [], []
+    for n, r in enumerate(rows, 1):
+        event, prior, data, decision, check = (r[k] for k in ("event", "prior", "data", "decision", "check"))
+        result = audit.verify(event, decision, check, prior, data, "continuous", history, n, f"p{n}")
+        for contract in decision["task_arbitration"]["contracts"]:
+            if "generated_probe" in contract:
+                expected = verify_service(decision, contract, event, check)
+                if expected != ("resolved", "generated_response"):
+                    raise ValueError("unbound service")
+        steps.append(dict(generated_route=result))
+        history.append(original(event, result["selected"], np.asarray(prior["frame"][-1]).ravel(),
+                                [np.asarray(f).ravel() for f in data["frame"]]))
+    return summary(steps), audit.scheduled
+
+
+def verify(sequence):
+    scores, tasks = replay(sequence)
+    if not scores["paired"] == len(tasks) > 0 or scores["changed"] <= 0:
+        raise ValueError("missing generated contrast")
+    tested = 0
+
+    def reject(index, alter):
+        nonlocal tested
+        candidate = deepcopy(sequence)
+        alter(candidate[index])
+        try:
+            replay(candidate)
+        except ValueError:
+            tested += 1
+            return
+        raise ValueError("accepted tampered raw reading or hidden predecessor")
+
+    for i, r in enumerate(sequence):
+        issue = r["decision"]["generated_route"]
+        if not issue["served"]:
+            continue
+        reject(i, lambda t: t["decision"]["generated_route"].update(changed=not issue["changed"]))
+        reject(i, lambda t: t["decision"]["generated_route"]["offer"]["effect"]["members"].pop())
+        reject(i, lambda t: t["decision"]["generated_route"]["offer"].update(proof="forged"))
+        reject(i, lambda t: t["check"]["generated_route"]["handoff"].update(status="forged"))
+        reject(i, lambda t: t["check"]["generated_route"].update(progress=77))
+        reject(i, lambda t: t["decision"]["generated_route"]["reads"].append("future"))
+        reject(i, lambda t: t["data"]["frame"][-1][0].__setitem__(0, 123))
+        if issue["offer"]["kind"] == "prepare":
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["candidates"].append([6, 7, 3]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["unknown"].append([5, -1, -1]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["plan"]["possible"].append([5, -1, -1]))
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["effect"].pop("guard_witnesses"))
+        if issue["offer"]["kind"] == "experiment":
+            reject(i, lambda t: t["decision"]["generated_route"]["offer"]["trial"]["risk"].update(gain=4.123))
+    if not tested:
+        raise ValueError("no paid declaration available")
+    return dict(counts=scores, destructive=tested)
+
+
+def main():
+    sequences = json.loads(Path(sys.argv[1]).read_text())
+    results = [verify(sequence) for sequence in sequences]
+    if not any(r["counts"]["handoff_executed"] for r in results):
+        raise ValueError("no successful protected two-step continuation")
+    if not any(r["counts"]["changed_experiment"] for r in results):
+        raise ValueError("missing same-prefix experimental change")
+    print(json.dumps(results, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

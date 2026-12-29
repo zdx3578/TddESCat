@@ -767,3 +767,135 @@ end
     @test extended.numeric_cover.cover===proof.cover
     @test keys(extended.numeric_cover)==(:expression,:anchor,:negatives,keys(proof)...)
 end
+
+@testset "超过三十二个事件的私有历史保持旧字典判决和外部别名" begin
+    T=TddESCat
+    key(i)=(T.ScalarProgram(i),())
+    for n in (32,33,63,64,65,300)
+        source=Dict{String,Symbol}()
+        for j in 1:n
+            source["事件-$j"]=isodd(j) ? :outside : :positive
+        end
+        table=T.ScalarClaimTable(key(i)=>(;answers=copy(source)) for i in 1:60)
+        alias=table[key(1)].answers
+        epoch=T.CognitiveEpoch()
+        packed=T.pack_cognition((;table,alias);epoch)
+        raw=T.parse_json(T.JSON.json((;schema_version=1,packed.root,epoch.types,epoch.nodes)))
+        block=raw["nodes"][epoch.objects[table]]
+        @test block[1]=="scalar_claims" && length(block)==7
+        @test length(block[7])==1 && count(T.strict_integer,block[6])==59
+        image=raw["nodes"][only(block[7])[2]][2]
+        if n>32
+            @test first(image)==["symbol","ordered_numeric_answers_v1"]
+            @test length(image)==cld(n,32)+1
+            @test raw["nodes"][epoch.objects[alias]][1]=="dict"
+            wrong=deepcopy(raw)
+            firstpage=wrong["nodes"][image[2][2]][2]
+            lastpage=wrong["nodes"][last(image)[2]][2]
+            lastpage[1]=firstpage[1]
+            @test_throws ErrorException T.unpack_cognition(wrong)
+        end
+        out=T.unpack_cognition(raw)
+        @test out.table==table
+        @test out.table[key(1)].answers===out.alias
+        left,right=out.table[key(2)].answers,out.table[key(3)].answers
+        @test collect(left)==collect(out.alias)
+        @test left!==right && left.entries===right.entries
+        left["事件-1"]=:counterexample
+        @test right["事件-1"]===out.alias["事件-1"]===:outside
+        @test left.entries!==right.entries
+    end
+    full=Tuple([isodd(i) ? "e$i" : :positive for i=1:64])
+    for invalid in ((T.NUMERIC_ANSWER_PAGES,full), (T.NUMERIC_ANSWER_PAGES,full,()),
+                    (T.NUMERIC_ANSWER_PAGES,full,("e1",:positive)), (T.NUMERIC_ANSWER_PAGES,full,("e",)),
+                    (T.NUMERIC_ANSWER_PAGES,full,("e","not-a-symbol")),
+                    (T.NUMERIC_ANSWER_PAGES,("short",:positive),full), (full...,"e",:outside))
+        @test_throws ErrorException T.restore_private_answers(invalid,identity)
+    end
+end
+
+@testset "独立历史只在事件、判决和字典布局逐项相同时共享下一步" begin
+    T=TddESCat
+    choices=[:positive,:outside,:unresolved,:counterexample]
+    seed=Dict{String,Symbol}()
+    for i in 1:20
+        seed["e$i"]=choices[mod1(i,4)]
+    end
+    batch=T.NumericExtensions("new")
+    peers=T.NumericHistory[]
+    for result in choices
+        a,b=(T.NumericHistory(copy(seed),true) for _ in 1:2)
+        T.record_numeric_verdict!(batch,a,"new",result)
+        T.record_numeric_verdict!(batch,b,"new",result)
+        @test a.entries===b.entries
+        @test all(old->old.entries!==a.entries,peers)
+        expected=copy(seed)
+        expected["new"]=result
+        @test collect(a)==collect(expected)
+        push!(peers,a)
+        b["new"]=:revised
+        @test a["new"]===result
+        @test !haskey(seed,"new")
+    end
+    @test length(batch.images)==1
+    enlarged=copy(seed)
+    sizehint!(enlarged,1000)
+    separate=T.NumericHistory(enlarged,true)
+    T.record_numeric_verdict!(batch,separate,"new",:positive)
+    @test length(batch.images)==2
+    @test separate.entries!==first(peers).entries
+    left=T.NumericHistory(Dict("a"=>:positive),true)
+    right=T.NumericHistory(Dict("b"=>:positive),true)
+    @test hash(T.NumericSourceImage(left.entries))==hash(T.NumericSourceImage(right.entries))
+    for h in (left,right)
+        T.record_numeric_verdict!(batch,h,"new",:outside)
+    end
+    @test !haskey(left,"b") && !haskey(right,"a") && left.entries!==right.entries
+    @test length(batch.images)==4
+    own=T.NumericHistory(copy(seed),false)
+    original=own.entries
+    T.record_numeric_verdict!(batch,own,"new",:positive)
+    @test own.entries===original && length(batch.images)==4
+end
+
+@testset "数值反例索引与逐行证据相同，缺字段、未入词表和联合条件互不替代" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    # Cross a machine-word boundary and repeat positive and negative rows.
+    common=Dict("fixed-$i"=>i for i in 1:66)
+    for (i,changes) in enumerate((Dict("a"=>0,"b"=>0,"only-here"=>2),Dict("a"=>0,"b"=>0),
+            Dict("a"=>0,"b"=>1,"c"=>1),Dict("a"=>1,"b"=>0),Dict("a"=>1,"b"=>1,"c"=>2),
+            Dict("a"=>1,"c"=>3),Dict("a"=>1,"b"=>0)))
+        event="e$i"
+        push!(f.order,event)
+        f.rows[event]=(state=(features=merge(common,changes),),)
+    end
+    for vocabulary in ([("a",0),("a",1),("b",0),("b",1)], [("b",1),("c",2),("c",3)], T.NumericAtom[])
+        empty!(f.literals)
+        append!(f.literals,vocabulary)
+        batch=T.numeric_partition_batch()
+        for mask in 1:126
+            negative=[e for (i,e) in pairs(f.order) if !iszero(mask & (1<<(i-1)))]
+            expected=T.numeric_guard_schedule(f,negative)
+            actual=T.numeric_guard_schedule(f,negative,batch)
+            @test actual.opportunities==expected.opportunities
+            @test actual.visits==expected.visits
+            @test isequal(actual.anchors,expected.anchors)
+        end
+        @test !isnothing(batch.index)
+    end
+    append!(f.literals,[("a",0),("b",0)])
+    for negatives in (["e3","e4","e7"],["e6","e7"],["e4","e5"])
+        for indexed in (false,true)
+            traced=Dict{Symbol,NamedTuple}()
+            Base.ScopedValues.with(T.DISCOVERY_TRACES=>traced) do
+                T.numeric_guard_schedule(f,negatives,indexed ? T.numeric_partition_batch() : nothing)
+            end
+            if negatives==["e3","e4","e7"]
+                @test haskey(traced,:numeric_guard)
+                @test traced[:numeric_guard].reads==["e1","e3","e4","e7"]
+                @test traced[:numeric_guard].pairs==[[(0,0),(0,1)],[(0,1),(0,0)],[(0,1),(0,0)]]
+            end
+        end
+    end
+end

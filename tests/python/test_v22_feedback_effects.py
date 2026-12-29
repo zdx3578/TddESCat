@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from scripts.v14_public_prefix import EFFECT_QUESTION_LIST_CODEC
 from scripts.v14_public_validation import semantic_digest
 from scripts.v21_dispatch_contract import ASSUMPTION, UNREAD
 from scripts.v21_operator_monitor import request_comparisons
@@ -158,6 +159,50 @@ class FeedbackEffects(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_packed_queries_must_match_the_complete_paid_order_after_signature_check(self):
+        archive = Archive(self.root, 1)
+
+        def get(name):
+            return json.loads((self.root / name).read_bytes())
+
+        window = get("blobs/" + archive.windows[0]["record"])
+        row, = window["interventions"]
+        slot = row["command"] + ".json"
+        event = get("events/" + row["event"] + ".json")
+        decision, check = get("decisions/" + slot), get("checks/" + slot)
+        binary = bytes(range(64))
+        digest = sha256(binary).hexdigest()
+        blob = self.root / "blobs" / digest
+        blob.write_bytes(binary)
+        names = [binary[:32].hex(), binary[32:].hex()]
+        ticket = dict(question="q", source="effect_discrimination", before_ref=row["before"], action=row["action"])
+        pointer = dict(effect_question_list=digest)
+        decision["effect_question_storage"] = dict(codec=EFFECT_QUESTION_LIST_CODEC, entries={digest: 2})
+        decision["task_arbitration"]["served"] = ["q"]
+        decision["question_contracts"] = [dict(ticket, reason="distinguish_effect_definitions",
+                                               subject=pointer, queries=pointer)]
+        event["dispatch"]["decision_sha256"] = archive.put("decisions/" + slot, decision)
+        archive.put("events/" + row["event"] + ".json", event)
+
+        def replay(queries):
+            check["question_settlement"]["questions"] = [
+                dict(ticket, queries=queries, attempted=True, status="resolved", event=row["event"],
+                     reason="distinguished_predictions")]
+            row["check"] = archive.put("checks/" + slot, check)
+            archive.windows[0]["record"] = archive.blob(window)
+            archive.replay()
+
+        replay(names)
+        for bad in (names[::-1], names[:1], names[:1] * 2):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "switched the original reader"):
+                replay(bad)
+        blob.write_bytes(binary[::-1])
+        with self.assertRaisesRegex(ValueError, "blob changed"):
+            replay(names)
+        archive.put("decisions/" + slot, dict(decision, effect_question_storage={}))
+        with self.assertRaisesRegex(ValueError, "changed original decision"):
+            replay(names)
 
     def test_dispatch_uses_registered_measurement_not_action_number(self):
         session = dict(dispatch_registration_version=1, frozen=True)

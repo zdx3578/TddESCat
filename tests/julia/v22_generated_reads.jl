@@ -215,11 +215,31 @@ end
     @test all(r->all(e->e.value!=4,r.effects),T.discovery_requirements(d,obs([d.frame],1),"e3"))
 end
 
+@testset "同一证据纤维只核算一次，逐命令和新事件重新绑定" begin
+    d=G.History()
+    G.begin!(d,"a",UInt8[1 1 1])
+    for (before,event,cmd,value) in (("a","b",1,2),("b","c",2,1))
+        G.advance!(d,A.action_frame_diff(event,before,(cmd,-1,-1),d.frame,[fill(UInt8(value),1,3)]))
+    end
+    answers=only(d.groups).answers
+    a=G.query(d,(1,-1,-1),answers)
+    @test a.status=="known" && a.active==[1] && only(a.steps).alternatives==[(0,i) for i in 0:3]
+    b=G.query(d,(2,-1,-1),answers)
+    @test b.status=="known" && b.active==[2] && only(b.steps).removed==1
+    @test length(d.port_groups)==1 && length(d.gains)==1
+    @test length(d.port_groups[(1,2)].representatives)==2
+    G.advance!(d,A.action_frame_diff("d","c",(1,-1,-1),d.frame,[UInt8[1 2 2]]))
+    @test isempty(d.port_groups) && isempty(d.gains)
+    @test G.query(d,(1,-1,-1),first(d.groups).answers).status!="known"
+end
+
 @testset "保持全部合取限制，按请求改绑，不展开独立分支的乘积" begin
     conditions=[[i,i+1] for i in 1:2:99]
     columns=[Int[1;[Int(j ∉ edge) for edge in conditions]] for j in 1:100]
     N.with_backend(N.contract()) do
+        initial=N.CHANNEL[].kernel.sequence
         raw=G.prove_conditions(columns,conditions)
+        @test N.CHANNEL[].kernel.sequence-initial==1
         @test raw.status=="factored"
         @test length(raw.minimal)<=51
         @test all(key->length(key)==50 && all(e->!isdisjoint(key,e),conditions),raw.minimal)
@@ -229,4 +249,65 @@ end
     end
 end
 
+@testset "同前缀不同命令，未提供成员与问题的角色迁移" begin
+    prior=UInt8[5 5 0 5 5; 2 2 0 2 2]
+    first=copy(prior)
+    first[:,1:2].=UInt8[4 4;1 1]
+    last=copy(prior)
+    last[:,4:5].=UInt8[4 4;1 1]
+    a=A.action_frame_diff("a","p",(6,1,0),prior,[first];menu=[6])
+    b=A.action_frame_diff("b","p",(6,4,0),prior,[last];menu=[6])
+    fresh=UInt8[0 0 5 5 0;0 0 2 2 0]
+    model=G.transfer_program([a,b])
+    @test length(model.charts)==2
+    @test isempty(G.transfer_program([a]).charts)
+    ready=G.transfer_apply(model,fresh,[(6,3,0)])
+    @test length(only(ready).claims)==2
+    @test Set(r.value for r in only(ready).claims)==Set([4,1])
+    @test all(q->q.new_binding && !q.control,only(ready).claims)
+    @test all(q->Set(q.sources)==Set(["a","b"]),only(ready).claims)
+    fresh[1,4]=7
+    @test length(only(G.transfer_apply(model,fresh,[(6,3,0)])).claims)==1
+    changed=A.action_frame_diff("c","q",(6,4,0),prior,[last];menu=[6])
+    @test_throws ErrorException G.transfer_program([a,changed])
+    @test_throws ErrorException G.transfer_program([a,a])
+    N.with_backend(N.contract()) do
+        @test G.transfer_program([a,b])==model
+    end
+end
+
+@testset "单条生成读数被撤时收回该解释并重绑等价端口" begin
+    d=G.History()
+    G.begin!(d,"e0",UInt8[1 1])
+    x=T.DependencyIndex()
+    current=obs([UInt8[1 1]],0)
+    for (n,(cmd,v)) in enumerate([(1,2),(2,1),(1,2),(2,1)])
+        r=turn!(d,x,n,current,[UInt8[v v]],cmd)
+        current=r.after
+    end
+    action=Dict("id"=>1)
+    first=T.freeze_generated_reads(d,x,current,"e4",action)
+    initial=only(first.rows)
+    @test initial.status=="known" && initial.value==2
+    id=only(initial.causes)
+    @test haskey(x.owners,id)
+    T.invalidate_dependents!(x,[id])
+    @test_throws ErrorException G.permissions(x,current,"e4",action,first)
+    second=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test second.reads==first.reads && second.rows[1].value==initial.value
+    @test isdisjoint(second.rows[1].causes,x.invalid)
+    @test second.rows[1].path!=initial.path
+    clone=deepcopy(x)
+    confirmed=T.settle_generated_reads!(clone,current,obs([UInt8[2 2]],1),event(5,1),second)
+    @test_throws ErrorException T.freeze_generated_reads(d,clone,current,"e4",action)
+    @test all(u->u.id!=id,confirmed.uses)
+    @test any(u->u.status=="supported",confirmed.uses)
+    T.invalidate_dependents!(x,second.rows[1].causes)
+    third=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test third.rows[1].value==initial.value
+    T.invalidate_dependents!(x,third.rows[1].causes)
+    blocked=T.freeze_generated_reads(d,x,current,"e4",action)
+    @test blocked.rows[1].status=="withdrawn"
+    @test isempty(blocked.rows[1].causes)
+end
 end

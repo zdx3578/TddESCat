@@ -124,6 +124,55 @@ using Test,TddESCat
     shared=T.pending_observations(bank.dependencies,before,"e5")
     @test length(shared)==2 && last(shared)==next && length(T.observation_offers(shared))==1
     @test length(T.read_observation_probes((),shared,before,after,reading(6),pattern,String[]))==2
+    @testset "一张票，多项独立预报，逐个核验与撤证" begin
+        extra=only(r for r in T.unclaimed_observations(before,after,event,pattern,(),[(1,0)],String[],nothing).rows
+            if r.spec.kind=="change")
+        mixed=deepcopy(bank)
+        T.publish_observations!(mixed,before,event,"g2",[extra],())
+        bindings=Dict{NTuple{3,Int},Vector{NamedTuple}}()
+        ranked=T.pending_observations(mixed.dependencies,before,"e5";services=bindings,rebind=true)
+        @test length(ranked)==2 && length(T.observation_offers(ranked))==1
+        @test ranked==T.pending_observations(mixed.dependencies,before,"e5";rebind=true)
+        active=(observation_probe=first(ranked),question="q")
+        passive=T.served_observations(mixed.dependencies,before,item.action,"e5",[active],bindings;rebind=true)
+        @test getproperty.(passive,:mode)==["repeat","subsequent"]
+        @test Set(r.scope for r in passive)==setdiff(Set([reversal.scope,extra.scope,rival.scope]),[first(ranked).scope])
+        @test isempty(T.served_observations(mixed.dependencies,before,Dict("id"=>2),"e5",(),bindings))
+        @test_throws ErrorException T.served_observations(mixed.dependencies,before,item.action,"e7",(),bindings)
+        function check_services(rows;version=1)
+            record=Dict{String,Any}("unclaimed_version"=>4,"observation_service_version"=>version,"observation_forecast"=>rows)
+            T.check_observation_services(mixed.dependencies,record,[active],item.action,"e5")
+        end
+        @test isnothing(check_services(passive))
+        @test_throws ErrorException check_services(passive;version=0)
+        @test_throws ErrorException check_services(nothing)
+        @test_throws ErrorException check_services([merge(first(passive),(spec=last(passive).spec,))])
+        @test_throws ErrorException check_services([passive;first(passive)])
+        @test_throws ErrorException check_services([first(ranked)])
+        @test_throws ErrorException check_services(reverse(passive))
+        @test_throws ErrorException check_services([merge(first(passive),(events=["foreign"],))])
+        paid=T.read_observation_probes([active],passive,before,after,reading(6),pattern,String[])
+        @test getproperty.(paid,:question)==["q",nothing,nothing] && all(r->r.status=="supported",paid)
+        @test length(Set(r.scope for r in paid))==3
+        coverage=Dict("confirmation_group"=>"g6")
+        issued=Dict("public_relation_feedback"=>nothing,"coverage"=>coverage)
+        settled=T.close_observations!(mixed,before,after,reading(6),(;pattern,residual=T.Pixel[],alternatives=String[]),
+            paid,Dict("unclaimed_version"=>4),issued)
+        candidate=(;active...,action=item.action,ready=true,control=false,source="effect_discrimination",reason="test_unclaimed_observation")
+        ticket=T.parse_json(T.JSON.json((unclaimed_version=4,observation_service_version=1,observation_forecast=passive,
+            question_contracts=[(;active...,action=item.action,queries=[])],task_arbitration=(candidates=[candidate],
+            ranking_ready=["q"],choice=(question="q",),served=["q"],observation_companions=[]))))
+        payment=T.parse_json(T.JSON.json((;coverage,unclaimed=settled)))
+        recover6(d,r)=T.check_observation_record!(mixed.dependencies,before,reading(6),d,r,Set{String}(),Dict{String,Int}())
+        @test recover6(ticket,payment)===true
+        @test_throws ErrorException recover6(merge(ticket,Dict("observation_service_version"=>0)),payment)
+        @test_throws ErrorException recover6(merge(ticket,Dict("isolated_probe"=>Dict())),payment)
+        omitted=deepcopy(ticket)
+        pop!(omitted["observation_forecast"])
+        @test_throws ErrorException recover6(omitted,payment)
+        push!(mixed.dependencies.invalid,first(first(passive).facts))
+        @test_throws ErrorException check_services(passive)
+    end
     changed=copy(left)
     changed[1,2]=3
     adverse=T.observation_example(obs([changed]),reading(6),"g6",(;reversal...,answer=0,rival=1))

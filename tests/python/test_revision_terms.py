@@ -151,3 +151,81 @@ class RevisionTerms(TestCase):
                        dict(terms=terms + [dict(terms[0], code="2")])):
             with self.assertRaises(ValueError):
                 expand_revision_terms(dict(packed, revision_terms=dict(table, **update)))
+
+    @staticmethod
+    def column_check():
+        terms = [dict(code=str(i), ports=["x"], guard=[["n", i]]) for i in range(1, 33)]
+        slots = [list(range(1, 33)) + [1, 1, 3, 2], [], list(range(1, 33)) * 32]
+        numeric = [[terms[i-1] for i in col] for col in slots]
+        conditions = [[dict(x=["甲"], n=1)], [dict(x=["乙"], n=2)]]
+        counts = sum(map(len, slots)) * 2 * 10
+        columns = [[1, -31, 1, 1, 3, 2], [], [1, -31]*32]
+        baseline = dict(format="mechanism-numeric-terms/v1", count=counts, terms=terms)
+        compressed = dict(baseline, format="mechanism-numeric-terms/v2", columns=columns, conditions=conditions)
+        def example(table, compact):
+            rows = []
+            for i in range(10):
+                row = dict(lineage=i, event_ref="e", refuted_queries=["q"] if i == 3 else [])
+                for j, side in enumerate(("parent", "replacement")):
+                    meaning = dict(effect="a", numeric=numeric, conditions=conditions[j])
+                    row[side+"_semantics"] = semantic_digest(meaning)
+                    row[side+"_meaning"] = (dict(meaning, numeric=dict(columns=[1, 2, 3]), conditions=j+1)
+                                            if compact else dict(meaning, numeric=dict(slots=slots)))
+                rows.append(row)
+            return json.loads(json.dumps(dict(revisions=rows, event_ref="e", revision_terms=table)))
+        return example(baseline, False), example(compressed, True)
+
+    def test_column_runs_are_lossless_for_full_headers_and_window_readers(self):
+        from scripts.v14_public_prefix import restore_revision_columns
+        from scripts.v22_window_archive import RevisionPage, archive_chunks
+        from tests.bench.v22_legacy_revision_ledger import check_rows
+        old, new = self.column_check()
+        self.assertEqual(restore_revision_columns(new), old)
+        expanded = expand_revision_terms(new)
+        self.assertEqual(expanded, expand_revision_terms(old))
+        self.assertEqual(expand_revision_terms(new, revision_headers=True),
+                         expand_revision_terms(old, revision_headers=True))
+        rows = expanded["revisions"]
+        rows[0]["parent_meaning"]["conditions"][0]["x"][0] = "丙"
+        rows[0]["parent_meaning"]["numeric"][0][0]["ports"][0] = "y"
+        self.assertEqual(rows[1]["parent_meaning"]["conditions"][0]["x"][0], "甲")
+        self.assertEqual(rows[1]["parent_meaning"]["numeric"][0][0]["ports"][0], "x")
+        self.assertEqual(restore_revision_columns(new), old)
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            (public/"checks").mkdir()
+            def render(check):
+                raw = json.dumps(check, ensure_ascii=False).encode()
+                (public/"checks/c01.json").write_bytes(raw)
+                digest = sha256(raw).hexdigest()
+                page = RevisionPage(public, "c01", "e", digest)
+                headers = [{k: v for k, v in row.items() if not k.endswith("_meaning")} for row in check["revisions"]]
+                event = dict(event="e", command="c01", revisions=headers, revision_source=dict(
+                    format="checked-revision-rows/v1", check_sha256=digest, count=len(headers)))
+                return (sha256(b"".join(archive_chunks(page))).hexdigest(),
+                        sha256(b"".join(check_rows(public, event))).hexdigest())
+            self.assertEqual(render(old), render(new))
+
+    def test_column_reader_rejects_damaged_runs_and_references_without_mutating_input(self):
+        _, new = self.column_check()
+
+        def reject(edit):
+            bad = deepcopy(new)
+            edit(bad["revision_terms"], bad["revisions"][0]["parent_meaning"])
+            before = deepcopy(bad)
+            with self.assertRaises(ValueError):
+                expand_revision_terms(bad, revision_headers=True)
+            self.assertEqual(bad, before)
+
+        for words in ([-1], [0], [True], [1, 2], [1, -2, -1], [1, -(2**63)], [32, -1], [33], []):
+            reject(lambda t, _: t["columns"].__setitem__(0, words))
+        for field in ("columns", "conditions"):
+            reject(lambda t, _: t[field].append(deepcopy(t[field][0])))
+            reject(lambda t, _: t[field].append([4]))
+        for index in (True, 1.0, 0, -1, 2, 4):
+            reject(lambda _, m: m["numeric"]["columns"].__setitem__(0, index))
+            reject(lambda _, m: m.__setitem__("conditions", index))
+        reject(lambda t, _: t["conditions"][0][0].__setitem__("n", 42))
+        reject(lambda t, _: t.update(count=t["count"]-1))
+        reject(lambda t, _: t.update(count=t["count"]+1))
+        reject(lambda t, _: t.update(extra=0))

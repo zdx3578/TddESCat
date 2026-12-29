@@ -335,6 +335,43 @@ function packed_scalar_claims(table::ScalarClaimTable,pack,epoch,slot,full_walk)
     return Any["scalar_claims",palette(programs),palette(guards),palette(extras),indices,Any[]]
 end
 
+# Long private verdicts remain one logical ordered snapshot. Split only
+# its immutable encoding, so Julia never specializes on a 600-field tuple
+# for a 300-event prefix. A Symbol tag cannot be an event identifier.
+const NUMERIC_ANSWER_PAGES=:ordered_numeric_answers_v1
+function private_answer_snapshot(table::ScalarAnswerMap)
+    length(table)<=32 && return scalar_answer_snapshot(table)
+    pages=Any[NUMERIC_ANSWER_PAGES]
+    cells=Union{String,Symbol}[]
+    for (key,answer) in table
+        push!(cells,key,answer)
+        if length(cells)==64
+            push!(pages,Tuple(cells))
+            empty!(cells)
+        end
+    end
+    isempty(cells) || push!(pages,Tuple(cells))
+    Tuple(pages)
+end
+
+function restore_private_answers(snapshot,unpack)
+    values=unpack(snapshot)
+    values isa Tuple && !isempty(values) || error("Invalid private answer snapshot")
+    if first(values)!==NUMERIC_ANSWER_PAGES
+        4<=length(values)<=64 || error("Invalid private answer size")
+        return restore_scalar_answers(("answer_map",values),identity)
+    end
+    length(values)>=3 || error("Missing private answer page")
+    answers=Dict{String,Symbol}()
+    for i in 2:length(values)
+        cells=values[i]
+        cells isa Tuple && iseven(length(cells)) && 2<=length(cells)<=64 &&
+            (i==length(values) || length(cells)==64) || error("Invalid private answer page")
+        append_scalar_answers!(answers,cells)
+    end
+    answers
+end
+
 function restore_scalar_claims(entry,unpack,retain=false)
     length(entry) in (6,7) || error("Invalid scalar claim table")
     n=length(entry[5])
@@ -350,9 +387,7 @@ function restore_scalar_claims(entry,unpack,retain=false)
     if length(entry)==7
         isempty(entry[7]) && error("Empty private answer palette")
         for snapshot in entry[7]
-            answers=restore_scalar_answers(("answer_map",snapshot),unpack)
-            2<=length(answers)<=32 || error("Invalid private answer size")
-            push!(private,answers)
+            push!(private,restore_private_answers(snapshot,unpack))
         end
     end
     last_private=0
@@ -415,7 +450,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
     private=IdDict{ScalarAnswerMap,Bool}()
     for (_,table,_) in pending, claim in values(table)
         m=claim.answers
-        if 2<=length(m)<=32 && !haskey(epoch.objects,m)
+        if length(m)>=2 && !haskey(epoch.objects,m)
             private[m]=!haskey(private,m)
         end
     end
@@ -439,7 +474,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
                 else
                     scalar_snapshot_slot!(indices,m,length(palette)+1)
                 end
-                index>length(palette) && push!(palette,pack(scalar_answer_snapshot(m)))
+                index>length(palette) && push!(palette,pack(private_answer_snapshot(m)))
                 push!(column,index)
             else
                 push!(column,pack(m))
@@ -476,12 +511,16 @@ function restore_scalar_answers(entry,unpack)
     length(entry)==2 || error("Invalid answer snapshot")
     cells=unpack(entry[2])
     cells isa Tuple && iseven(length(cells)) || error("Invalid answer columns")
-    answers=Dict{String,Symbol}()
+    append_scalar_answers!(Dict{String,Symbol}(),cells)
+end
+
+function append_scalar_answers!(answers,@nospecialize(cells))
+    original=length(answers)
     for j in 1:2:length(cells)
         cells[j] isa String && cells[j+1] isa Symbol || error("Invalid answer entry")
         answers[cells[j]]=cells[j+1]
     end
-    2length(answers)==length(cells) || error("Duplicate answer")
+    2(length(answers)-original)==length(cells) || error("Duplicate answer")
     return answers
 end
 
@@ -1898,6 +1937,9 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
                 error("Read opportunity changed after dispatch")
             get(record,"phase_route_version",0)===get(ticket.decision_record,"phase_route_version",0) ||
                 error("Generated relation comparison changed after dispatch")
+            get(record,"observation_service_version",0)===get(ticket.decision_record,"observation_service_version",0) &&
+                get(record,"observation_forecast",nothing)==parse_json(JSON.json(get(ticket.decision_record,"observation_forecast",nothing))) ||
+                error("Observation audience changed after dispatch")
             get(record,"unclaimed_version",0)===get(ticket.decision_record,"unclaimed_version",0) ||
                 error("Observation protocol changed after dispatch")
             get(record,"generated_read_version",0)===get(ticket.decision_record,"generated_read_version",0) &&
@@ -2025,6 +2067,10 @@ function cognitive_run_protocol(session,frozen)
     observations isa Int && (observations in 0:2 || observations in 3:UNCLAIMED_VERSION && routes==1) ||
         error("Unknown observation companion protocol")
     observations>=3 && (fields=merge(fields,(unclaimed_version=observations,)))
+    delivery=get(session,"observation_service_version",0)
+    delivery===0 || delivery===OBSERVATION_SERVICE_VERSION && observations>=4 && !frozen ||
+        error("Invalid service observation contract")
+    delivery==1 && (fields=merge(fields,(observation_service_version=delivery,)))
     regulation=get(session,"regulation_experiment_version",0)
     regulation===0 || (regulation===REGULATION_EXPERIMENT_VERSION && observations in 3:UNCLAIMED_VERSION &&
         get(session,"operator_monitor_version",0)===OPERATOR_MONITOR_VERSION) ||
@@ -2369,6 +2415,8 @@ function recover_session_watermarks!(store,sources,config,session,frozen)
                 error("Missing generated relation comparison ticket")
             get(record,"regulation_experiment_version",0)===get(protocol,:regulation_experiment_version,0) ||
                 error("Missing regulation research ticket")
+            get(record,"observation_service_version",0)===get(protocol,:observation_service_version,0) ||
+                error("Missing observation service ticket")
             if hasproperty(protocol,:unclaimed_version) || get(record,"unclaimed_version",0)>=3
                 get(record,"unclaimed_version",0)===get(protocol,:unclaimed_version,0) ||
                     error("Missing observation companion ticket")
