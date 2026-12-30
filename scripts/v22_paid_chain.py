@@ -32,8 +32,15 @@ def aggregate_clients(read, route, plan):
     for r in read["rows"]:
         if r["status"] == "known" and r["causes"]:
             requests["reuse", r["value"]].update(r["sites"])
-    if route and route["served"] and route["offer"]["kind"] == "prepare":
-        for x, y, value in route["offer"]["plan"]["holds"]:
+    if route and route["served"] and route["offer"]["kind"] in ("prepare", "continue"):
+        # A continuation releases the newly targeted members. Only the
+        # remaining guards were actually sent to the learner.
+        offer = route["offer"]
+        target = offer["plan"]
+        cells = target["holds"] if offer["kind"] == "prepare" else target.get("protected", ())
+        for x, y, value in cells:
+            require(type(x) is int and type(y) is int and 0 <= x < w and 0 <= y < h,
+                    "unbound protection client")
             requests["protection", value].add(y*w+x+1)
     proof = plan["proof"]
     count = len(proof["program"]["roots"])
