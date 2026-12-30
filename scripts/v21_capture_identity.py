@@ -203,6 +203,8 @@ def original_case(capture, game, seal=None, *, report=None):
             ):
                 raise ValueError("Capture differs from the sealed launch")
             if seal is not None:
+                from scripts.v22_search_config import check_pin
+                check_pin(seal, pin)
                 check_action_category(public, seal)
             result["selected"] = run.get("selected_attempt") or "initial"
     result["attempts"] = attempt_ledger(capture, game, result["selected"])

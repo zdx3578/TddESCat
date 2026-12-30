@@ -193,6 +193,8 @@ def original_files(folder, seal, status):
     origin = original["origin"]
     case = folder/"captures"/game
     identity = load(case, "identity.json", original["identity"])
+    from scripts.v22_search_config import check_pin
+    check_pin(seal, identity)
     reports = [path for path in ("diagnostic.json", "diagnostic.json.gz") if (case/path).is_file()]
     require(len(reports) == 1 and read_public_file(case, reports[0], digest=True)[0] == original["report"],
             "changed original diagnostic")
@@ -239,6 +241,14 @@ def recorded_case(folder, seal, status, *, arm=None, after=0, before=None):
                               str(prior/"checks"/game/"verify-diagnostic.json"), "--check-windows",
                               "--recheck-context", "--recheck-categories", "--recheck-discovery"],
     }
+    if "search_config_version" in seal:
+        from scripts.v22_unified_search import verify_launch
+        from scripts.v22_search_config import fingerprint
+        source = profile/"launch.json" if arm else prior/"captures"/"collection-start.json"
+        options["diagnostic"] += ["--search-manifest", str(source), "--search-digest", fingerprint(seal)]
+        for attempt in original["attempts"]:
+            prefix = "" if attempt["attempt"] == "initial" else attempt["attempt"]
+            verify_launch(folder/"captures"/game/game/prefix/"public", seal)
     for stage in ("windows", "action-categories"):
         name = windows.report_name(seal) if stage == "windows" else stage+".json"
         extra = ["--seal-windows"] if name == windows.ARCHIVE else []

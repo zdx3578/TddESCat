@@ -52,19 +52,58 @@ class Registration(TestCase):
         with self.assertRaises(ValueError):
             controls.waves(self.games, dict(self.profile, controls=["full"]))
 
-    def test_only_native_mode_can_run_formally(self):
-        with patch.dict(os.environ, {"TDDESCAT_SEARCH_MODE":"no_failure"}), patch.object(main, "Context") as ctx:
-            with self.assertRaisesRegex(ValueError, "research"):
-                main.run(None)
-            ctx.assert_not_called()
-            with self.assertRaisesRegex(ValueError, "research"):
-                growth.guard()
-        with patch.dict(os.environ, {"TDDESCAT_SEARCH_MODE":"full"}):
-            with self.assertRaises(RuntimeError):
-                with controls.mode("no_retention"):
-                    self.assertEqual(os.environ["TDDESCAT_SEARCH_MODE"], "no_retention")
-                    raise RuntimeError()
-            self.assertEqual(os.environ["TDDESCAT_SEARCH_MODE"], "full")
+    def test_mode_is_a_profile_setting_even_when_legacy_environment_is_present(self):
+        from scripts import v22_search_config as cfg
+        source = main.read(main.PROFILE)
+        with patch.dict(os.environ, {"TDDESCAT_SEARCH_MODE":"no_failure"}):
+            self.assertEqual(cfg.select(source, "public50"), "full")
+            for name in controls.MODES:
+                self.assertEqual(cfg.select(source, "public50", name), name)
+                with self.assertRaises(ValueError):
+                    cfg.select(source, "public300", name)
+            self.assertEqual(os.environ["TDDESCAT_SEARCH_MODE"], "no_failure")
+            from tddesc_tools.isolation import role_environment
+            self.assertNotIn("TDDESCAT_SEARCH_MODE", role_environment(main.runtime_paths(main.ROOT), "solver"))
+        for illegal in ("shadow", "disabled", True):
+            with self.assertRaises(ValueError):
+                cfg.select(source, "public50", illegal)
+        with self.assertRaises(ValueError):
+            cfg.select(dict(source, unified_search_mode="no_discovery"), "public50")
+
+    def test_mode_cannot_be_rebound_after_collection_opens(self):
+        from scripts import v22_search_config as cfg
+        from scripts.v21_collect import arguments
+        game, agent = self.games[0], self.root/"template.toml"
+        identity = dict(game=game, ordinary_action_budget=50, git_commit="a"*40, agent_template="b"*64,
+                        solver_sources="c"*64)
+        seal = dict(unified_search_mode="no_failure", search_experiment_mode="no_failure",
+                    search_config_version=1, games=self.games, budget=50, commit="a"*40, agent="b"*64,
+                    launch_build=dict(source_sha256="c"*64))
+        capture = self.root/game
+        manifest = self.root/"collection-start.json"
+        manifest.write_text(json.dumps(seal))
+        argv = arguments("diagnostic", game, capture, self.root, bundle=self.root, agent=agent, seal=seal, limit=50)
+        self.assertEqual(argv[-3], str(manifest))
+        pin = cfg.read_pin(manifest, argv[-1], capture, agent, identity)
+        self.assertEqual(pin["mode"], "no_failure")
+        cfg.check_pin(seal, dict(identity, search_configuration=pin))
+        for field, changed in dict(game="other", git_commit="d"*40, ordinary_action_budget=51,
+                                   agent_template="e"*64, solver_sources="f"*64).items():
+            with self.assertRaises(ValueError):
+                cfg.read_pin(manifest, argv[-1], capture, agent, dict(identity, **{field:changed}))
+        for changed in (dict(search_experiment_mode="full"), dict(search_config_version=True),
+                        dict(unified_search_mode="full", search_experiment_mode="full")):
+            alt = dict(seal, **changed)
+            manifest.write_text(json.dumps(alt))
+            with self.assertRaises(ValueError):
+                cfg.read_pin(manifest, argv[-1], capture, agent, identity)
+            with self.assertRaises(ValueError):
+                cfg.check_pin(alt, dict(identity, search_configuration=pin))
+        with self.assertRaises(ValueError):
+            cfg.check_pin(seal, identity)
+        with self.assertRaises(ValueError):
+            cfg.check_pin({}, dict(identity, search_configuration=pin))
+        cfg.check_pin({}, identity)
 
     def test_session_must_be_bound_to_launch_for_all_attempts(self):
         public = self.root/"public"
@@ -75,6 +114,13 @@ class Registration(TestCase):
         path = public/"learning/session.json"
         path.write_text(json.dumps(session))
         search.verify_launch(public, decl)
+        current = dict(decl, search_config_version=1)
+        cfg = public/"agent.toml"
+        cfg.write_text('[execution]\nunified_search_mode = "no_opportunity"\n')
+        search.verify_launch(public, current)
+        cfg.write_text('[execution]\nunified_search_mode = "full"\n')
+        with self.assertRaises(ValueError):
+            search.verify_launch(public, current)
         for key, value in dict(unified_search_mode="full", unified_search_version=1,
                                unified_search_build="b"*64, search_experiment_version=True,
                                search_experiment_mode="full", frozen=True).items():

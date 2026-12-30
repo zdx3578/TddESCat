@@ -56,6 +56,19 @@ def declaration(commit, record, source, frozen=False):
     return None if frozen else mode
 
 
+@lru_cache(maxsize=32)
+def configured(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {"scripts/v22_acceptance.py": b'launch["search_config_version"] = 1',
+            "scripts/v14_public_validation.py": b'identity["search_configuration"] = pin',
+            "scripts/run.jl": b"TddESCat.configured_search_mode(config)",
+            SRC+"UnifiedSearch.jl": b'get(config.execution,"unified_search_mode"'}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(name, b"") for name, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial search configuration protocol")
+    return all(matches)
+
+
 def verify_launch(public, seal):
     """Check the selected session and every earlier charged attempt against the same opening."""
     from scripts.v14_public_prefix import read_public_file
@@ -65,6 +78,15 @@ def verify_launch(public, seal):
     for key in keys:
         require((key in seal) == (key in session) and type(seal.get(key)) is type(session.get(key))
                 and seal.get(key) == session.get(key), "search launch/session mismatch in " + key)
+    if "commit" in seal and "unified_search_version" in seal:
+        require(("search_config_version" in seal) == configured(seal["commit"]),
+                "changed search configuration protocol")
+    if "search_config_version" in seal:
+        import tomllib
+        execution = tomllib.loads(read_public_file(public, "agent.toml")[0].decode())["execution"]
+        require(type(seal["search_config_version"]) is int and seal["search_config_version"] == 1
+                and execution["unified_search_mode"] == session["unified_search_mode"],
+                "search mode differs from the effective public configuration")
     if "unified_search_version" in seal:
         mode = seal.get("unified_search_mode")
         require(session.get("frozen") is False and mode in MODES and

@@ -25,7 +25,7 @@ from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
 from scripts.v22_window_archive import FORMAT as WINDOW_STORAGE
 from scripts.v22_regression import Checks
-from scripts import v22_reflection
+from scripts import v22_reflection, v22_search_config
 from scripts import v22_health_review, v22_review_timing
 from scripts.v22_health_catalog import load_catalog
 from scripts.v22_receipts import aggregate, batch_horizon, inspect
@@ -96,11 +96,12 @@ def validate(profile, source):
 
 
 class Context:
-    def __init__(self, args):
+    def __init__(self, args, *, control=None):
         self.stage = args.stage
         self.profile = args.profile.resolve(strict=True)
         self.config = read(self.profile)
         validate(self.profile, self.config)
+        self.search_mode = v22_search_config.select(self.config, self.stage, control)
         self.tests = {key: (self.profile.parent/path).resolve(strict=True)
                       for key, path in self.config["tests"].items()}
         self.runtime = runtime_paths(ROOT)
@@ -153,11 +154,12 @@ class Context:
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             launch["fibre_invention_version"] = 1
             launch["step_review_version"] = 1
+            launch["search_config_version"] = 1
             launch["unified_search_version"] = 2
             launch["unified_search_build"] = source_sha256
-            launch["unified_search_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
+            launch["unified_search_mode"] = self.search_mode
             launch["search_experiment_version"] = 1
-            launch["search_experiment_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
+            launch["search_experiment_mode"] = self.search_mode
             launch["phase_region_version"] = 1
             launch["phase_projection_version"] = 1
             launch["phase_availability_version"] = 1
@@ -397,8 +399,6 @@ def finish_collection(context, seal, completed):
 
 
 def run(args):
-    require(os.environ.get("TDDESCAT_SEARCH_MODE", "full") == "full",
-            "Keep research controls out of the standard stages")
     context = Context(args)
     output = context.output
     receipt = dict(schema=22, stage=args.stage, started_ns=time_ns(), workers=context.jobs, start=context.start)

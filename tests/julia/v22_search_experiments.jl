@@ -13,6 +13,16 @@ restore(x)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(x))))
     s=Dict{String,Any}("search_experiment_version"=>1,"step_review_version"=>1,
         "source_route_version"=>1,"search_experiment_mode"=>"full")
     @test X.session(s,false)
+    withenv("TDDESCAT_SEARCH_MODE"=>"no_retention") do
+        @test T.configured_search_mode((execution=Dict(),))==:full
+        for mode in T.SEARCH_MODES
+            cfg=(execution=Dict("unified_search_mode"=>String(mode)),)
+            @test T.configured_search_mode(cfg)==mode
+        end
+        @test_throws ArgumentError T.configured_search_mode((execution=Dict("unified_search_mode"=>1),))
+        @test_throws ArgumentError T.configured_search_mode((execution=Dict("unified_search_mode"=>"undeclared"),))
+        @test_throws ErrorException X.session(s,false;expected=:no_failure)
+    end
     @test !X.session(Dict(),false)
     @test_throws ErrorException X.session(s,true)
     @test_throws ErrorException X.session(s,false;expected=:shadow)

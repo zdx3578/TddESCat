@@ -141,7 +141,8 @@ def preflight_diagnostic(out, identity, template):
             or sha256_file(template) != snapshot["agent_template"]
             or attempt_profile(case, case, game, limit, limit) != snapshot["case_sha256"]
             or not same_public_projection(template, case, game, ordinary_cap=limit,
-                                          diagnostic_overrides=snapshot.get("diagnostic_overrides"))):
+                                          diagnostic_overrides=snapshot.get("diagnostic_overrides"),
+                                          search_configuration=snapshot.get("search_configuration"))):
         raise ValueError("Original launch identity, official source or effective configuration changed before dispatch")
 
 
@@ -169,6 +170,12 @@ def run_diagnostic(root, args, suite, out):
         lines[options[0]] = f"max_ordinary_actions = {args.budget}"
     else:
         lines.insert(lines.index("[execution]") + 1, f"max_ordinary_actions = {args.budget}")
+    manifest, expected = getattr(args, "search_manifest", None), getattr(args, "search_digest", None)
+    if manifest is not None or expected is not None:
+        from scripts.v22_search_config import read_pin
+        pin = read_pin(manifest, expected, out, template, identity)
+        identity["search_configuration"] = pin
+        lines.insert(lines.index("[execution]") + 1, 'unified_search_mode = ' + json.dumps(pin["mode"]))
     overrides = {}
     scoped = getattr(args, "withdraw_scoped_use", None)
     withdrawal = getattr(args, "withdraw_click_sequence", None)
@@ -233,6 +240,8 @@ def run_diagnostic(root, args, suite, out):
         overrides["julia_opt_level"] = level
         lines.insert(lines.index("[execution]") + 1, f"julia_opt_level = {level}")
     if overrides:
+        if "search_configuration" in identity:
+            raise ValueError("Diagnostic overrides cannot change a registered search launch")
         identity["diagnostic_overrides"] = overrides
     cfg.write_text("\n".join(lines) + "\n")
     identity["case_sha256"] = sha256_file(cfg)
@@ -273,7 +282,8 @@ def run_diagnostic(root, args, suite, out):
         try:
             report["effective_template_match"] = (sha256_file(template) == identity["agent_template"]
                 and same_public_projection(template, public, args.game, ordinary_cap=result["budget_ordinary_actions"],
-                                           diagnostic_overrides=overrides))
+                                           diagnostic_overrides=overrides,
+                                           search_configuration=identity.get("search_configuration")))
             report["v18_origin"] = bounded_origin(out, identity, report, actual)
         except (OSError, KeyError, AssertionError, RuntimeError, TypeError, ValueError) as exc:
             report["v18_origin"] = dict(status="unverified", error=type(exc).__name__, detail=str(exc))
@@ -15398,9 +15408,16 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
         "durable_timestamp_source": "original event-file publication times; unavailable after reordered or lossy copying"}
 
 
-def same_public_projection(template, public, game, *, ordinary_cap=None, diagnostic_overrides=None):
+def same_public_projection(template, public, game, *, ordinary_cap=None, diagnostic_overrides=None, search_configuration=None):
     expected = tomllib.loads(template.read_text())
     live = tomllib.loads((public / "agent.toml").read_text())
+    if search_configuration is not None:
+        from scripts.v22_search_config import CONTROLS
+        mode = search_configuration.get("mode")
+        if (ordinary_cap is None or diagnostic_overrides or mode not in ("full", *CONTROLS)
+                or "unified_search_mode" in expected["execution"]):
+            return False
+        expected["execution"]["unified_search_mode"] = mode
     if diagnostic_overrides:
         from scripts.v18_public_pair import check_diagnostic_overrides
         if type(ordinary_cap) is not int or ordinary_cap <= 0:
@@ -15590,7 +15607,8 @@ def repeat_failed_audit(root, identity, result, public, audited, template):
     if (sha256_file(template) != identity["agent_template"]
             or not same_public_projection(template, public, identity["game"],
                                           ordinary_cap=result["environment_run"]["budget_ordinary_actions"],
-                                          diagnostic_overrides=identity.get("diagnostic_overrides"))):
+                                          diagnostic_overrides=identity.get("diagnostic_overrides"),
+                                          search_configuration=identity.get("search_configuration"))):
         raise ValueError("The supplied template does not reproduce the captured configuration")
     candidate = dict(result, independent_verification=audited, effective_template_match=True)
     origin = bounded_origin(root, identity, candidate, audited)
@@ -15774,6 +15792,8 @@ def main():
     small.add_argument("--budget", required=True, type=int)
     small.add_argument("--output", required=True, type=Path)
     small.add_argument("--agent", required=True, type=Path)
+    small.add_argument("--search-manifest", type=Path)
+    small.add_argument("--search-digest")
     small.add_argument("--bundle", required=True, type=Path)
     small.add_argument("--measure-origin-prices", action="store_true",
                        help="Compare independently verified origin readers across closed windows")

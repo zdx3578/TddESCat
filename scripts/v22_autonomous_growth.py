@@ -37,7 +37,7 @@ def settings():
 
 
 def guard():
-    require(os.environ.get(controls.ENV, "full") == "full", "research mode leaked into main execution")
+    main.v22_search_config.select(main.read(main.PROFILE), "public50")
     require(Path(sys.executable).samefile(main.runtime_paths(ROOT)["python"]["executable"]),
             "launch through the shared Python")
     verifier = verifier_identity()

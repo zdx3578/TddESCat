@@ -39,6 +39,14 @@ class NativeJuliaOptions(unittest.TestCase):
 
             allowed = dict(julia_opt_level=0, julia_trace_compile=True)
             self.assertTrue(matches(allowed))
+            pin = dict(mode="no_retention")
+            search = live.split("julia_opt_level")[0] + 'unified_search_mode="no_retention"\n'
+            (root/"agent.toml").write_text(search)
+            self.assertTrue(same_public_projection(template, root, "test", ordinary_cap=3, search_configuration=pin))
+            self.assertFalse(same_public_projection(template, root, "test", ordinary_cap=3))
+            self.assertFalse(same_public_projection(template, root, "test", ordinary_cap=3,
+                                                    search_configuration=dict(mode="full")))
+            (root/"agent.toml").write_text(live)
             for cap in (None, 1, False):
                 self.assertFalse(matches(allowed, cap))
             for overrides in ({}, {"julia_opt_level": 0}, dict(allowed, julia_opt_level=False),

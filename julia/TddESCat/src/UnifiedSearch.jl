@@ -19,8 +19,9 @@ const UNIFIED_SEARCH_VERSION=2
 const SEARCH_MODES=(:full,:shadow,:no_failure,:no_opportunity,:no_discovery,:no_retention)
 const SEARCH_MODE=Base.ScopedValues.ScopedValue{Symbol}(:full)
 search_mode()=SEARCH_MODE[]
-configured_search_mode()=checked_search_mode(get(ENV,"TDDESCAT_SEARCH_MODE","full"))
+configured_search_mode(config)=checked_search_mode(get(config.execution,"unified_search_mode","full"))
 function checked_search_mode(value)
+    value isa AbstractString || throw(ArgumentError("Expected a search mode string"))
     index=findfirst(m->String(m)==value,SEARCH_MODES)
     isnothing(index) && throw(ArgumentError("Unknown search comparison group"))
     SEARCH_MODES[index]

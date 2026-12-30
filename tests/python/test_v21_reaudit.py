@@ -41,7 +41,8 @@ class RecheckBoundary(unittest.TestCase):
                     dict(saved, v18_origin=dict(saved["v18_origin"], stage="environment"))):
             with self.assertRaisesRegex(ValueError, "original audit_game"):
                 self.read(bad)
-        match.assert_called_once_with(self.template, self.root, "unit", ordinary_cap=5, diagnostic_overrides=None)
+        match.assert_called_once_with(self.template, self.root, "unit", ordinary_cap=5,
+                                      diagnostic_overrides=None, search_configuration=None)
         origin.assert_called_once()
 
     @patch("scripts.v18_public_pair.bounded_origin")

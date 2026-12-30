@@ -42,8 +42,9 @@ def plan():
 def arguments(stage, game, capture, reports, *, bundle=None, public=None, limit=BUDGET, agent=AGENT, seal=None):
     common = [sys.executable, "-B", "-u", "-m", "scripts.v14_public_validation", stage]
     if stage == "diagnostic" and bundle is not None:
+        from scripts.v22_search_config import arguments as search_args
         return [*common, "--game", game, "--budget", str(limit), "--agent", str(agent),
-                "--bundle", str(bundle), "--output", str(capture)]
+                "--bundle", str(bundle), "--output", str(capture), *search_args(capture, agent, seal)]
     dest = str(reports / f"{stage}.json")
     if stage == "verify-diagnostic":
         return [*common, "--capture", str(capture), "--output", dest, "--check-windows",
