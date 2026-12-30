@@ -182,6 +182,33 @@ function recovery()
         @test y.book.stats[X.ROLE*y.order.choice.problem].status=="restricted"
         @test_throws ErrorException X.pay!(y.k,book,order,entry,result,roots,measured)
     end
+    @testset "同一问题的实收反馈能改变首读，与原参考的增量单独核算" begin
+        x=setup()
+        d=D.begin!(x.d,"e0",UInt8[0 1 1 1])
+        advance!(d,UInt8[1 1 0 0],arm)
+        advance!(d,UInt8[0 1 0 1],other)
+        old=scenario(x;frames=[UInt8[1 1 0 1]])
+        @test old.order.served && old.order.choice.ports==[3,4] && old.order.choice.values==[0,1]
+        paid=settle!(old)
+        @test paid.withdrawn==old.order.choice.binding && paid.retained==4
+        advance!(d,last(old.result.observation.frames),arm)
+        step=scenario(x;commands=[other],base=other,frames=[UInt8[0 0 0 1]])
+        settle!(step)
+        advance!(d,last(step.result.observation.frames),other)
+        # 另一动作首次改变位置 2。它现在能拟合既往样本，但与实收支持的 4 分歧。
+        target=[UInt8[1 0 0 1]]
+        without=scenario(x;mode=:no_retention,frames=target)
+        restored=scenario(merge(x,(;book=restore(x.book)));frames=target)
+        new=restored.order.choice
+        @test old.order.choice.problem==without.order.choice.problem==new.problem
+        @test without.order.served && restored.order.served && without.order.selected==restored.order.selected==arm
+        @test without.order.choice.ports==[2,4] && without.order.choice.values==[0,1]
+        @test new.ports==[4,2] && new.values==[1,0] && new.fallback==first(without.order.choice.values)
+        @test new.previous.retired==paid.withdrawn && new.binding!=paid.withdrawn
+        @test X.authorize(x.k,restored.book,d,x.roots,restored.ticket,restored.obs,d.before,restored.ar.choice.action)
+        receipt=settle!(restored)
+        @test receipt.status=="supported" && receipt.feedback==1 && receipt.net==0
+    end
     @testset "未见点击用可计算的实参细分，仍保留两轴" begin
         d=D.begin!(D.History(),"e0",UInt8[1 2;2 2])
         advance!(d,UInt8[2 3;4 3],(6,1,0))
