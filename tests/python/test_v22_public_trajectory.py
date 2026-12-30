@@ -16,6 +16,93 @@ def row(i, checks=True, health=True):
 
 
 class Trajectory(TestCase):
+    def test_interval_belongs_to_previous_command_and_costs_do_not_double_count(self):
+        from scripts import v22_public_costs as costs
+        import json
+
+        data = [dict(row(i),before="b"+str(i)) for i in range(1,7)]
+        ticks = []
+        for i,stage in enumerate(["startup","issue","closed"]):
+            key = data[0 if i==0 else 1]
+            ticks.append(dict(command=key["command"],before=key["before"],stage=stage,sequence=i+1,
+                              generation="log",monotonic_ns=100+i*12,previous_ns=12 if i else None,
+                              calls=[],counters={"work":i},reuse={}))
+        group = dict(scopes=1,requests=3,first=2,same=1,eligible=1,reused=1,compared=0,
+                     declined=0,unlicensed=0,unbound=0,invalidations=0,executions=2,
+                     largest=dict(scope=1,source=1,last_use=3,uses=2))
+        ticks[1]["reuse"]["body"] = group
+        ticks[2]["reuse"]["body"] = dict(group,requests=2,same=0,eligible=0,reused=0,largest=None)
+        def stream():
+            return b"".join(json.dumps(t).encode()+b"\n" for t in ticks)
+        report = costs.profile(data,stream()+b"{")
+        self.assertEqual(report["status"],"partial")
+        self.assertTrue(report["partial_tail"])
+        self.assertEqual(report["steps"][0]["stages_ns"],{"startup":12})
+        self.assertEqual(report["steps"][1]["stages_ns"],{"issue":12})
+        self.assertEqual(report["steps"][0]["work"],{"work":1})
+        self.assertEqual(report["summary"]["interval_ns"],24)
+        self.assertEqual(report["summary"]["coverage"]["no_interval"],4)
+        self.assertEqual([w["last"] for w in report["windows"]],[5,6])
+        self.assertIsNone(report["steps"][5]["total_ns"])
+        self.assertEqual(costs.profile(data,None)["status"],"missing")
+        combined = costs.pool([report])
+        self.assertEqual(combined["coverage"]["actions"],6)
+        self.assertEqual(combined["work"]["work"],3)
+        self.assertEqual(combined["reuse"]["body"]["requests"],5)
+        self.assertEqual(combined["reuse"]["body"]["executions"],4)
+        self.assertNotIn("largest",combined["reuse"]["body"])
+        group["largest"]["uses"]=9
+        with self.assertRaises(ValueError):
+            costs.profile(data,stream())
+        group["largest"]["uses"]=2
+        report["windows"][0]["interval_ns"] = 35
+        with self.assertRaises(ValueError):
+            costs.pool([report])
+        for key,wrong in [("previous_ns",13),("before","foreign"),("sequence",4)]:
+            prior=ticks[1][key]
+            ticks[1][key]=wrong
+            with self.assertRaises(ValueError):
+                costs.profile(data,stream())
+            ticks[1][key]=prior
+        with self.assertRaises(ValueError):
+            costs.profile([data[0],dict(data[0],step=2)],stream())
+
+    def test_unissued_command_cost_cannot_disappear_or_enter_the_paid_window(self):
+        import json
+        from scripts import v22_public_costs as costs
+        paid = dict(row(1),before="first")
+        points = []
+        for i,(name,stage) in enumerate(((paid["command"],"startup"),("pending","prepare"),("pending","failed"))):
+            points.append(dict(generation="o",sequence=i+1,command=name,before="first",
+                               stage=stage,monotonic_ns=10*i,previous_ns=10 if i else None,
+                               calls=[],counters={},reuse={}))
+        raw = b"".join(json.dumps(t).encode()+bytes([10]) for t in points)
+        a = costs.profile([paid],raw)
+        self.assertEqual(a["windows"][0]["interval_ns"],10)
+        self.assertEqual(a["outside"],[dict(command="pending",stages_ns={"prepare":10})])
+        self.assertEqual(costs.pool([a])["outside_stages_ns"],{"prepare":10})
+        self.assertIsNone(costs.pool([costs.profile([paid],None)])["outside_stages_ns"])
+        a["outside"][0]["command"] = paid["command"]
+        with self.assertRaises(ValueError):
+            costs.pool([a])
+
+    def test_compile_and_allocation_are_subsets_and_unobserved_search_has_no_zero_price(self):
+        from scripts import v22_public_costs as costs
+        from scripts.v22_unified_search import STAGES
+        stages = {s:dict(elapsed_ns=13,compile_ns=4,allocated=50) for s in STAGES}
+        stages["direct"] = dict(elapsed_ns=3,compile_ns=1,allocated=2)
+        n = len(stages)-1
+        report = costs.search(dict(version=2,costs=stages),2)
+        self.assertEqual((report["direct_ns"],report["direct_compile_ns"],report["direct_bytes"]), (3,1,2))
+        self.assertEqual((report["added_ns"],report["added_compile_ns"],report["added_bytes"]),(13*n,4*n,50*n))
+        self.assertIsNone(costs.search(None,None))
+        self.assertIsNone(costs.search(dict(status="boundary",source="a"),2))
+        with self.assertRaises(ValueError):
+            costs.search(dict(version=2,costs=stages),1)
+        stages["direct"]["elapsed_ns"] = -1
+        with self.assertRaises(ValueError):
+            costs.search(dict(version=2,costs=stages),2)
+
     def test_unobserved_growth_is_not_zero(self):
         ledger = SimpleNamespace(unified_search=False, rows=[row(1)])
         profile = growth_prefix(ledger,"x",Path("."))

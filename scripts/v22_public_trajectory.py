@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
 
-from scripts import v22_failed_cases, v22_growth_report, v22_value_continuity
+from scripts import v22_failed_cases, v22_growth_report, v22_public_costs, v22_value_continuity
 from scripts.v14_public_prefix import checked_payment_seal, read_public_file
 from scripts.v20_control import checked_action_opportunities, command
 from scripts.v21_capture_identity import attempt_ledger
@@ -159,6 +159,9 @@ def receive(public, game):
             raw = read_public_file(public,check.relative_to(public))[0]
             payment = sha256(raw).hexdigest()
             checked_payment_seal(public,session,decision,event,row["decision"],payment)
+            if version := session.get("unified_search_version"):
+                record = json.loads(raw,object_pairs_hook=fields).get("unified_search")
+                row["search_cost"] = v22_public_costs.search(record,version)
         else:
             require(not (public/"learning/paid-checks"/(ref+".json")).exists(),"missing published check")
         live = root_for(public)/f"step-{step:06d}.json"
@@ -252,6 +255,7 @@ def inspect(public, build, game, issued):
     return dict(game=game, public=str(public), producer=build, original=issued, horizon=bounds, resets=resets,
                 unconfirmed_actions=issued["charged_actions"]-len(rows), identity_missing=missing,
                 **count(rows), windows=windows(rows), steps=rows, valuations=values, prefix_growth=growth,
+                observed_cost=v22_public_costs.review(public,rows),
                 peak=max((max(r["progress"]) for r in rows),default=None),
                 final=rows[-1]["final"] if rows else None,formal_acceptance=False), cards,guids
 
@@ -294,7 +298,7 @@ def recheck(task):
 
 def pool(output, outcomes):
     totals, costs, protection, ids = Counter(),Counter(),Counter(),set()
-    rows, cases, profiles = [],[],[]
+    rows, cases, profiles, timings = [],[],[],[]
     for case,identity in outcomes:
         for key in identity:
             require(key not in ids,"reused game token across attempts")
@@ -318,6 +322,12 @@ def pool(output, outcomes):
             h = d["horizon"]
             require(h == horizon(d["steps"]) and h["checks"]==d["valuations"]["counts"]["actions"]
                     and d["windows"]==windows(d["steps"]), "changed accounting window")
+            meter = d["observed_cost"]
+            require(len(meter["steps"])==len(d["steps"]) and
+                    all(all(t[k]==s[k] for k in ("step","command","event","payment","monitor"))
+                        and t["search"]==s.get("search_cost") for t,s in zip(meter["steps"],d["steps"],strict=True)),
+                    "different command or search meter")
+            timings.append(meter)
             rows.extend(d["steps"])
             profiles.append({k:d[k] for k in ("game","original","horizon","prefix_growth","valuations")})
             costs.update(d["valuations"]["counts"])
@@ -330,7 +340,7 @@ def pool(output, outcomes):
             require(charged==case["charged"],"paid attempt lost")
     totals.update(receipts=len(rows))
     return dict(cases=cases, prefix_growth=group_prefixes(profiles), counts=totals, value_counts=costs, guards=protection,
-                physical=aggregate(rows), status="failed" if totals["faults"] else "reviewed")
+                physical=aggregate(rows), observed_cost=v22_public_costs.pool(timings), status="failed" if totals["faults"] else "reviewed")
 
 
 def review(root, output, build, jobs):
