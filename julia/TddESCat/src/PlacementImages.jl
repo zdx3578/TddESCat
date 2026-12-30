@@ -10,30 +10,37 @@ function move_site(k,offset,height,width)
     0<=x<width && 0<=y<height ? D.site(width,x,y) : 0
 end
 
-function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordered=false)
+function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordered=false,
+                              projection=nothing,removed=nothing)
     active=BitSet()
     exact=Int[]
     arrivals=Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
     incident=ordered && !isnothing(focus) ? empty(arrivals) : arrivals
     history=ordered && !isnothing(focus) ? Dict{Tuple{Int,Int},Dict{Int,Vector{Int}}}() : nothing
-    for i in kept
-        s=d.samples[i]
-        budget[]-=length(s.writes)+1
-        budget[]<0 && return nothing
-        union!(active,keys(s.writes))
-        same=s.command==c
-        same && push!(exact,i)
-        same || !isnothing(history) || continue
-        for k in sort!(collect(keys(s.writes)))
-            pair=D.ends(s.writes[k])
-            if isnothing(focus) || first(pair) in focus
-                same && push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
-            elseif ordered && same
-                push!(get!(Vector{Tuple{Int,Int}},incident,pair),(i,k))
-            end
-            if !isnothing(history)
-                times=get!(Dict{Int,Vector{Int}},history,pair)
-                push!(get!(Vector{Int},times,i),k)
+    if !isnothing(projection)
+        part=retained_incidence(projection,removed,kept,arrivals,incident,focus,budget)
+        isnothing(part) && return nothing
+        (;active,exact,history)=part
+    else
+        for i in kept
+            s=d.samples[i]
+            budget[]-=length(s.writes)+1
+            budget[]<0 && return nothing
+            union!(active,keys(s.writes))
+            same=s.command==c
+            same && push!(exact,i)
+            same || !isnothing(history) || continue
+            for k in sort!(collect(keys(s.writes)))
+                pair=D.ends(s.writes[k])
+                if isnothing(focus) || first(pair) in focus
+                    same && push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+                elseif ordered && same
+                    push!(get!(Vector{Tuple{Int,Int}},incident,pair),(i,k))
+                end
+                if !isnothing(history)
+                    times=get!(Dict{Int,Vector{Int}},history,pair)
+                    push!(get!(Vector{Int},times,i),k)
+                end
             end
         end
     end
@@ -76,13 +83,14 @@ function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordere
             end
         end
     end
-    (;active,exact,arrivals,index,history,incident)
+    positives=Dict{NTuple{2,Int},Tuple{Int,Vector{NTuple{2,Int}}}}()
+    (;active,exact,arrivals,index,history,incident,projection,removed,positives)
 end
 
 # An input that passes the positive equations can still add spurious
 # targets. A command-wide condition cannot silence a positive row without
 # losing its required targets. On an empty row such a repair is possible.
-function projected_offsets(d,pair,positive,exact,donors,candidates,budget)
+function projected_offsets(d,pair,positive,exact,donors,candidates,budget,diagram,basis)
     prior,value=pair
     height,width=size(d.frame)
     required=BitSet(i for (i,_) in positive)
@@ -95,6 +103,13 @@ function projected_offsets(d,pair,positive,exact,donors,candidates,budget)
         for rows in (required,silent)
             extra=false
             for i in rows
+                if !isnothing(diagram.projection)
+                    hit=excess_witness(d,diagram.projection,diagram.active,basis.index,pair,delta,i,budget)
+                    isnothing(hit) && return nothing
+                    extra=hit
+                    extra && break
+                    continue
+                end
                 s=d.samples[i]
                 for k in donors(i)
                     budget[]-=1
@@ -123,7 +138,7 @@ function projected_offsets(d,pair,positive,exact,donors,candidates,budget)
     (;status="checked",viable,offset)
 end
 
-function position_fibre(d,diagram,pair,budget;repair=true,screen=false)
+function position_fibre(d,diagram,pair,budget;repair=true,screen=false,basis=nothing)
     (;active,exact,arrivals,index)=diagram
     prior,value=pair
     height,width=size(d.frame)
@@ -133,26 +148,38 @@ function position_fibre(d,diagram,pair,budget;repair=true,screen=false)
     # Any solution transports some input to this witness. Start with
     # the smallest inverse image, then intersect the other constraints.
     i,target=positive[argmin([length(donors(i)) for (i,_) in positive])]
-    budget[]-=length(donors(i))
-    budget[]<0 && return nothing
-    candidates=[D.point(width,target).-D.point(width,k) for k in donors(i)]
-    initial=length(candidates)
-    for (j,k) in positive
-        isempty(candidates) && break
-        budget[]-=length(candidates)
+    initial=length(donors(i))
+    previous=isnothing(diagram.projection) ? nothing : basis.positives[pair]
+    if !isnothing(previous) && length(positive)==first(previous)
+        candidates=last(previous)
+        budget[]-=length(candidates)+1
         budget[]<0 && return nothing
-        filter!(candidates) do shift
-            source=move_site(k,(-shift[1],-shift[2]),height,width)
-            source in active && D.ink(d.samples[j].frame,source)==value
+        if length(active)!=length(basis.active)
+            candidates=retained_offsets(diagram.projection,diagram.removed,d,pair,positive,candidates,budget)
+            isnothing(candidates) && return nothing
+        end
+    else
+        budget[]-=length(donors(i))
+        budget[]<0 && return nothing
+        candidates=[D.point(width,target).-D.point(width,k) for k in donors(i)]
+        for (j,k) in positive
+            isempty(candidates) && break
+            budget[]-=length(candidates)
+            budget[]<0 && return nothing
+            filter!(candidates) do shift
+                source=move_site(k,(-shift[1],-shift[2]),height,width)
+                source in active && D.ink(d.samples[j].frame,source)==value
+            end
         end
     end
+    isnothing(basis) && (diagram.positives[pair]=(length(positive),candidates))
     matched=length(candidates)
     offset=context=nothing
     function result(status;targets=Int[])
         (;prior,value,initial,matched,arrivals=length(positive),status,offset,targets,context)
     end
     if screen
-        tested=projected_offsets(d,pair,positive,exact,donors,candidates,budget)
+        tested=projected_offsets(d,pair,positive,exact,donors,candidates,budget,diagram,basis)
         isnothing(tested) && return nothing
         tested.status=="ambiguous" && return result("ambiguous")
         offset=tested.offset
@@ -206,13 +233,13 @@ function position_fibre(d,diagram,pair,budget;repair=true,screen=false)
 end
 
 function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing,
-                        focus=nothing,basis=nothing)
-    graph=position_constraints(d,c,kept,budget;focus,basis,ordered)
+                        focus=nothing,basis=nothing,projection=nothing,removed=nothing)
+    graph=position_constraints(d,c,kept,budget;focus,basis,ordered,projection,removed)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
     allpairs=graph.incident===graph.arrivals ? graph : merge(graph,(;arrivals=graph.incident))
     for pair in sort!(collect(keys(graph.incident)))
-        r=position_fibre(d,allpairs,pair,budget;repair=repair && haskey(graph.arrivals,pair),screen=!isnothing(focus))
+        r=position_fibre(d,allpairs,pair,budget;repair=repair && haskey(graph.arrivals,pair),screen=!isnothing(focus),basis)
         isnothing(r) && return nothing
         push!(fits,r)
     end
@@ -298,12 +325,14 @@ function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothin
     # A competing answer at k must start at its current colour. Rebuild
     # support from every retained write, keeping ALL results at these colours.
     focus=BitSet(p.prior for p in rows)
-    for origin in unique(origins)
-        isnothing(origin) && continue
+    groups=filter(!isnothing,unique(origins))
+    projection=length(groups)>1 && !isnothing(basis) && ordered ?
+        incidence_projection(d,c,origins,budget) : nothing
+    for origin in groups
         kept=findall(x->x!=origin,origins)
         budget[]-=sum(length(p.sites) for p in rows)
         budget[]<0 && break
-        result=position_solve(d,c,kept,budget;repair,ordered,origins,focus,basis)
+        result=position_solve(d,c,kept,budget;repair,ordered,origins,focus,basis,projection,removed=origin)
         isnothing(result) && break
         sites=Int[k for p in rows for k in p.sites]
         table=Dict(zip(sites,position_answers(result.fits,sites)))

@@ -21,6 +21,11 @@ function continue_arrivals(d,g,f,images,kept,origins,budget)
     isnothing(gap) && return stop("need_successor")
     n=length(d.samples)
     seed=first(hits)
+    if !isnothing(g.projection) && !all(i->i in kept,seed:n)
+        budget[]-=n-seed+1
+        budget[]<0 && return nothing
+        return stop("broken_chain")
+    end
     budget[]-=n-seed+1+sum(length,values(images))
     budget[]<0 && return nothing
     all(i->i in kept,seed:n) || return stop("broken_chain")

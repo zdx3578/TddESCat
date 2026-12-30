@@ -671,6 +671,7 @@ function projected_competitors()
             advance!(d,image(k),arm)
             origins=["g","h"]
             basis=X.position_solve(d,arm,[1,2],Ref(65536)).graph
+            projection=X.incidence_projection(d,arm,origins,Ref(65536))
             for kept in ([1],[2],[1,2])
                 full,left=Ref(65536),Ref(65536)
                 a=X.position_solve(d,arm,kept,full;ordered=true,origins)
@@ -679,6 +680,12 @@ function projected_competitors()
                     filter(f->f.prior==0,a.fits)==b.fits && left[]>=full[]
                 using_index=X.position_solve(d,arm,kept,Ref(65536);ordered=true,origins,focus=BitSet([0]),basis)
                 @test using_index.fits==b.fits && using_index.graph.active==a.graph.active
+                if length(kept)==1
+                    removed=origins[3-only(kept)]
+                    masked=X.position_solve(d,arm,kept,Ref(65536);ordered=true,origins,
+                        focus=BitSet([0]),basis,projection,removed)
+                    @test masked.fits==b.fits && masked.graph.active==a.graph.active
+                end
                 total[]+=left[]-full[]
             end
         end
@@ -761,7 +768,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
         first=extra_issue(x,arm).placements
-        @test first.version==6
+        @test first.version==7
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2

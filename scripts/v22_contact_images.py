@@ -90,7 +90,22 @@ def image(frame, a, b, starts, delta, left, shift, width, *, outcome=None):
                   if (t := shift(k, *delta, width, size)) and frame[t-1] == a)
 
 
-def extend(prefix, fits, incident, selected, active, index, left, shift, repair, pairs):
+def extend(prefix, fits, incident, selected, active, index, left, shift, repair, pairs, *, memo=None):
+    def component(i, a, b, starts, delta):
+        if memo is not None:
+            left[0] -= 1 + len(starts)
+            if left[0] < 0:
+                return None
+            key = i, a, b, tuple(delta), tuple(starts)
+            if key in memo:
+                return memo[key]
+        row = None if i is None else prefix.samples[i]
+        found = image(prefix.current if row is None else row.prior, a, b, starts, delta, left, shift, width,
+                      outcome=row.windows[-1] if row is not None else None)
+        if memo is not None and found is not None:
+            memo[key] = found
+        return found
+
     occurrences = {}
     by_row = defaultdict(lambda: defaultdict(list))
     by_start = defaultdict(list)
@@ -142,7 +157,7 @@ def extend(prefix, fits, incident, selected, active, index, left, shift, repair,
                             break
                     if not covered:
                         continue
-                target = image(prefix.current, a, b, pivots, delta, left, shift, width)
+                target = component(None, a, b, pivots, delta)
                 if target is None:
                     return False
                 if not set(f["targets"]) < set(target):
@@ -151,8 +166,7 @@ def extend(prefix, fits, incident, selected, active, index, left, shift, repair,
                 for i in occurrences[a, b]:
                     frame = prefix.samples[i].prior
                     starts = [shift(t, -u, -v, width, len(frame)) for t in by_row[b, r][i]]
-                    observed = image(frame, a, b, starts, delta, left, shift, width,
-                                     outcome=prefix.samples[i].windows[-1])
+                    observed = component(i, a, b, starts, delta)
                     if observed is None:
                         return False
                     if observed != by_row[a, b][i]:

@@ -85,9 +85,23 @@ function contact_image(frame,a,b,pivots,delta,budget;writes=nothing)
     sort!(targets)
 end
 
+# A component is fixed by the row and its exact starting sites. After
+# deletion recompute the pivots before considering a previous traversal.
+function incidence_component(g,i,frame,a,b,starts,delta,budget;writes=nothing)
+    isnothing(g.projection) && return contact_image(frame,a,b,starts,delta,budget;writes)
+    budget[]-=1+length(starts)
+    budget[]<0 && return nothing
+    key=(i,a,b,delta,starts)
+    memo=g.projection.components
+    haskey(memo,key) && return memo[key]
+    image=contact_image(frame,a,b,starts,delta,budget;writes)
+    isnothing(image) || (memo[key]=image)
+    image
+end
+
 # The anchor equation already proved the empty rows empty. Check
 # equality on every positive row, down to each position.
-function contact_substitution(d,a,b,actual,expected,hits,delta,budget)
+function contact_substitution(d,g,a,b,actual,expected,hits,delta,budget)
     reverse=(-delta[1],-delta[2])
     h,w=size(d.frame)
     l=m=1
@@ -98,7 +112,7 @@ function contact_substitution(d,a,b,actual,expected,hits,delta,budget)
             l+=1
         end
         s=d.samples[i]
-        image=contact_image(s.frame,a,b,starts,delta,budget;writes=s.writes)
+        image=incidence_component(g,i,s.frame,a,b,starts,delta,budget;writes=s.writes)
         isnothing(image) && return nothing
         image===false && return false
         for k in image
@@ -147,11 +161,11 @@ function contact_fit(d,g,f,links,hits,cache,budget,parents)
                 isnothing(possible) && return nothing
                 possible || continue
             end
-            targets=contact_image(d.frame,a,b,pivots,delta,budget)
+            targets=incidence_component(g,0,d.frame,a,b,pivots,delta,budget)
             isnothing(targets) && return nothing
             # A working parent retains all its ports. Demand a strict extension.
             length(targets)>length(f.targets) && issubset(f.targets,targets) || continue
-            ok=contact_substitution(d,a,b,g.incident[pair],expected,hits[pair],delta,budget)
+            ok=contact_substitution(d,g,a,b,g.incident[pair],expected,hits[pair],delta,budget)
             isnothing(ok) && return nothing
             ok || continue
             isnothing(answer) || return merge(f,(;contact=trace("ambiguous")))

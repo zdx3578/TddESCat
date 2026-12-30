@@ -98,9 +98,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3, 4, 5, 6), "unknown incidence version")
+    require(version in (1, 2, 3, 4, 5, 6, 7), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3,
-                 groups=origins, timing=version >= 5, contacts=version >= 6)
+                 groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7)
     solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
         return stop("incomplete")

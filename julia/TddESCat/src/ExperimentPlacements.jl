@@ -203,13 +203,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=6,control=false,charge.value...,cost)
+    (;version=7,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===6 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===7 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"

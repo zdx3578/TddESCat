@@ -300,6 +300,19 @@ def placement_supplied(commit):
                 "scripts/v22_placement_evidence.py": b"unproved contact image"}
     image = snapshot(commit, contacts)
     linked = [tag in image.get(path, b"") for path, tag in contacts.items()]
+    indexed = {current: b"version=7,control=false",
+               SRC+"IncidenceDeletions.jl": b"function excess_witness(",
+               SRC+"ExperimentSearch.jl": b'include("IncidenceDeletions.jl")',
+               SRC+"PlacementImages.jl": b"retained_offsets(",
+               SRC+"ContactImages.jl": b"function incidence_component(",
+               "scripts/v22_incidence_deletions.py": b"def overpredicts(",
+               "scripts/v22_experiment_placements.py": b"indexed=version >= 7",
+               "scripts/v22_placement_images.py": b"projection.relevant(",
+               "scripts/v22_placement_evidence.py": b'in (3, 4, 5, 6, 7) and hits'}
+    folded = snapshot(commit, indexed)
+    shares = [tag in folded.get(path, b"") for path, tag in indexed.items()]
+    if any(shares):
+        require(all(shares) and not linked[0] and all(linked[1:]), "partial incidence projection")
     if any(started) or any(narrowed) or any(temporal) or any(linked):
         require(all(matches) and conditional[current] not in more.get(current, b"") and
                 all(tag in more.get(path, b"") for path, tag in conditional.items() if path != current) and
@@ -308,7 +321,7 @@ def placement_supplied(commit):
         if any(temporal) or any(linked):
             ready = all(temporal)
             if any(linked):
-                require(all(linked) and rivals[current] not in timing.get(current, b"") and
+                require((all(linked) or all(shares)) and rivals[current] not in timing.get(current, b"") and
                         rivals["scripts/v22_placement_evidence.py"] not in timing.get(
                             "scripts/v22_placement_evidence.py", b""), "partial contact image")
                 ready = all(tag in timing.get(path, b"") for path, tag in rivals.items()
@@ -318,7 +331,7 @@ def placement_supplied(commit):
                     all(tag in projection.get(path, b"") for path, tag in focused.items()
                         if path not in (current, "scripts/v22_placement_evidence.py")),
                     "partial arrival timing contrast")
-            return 6 if any(linked) else 5
+            return 7 if all(shares) else 6 if any(linked) else 5
         if any(narrowed):
             require(all(narrowed) and continuation[current] not in data.get(current, b""),
                     "partial placement deletion projection")

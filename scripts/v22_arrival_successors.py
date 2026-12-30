@@ -8,7 +8,8 @@ def shape(points, width):
     return [[(k-1) % width - x0, (k-1)//width - y0] for k in points]
 
 
-def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None, repair=True, timing=False):
+def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None, repair=True, timing=False,
+           projected=False):
     # Independently compare every occurrence to the first translated image.
     needed = {(r["prior"], r["value"]): {} for r in fits
               if repair and r["status"] in ("missing", "ambiguous", "conflict", "conditional_ambiguity")
@@ -43,6 +44,14 @@ def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None, 
         if gap is None:
             continue
         seed = hits[0]
+        # Rejection needs only the row numbers. Do not read any
+        # shapes when the deletion has already broken the chronology.
+        if projected and not kept.issuperset(range(seed-1, n)):
+            left[0] -= n-seed+1
+            if left[0] < 0:
+                return False
+            trace["state"] = "broken_chain"
+            continue
         left[0] -= n-seed+1+sum(map(len, rows.values()))
         if left[0] < 0:
             return False

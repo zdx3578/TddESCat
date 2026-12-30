@@ -11,6 +11,7 @@ class SearchExperiments(TestCase):
         from itertools import product
         from scripts.v22_generated_reads import Prefix
         from scripts.v22_placement_images import solve, remove_origins
+        from scripts.v22_incidence_deletions import Projection
         command = [1, -1, -1]
 
         def source(rows, *, swap=False):
@@ -24,7 +25,8 @@ class SearchExperiments(TestCase):
         flags = dict(contextual=True, ordered=True, groups=["p", "q"])
         for seq in product(frames, repeat=3):
             prefix = source(seq)
-            raw = solve(prefix, command, [0, 1], [65536], publish=True, **flags)
+            raw = solve(prefix, command, [0, 1], [65536], publish=True, indexed=True, **flags)
+            projection = Projection(prefix, command, flags["groups"], [65536])
             for kept in ([0], [1], [0, 1]):
                 a, b = [65536], [65536]
                 full = solve(prefix, command, kept, a, **flags)
@@ -32,6 +34,11 @@ class SearchExperiments(TestCase):
                 self.assertEqual(narrow, dict(full, fits=[s for s in full["fits"] if s["prior"] == 0]))
                 indexed = solve(prefix, command, kept, [65536], focus={0}, basis=raw["basis"], **flags)
                 self.assertEqual(indexed, narrow)
+                if len(kept) == 1:
+                    removed = flags["groups"][1-kept[0]]
+                    shared = solve(prefix, command, kept, [65536], focus={0}, basis=raw["basis"], indexed=True,
+                                   projection=projection, removed=removed, **flags)
+                    self.assertEqual(shared, narrow)
                 self.assertGreaterEqual(b[0], a[0])
                 total += b[0] - a[0]
         self.assertGreater(total, 0)
@@ -79,7 +86,7 @@ class SearchExperiments(TestCase):
             reads.append(event)
             return event
 
-        def issue(version=6, *, mode="full", corrupt=False, same=False):
+        def issue(version=7, *, mode="full", corrupt=False, same=False):
             pool = ext.Readers(samples, arm, {}, groups, None, mode)
             edits = [[0, len(samples)+2, 0, 0, 2]] if same else []
             args = (pool, history, samples[-1].windows[-1].reshape(1, 11), dict(choice=None, status="waiting"),
