@@ -289,6 +289,28 @@ class PredictionEffects(TestCase):
 
 
 class SealedCases(TestCase):
+    def test_independent_launch_checks_worker_count_disk_and_original_resource_sample(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        checks = root/"checks"
+        checks.mkdir()
+        manifest = checks/"manifest.json"
+        status = dict(workers=3, stage="public50",
+                      start=dict(available=35 << 30, cores=12, free_disk=15 << 30, load=[1, 1.25, 0]))
+        policy = dict(jobs=25, per_game_gib=7, reserve_gib=12, minimum_disk_gib=10)
+        launch = dict(commit="a"*40, step_health_version=1)
+        opening = dict(launch, workers=3)
+        expected = review.write(checks, "manifest.json", opening)
+        self.assertEqual(review.verification_launch(root, status, launch, policy), expected)
+        for changes in (dict(available=32 << 30), dict(cores=11), dict(free_disk=9 << 30),
+                        dict(free_disk=True), dict(load=[True]*3), dict(load=[])):
+            altered = dict(status, start=dict(status["start"], **changes))
+            self.assertRaises(ValueError, review.verification_launch, root, altered, launch, policy)
+        for changes in (dict(workers=4), dict(workers=True), dict(step_health_version=True), dict(extra=0)):
+            manifest.write_text(json.dumps(dict(opening, **changes)))
+            self.assertRaises(ValueError, review.verification_launch, root, status, launch, policy)
+        manifest.write_text('{"workers":3,"workers":3}')
+        self.assertRaises(ValueError, review.verification_launch, root, status, launch, policy)
+
     def test_reject_partial_or_unsealed_and_no_overwrite(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         case = root/"checks"/"one"

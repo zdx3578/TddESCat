@@ -3,6 +3,7 @@ import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
 import re
 import sys
@@ -539,29 +540,47 @@ def public_windows(root, build, papers, output):
                 net_savings_ns=None, causal_gain=None)
 
 
-def case_launch(root, build, game):
+def verification_launch(root, status, launch, policy):
+    """Bind a case to both original launch records, including the measured worker allowance."""
+    from scripts.v22_acceptance import capacity
+
+    stamp, checks = read(root, "checks/manifest.json")
+    workers, start = status["workers"], status["start"]
+    require(type(workers) is int and workers > 0 and
+            all(type(start[k]) is int and start[k] > 0 for k in ("available", "cores", "free_disk")) and
+            len(start["load"]) == 3 and all(type(n) in (int, float) and isfinite(n) and n >= 0 for n in start["load"])
+            and start["free_disk"] >= policy["minimum_disk_gib"] << 30 and
+            workers == capacity(policy, start, workers, status["stage"]), "unbound native process allowance")
+    require(identity(checks) == identity(dict(launch, workers=workers)), "replaced verification launch")
+    return stamp
+
+
+def case_launch(root, build, game=None):
     """The collection may still be running. Verify its immutable launch before opening any game."""
     from scripts.v22_evidence_effects import verified_build
     from scripts.v22_phase_contract import projection_for_launch
 
     require(re.fullmatch("[0-9a-f]{40}", build), "unidentified public build")
-    _, status = read(root, "status.json")
+    stamp, status = read(root, "status.json")
     require(status["schema"] == 22 and status["stage"] in chain.PUBLIC and
-            type(status["started_ns"]) is int and status["started_ns"] > 0, "wrong public stage")
+            type(status["started_ns"]) is int and status["started_ns"] > 0 and
+            ("complete" not in status or type(status["complete"]) is bool), "wrong public stage")
     seal = status["manifest"] if status.get("complete") is True else None
     source, manifest = read(root, "manifest.json", seal)
     settings = chain.settings(build)
-    require(game in settings["games"], "foreign public case")
+    require(game is None or game in settings["games"], "foreign public case")
     pinned = json.loads(capabilities.git("show", build+":config/official-public25-sources.json"))
     chain.verify_manifest(manifest, build, status["stage"], settings, pinned)
     start, launch = read(root, "captures/collection-start.json")
     require(identity(manifest["launch"]) == identity(launch), "replaced launch")
+    checked = verification_launch(root, status, launch, settings["config"]["resources"])
     verified_build(manifest, launch)
     projection_for_launch(launch)
     _, version, _ = capabilities.launch_accounting(manifest)
     require(version == launch["review_verification"] and launch["effect_review_version"] == 1 and
             launch["read_health_version"] == 1, "different review protocols")
-    return launch, dict(manifest=source, launch=start, stage=status["stage"], build=build)
+    return launch, dict(manifest=source, launch=start, checks=checked, stage=status["stage"], build=build,
+                        workers=status["workers"], status=stamp, complete=status.get("complete"))
 
 
 def case_receipts(root, game, launch):
@@ -602,6 +621,7 @@ def one_case(root, build, game, output):
     health = read_health(root, row, launch)
     detail, _, _ = review_game(root, row, launch, health, trace)
     for path, seal in (("manifest.json", scope["manifest"]), ("captures/collection-start.json", scope["launch"]),
+                       ("checks/manifest.json", scope["checks"]), ("status.json", scope["status"]),
                        (f"checks/{game}/status.json", claims["status"]),
                        (f"checks/{game}/receipts/summary.json", claims["summary"]),
                        (f"checks/{game}/receipts/timing.json", claims["timing"])):
