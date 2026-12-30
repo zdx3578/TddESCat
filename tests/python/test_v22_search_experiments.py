@@ -7,6 +7,165 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_missing_without_conflict_is_reopened_only_by_a_matching_new_input(self):
+        from scripts.v22_operational import digest
+        frames = [np.array(row, dtype=np.uint8) for row in ([1,2],[2,2],[1,2],[2,2],[1,3])]
+        samples = [original(dict(before_ref=f"e{i}", event_id=f"e{i+1}"),
+                            [1+i%2, -1, -1], frames[i], [frames[i+1]]) for i in range(4)]
+        def plan(n, mode="full", remaining=8, **kwargs):
+            return discover(samples[:n], frames[n].reshape(1,2), [(1,-1,-1)], {}, mode,
+                            remaining, None, **kwargs)
+        legacy = plan(2)
+        self.assertEqual((legacy["status"],legacy["unresolved"]), ("no_opportunity",None))
+        self.assertNotIn("frontier", legacy)
+        problem = digest(["e0",1,[1],1,0])
+        first = plan(2, pending={})
+        self.assertEqual(first["status"],"waiting")
+        self.assertEqual(first["unresolved"],dict(problem=problem,conflict=[],reason="missing_input",
+                                                  wake="new_visible_input"))
+        self.assertEqual(first["frontier"]["pending"],[dict(problem=problem,button=1,site=1,members=1,
+                                                            prior=1,source="e1",support=1)])
+        ref = dict(before="e2",event="e3",slot=3,seal=digest(first))
+        opened = {problem:ref}
+        after = plan(4,pending=opened)
+        self.assertEqual(after["frontier"]["resumed"],[dict(problem=problem,previous=ref,input=2,
+                                                            appeared="e4",source="e1",support=2)])
+        self.assertEqual(after["choice"],plan(4)["choice"])
+        self.assertEqual(after["choice"]["ports"],[2])
+        self.assertEqual(after["choice"]["values"],[3])
+        self.assertIsNone(after["choice"]["previous"])
+        for opts in (dict(mode="shadow"),dict(mode="no_retention"),dict(mode="no_discovery"),
+                     dict(remaining=1),dict(available=False)):
+            self.assertEqual(plan(4, pending=opened,**opts)["frontier"]["resumed"], [])
+        for bad in (dict(ref,event="e4"),dict(ref,before="e1"),dict(ref,slot=5)):
+            with self.assertRaises(ValueError):
+                plan(4,pending={problem:bad})
+        # The new input may agree with the reference. Recover its source
+        # without inventing a disagreement, a vote, service or a payment.
+        from scripts.v22_growth_evidence import Growth
+        extra = original(dict(before_ref="e4",event_id="e5"), [2,-1,-1],frames[4],[frames[2]])
+        seen = []
+        agreed = discover([*samples,extra], frames[2].reshape(1,2), [(1,-1,-1)], {}, "full", 8, None,
+                          pending=opened, audit=seen)
+        self.assertEqual((agreed["status"],agreed["choice"]),("no_opportunity",None))
+        self.assertEqual(len(agreed["frontier"]["resumed"]),1)
+        self.assertEqual([(r["problem"],r["status"],r["options"]) for r in seen], [(problem,"input_ready",0)])
+        self.assertEqual(seen[0]["resumed"]["appeared"],"e4")
+        late = dict(ref,slot=5,event="e5",before="e4")
+        with self.assertRaises(ValueError):
+            discover([*samples,extra],frames[2].reshape(1,2),[(1,-1,-1)],{},"full",8,None,pending={problem:late})
+        growth = Growth()
+        growth.experiment(dict(step=1),dict(problem=None,candidates=[
+            dict(problem=problem, trigger="prerequisite", status="missing_input")]))
+        growth.experiment(dict(step=2),dict(problem=None,candidates=seen))
+        self.assertEqual(growth.states["experiment",problem]["status"],"input_ready")
+        self.assertEqual((growth.counts["experiment_bound"],growth.counts["independent"]),(0,0))
+
+    def test_waiting_protocol_comes_only_from_the_producer(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts.v22_step_contract import waiting_supplied
+        root = Path(__file__).resolve().parents[2]
+        omissions = [None]
+        def sources(_, tags):
+            return {k:(root/k).read_bytes() for k in tags if k != omissions[0]}
+        with patch("scripts.v22_capabilities.snapshot",side_effect=sources):
+            self.assertTrue(waiting_supplied("working-implementation"))
+            for name in ("julia/TddESCat/src/ExperimentSearch.jl","julia/TddESCat/src/ExperimentPayment.jl",
+                         "scripts/v22_search_experiments.py"):
+                omissions[0] = name
+                with self.assertRaises(ValueError):
+                    waiting_supplied("without-"+name)
+        with patch("scripts.v22_capabilities.snapshot",return_value={}):
+            self.assertFalse(waiting_supplied("legacy-implementation"))
+
+    def test_review_preserves_original_protocol_and_checks_recovery_before_payment(self):
+        from copy import deepcopy
+        from hashlib import sha256
+        from scripts.v22_operational import digest
+        from scripts.v22_search_experiments import ExperimentReview, CATALOG, admission, measure, probe_for, summary
+
+        images = [np.array(row, dtype=np.uint8) for row in ([1,2],[2,2],[1,2],[2,2],[1,3],[3,3])]
+        samples = [original(dict(before_ref=f"e{i}", event_id=f"e{i+1}"),
+                            [1+i%2, -1, -1], images[i], [images[i+1]]) for i in range(5)]
+        groups = {f"e{i}":f"e{i}" for i in range(1,6)}
+        def issue(i, pending, edit=None):
+            s, image = samples[i], images[i]
+            action = dict(id=s.command[0])
+            event = dict(before_ref=s.before,event_id=s.event,action=action,completion="confirmed")
+            p = discover(samples[:i],image.reshape(1,2),[s.command],{},"full",8,None,pending=pending)
+            choice = p["choice"]
+            plan = dict(p,version=1,before=s.before,anchor="e0",build="test",catalog=CATALOG,mode="full",
+                        menu=[1,2],reads=[f"e{j}" for j in range(i+1)],origins=choice["sources"] if choice else [],
+                        protection=dict(remaining=8,image=digest([[1,2],sha256(image.tobytes()).hexdigest()])),
+                        competition=dict(version=1,slot=1,seal=digest([s.command])))
+            arb = dict(candidates=[])
+            if choice:
+                probe = probe_for(s.before,choice)
+                q = probe["question"]
+                pick = dict(question=q,action=action)
+                entry = dict(pick,search_probe=probe,source="effect_discrimination",reason="test_search_experiment",
+                             subject=[probe["problem"]],control=False,ready=True)
+                replay = dict(source="search_experiment",removed=[1],changed_question=False,changed_command=False,
+                              replay=dict(choice=pick))
+                arb = dict(candidates=[entry],choice=pick,served=[q],ranking_ready=[q],source_replay=dict(contrasts=[replay]))
+            if edit:
+                edit(plan)
+            order = admission(arb,plan,s.command)
+            decision = dict(search_experiment=order,action=action,candidates=[dict(action=action)],task_arbitration=arb,
+                            generated_route=dict(offer=None,rebind=dict(status="absent")),
+                            generated_reads=dict(reads=plan["reads"]),step_review=dict(route=dict(remaining=8)))
+            data = dict(frame=[[images[i+1].tolist()]])
+            check = dict(search_experiment=measure(order,s.event,"continuous",data,groups))
+            return dict(event=event,decision=decision,check=check,prior=dict(frame=[[image.tolist()]],available_actions=[1,2]),
+                        data=data,boundary="continuous",samples=samples[:i],projections={})
+
+        def observer(enabled):
+            r = ExperimentReview("full","test",bound_competition=True,waiting_protocol=enabled)
+            r.groups.update(e1="e1",e2="e2")
+            return r
+        old, opening = issue(2,None), issue(2,{})
+        legacy = observer(False).verify(**old)
+        self.assertNotIn("frontier",legacy)
+        self.assertEqual(legacy["status"],"no_opportunity")
+        for enabled, wrong in ((False,opening),(True,old),
+                               (True,issue(2,{},lambda p:p["frontier"]["pending"].clear()))):
+            with self.assertRaises(ValueError):
+                observer(enabled).verify(**wrong)
+        cut = deepcopy(opening)
+        cut["boundary"] = cut["check"]["search_experiment"]["boundary"] = "boundary"
+        interrupted = observer(True)
+        interrupted.verify(**cut)
+        self.assertEqual(interrupted.pending,{})
+        refused = observer(True)
+        cut["check"]["search_experiment"]["net"] = 1
+        with self.assertRaises(ValueError):
+            refused.verify(**cut)
+        self.assertEqual(refused.pending,{})
+        review = observer(True)
+        row = review.verify(**opening)
+        initial = row
+        self.assertEqual((row["status"],row["result"],row["net"]),("waiting","not_issued",None))
+        problem = row["frontier"]["pending"][0]["problem"]
+        expected = {problem:dict(before="e2",event="e3",slot=3,seal=row["seal"])}
+        self.assertEqual(review.pending,expected)
+        review.verify(**issue(3,expected))
+        for edit in (lambda p:p["frontier"]["resumed"].clear(),
+                     lambda p:p["frontier"]["resumed"][0].update(appeared="e3"),
+                     lambda p:p["frontier"]["resumed"][0]["previous"].update(seal="other")):
+            with self.assertRaises(ValueError):
+                review.verify(**issue(4,deepcopy(expected),edit))
+        row = review.verify(**issue(4,expected))
+        self.assertEqual(row["frontier"]["resumed"][0]["previous"],expected[problem])
+        counts = summary([dict(search_experiment=r) for r in (initial,row)])
+        self.assertEqual((counts["prerequisite_pending"],counts["prerequisite_resumed"],counts["all_served"]),(1,1,1))
+        self.assertNotIn("prerequisite_pending",summary([dict(search_experiment=legacy)]))
+        self.assertTrue(row["served"])
+        self.assertEqual((row["result"],row["separation"]),("supported","separate"))
+        self.assertNotIn(problem,review.pending)
+        review.reset()
+        self.assertEqual(review.pending,{})
+
     def test_no_retroactive_click_after_arbitration(self):
         from scripts.v22_search_experiments import proposal_commands
         from scripts.v22_operational import digest

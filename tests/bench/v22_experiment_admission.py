@@ -269,7 +269,7 @@ def inspect(source, native, output):
 
         def fit(memory, mode, *, audit=None):
             return discover(samples, image, commands, memory, mode, view["remaining"], view["route"]["offer"],
-                            audit=audit)
+                            audit=audit, pending={})
 
         current = fit({}, "full")
         choice = current["choice"]

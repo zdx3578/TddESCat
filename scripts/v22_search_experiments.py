@@ -49,7 +49,23 @@ def proposal_commands(ranked, selected, before, decision):
     return commands
 
 
-def discover(samples, frame, commands, history, mode, remaining, offer, *, projections=None, available=True, audit=None):
+def resumed_input(samples, problem, previous, port, sources, activated):
+    """Check the opening receipt and find the first net change at the newly usable address."""
+    slot = previous["slot"]
+    require(port > 0 and type(slot) is int and 0 < slot <= len(samples)
+            and samples[slot-1].before == previous["before"] and samples[slot-1].event == previous["event"],
+            "detached missing-input receipt")
+    if port not in activated:
+        activated[port] = next((i for i, s in enumerate(samples, 1)
+                                if s.prior[port-1] != s.windows[-1][port-1]), 0)
+    start = activated[port]
+    require(start >= slot, "input already visible before the opening receipt")
+    return dict(problem=problem, previous=dict(previous), input=port, appeared=samples[start-1].event,
+                source=sources[0], support=len(sources))
+
+
+def discover(samples, frame, commands, history, mode, remaining, offer, *,
+             projections=None, available=True, audit=None, pending=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -61,6 +77,10 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
     counters = dict(commands=len(active), blocks=len(blocks), attempted=0, matched=0,
                     failures=0, opportunities=0, masked=0, aliases=0, waiting=0)
     waiting = winner = best = None
+    # None selects the original producer. A new producer starts with an
+    # empty map, filled only after independently verified, continuous receipts.
+    frontier = None if pending is None else dict(pending=[], resumed=[])
+    activated = {}
     known = {tuple(s.command) for s in samples}
     supplied, evidence = {}, defaultdict(list)
     projections = {} if projections is None else projections
@@ -124,10 +144,19 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
                     if waiting is None:
                         waiting = dict(problem=problem, conflict=conflict, reason="no_matching_input",
                                        wake="new_projection_or_role_split")
+                elif frontier is not None:
+                    frontier["pending"].append(dict(problem=problem, button=button, site=k, members=len(sites),
+                                                     prior=prior, source=sources[0], support=len(sources)))
+                    if audit is not None:
+                        audit[-1].update(source=sources[0], support=len(sources))
                 continue
             counters["matched"] += 1
             ports = sorted(ports)
             fallback = ports[0]
+            resumed = None
+            if pending and problem in pending and mode not in ("shadow", "no_discovery", "no_retention"):
+                resumed = resumed_input(samples, problem, pending[problem], fallback, sources, activated)
+                frontier["resumed"].append(resumed)
             old = None if mode == "no_retention" else history.get(problem)
             accepted = bool(old and old["status"] == "retained" and old["port"] in ports and old["event"] in sources)
             if accepted:
@@ -171,6 +200,15 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
                               answers=answers, ports=list(readings.values()), values=list(readings), reference=baseline,
                               path="reuse" if accepted else "reproof" if old else "new", previous=old,
                               fallback=value(prefix.current, c, fallback) if old else None)
+            if resumed is not None and audit is not None:
+                if query is None:
+                    # This input now works, but agrees on every current
+                    # alternative. It closes a prerequisite without a vote.
+                    query = dict(problem=problem, trigger="prerequisite", command_class=button, prior=prior, site=k,
+                                 members=len(sites), conflict=conflict, options=0, masked=0, aliases=0,
+                                 status="input_ready")
+                    audit.append(query)
+                query["resumed"] = resumed
     if winner:
         n = len(winner["ports"])
         # Historical input coordinates can coincide even when their new
@@ -183,9 +221,15 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
                         distinct=len(set(winner["values"] + [winner["reference"]])), weighted=False,
                         complete=True, operations=["at"], projection="click" if 0 in winner["ports"] else None)
         winner = dict(winner, verification=verified, binding=digest([samples[-1].event, winner, verified]))
+    if waiting is None and frontier is not None and frontier["pending"]:
+        waiting = dict(problem=frontier["pending"][0]["problem"], conflict=[], reason="missing_input",
+                       wake="new_visible_input")
     status = ("deadline" if remaining <= 1 else "withdrawn" if not available else
               ("shadow" if mode == "shadow" else "proposal") if winner else "waiting" if waiting else "no_opportunity")
-    return dict(status=status, counts=counters, unresolved=waiting, choice=winner)
+    result = dict(status=status, counts=counters, unresolved=waiting, choice=winner)
+    if frontier is not None:
+        result["frontier"] = frontier
+    return result
 
 
 # The observer knows the admitted interpreter signatures. A change requires
@@ -277,15 +321,17 @@ def measure(order, event, boundary, data, groups):
 class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
-    def __init__(self, mode, build, *, bound_competition=False):
+    def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
+        self.waiting_protocol = waiting_protocol
         self.groups = {}
         self.reset()
 
     def reset(self):
         self.last = None
         self.history = {}
+        self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
         from tests.bench.check_effect_confirmation import changed
@@ -317,7 +363,7 @@ class ExperimentReview:
         candidates = []
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
-                            audit=candidates)
+                            audit=candidates, pending=self.pending)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)
                 and sum(q["status"] == "missing_input" for q in candidates) == counts["waiting"]
@@ -346,6 +392,14 @@ class ExperimentReview:
         result = measure(order, received, boundary, data, self.groups)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         self.last = received
+        if self.waiting_protocol and boundary != "continuous":
+            self.pending.clear()
+        elif self.waiting_protocol and self.mode not in ("shadow", "no_discovery", "no_retention"):
+            for row in plan["frontier"]["resumed"]:
+                del self.pending[row["problem"]]
+            opening = dict(before=before, event=received, slot=len(reads), seal=order["seal"])
+            for row in plan["frontier"]["pending"]:
+                self.pending.setdefault(row["problem"], opening)
         assessed = result["status"] in ("supported", "refuted")
         if assessed and self.mode != "no_retention":
             self.history[choice["problem"]] = dict(event=received, binding=choice["binding"], port=result["retained"],
@@ -360,6 +414,7 @@ class ExperimentReview:
                                      if actual and latest is not None else None),
                              latest_event=None if peer is None else peer.event)
         return dict(event=received, before=before, mode=self.mode, status=plan["status"], seal=order["seal"],
+                    **({"frontier": plan["frontier"]} if self.waiting_protocol else {}),
                     candidates=candidates, missing=plan["unresolved"], confirmation=self.groups[received],
                     origins=origins, errors=result["errors"], actual=result["actual"], peers=reference,
                     **({k: choice[k] for k in ("sites", "values", "prior", "reference", "conflict", "ports",
@@ -388,6 +443,9 @@ def summary(rows):
         counts["implementations"] += trial["implementations"]
         counts["roles"] += trial["counts"]["attempted"]
         counts["missing"] += trial["counts"]["waiting"]
+        if "frontier" in trial:
+            for key, entries in trial["frontier"].items():
+                counts["prerequisite_"+key] += len(entries)
         for field in ("failures", "opportunities", "aliases", "masked"):
             counts[field] += trial["counts"][field]
         if not trial["binding"]:

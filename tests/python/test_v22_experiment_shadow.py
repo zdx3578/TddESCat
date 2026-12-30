@@ -38,6 +38,18 @@ class ExperimentShadow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "continuity"):
             self.audit()
 
+    def test_shadow_replay_never_guesses_the_producer_from_the_ticket(self):
+        old = deepcopy(self.issues)
+        for issue in old:
+            for plan in (issue["plan"], *issue["controls"].values()):
+                self.assertEqual(plan.pop("frontier"), dict(pending=[], resumed=[]))
+        def read(rows, current):
+            return list(check(self.frames, self.index, self.quotas, rows, "fixture", waiting_protocol=current))
+        self.assertEqual(read(old, False), self.audit())
+        for rows, protocol in ((old, True), (self.issues, False)):
+            with self.assertRaisesRegex(ValueError, "changed prospective experiment"):
+                read(rows, protocol)
+
     def test_foreign_inputs_offers_and_controls_are_rejected(self):
         good = deepcopy(self.issues)
         for field, value in (("before", "r2"), ("reads", ["a1", "r1", "r2"]),

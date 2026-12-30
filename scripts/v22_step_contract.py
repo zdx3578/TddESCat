@@ -49,6 +49,19 @@ def bound_competition(commit):
     return all(present)
 
 
+@lru_cache(maxsize=32)
+def waiting_supplied(commit):
+    """Only the signed producer can select the pending-input protocol."""
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentSearch.jl": b"function resume_input!(",
+            SRC+"ExperimentPayment.jl": b"function settle_prerequisites!(",
+            "scripts/v22_search_experiments.py": b"def resumed_input("}
+    files = snapshot(commit, tags)
+    present = [marker in files.get(name, b"") for name, marker in tags.items()]
+    require(not any(present) or all(present), "incomplete missing-input protocol")
+    return all(present)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -98,7 +111,8 @@ def configure(ledger, commit, *, session=None, build=None):
         if mode is not None:
             from scripts.v22_search_experiments import ExperimentReview
             require(ledger.step_review and build, "experiment without reviewed build")
-            ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit))
+            ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit),
+                                                               waiting_protocol=waiting_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):

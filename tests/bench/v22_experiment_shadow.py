@@ -64,14 +64,15 @@ def route_for(effects, command, remaining):
                 trial=dict(answers=[a["value"] for a in effect["evidence"]]))
 
 
-def prospective(i, before, samples, prior, menu, command, remaining, build):
+def prospective(i, before, samples, prior, menu, command, remaining, build, *, waiting_protocol=True):
     require(command[0] in menu and command[0] in range(1, 7), "illegal archived command")
     effects = frozen_effects(samples, prior, command)
     projections = {tuple(command): effects}
     route = route_for(effects, command, remaining)
 
     def solve(mode):
-        return discover(samples, prior, [command], {}, mode, remaining, route, projections=projections)
+        return discover(samples, prior, [command], {}, mode, remaining, route, projections=projections,
+                        pending={} if waiting_protocol else None)
 
     found = solve("shadow")
     choice = found["choice"]
@@ -99,7 +100,7 @@ def compare(choice, windows):
     return "reference_only" if actual == {choice["reference"]} else "neither"
 
 
-def check(frames, index, budgets, issues, build, *, limit=BUDGET):
+def check(frames, index, budgets, issues, build, *, limit=BUDGET, waiting_protocol=True):
     samples = []
     before = previous = last = None
     frames, budgets, issues = map(iter, (frames, budgets, issues))
@@ -117,7 +118,7 @@ def check(frames, index, budgets, issues, build, *, limit=BUDGET):
             require(previous is not None and last == meta["archive"] and np.array_equal(prior, previous),
                     "changed frame continuity")
         expected = prospective(i, before, samples, prior.reshape(64, 64), row["menu"], row["command"],
-                               budget["remaining"], build)
+                               budget["remaining"], build, waiting_protocol=waiting_protocol)
         require(digest(expected) == digest(issue), f"changed prospective experiment at {i}")
         # Only after the full prospect and each removal agree can we open the response.
         receipt = next(frames, None)
@@ -136,6 +137,10 @@ def check(frames, index, budgets, issues, build, *, limit=BUDGET):
 
 
 def audit(output, build, *, limit=BUDGET):
+    from scripts.v22_step_contract import waiting_supplied
+    registration = json.loads((output/"registration.json").read_bytes())
+    require(digest(registration) == build, "changed shadow producer")
+    waiting_protocol = waiting_supplied(registration["commit"])
     index = map(json.loads, (output/"index.jsonl").read_text().splitlines())
     status, counts, causes, problems = Counter(), Counter(), Counter(), set()
     controls, results = {mode: Counter() for mode in MODES}, defaultdict(Counter)
@@ -143,7 +148,7 @@ def audit(output, build, *, limit=BUDGET):
     with ((output/"frames.jsonl").open() as frames, (output/"quotas.jsonl").open() as budgets,
           (output/"shadow.jsonl").open() as issues, (output/"checked.jsonl").open("x") as checked):
         for row in check(map(json.loads, frames), index, map(json.loads, budgets), map(json.loads, issues),
-                         build, limit=limit):
+                         build, limit=limit, waiting_protocol=waiting_protocol):
             emit(checked, row)
             segments += int(row["reset"])
             status[row["status"]] += 1

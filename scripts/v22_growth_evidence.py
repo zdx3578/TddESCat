@@ -167,8 +167,8 @@ class Growth:
         require(sum(x["problem"] == chosen for x in q["candidates"]) == int(chosen is not None),
                 "unobserved or repeated experiment")
         for item in q["candidates"]:
-            if item["status"] == "missing_input":
-                status = "missing_input"
+            if item["status"] in ("missing_input", "input_ready"):
+                status = item["status"]
             elif item["options"] == item["masked"]:
                 status = "masked"
             elif item["options"] == item["aliases"]:
