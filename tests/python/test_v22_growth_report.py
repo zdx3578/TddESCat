@@ -23,6 +23,51 @@ def example():
 
 
 class GrowthReport(TestCase):
+    def test_deletion_may_change_a_command_without_serving_the_proposal(self):
+        votes = reader.extension("growth_votes")
+        def case(q,a):
+            return dict(question=q,action={"id":a})
+        actual = case("endpoint",2)
+        alternative = case("other",1)
+        removed = dict(source="search_experiment",removed=[2],replay=dict(choice=alternative),
+                       changed_candidates=True,changed_command=True,changed_question=True,late=alternative)
+        row = dict(served=False,selected=[2,-1,-1],offered=[4,-1,-1],without=[1,-1,-1],
+                   changed=True,changed_question=True)
+        ballot = dict(choice=actual,source_replay=dict(actual=dict(choice=actual),contrasts=[removed]))
+        detail = votes.deletion(ballot,row)
+        self.assertEqual(detail["stage"],"changed_unserved")
+        self.assertEqual(detail["without"],row["without"])
+        self.assertEqual(detail["late"],row["without"])
+        self.assertEqual(detail["positions"],[2])
+        self.assertNotIn("outcome",detail)
+        for field,changed in dict(selected=[1,-1,-1],without=[2,-1,-1],served=True,
+                                  changed=False,changed_question=False).items():
+            with self.assertRaises(ValueError):
+                votes.deletion(ballot,dict(row,**{field:changed}))
+        with self.assertRaises(ValueError):
+            votes.deletion(dict(ballot,source_replay=dict(contrasts=[removed,removed])),row)
+        self.assertIn("v22_growth_votes.py",reader.reader_identity(False)["sources"])
+
+    def test_no_sealed_proposal_requires_no_extra_file_or_replay(self):
+        votes = reader.extension("growth_votes")
+        with TemporaryDirectory() as base:
+            data = votes.Removals(Path(base),[{"step":1,"search_experiment":{"status":"shadow"}}])
+            self.assertIsNone(data.consume({"step":1},{}))
+            self.assertIsNone(data.stop)
+
+    def test_unpaid_projected_continuation_cannot_authorize_a_deletion(self):
+        votes = reader.extension("growth_votes")
+        with TemporaryDirectory() as base:
+            public = Path(base)/"game"/"public"
+            (public/"learning").mkdir(parents=True)
+            (public/"learning/session.json").write_text(
+                '{"paid_check_version":1,"source_route_version":1,"frozen":false}')
+            row = dict(step=1,event="e",search_experiment=dict(status="proposal"))
+            review = votes.Removals(public,[row])
+            self.assertIsNone(review.projected(row))
+            self.assertEqual(review.stop["step"],1)
+            self.assertEqual(review.consume(row,{})["stage"],"unknown")
+
     def test_paid_round_and_hypothetical_admission_have_separate_ledgers(self):
         from hashlib import sha256
         import json

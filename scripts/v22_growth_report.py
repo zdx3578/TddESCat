@@ -261,14 +261,19 @@ def directional_chains(rows, account):
     return list(pairs.values())
 
 
-def review_values(rows, public):
+def extension(name):
     """Only the analysis extension comes from this reader. Its base checks use the measured build."""
     from importlib.util import module_from_spec, spec_from_file_location
 
-    spec = spec_from_file_location("value_continuity",ROOT/"scripts/v22_value_continuity.py")
+    require(name in ("value_continuity","growth_votes"),"unknown growth reader")
+    spec = spec_from_file_location(name,ROOT/"scripts"/("v22_"+name+".py"))
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.analyze(rows,public)
+    return module
+
+
+def review_values(rows,public):
+    return extension("value_continuity").analyze(rows,public)
 
 
 def valuation_summary(reports):
@@ -350,10 +355,11 @@ def admission_at(row, arb, plan, offers, active):
                         winner=actual["choice"],hypothetical=hypothetical)
 
 
-def round_windows(rows, public):
+def round_windows(rows, public, *, removals=False):
     """Follow outstanding questions across paid decisions, including steps without search trials."""
     from scripts.v22_operational import action
 
+    replay = extension("growth_votes").Removals(public,rows) if removals else None
     pending, number = set(), 0
     totals, directions, trials, periods = Counter(), {}, [], []
     for offset in range(0,len(rows),5):
@@ -367,6 +373,7 @@ def round_windows(rows, public):
             paid = row.get("search_experiment") or {}
             require(data["command_id"]==row["command"] and list(action(data["action"]))==list(row["action"])
                     and plan.get("status")==paid.get("status"), "different round dispatch")
+            removal = replay.consume(row,data) if replay else None
             counts["actions"] += 1
             if "service_index" not in arb:
                 require(plan.get("status")!="proposal", "missing round for proposal")
@@ -393,6 +400,13 @@ def round_windows(rows, public):
                 counts["shadow" if plan.get("status")=="shadow" else "no_proposal"] += 1
                 continue
             items, trial = admission_at(row,arb,plan,offers,active)
+            if replay:
+                require(removal is not None, "no removal disposition")
+                trial["deletion"] = removal
+                items["deletion_"+removal["stage"]] += 1
+                if removal["stage"]!="unknown":
+                    items["deletion_verified"] += 1
+                    items["deletion_late_differs"] += int(removal["late"]!=removal["without"])
             directions.setdefault(trial["trigger"],Counter()).update(items)
             trials.append(trial)
             counts.update(items)
@@ -401,7 +415,11 @@ def round_windows(rows, public):
     require(len(trials)==totals["proposals"]==totals["deferred"]+totals["ranked"]
             and totals["ranked"]==totals["served"]+totals["ranked_unserved"],
             "lost an admission stage")
+    if replay:
+        require(totals["deletion_verified"]+totals["deletion_unknown"]==len(trials),
+                "incomplete removal history")
     return dict(scope="verified_rounds_conditional_on_other_seeds",trials=trials,counts=dict(totals),
+                removals_checked=removals,removal_stop=replay.stop if replay else None,
                 directions={k:dict(v) for k,v in directions.items()},windows=periods,
                 unique_questions=len({t["question"] for t in trials}),
                 unique_problems=len({t["problem"] for t in trials}),control_gain=None)
@@ -425,7 +443,7 @@ def analyze(rows, game, public, earlier=0, *, prices=False, ballots=False):
     require(all(accounting["counts"].get(k,0) == activity.get("all_"+v,0) for k,v in
                 (("proposals","proposed"),("bound","verified"),("ranked","ranked"),("served","served"))),
             "different proposal and arbiter denominators")
-    rounds = round_windows(rows,public) if ballots else None
+    rounds = round_windows(rows,public,removals=True) if ballots else None
     if rounds is not None:
         require(all(rounds["counts"].get(k,0)==accounting["counts"].get(k,0)
                     for k in ("proposals","ranked","served")), "changed paid service denominator")
@@ -725,7 +743,7 @@ def reader_identity(strict):
     """Pin the external reader independently from the measured package and its verifiers."""
     build = cap.git("-C",str(ROOT),"rev-parse","HEAD").decode().strip()
     sources = {name:file_digest(ROOT/"scripts"/name)
-               for name in ("v22_growth_report.py","v22_value_continuity.py")}
+               for name in ("v22_growth_report.py","v22_value_continuity.py","v22_growth_votes.py")}
     digest = sources["v22_growth_report.py"]
     modified = any(d != sha256(cap.git("-C",str(ROOT),"show",build+":scripts/"+name)).hexdigest()
                    for name,d in sources.items())
