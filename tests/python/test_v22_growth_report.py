@@ -1,0 +1,162 @@
+"""Destructive checks for the external, opportunity-preserving growth review."""
+from argparse import Namespace
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from scripts import v22_growth_report as reader
+from tests.python.test_v22_growth_evidence import trial, row
+
+
+def example():
+    first = trial(1)
+    second = trial(6,1,values=[3,4],ports=[2,1],errors=[0,1],feedback=1,fallback=4)
+    rows = [first,*[row(i) for i in range(2,6)],second]
+    for i,r in enumerate(rows,1):
+        r.update(action=[2,-1,-1],after_prefix=f"p{i+1}")
+        if q := r.get("search_experiment"):
+            q.update(counts=dict(waiting=0,attempted=2,failures=1,opportunities=0,aliases=0,masked=0),
+                     status="proposal",implementations=len(q["ports"]),executed=2,net=1,reference=4,prior=4)
+    return rows
+
+
+class GrowthReport(TestCase):
+    def test_cluster_and_removing_a_game(self):
+        self.assertIsNone(reader.interval({})["mean"])
+        self.assertIsNone(reader.interval({"a":.5})["interval95"])
+        x = reader.interval({"b":-1,"a":1,"c":None},repeats=500)
+        self.assertEqual(x["mean"],0)
+        self.assertEqual(x["missing"],["c"])
+        self.assertEqual(x["without_largest"],-1)
+        self.assertIsNone(x["stable_gain"])
+        self.assertEqual(x,reader.interval({"a":1,"c":None,"b":-1},repeats=500))
+
+    def test_no_forecast_is_not_an_error_or_a_success(self):
+        r = reader.score({},"original")
+        self.assertEqual(r["eligible"],0)
+        self.assertIsNone(r["difference"])
+        delta = reader.score(dict(single_answer=7,original_regressed=2,original_improved=1,
+                                  original_lost_correct=1,original_added_correct=3),"original")
+        self.assertEqual((delta["net"],delta["common_net"]),(1,-1))
+        with self.assertRaises(ValueError):
+            reader.score(dict(single_answer=1),"unchanged")
+
+    def test_full_command_observation_and_prior_attempt_boundaries(self):
+        a = dict(earlier=0,prefixes=[reader.step_of(x) for x in example()])
+        a["prefixes"][1]["action"] = [6,8,9]
+        b = deepcopy(a)
+        self.assertEqual(reader.align(a,b)["matched"],6)
+        for key, value in (("prefix","shift"),("action",[6,9,8]),("after_prefix","different")):
+            c = deepcopy(a)
+            c["prefixes"][1][key] = value
+            paired = reader.align(c,b)
+            self.assertEqual((paired["matched"],paired["stop"]),(1,key))
+        self.assertEqual(reader.align(a,dict(b,earlier=1))["matched"],0)
+        b["prefixes"].pop()
+        self.assertEqual(reader.align(a,b)["stop"],"end")
+        b["prefixes"][1]["step"] = 3
+        with self.assertRaises(ValueError):
+            reader.align(a,b)
+
+    def test_control_differences_use_only_the_observable_prefix(self):
+        a = reader.analyze(example(),"g","public")
+        a["at"] = [dict(used=1,restricted=0,served=0,independent=0,correct=0,local_chains=0,added_ns=7)
+                   for _ in a["prefixes"]]
+        b = deepcopy(a)
+        b["prefixes"][2]["action"] = [6,0,0]
+        b["at"][0]["used"] = 0
+        b["at"][-1]["local_chains"] = 1
+        matched = reader.compare([a],[b])
+        self.assertEqual(matched["paired_actions"],2)
+        self.assertEqual(matched["estimates"]["used"]["mean"],.5)
+        self.assertEqual(matched["estimates"]["local_chains"]["mean"],0)
+        self.assertIsNone(matched["control_gain"])
+        b["at"].pop()
+        with self.assertRaisesRegex(ValueError,"paired opportunity"):
+            reader.compare([a],[b])
+
+    def test_distinct_requests_and_all_occurrences_including_a_tail(self):
+        x = reader.analyze(example(),"g","public",2)
+        self.assertEqual((x["selected"],x["charged"]),(6,8))
+        self.assertEqual(len(x["demands"]),1)
+        self.assertEqual([e["at"]["step"] for e in x["demands"][0]["history"]],[1,6])
+        self.assertEqual(x["single"]["original"]["net"],1)
+        self.assertEqual(x["first_port"]["original"]["net"],2)
+        self.assertTrue(x["by_issued_action"][-1]["tail"])
+        self.assertEqual(x["served"]["counts"]["without_retention_improved"],1)
+        totals = reader.pool([x])
+        self.assertEqual(totals["counts"]["local_chains"],1)
+        self.assertEqual(totals["directions"],{"failure":1})
+        self.assertEqual(reader.decisions(totals)["missing_directions"],["opportunity"])
+        self.assertIsNone(totals["closure_rate"])
+        with self.assertRaises(ValueError):
+            reader.pool([x,x])
+        with self.assertRaises(ValueError):
+            reader.compare([x],[dict(x,game="b")])
+
+    def test_missing_or_swapped_answer_cannot_pay(self):
+        for changes in (dict(errors=[0,0]),dict(actual=[]),dict(reference=3),dict(feedback=0),
+                        dict(sites=[2,2],actual=[3,3]),dict(origins=["g6"])):
+            rows = example()
+            rows[-1]["search_experiment"].update(changes)
+            with self.assertRaises(ValueError):
+                reader.analyze(rows,"g","public")
+        rows = example()
+        rows[-1]["search_experiment"]["confirmation"]="g1"
+        counts = reader.analyze(rows,"g","public")["served"]["counts"]
+        self.assertEqual((counts["independent"],counts["duplicate_confirmation"]),(1,1))
+
+    def test_member_hit_does_not_pay_a_wrong_group(self):
+        rows = example()
+        q = rows[0]["search_experiment"]
+        q.update(actual=[3,9],sites=[1,2],errors=[1],peers=dict(original=2,unchanged=2,latest=1),
+                 result="refuted",withdrawn=q["binding"],retained=None,net=1)
+        result = reader.analyze(rows[:1],"g","public")
+        self.assertEqual(result["served"]["paid_accuracy"],0)
+        self.assertEqual(result["single"]["original"]["net"],0)
+        self.assertEqual(result["single"]["original"]["counts"]["both_wrong"],1)
+
+    def test_edited_first_step_or_five_step_record(self):
+        report = reader.analyze(example(),"g","public")
+        receipt = dict(growth=report["growth"],unified_search=report["search"],
+                       search_experiment=report["experiments"],windows=[dict(growth=w) for w in report["windows"]])
+        reader.verify_summary(report,receipt)
+        for key in receipt:
+            altered = deepcopy(receipt)
+            if key == "windows":
+                altered[key].pop()
+            else:
+                altered[key]["different"] = True
+            with self.assertRaises(ValueError):
+                reader.verify_summary(report,altered)
+
+    def test_registration_and_comparison_must_match(self):
+        launch = dict(unified_search_mode="full",search_experiment_mode="full",budget=50)
+        mode = "no_failure"
+        study = dict(control=mode,registration="stamp",formal=False)
+        identity = dict(registration="stamp",controls={mode:"checksum"},last=100)
+        record = dict(complete=True,stage="comparison",started_ns=120,ended_ns=202,manifest="hash",research=study)
+        manifest = dict(stage="public50",research=study,launch=dict(launch,unified_search_mode=mode,
+                                                                  search_experiment_mode=mode))
+        def load(r,m):
+            with patch.object(reader.chain,"read",side_effect=[("checksum",r),("hash",m)]):
+                return reader.control_seal(Path("."),mode,identity,launch)
+        self.assertEqual(load(record,manifest),manifest["launch"])
+        for changed in (dict(started_ns=90),dict(stage="public50"),dict(complete=False),
+                        dict(research=dict(study,formal=True))):
+            with self.assertRaises(ValueError):
+                load(dict(record,**changed),manifest)
+        with self.assertRaises(ValueError):
+            load(record,dict(manifest,launch=dict(manifest["launch"],budget=49)))
+
+    def test_diagnostic_cannot_modify_source_or_claim_comparison(self):
+        with TemporaryDirectory() as root:
+            p = Path(root)
+            options = dict(run=None,diagnostic=p,stage=None,controls=False,output=p/"altered")
+            with self.assertRaises(ValueError):
+                reader.run(Namespace(**options))
+            self.assertFalse(options["output"].exists())
+            with self.assertRaises(ValueError):
+                reader.run(Namespace(**dict(options,controls=True)))
