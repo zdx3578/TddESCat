@@ -119,5 +119,63 @@ class ExperimentShadow(unittest.TestCase):
         self.assertIs(route_for(rows, command, 2)["effect"], rows["c"])
 
 
+class ConditionalHistory(unittest.TestCase):
+    def test_the_first_offer_must_really_be_selected(self):
+        from tests.bench.v22_shadow_history import reachable
+
+        options = {1: 2, 3: 5}
+        self.assertEqual(reachable({}, False, options, 5, "failure", 2), ({}, {}))
+        states, changes = reachable({}, True, options, 5, "failure", 2)
+        self.assertEqual(changes, {})
+        self.assertEqual(states, {("refuted", 3): (2,)})
+        states, changes = reachable(states, False, options, 5, "opportunity", 4)
+        self.assertEqual(changes, {"refuted": (2, 4)})
+        self.assertIn(("opportunity", 3), states)
+        self.assertNotIn((None, None), states)
+        _, changes = reachable(states, False, options, 5, "failure", 6)
+        self.assertEqual(changes["opportunity"], (2, 4, 6))
+
+    def test_different_histories_for_one_outcome_do_not_add_successes(self):
+        from tests.bench.v22_shadow_history import counts
+
+        events = [dict(problem="one", origin=c, ordinary_right=False, unchanged_right=False, latest_right=False)
+                  for c in ("refuted", "opportunity")]
+        delta = counts(dict(decisions={}, possible=events))
+        self.assertEqual((delta["distinct_vs_ordinary"], delta["distinct_vs_all"]), (1, 1))
+        self.assertEqual((delta["reachable_vs_all_refuted"], delta["reachable_vs_all_opportunity"]), (1, 1))
+
+    def test_unavailable_port_returns_to_default_and_mixed_result_restricts(self):
+        from tests.bench.v22_shadow_history import call, pay
+
+        store = {}
+        row = dict(problem="a", sites=[1, 2], trigger="failure", reference=8, prior=2,
+                   options={0: 7, 3: 2}, latest=[7, 7])
+        order = call(store, row)
+        self.assertEqual(order["path"], "new")
+        cases = pay(store, order, [7, 7], "r1")
+        self.assertEqual((cases["errors"], store["a"]["port"]), (0, 0))
+        self.assertEqual(call(store, row)["path"], "reuse")
+        missing = call(store, dict(row, options={3: 2}))
+        self.assertEqual((missing["path"], missing["port"]), ("reproof", 3))
+        self.assertEqual(pay(store, missing, [2, 7], "r2")["errors"], 1)
+        self.assertEqual(store["a"]["status"], "restricted")
+        self.assertIsNone(store["a"]["port"])
+        self.assertEqual(call(store, dict(row, problem="b"))["path"], "new")
+
+    def test_retained_read_can_equal_another_input_without_losing_its_address(self):
+        from tests.bench.v22_shadow_history import call, pay
+
+        store = {}
+        row = dict(problem="a", sites=[1], trigger="opportunity", reference=8, prior=3,
+                   options={1: 2, 2: 5}, latest=None)
+        result = pay(store, call(store, row), [5], "r1")
+        self.assertEqual((result["errors"], result["retained"]), (1, 2))
+        same = call(store, dict(row, options={1: 5, 2: 5}))
+        self.assertEqual(same["port"], 2)
+        pay(store, same, [5], "r2")
+        self.assertEqual(call(store, row)["port"], 2)
+        self.assertIsNone(result["latest"])
+
+
 if __name__ == "__main__":
     unittest.main()
