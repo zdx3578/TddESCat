@@ -190,10 +190,8 @@ function measure(order,entry,resulting,groups)
             if separation=="separate"
                 net=reference-first(errors)
                 isnothing(use.fallback) || (feedback=count(!=(use.fallback),actual)-first(errors))
-                status=iszero(first(errors)) ? "supported" : "refuted"
+                (;status,retained)=trial_decision(use.ports,findfirst(iszero,errors))
                 status=="refuted" && (withdrawn=use.binding)
-                winner=findfirst(iszero,errors)
-                isnothing(winner) || (retained=use.ports[winner])
             end
         end
     end

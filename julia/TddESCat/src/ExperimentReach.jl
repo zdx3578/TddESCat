@@ -163,16 +163,14 @@ end
 # company on this one. The new result is then an experiment, not a licence.
 const SPLIT="experiment-search/separation/"
 
-function image_guard(d,c,request,ports,problem,mode)
+function image_guard(d,c,request,ports,problem,mode;emissions=nothing)
     (;indices,answers,index)=request
     exact=findall(j->d.samples[indices[j]].command==c,eachindex(indices))
     observed=sort!(unique(answers[exact]))
     image=sort!(unique(answers))
     constant=length(image)==1 ? only(image) : nothing
-    emissions=Dict{Int,Vector{Int}}()
-    for k in ports
-        v=k==0 ? G.at(d.frame,c[2:3]...) : D.ink(d.frame,k)
-        push!(get!(Vector{Int},emissions,v),k)
+    if isnothing(emissions)
+        emissions=projection_input(d,ports,c,nothing).emissions
     end
     values=sort!(collect(keys(emissions)))
     outside=setdiff(values,image)
@@ -209,8 +207,8 @@ function guarded_reach(reach,guard)
     (;reach...,kind,projection=reach.kind,admitted)
 end
 
-function motivation(d,c,request,ports,conflict,mode,problem)
-    (;guard,test)=image_guard(d,c,request,ports,problem,mode)
+function motivation(d,c,request,ports,conflict,mode,problem;emissions=nothing)
+    (;guard,test)=image_guard(d,c,request,ports,problem,mode;emissions)
     reach=guarded_reach(reach_proof(d,c,reach_basis(request,c),ports),guard)
     failed=!isempty(conflict)
     new=reach.kind in ("new_domain","new_result","decidable") || !isnothing(test) && test.fresh
@@ -246,8 +244,7 @@ function observe_extensions(order,groups,event,after,boundary)
             separation=overlap ? "overlap" : string(basis.status)
             actual=Int[D.ink(last(after.frames),k) for k in t.sites]
             errors=Int[count(!=(v),actual) for v in [t.constant;t.outside]]
-            verdict=iszero(first(errors)) ? "constant" : any(iszero,errors) ? "copy" :
-                allequal(actual) ? "neither" : "split"
+            verdict=extension_decision(iszero(first(errors)),any(iszero,errors),!allequal(actual))
         end
         push!(trials,(;t.problem,role,separation,actual,errors,verdict,credit=false))
     end

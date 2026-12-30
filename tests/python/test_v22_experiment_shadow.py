@@ -132,6 +132,23 @@ class ExperimentShadow(unittest.TestCase):
 
 
 class ConditionalHistory(unittest.TestCase):
+    def test_no_confirmations_keeps_each_kind_of_measured_minimum(self):
+        from tests.bench.v22_shadow_history import Prefix
+        from collections import Counter
+        a, b = [1, -1, -1], [2, -1, -1]
+        prefix = np.zeros((3, 4096), dtype=np.uint8)
+        prefix[:, :7] = [[1, 1, 1, 2, 2, 3, 3], [2, 2, 3, 4, 5, 4, 5], [1, 1, 1, 6, 6, 7, 7]]
+        state = Prefix(1, prefix[0], discrimination=True)
+        state.append(1, a, [prefix[1]])
+        state.append(2, b, [prefix[2]])
+        issue = prospective(3, "r2", state.samples, state.frame.reshape(64, 64), [1, 2], a, 48, "fixture",
+                            reachability=True, extensions=True, discrimination=True)
+        ranked, choices = state.prepare(issue, 48, Counter())
+        self.assertEqual(len(ranked), 2)
+        self.assertEqual(choices["fixed"]["problem"], choices["ranked"]["problem"])
+        proof = issue["plan"]["frontier"]["discrimination"]
+        self.assertTrue(all(s["affected"] == s["guaranteed"] == 0 for s in proof["scores"]))
+
     def test_the_first_offer_must_really_be_selected(self):
         from tests.bench.v22_shadow_history import reachable
 

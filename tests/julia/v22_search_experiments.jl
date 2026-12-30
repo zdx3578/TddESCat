@@ -1,3 +1,4 @@
+include("v22_discrimination.jl")
 module SearchExperimentTests
 using TddESCat, Test
 const T=TddESCat
@@ -73,6 +74,18 @@ function prepare(x;mode=:full,commands=[arm],remaining=8)
     capture=Ref{Any}(nothing)
     plan=X.prepare(k,d,book,obs,commands,forecasts,route,remaining,roots,"build";mode,readers=capture)
     (;obs,route,plan,readers=capture[])
+end
+
+@testset "现有各读法和同令末值、同域末值、保持、原参考同答，无需争用" begin
+    d=D.begin!(D.History(),"e0",UInt8[1 2])
+    advance!(d,UInt8[2 1],arm)
+    advance!(d,UInt8[1 1],other)
+    advance!(d,UInt8[1 1],arm)
+    book=G.Memory()
+    G.align!(book,d.anchor)
+    current=prepare((;d,book,roots=Dict("e$i"=>"e$i" for i in 1:3),k=T.OnlineKnowledge()))
+    @test isempty(current.plan.offers) && isnothing(current.plan.choice)
+    @test current.plan.counts.matched>0 && isempty(current.plan.frontier.discrimination.rows)
 end
 
 @testset "同一输入和使用义务的三次求解" begin
@@ -303,6 +316,15 @@ function test_receipt()
         (;k,d,book,roots,obs,ar,order,record,ticket,entry,result)=x
         @test order.selected==arm && order.served && order.without==arm && !order.changed
         @test X.authorize(k,book,d,roots,ticket,obs,d.before,ar.choice.action)
+        stamp=order.frontier.discrimination
+        @test stamp.winner==1 && only(stamp.rows).exploratory && only(stamp.rows).possible==3
+        @test stamp.conditional=="separate_complete" && stamp.missing==0
+        # A new seal cannot make an invented elimination count legitimate.
+        altered=merge(stamp,(;scores=[merge(only(stamp.scores),(;guaranteed=9))]))
+        body=merge(Base.structdiff(order,(;seal=nothing)),(;frontier=merge(order.frontier,(;discrimination=altered))))
+        forged=(;body...,seal=T.semantic_hash(body))
+        fake=merge(ticket,(;decision_record=merge(record,Dict("search_experiment"=>forged))))
+        @test_throws ErrorException X.authorize(k,book,d,roots,restore(fake),obs,d.before,ar.choice.action)
         @test_throws ErrorException X.authorize(k,book,d,roots,ticket,obs,d.before,G.action(other))
         @test_throws ErrorException X.checked(merge(order,(;authority=true)))
         @test_throws ErrorException X.checked(merge(order,(;choice=merge(order.choice,(;values=[4,3])))))

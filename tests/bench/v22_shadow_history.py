@@ -1,7 +1,7 @@
 """离线检查条件留存。固定原命令和普通竞争者，无派发、授权或真实反馈写入。
 
 首次签发必须被单命令原生影子组选中。逐题上界允许其后任选服务子序列。
-另列两条确定的假设路径，分别固定影子选题和按旧题优先重排。两者假设
+另列两条确定的假设路径，分别固定影子选题和按当时版本重新选题。两者假设
 每次选题都得到独立服务。原历史没有给实验这种权限。
 """
 from collections import Counter, defaultdict
@@ -69,7 +69,8 @@ def pay(store, order, actual, event):
 
 
 class Prefix:
-    def __init__(self, i, initial):
+    def __init__(self, i, initial, *, discrimination=False):
+        self.discrimination = discrimination
         self.anchor = self.before = "a"+str(i)
         self.codes = initial.astype(np.int64)
         self.seen = np.zeros(len(initial), bool)
@@ -124,16 +125,34 @@ class Prefix:
                                options=options, latest=None if last is None else [int(last[i-1]) for i in sites],
                                score=(cause == "failure", len(sites), len(values)))
         require(bool(ranked), "unexplained native trial")
-        new = max(ranked.values(), key=lambda row: row["score"])
-        warm = max(ranked.values(), key=lambda row: (row["problem"] in self.ranked, *row["score"]))
+        params = {}
+        if self.discrimination:
+            from scripts.v22_search_reach import Scope
+            # The single-command archive supplies no confirmation groups.
+            # Every guarantee and every priced consumer count is zero.
+            # Each projection type retains all minima and the first tie.
+            costs = {}
+            for r in ranked.values():
+                paths = r["options"]
+                kind = 0 in paths
+                costs[kind] = min(len(paths), costs.get(kind, len(paths)))
+            new = warm = next(r for r in ranked.values() if len(r["options"]) == costs[0 in r["options"]])
+            params = dict(pending={}, scope=Scope((), {}, {}), discrimination=True)
+        else:
+            new = max(ranked.values(), key=lambda row: row["score"])
+            warm = max(ranked.values(), key=lambda row: (row["problem"] in self.ranked, *row["score"]))
         independent = discover(self.samples, frame, [command], self.ranked, "shadow", quota, route,
-                               projections={tuple(command): effects})["choice"]
+                               projections={tuple(command): effects}, **params)["choice"]
         for row, expected, book in ((new, cold, {}), (warm, independent, self.ranked)):
             active = call(book, row)
-            require(expected and row["problem"] == expected["problem"] and row["trigger"] == expected["trigger"]
+            require(expected and row["problem"] == expected["problem"]
+                    and row["trigger"] == expected.get("legacy_trigger", expected["trigger"])
                     and active["port"] == expected["ports"][0] and active["value"] == expected["values"][0]
                     and row["reference"] == expected["reference"] and active["path"] == expected["path"]
                     and set(row["options"].values()) == set(expected["values"]), "different pre-receipt rank")
+        if self.discrimination:
+            require(cold["trigger"] == independent["trigger"], "changed trigger after replay")
+            new["trigger"] = cold["trigger"]
         return ranked, dict(fixed=call(self.fixed, new), ranked=call(self.ranked, warm))
 
     def observe(self, i, number, command, offers, calls, frames):
@@ -211,6 +230,8 @@ def run(source, seal, output):
             digest(report["provenance"]) == report["build"] and limit == report["provenance"]["budget"] and
             all(report["files"][k] == inputs_sealed[k] for k in ("index.jsonl", "frames.jsonl")) and
             all(sealed(source/k) == report["files"][k] for k in names), "unbound conditional history")
+    from scripts.v22_step_contract import discrimination_supplied
+    discrimination = discrimination_supplied(report["provenance"]["commit"])
     output.mkdir(parents=True, exist_ok=False)
     work, totals, games = Counter(), Counter(), {}
     last, state = None, None
@@ -225,7 +246,7 @@ def run(source, seal, output):
             require(i == meta["i"] == issue["i"] == row["i"] and row["command"] == issue["command"] and
                     report["build"] == issue["plan"]["build"], "misplaced shadow")
             if row["reset"]:
-                state = Prefix(i, prior)
+                state = Prefix(i, prior, discrimination=discrimination)
             else:
                 require(game == last and np.array_equal(prior, state.frame), "different public prefix")
             last = game

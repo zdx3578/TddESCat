@@ -11,6 +11,10 @@ raster(text)=permutedims(reshape(hex2bytes(text),64,64))
 
 function decode(o)
     isnothing(o) && return nothing
+    if o["kind"] in ("prepare","continue")
+        plan=(; (Symbol(k)=>[Tuple(Int.(p)) for p in rows] for (k,rows) in o["plan"])...)
+        return (;kind=o["kind"],command=Tuple(Int.(o["command"])),plan)
+    end
     o["kind"]=="experiment" || return (kind=o["kind"],)
     (;kind=o["kind"],command=Tuple(Int.(o["command"])),
         effect=(phase=o["phase"],members=Tuple.(o["members"])),trial=(answers=Int.(o["answers"]),))
@@ -62,6 +66,7 @@ end
 function replay(frames,out)
     k=T.OnlineKnowledge()
     d=D.History()
+    groups=Dict{String,Union{String,Nothing}}()
     i=0
     while !eof(frames)
         i+=1
@@ -71,6 +76,7 @@ function replay(frames,out)
         if input["anchor"]==before
             k=T.OnlineKnowledge()
             d=D.begin!(D.History(),before,prior)
+            empty!(groups)
         end
         d.anchor==input["anchor"] && d.before==before && d.frame==prior || error("Broken command continuity")
         menu=collect(Int,input["menu"])
@@ -81,18 +87,20 @@ function replay(frames,out)
         forecasts=D.forecasts(d,obs,before,commands)
         book=G.Memory()
         G.align!(book,d.anchor)
-        plan=X.prepare(k,d,book,obs,commands,forecasts,route,input["remaining"],Dict(),T.SEARCH_BUILD[])
+        plan=X.prepare(k,d,book,obs,commands,forecasts,route,input["remaining"],groups,T.SEARCH_BUILD[])
         probe=isempty(plan.offers) ? nothing : only(plan.offers)
         conditions=JSON.parse(readline(frames))
         conditions["before"]==before || error("Shifted ballot")
         ballot=isnothing(conditions["round"]) ? nothing : service(conditions["round"],probe)
         println(out,JSON.json((;i,before,plan.status,plan.choice,plan.counts,plan.reads,ballot,
+            plan.frontier.discrimination,
             q=isnothing(probe) ? nothing : probe.search_probe.question)))
         flush(out)
         after=JSON.parse(readline(frames))
         after["before"]==before || error("Shifted receipt")
         delta=A.action_frame_diff(after["event"],before,Tuple(Int.(after["command"])),prior,raster.(after["windows"]);menu)
         D.advance!(d,delta)
+        groups[after["event"]]=after["group"]
     end
     println("count=",i)
 end

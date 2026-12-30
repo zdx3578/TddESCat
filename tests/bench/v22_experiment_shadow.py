@@ -12,9 +12,8 @@ import subprocess
 import sys
 from time import perf_counter_ns
 
-ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
-    sys.path[:0] = [str(ROOT), str(ROOT/"python/src"), str(ROOT/"scripts")]
+    sys.path[:0] = [str(Path(__file__).resolve().parents[2]/p) for p in ("", "python/src", "scripts")]
 
 import numpy as np
 from scripts.v22_generated_reads import original
@@ -24,6 +23,7 @@ from scripts.v22_search_experiments import CATALOG, discover
 from tddesc_tools.run import runtime_paths, julia_command, julia_environment
 from tests.bench.v22_observed_use import emit, frame, material
 
+ROOT = Path(__file__).resolve().parents[2]
 MODES = ("no_discovery", "no_failure", "no_opportunity")
 BUDGET = 50
 
@@ -64,7 +64,8 @@ def route_for(effects, command, remaining):
                 trial=dict(answers=[a["value"] for a in effect["evidence"]]))
 
 
-def prospective(i, before, samples, prior, menu, command, remaining, build, *, waiting_protocol=True, reachability=False):
+def prospective(i, before, samples, prior, menu, command, remaining, build, *, waiting_protocol=True, reachability=False,
+                extensions=False, discrimination=False):
     require(command[0] in menu and command[0] in range(1, 7), "illegal archived command")
     effects = frozen_effects(samples, prior, command)
     projections = {tuple(command): effects}
@@ -73,7 +74,8 @@ def prospective(i, before, samples, prior, menu, command, remaining, build, *, w
     def solve(mode):
         from scripts.v22_search_reach import Scope
         return discover(samples, prior, [command], {}, mode, remaining, route, projections=projections,
-                        pending={} if waiting_protocol else None, scope=Scope((), {}) if reachability else None)
+                        pending={} if waiting_protocol else None, discrimination=discrimination,
+                        scope=Scope((), {}, {} if extensions else None) if reachability else None)
 
     found = solve("shadow")
     choice = found["choice"]
@@ -101,7 +103,8 @@ def compare(choice, windows):
     return "reference_only" if actual == {choice["reference"]} else "neither"
 
 
-def check(frames, index, budgets, issues, build, *, limit=BUDGET, waiting_protocol=True, reachability=False):
+def check(frames, index, budgets, issues, build, *, limit=BUDGET, waiting_protocol=True, reachability=False,
+          extensions=False, discrimination=False):
     samples = []
     before = previous = last = None
     frames, budgets, issues = map(iter, (frames, budgets, issues))
@@ -119,7 +122,8 @@ def check(frames, index, budgets, issues, build, *, limit=BUDGET, waiting_protoc
             require(previous is not None and last == meta["archive"] and np.array_equal(prior, previous),
                     "changed frame continuity")
         expected = prospective(i, before, samples, prior.reshape(64, 64), row["menu"], row["command"],
-                               budget["remaining"], build, waiting_protocol=waiting_protocol, reachability=reachability)
+                               budget["remaining"], build, waiting_protocol=waiting_protocol, reachability=reachability,
+                               extensions=extensions, discrimination=discrimination)
         require(digest(expected) == digest(issue), f"changed prospective experiment at {i}")
         # Only after the full prospect and each removal agree can we open the response.
         receipt = next(frames, None)
@@ -138,7 +142,9 @@ def check(frames, index, budgets, issues, build, *, limit=BUDGET, waiting_protoc
 
 
 def audit(output, build, *, limit=BUDGET):
-    from scripts.v22_step_contract import waiting_supplied, reachability_supplied
+    from scripts.v22_step_contract import (
+        waiting_supplied, reachability_supplied, extensions_supplied, discrimination_supplied,
+    )
     registration = json.loads((output/"registration.json").read_bytes())
     require(digest(registration) == build, "changed shadow producer")
     waiting_protocol = waiting_supplied(registration["commit"])
@@ -150,7 +156,9 @@ def audit(output, build, *, limit=BUDGET):
           (output/"shadow.jsonl").open() as issues, (output/"checked.jsonl").open("x") as checked):
         for row in check(map(json.loads, frames), index, map(json.loads, budgets), map(json.loads, issues),
                          build, limit=limit, waiting_protocol=waiting_protocol,
-                         reachability=reachability_supplied(registration["commit"])):
+                         reachability=reachability_supplied(registration["commit"]),
+                         extensions=extensions_supplied(registration["commit"]),
+                         discrimination=discrimination_supplied(registration["commit"])):
             emit(checked, row)
             segments += int(row["reset"])
             status[row["status"]] += 1

@@ -15,9 +15,8 @@ import subprocess
 import sys
 from time import perf_counter_ns
 
-ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
-    sys.path[:0] = [str(ROOT), str(ROOT/"python/src"), str(ROOT/"scripts")]
+    sys.path[:0] = [str(Path(__file__).resolve().parents[2]/p) for p in ("", "python/src", "scripts")]
 
 import numpy as np
 from scripts.v21_permutation_routes import replay
@@ -30,6 +29,8 @@ from tddesc_tools.run import julia_command, julia_environment, runtime_paths
 from tests.bench.v22_experiment_records import FORMAT
 from tests.bench.v22_issued_circuit import wire_digest
 from tests.bench.v22_observed_use import emit, packed
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def raw_hash(path):
@@ -130,6 +131,7 @@ def add_offer(arb, before, choice):
 
 def check_native(row, i, before, plan, question, original_ready):
     require(row and row["i"] == i and row["before"] == before and row["q"] == question and
+            digest(row.get("discrimination")) == digest(plan.get("frontier", {}).get("discrimination")) and
             all(digest(row[k]) == digest(plan[k]) for k in ("status", "counts", "choice")),
             "changed prospective discovery")
     ballot = row["ballot"]
@@ -178,12 +180,15 @@ def write_inputs(source, output):
     counts = Counter()
     for header, meta, prior, row in records(source):
         view = row.get("decision")
+        if prior is None:
+            observer = ExperimentReview("full", meta["supervision"])
         if view is None:
             counts["resets"] += 1
             continue
         counts["actions"] += 1
         if not view["route"] or not view["reads"]:
             counts["missing_route"] += 1
+            observer.observe(row["event"], view, prior, row["data"])
             continue
         require(view["route"]["rebind"] != {"status": "withdrawn"}, "withdrawn source needs its withdrawal record")
         counts["prefixes"] += 1
@@ -191,6 +196,9 @@ def write_inputs(source, output):
         if offer and offer["kind"] == "experiment":
             offer = dict(kind=offer["kind"], command=offer["command"], phase=offer["effect"]["phase"],
                          members=offer["effect"]["members"], answers=offer["trial"]["answers"])
+        elif offer and offer["kind"] in ("prepare", "continue"):
+            offer = dict(kind=offer["kind"], command=offer["command"], plan={
+                k: v for k, v in offer["plan"].items() if k in ("holds", "protected", "wanted", "universal")})
         elif offer:
             offer = dict(kind=offer["kind"])
         event = row["event"]
@@ -199,7 +207,9 @@ def write_inputs(source, output):
                           menu=prior["available_actions"], commands=menu(view, prior),
                           remaining=view["remaining"], offer=offer))
         emit(output, dict(before=before, round=reduced(view["ballot"])))
+        observer.observe(event, view, prior, row["data"])
         emit(output, dict(before=before, event=event["event_id"], command=action(event["action"]),
+                          group=observer.groups[event["event_id"]],
                           windows=[packed(image).hex() for image in row["data"]["frame"]]))
     require(counts["prefixes"], "no inspectable public calls")
     return dict(header, **counts)
@@ -240,7 +250,7 @@ def comparison(vote, choice, ids, groups, event, boundary, data):
                                     "retained", "withdrawn", "feedback")}
 
 
-def inspect(source, native, output):
+def inspect(source, native, output, *, extensions=False, discrimination=False):
     """先独立核对前缀和原选票；仅同令观察允许在后面读取结果。"""
     counts = Counter()
     history, samples = {}, []
@@ -270,7 +280,9 @@ def inspect(source, native, output):
         def fit(memory, mode, *, audit=None):
             from scripts.v22_search_reach import Scope
             return discover(samples, image, commands, memory, mode, view["remaining"], view["route"]["offer"],
-                            audit=audit, pending={}, scope=Scope((), {}))
+                            audit=audit, pending={}, scope=Scope((), observer.groups if discrimination else {},
+                                                                {} if extensions else None),
+                            discrimination=discrimination)
 
         current = fit({}, "full")
         choice = current["choice"]
@@ -342,7 +354,10 @@ def main(source, output, expected):
     elapsed = perf_counter_ns()-started
     checked = output/"checked.jsonl"
     with gzip.open(source, "rb") as records_file, native.open() as issues, checked.open("x") as report:
-        results = inspect(records_file, map(json.loads, issues), report)
+        from scripts.v22_step_contract import extensions_supplied, discrimination_supplied
+        commit = provenance["implementation"]
+        results = inspect(records_file, map(json.loads, issues), report, extensions=extensions_supplied(commit),
+                          discrimination=discrimination_supplied(commit))
     require(results["inspected"] == evidence["prefixes"] and raw_hash(source) == expected
             and raw_hash(inputs) == provenance["inputs"], "source changed during replay")
     summary = dict(provenance=provenance, evidence=evidence, results=results,

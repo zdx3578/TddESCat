@@ -7,6 +7,7 @@ import numpy as np
 from scripts import v22_application_evidence as evidence
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
+from scripts import v22_experiment_discrimination as contrasts
 from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext, v22_search_reach as reach
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
@@ -69,7 +70,8 @@ def resumed_input(samples, problem, previous, port, sources, activated):
 
 
 def discover(samples, frame, commands, history, mode, remaining, offer, *,
-             projections=None, available=True, audit=None, pending=None, readers=None, scope=None):
+             projections=None, available=True, audit=None, pending=None, readers=None, scope=None,
+             discrimination=False):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -81,6 +83,13 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
     counters = dict(commands=len(active), blocks=len(blocks), attempted=0, matched=0,
                     failures=0, opportunities=0, masked=0, aliases=0, waiting=0)
     waiting = winner = best = None
+    candidates, permissions = [], {}
+    held = set()
+    if discrimination:
+        require(scope is not None and scope.tests is not None, "missing discrimination inputs")
+        if offer and offer["kind"] in ("continue", "prepare") and offer.get("plan"):
+            holds = "holds" if offer["kind"] == "prepare" else "protected"
+            held = {1+y*width+x for x, y, _ in offer["plan"].get(holds, [])}
     # None selects the original producer. A new producer starts with an
     # empty map, filled only after independently verified, continuous receipts.
     frontier = None if pending is None else dict(pending=[], resumed=[])
@@ -120,6 +129,7 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
             break
         k = sites[0]
         prior = int(prefix.current[k-1])
+        protected = not held.isdisjoint(sites)
         require(all(prefix.current[j-1] == prior for j in sites), "split observable role")
         for button, options in by_button.items():
             rows = [samples[i] for i in evidence[button] if samples[i].prior[k-1] == prior]
@@ -187,8 +197,15 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
             query = None
             for c in options:
                 readings = {}
+                reads = clicks = 0
+                cold = None
                 for p in ports:
-                    readings.setdefault(value(prefix.current, c, p), p)
+                    output = value(prefix.current, c, p)
+                    readings.setdefault(output, p)
+                    if p == fallback:
+                        cold = output
+                    reads += 1
+                    clicks += int(p == 0)
                 baseline = reference(c, k, prior)
                 cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None
                          else reach.motivation(basis, c, conflict, mode, problem))
@@ -228,15 +245,31 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                     if query:
                         query["aliases"] += 1
                     continue
-                rank = (bool(old), bool(conflict), len(sites), len(readings))
-                if best is not None and rank <= best:
-                    continue
-                best = rank
-                winner = dict(problem=problem, **cause, conflict=conflict,
-                              command=list(c), prior=prior, sites=sites, phase=0, sources=sources,
-                              answers=answers, ports=list(readings.values()), values=list(readings), reference=baseline,
-                              path="reuse" if accepted else "reproof" if old else "new", previous=old,
-                              fallback=value(prefix.current, c, fallback) if old else None)
+                if discrimination:
+                    if c not in permissions:
+                        if c not in projections and offer and offer["kind"] in ("prepare", "continue"):
+                            projections[c] = frozen_effects(samples, frame, list(c), prefix=prefix)
+                        permissions[c] = contrasts.protection(samples, frame, c, offer, projections.get(c, {}).values())
+                    if permissions[c] != "clear":
+                        continue
+                    if protected:
+                        permissions[c] = "at_risk"
+                        continue
+                else:
+                    # Frozen producers before discrimination used this lexicographic order.
+                    rank = (bool(old), bool(conflict), len(sites), len(readings))
+                    if best is not None and rank <= best:
+                        continue
+                    best = rank
+                vote = dict(problem=problem, **cause, conflict=conflict,
+                            command=list(c), prior=prior, sites=sites, phase=0, sources=sources,
+                            answers=answers, ports=list(readings.values()), values=list(readings), reference=baseline,
+                            path="reuse" if accepted else "reproof" if old else "new", previous=old,
+                            fallback=cold if old else None)
+                if discrimination:
+                    candidates.append((vote, ports, dict(reads=reads, clicks=clicks)))
+                else:
+                    winner = vote
             if resumed is not None and audit is not None:
                 if query is None:
                     # This input now works, but agrees on every current
@@ -246,6 +279,12 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                                  status="input_ready")
                     audit.append(query)
                 query["resumed"] = resumed
+    if discrimination:
+        candidates = [row for row in candidates if permissions[tuple(row[0]["command"])] == "clear"]
+        stamp = contrasts.discriminate(active, candidates, frontier["extensions"], scope.groups, permissions)
+        frontier["discrimination"] = stamp
+        if stamp["winner"] is not None:
+            winner = candidates[stamp["winner"]-1][0]
     if winner:
         n = len(winner["ports"])
         # Historical input coordinates can coincide even when their new
@@ -401,13 +440,14 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False, reachability=False, composition=False, extensions=False, definitions=False,
+                 discrimination=False, readers=False, reachability=False, composition=False, extensions=False, definitions=False,
                  applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
                  placements=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
         self.companions = companions
+        self.discrimination = discrimination
         self.readers = readers
         self.reachability = reachability
         self.composition = composition
@@ -468,6 +508,7 @@ class ExperimentReview:
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
                             audit=candidates, pending=self.pending, readers=pool,
+                            discrimination=self.discrimination,
                             scope=reach.Scope(self.cursors, self.groups, self.tests) if self.reachability else None)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)

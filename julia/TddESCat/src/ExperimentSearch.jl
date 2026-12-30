@@ -226,6 +226,7 @@ include("ExperimentTransport.jl")
 include("PlacementContexts.jl")
 include("PlacementImages.jl")
 include("ExperimentPlacements.jl")
+include("ExperimentDiscrimination.jl")
 
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)
@@ -242,10 +243,12 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
         end
         get(values,site,prior)
     end
-    winner=best=unresolved=nothing
+    unresolved=nothing
     reach=reach_index(d,book,blocks,matches,mode,groups)
     activated=Dict{Int,Int}()
-    selected=Int[]
+    candidates=NamedTuple[]
+    permissions=Dict{Command,String}()
+    held=held_inputs(size(d.frame,2),route.offer)
     failures=opportunities=explorations=joint=attempted=matched=masked=aliases=waiting=0
     ready=remaining>1 && isempty(intersect(Set(D.source_ids(d)),invalid))
     frontier=(;pending=NamedTuple[],resumed=NamedTuple[],transitions=NamedTuple[],extensions=NamedTuple[],
@@ -259,6 +262,7 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
         ready || break
         k=first(b.sites)
         prior=D.ink(d.frame,k)
+        protected=!isdisjoint(held,b.sites)
         all(i->D.ink(d.frame,i)==prior,b.sites) || error("Different inputs in one effect role")
         for button in buttons
             haskey(bybutton,button) || continue
@@ -295,9 +299,9 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
             accepted=qualifies ? old.port : nothing
             for c in active
                 first(c)==button || continue
-                candidate=ready_input(d,ports,c,accepted)
+                candidate=projection_input(d,ports,c,accepted)
                 baseline=reference(c,k,prior)
-                cause=motivation(d,c,basis,ports,conflict,mode,problem)
+                cause=motivation(d,c,basis,ports,conflict,mode,problem;candidate.emissions)
                 if !isnothing(cause.test)
                     push!(frontier.extensions,(;problem,command=c,site=k,b.sites,prior,sources,
                                                reference=baseline,cause.test...))
@@ -322,14 +326,19 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                     aliases+=1
                     continue
                 end
-                # Previous use is only a tie-break for an unresolved trial.
-                # Neither a success nor an alias confers control authority.
-                rank=(!isnothing(old),!isnothing(diff),length(b.sites),length(candidate.values))
-                !isnothing(best) && rank<=best && continue
-                selected=indices
-                best=rank
+                permission=get!(permissions,c) do
+                    protection(d,c,p,supplied[c])
+                end
+                permission=="clear" || continue
+                if protected
+                    # At least one of the competing values changes a held
+                    # cell. This rules out active requests on this command,
+                    # including a different request considered earlier.
+                    permissions[c]="at_risk"
+                    continue
+                end
                 previous=old
-                fallback=isnothing(old) ? nothing : first(ready_input(d,ports,c,nothing).values)
+                fallback=isnothing(old) ? nothing : candidate.cold
                 path=if qualifies
                     "reuse"
                 elseif !isnothing(old)
@@ -337,11 +346,17 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                 else
                     "new"
                 end
-                winner=(;problem,cause...,conflict,command=c,prior,sites=b.sites,phase=0,sources,answers,
+                vote=(;problem,cause...,conflict,command=c,prior,sites=b.sites,phase=0,sources,answers,
                     candidate.ports,candidate.values,reference=baseline,path,previous,fallback)
+                push!(candidates,(;vote,indices,inputs=ports,candidate.work))
             end
         end
     end
+    blocked=[(;command=D.code(c),reason=permissions[c]) for c in active if get(permissions,c,"clear")!="clear"]
+    isempty(blocked) || filter!(r->permissions[r.vote.command]=="clear",candidates)
+    selection=discriminate(active,candidates,frontier.extensions,groups)
+    frontier=merge(frontier,(;discrimination=(;selection...,blocked)))
+    winner=isnothing(selection.winner) ? nothing : candidates[selection.winner].vote
     counts=(;commands=length(active),blocks=length(blocks),attempted,matched,failures,opportunities,
         explorations,joint,masked,aliases,waiting)
     if isnothing(unresolved) && !isempty(frontier.pending)
@@ -351,7 +366,7 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
     status=remaining<=1 ? "deadline" : !ready ? "withdrawn" : !isnothing(winner) ?
         (mode==:shadow ? "shadow" : "proposal") : !isnothing(unresolved) ? "waiting" : "no_opportunity"
     isnothing(winner) && return (;status,counts,unresolved,choice=nothing,frontier)
-    verification=fit_program(d,winner,selected)
+    verification=fit_program(d,winner,candidates[selection.winner].indices)
     binding=T.semantic_hash((d.before,winner,verification))
     choice=(;winner...,verification,binding)
     (;status,counts,unresolved,choice,frontier)

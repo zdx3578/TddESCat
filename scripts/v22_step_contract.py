@@ -132,6 +132,22 @@ def composition_supplied(commit):
     return all(matches)
 
 
+@lru_cache(maxsize=32)
+def discrimination_supplied(commit):
+    """The frozen producer, never its submitted scores, selects the comparison protocol."""
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentDiscrimination.jl": b"function dominated_by(",
+            SRC+"ExperimentSearch.jl": b"selection=discriminate(",
+            SRC+"ExperimentPayment.jl": b"trial_decision(use.ports,",
+            SRC+"ExperimentReach.jl": b"verdict=extension_decision(",
+            "scripts/v22_experiment_discrimination.py": b"def dominated_by(",
+            "scripts/v22_search_experiments.py": b"stamp = contrasts.discriminate("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial experiment discrimination contract")
+    return all(matches)
+
+
 def extensions_supplied(commit):
     from scripts.v22_capabilities import snapshot
     tags = {SRC+"ExperimentReach.jl": b"function image_guard(",
@@ -326,6 +342,7 @@ def configure(ledger, commit, *, session=None, build=None):
             ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit),
                                                                waiting_protocol=waiting_supplied(commit),
                                                                companions=search_companions(commit),
+                                                               discrimination=discrimination_supplied(commit),
                                                                readers=search_readers(commit),
                                                                reachability=reachability_supplied(commit),
                                                                composition=composition_supplied(commit),

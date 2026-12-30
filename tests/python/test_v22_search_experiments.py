@@ -1345,6 +1345,39 @@ class SearchExperiments(TestCase):
         with self.assertRaises(ValueError):
             admission(dict(arb, source_replay=dict(contrasts=[dict(replay, removed=[2])])), plan, selected)
 
+        # A new outer seal and a matching payment cannot turn an invented
+        # frontier into a pre-receipt observation or select an older build.
+        from scripts.v22_search_reach import Scope
+        from copy import deepcopy
+        fresh = discover(samples, c.reshape(1, -1), [selected], {}, "full", 8, None, pending={},
+                         scope=Scope([], groups, {}), discrimination=True)
+        current = dict(plan, **fresh)
+        primary = dict(candidate, search_probe=probe_for("e2", current["choice"]))
+        ballot = dict(arb, candidates=[primary])
+
+        def reviewed(frozen, enabled=True):
+            reviewer = ExperimentReview("full", "build", waiting_protocol=True, reachability=True,
+                                        extensions=True, discrimination=enabled)
+            reviewer.groups.update(groups)
+            request = admission(ballot, frozen, selected)
+            sent = dict(decision, task_arbitration=ballot, search_experiment=request)
+            paid = dict(search_experiment=measure(request, "e3", "continuous", data, roots))
+            return reviewer.verify(event, sent, paid, prior, data, "continuous", samples, {})
+
+        self.assertEqual(reviewed(current)["net"], -1)
+        old_contract = deepcopy(current)
+        del old_contract["frontier"]["discrimination"]
+        self.assertEqual(reviewed(old_contract, False)["net"], -1)
+        with self.assertRaises(ValueError):
+            reviewed(old_contract)
+        with self.assertRaises(ValueError):
+            reviewed(current, False)
+        for field in ("guaranteed", "affected", "work"):
+            bad = deepcopy(current)
+            bad["frontier"]["discrimination"]["scores"][0][field] = 99
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                reviewed(bad)
+
     def test_coordinate_and_guard_lifetime(self):
         from scripts.v22_generated_routes import source_coverage
         from scripts.v22_search_experiments import representatives
@@ -1358,6 +1391,13 @@ class SearchExperiments(TestCase):
         self.assertEqual(choice["verification"]["projection"], "click")
         self.assertEqual(choice["verification"]["nodes"], len(choice["ports"])-1)
         self.assertEqual(choice["values"][0], frame[choice["command"][2], choice["command"][1]])
+        from scripts.v22_search_reach import Scope, code
+        frontier = discover(samples, frame, commands, {}, "full", 8, None, pending={},
+                            scope=Scope([], {"b": "g"}, {}), discrimination=True)["frontier"]["discrimination"]
+        self.assertEqual([r["command"] for r in frontier["rows"]], list(map(code, commands)))
+        self.assertEqual(frontier["scores"], [dict(guaranteed=0, affected=1, work=dict(reads=3, clicks=1))])
+        self.assertEqual(frontier["basis"][0]["inputs"], [0, 2, 3])
+        self.assertEqual(frontier["winner"], 1)
         with self.assertRaises(ValueError):
             representatives(samples, frame, [(6, 2, 0)])
         source = np.array([1, 3])
@@ -1381,3 +1421,82 @@ class SearchExperiments(TestCase):
                 self.assertRaises(ValueError, contract.experiment_declaration, "commit", bad)
         with patch.object(contract, "experiments_supplied", return_value=False):
             self.assertRaises(ValueError, contract.experiment_declaration, "commit", record)
+
+
+class DiscriminationTests(TestCase):
+    def test_transient_loss_and_shared_ancestors(self):
+        from scripts.v22_experiment_discrimination import protection, components
+        support = {"a": {"1", "2"}, "b": {"2", "3"}, "c": {"3"}, "d": {"4"}}
+        self.assertEqual(components(support, support)[0], 2)
+        command = (1, -1, -1)
+        frame = np.uint8([[5, 3]])
+        before = frame.ravel()
+        offer = dict(kind="continue", command=list(command),
+                     plan=dict(wanted=[[1, 0, 3]], holds=[[0, 0, 5]], protected=[[0, 0, 5]]))
+        self.assertEqual(protection([], frame, command, offer, []), "unknown")
+        self.assertEqual(protection([], frame, (2, -1, -1), offer, []), "reserved")
+        prefix = dict(before_ref="e0", event_id="e1")
+        clear = original(prefix, command, before, [before])
+        transient = original(prefix, command, before, [np.uint8([2, 3]), before])
+        self.assertEqual(protection([clear], frame, command, offer, []), "clear")
+        self.assertEqual(protection([clear, transient], frame, command, offer, []), "damage")
+
+    def test_replay_complete_frame_or_no_proof(self):
+        from scripts.v22_experiment_discrimination import interpretations, dominated_by
+        self.assertEqual(interpretations([2, 2], [2], True), dict(guaranteed=0, possible=0))
+        self.assertEqual(interpretations([2, 2, 5], [2], True), dict(guaranteed=0, possible=1))
+        self.assertEqual(interpretations([2, 3, 5], [2, 3], True), dict(guaranteed=1, possible=3))
+        self.assertEqual(interpretations([2, 3, 5], [2, 3], False), dict(guaranteed=0, possible=3))
+        self.assertEqual(dominated_by([]), [])
+        scores = [dict(guaranteed=g, affected=a, work=None if r is None else dict(reads=r, clicks=c))
+                  for g in range(6) for a in range(1, 5) for r in (None, 2, 3, 6) for c in (0, 1)]
+
+        def dominates(x, y):
+            return (x["work"] and y["work"] and x["work"]["clicks"] == y["work"]["clicks"]
+                    and x != y and x["guaranteed"] >= y["guaranteed"] and x["affected"] >= y["affected"]
+                    and x["work"]["reads"] <= y["work"]["reads"])
+
+        ids = dominated_by(scores)
+        for entry, j in zip(scores, ids, strict=True):
+            if j:
+                self.assertTrue(dominates(scores[j-1], entry))
+                self.assertEqual(ids[j-1], 0)
+            else:
+                self.assertFalse(any(dominates(x, entry) for x in scores))
+
+    def test_open_extension_and_producer_version(self):
+        from scripts.v22_search_reach import Scope
+        from scripts.v22_step_contract import discrimination_supplied
+        from pathlib import Path
+        from unittest.mock import patch
+        root = Path(__file__).resolve().parents[2]
+
+        def source(missing, tags):
+            return {k: (root/k).read_bytes() for k in tags if k != missing}
+
+        with patch("scripts.v22_capabilities.snapshot", side_effect=source):
+            self.assertTrue(discrimination_supplied("working"))
+            for missing in ("julia/TddESCat/src/ExperimentDiscrimination.jl",
+                            "scripts/v22_experiment_discrimination.py", "scripts/v22_search_experiments.py"):
+                with self.assertRaises(ValueError):
+                    discrimination_supplied(missing)
+        with patch("scripts.v22_capabilities.snapshot", return_value={}):
+            self.assertFalse(discrimination_supplied("older"))
+
+        a, b = (1, -1, -1), (2, -1, -1)
+        f = np.uint8([[1, 2, 2, 2], [2, 3, 4, 5], [1, 3, 4, 3]])
+        samples = [original(dict(event_id=f"e{i+1}", before_ref=f"e{i}"), c, f[i], [f[i+1]])
+                   for i, c in enumerate((a, b))]
+
+        def plan(*, enabled=True, remaining=3, mode="full"):
+            return discover(samples, f[2:3], [a], {}, mode, remaining, None,
+                            pending={}, scope=Scope([], {"e1": "r"}, {}), discrimination=enabled)
+
+        self.assertNotIn("discrimination", plan(enabled=False)["frontier"])
+        stamp = plan()["frontier"]["discrimination"]
+        self.assertEqual(stamp["winner"], 1)
+        self.assertEqual(stamp["scores"][0]["guaranteed"], 0)
+        self.assertEqual(stamp["rows"][0]["possible"], 3)
+        self.assertEqual(stamp["basis"][0]["inputs"], [2, 3, 4])
+        self.assertIsNone(plan(remaining=1)["frontier"]["discrimination"]["winner"])
+        self.assertIsNone(plan(mode="no_discovery")["frontier"]["discrimination"]["winner"])
