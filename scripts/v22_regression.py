@@ -82,6 +82,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
           "test_v22_experiment_factor.",
           "test_v22_growth_report.", "test_v22_posterior_domains.",
+          "test_v22_public_trajectory.", "test_v22_public_comparisons.", "test_v22_handoff_continuity.",
           "test_v22_failed_cases.", "test_v22_waiting_check.", "test_v22_waiting_trials.",
           "test_v22_conditional_prices.", "test_v22_circuit_grouping.",
           "test_v22_conditional_live.", "test_v22_conditional_opening.", "test_v22_conditional_plan.",

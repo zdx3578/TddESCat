@@ -21,6 +21,7 @@ from scripts.v22_chain_review import read, write
 from scripts.v22_forks import timeline
 from scripts.v22_growth_report import interval, score
 from scripts.v22_health import identity, require
+from scripts.v22_handoff_continuity import Pairs, totals as count_pairs
 from scripts.v22_step_recheck import DUE, frame, population
 
 PEERS = ("unchanged","latest","same_start","latest_edits")
@@ -115,16 +116,19 @@ def panels(rows):
                for q in QUESTIONS} for s in SUBSETS}
 
 
-def history(data):
+def history(data, handoffs=None):
     public = Path(data["public"])
     ref = Reference()
     previous = None
+    pairs = Pairs(data["original"]["attempt"]) if handoffs is not None else None
     rows = iter(data["steps"])
     result = []
     for item in timeline(public,data["game"]):
         cmd = item["action"]
         if cmd[0] == 0:
             ref.clear()
+            if pairs is not None:
+                pairs.expire("boundary")
         else:
             row = next(rows,None)
             require(previous is not None and row is not None and row["before"]==previous["event"]
@@ -139,6 +143,15 @@ def history(data):
             _,receipt = read(public,"events/"+row["event"]+".json")
             require(receipt["response_blob"]==row["response"]
                     and receipt["request_sha256"]==row["request"],"different receipt")
+            if pairs is not None:
+                route = None
+                if row["guard"].get("leg"):
+                    _,decision = read(public,"decisions/"+row["command"]+".json",row["decision"])
+                    route = decision["generated_route"]
+                    require(route["served"] and route["offer"]["kind"]==row["guard"]["leg"] and
+                            route["before"]==row["before"] and route["selected"]==row["action"],
+                            "mismatched handoff decision")
+                pairs.consume(row,route,screen,item["response"]["frame"])
             record = split(row,peers,images)
             if record is None:
                 ref.clear()
@@ -148,6 +161,12 @@ def history(data):
         previous = item
     require(next(rows,None) is None and len(result)==data["physical"]["whole"]["continuous"],
             "different history denominators")
+    if pairs is not None:
+        episodes = pairs.finish()
+        require(sum(1+int(x["second"] is not None) for x in episodes)==
+                sum(int(bool(row["guard"].get("leg"))) for row in data["steps"]),
+                "missing handoff leg")
+        handoffs.extend(episodes)
     return result
 
 
@@ -160,12 +179,13 @@ def compare(folder, seal, output):
     require(review["status"]=="reviewed" and not output.is_relative_to(Path(review["source"])),
             "incomplete review or overlapping output")
     output.mkdir(parents=True)
-    games,files,observed = {},{},[]
+    games,files,observed,handoffs = {},{},[],{}
     for case in review["cases"]:
         game = case["game"]
         require(not case["failure"] and game not in games and Path(game).name==game and game not in ("..","."),
                 "unverified game")
         group = []
+        handoffs[game] = []
         for item in case["attempts"]:
             if item["status"]=="no_history":
                 continue
@@ -176,7 +196,7 @@ def compare(folder, seal, output):
             require(report["game"]==game and report["producer"]==review["build"]
                     and report["public"]==str(Path(review["source"])/"captures"/game/game/
                     ("" if item["attempt"]=="initial" else item["attempt"])/"public"),"crossed dispatch")
-            group.extend(history(report))
+            group.extend(history(report,handoffs[game]))
         games[game] = panels(group)
         observed.extend(group)
         files[game] = write(output,game+".json",group)
@@ -184,7 +204,13 @@ def compare(folder, seal, output):
             "incomplete read or changed reader")
     effects = {s:{q:{p:interval({g:v[s][q][p]["difference"] for g,v in games.items()})
                      for p in PEERS} for q in QUESTIONS} for s in SUBSETS}
+    pairs = [pair for rows in handoffs.values() for pair in rows]
+    audit = dict(source=seal,producer=review["build"],reader=verifier,episodes=handoffs,
+                 per_game={g:count_pairs(rows) for g,rows in handoffs.items()},
+                 totals=count_pairs(pairs),unit="served_preparation",causal_contribution=None,
+                 control_authority=False,formal_acceptance=False)
     detail = dict(source=seal,producer=review["build"],reader=verifier,cases=games,files=files,
+                  handoffs=write(output,"handoffs.json",audit),handoff_counts=audit["totals"],
                   totals=panels(observed),games=effects,
                   unit="observed_paid_action",causal_contribution=None,formal_acceptance=False)
     print(write(output,"whole.json",detail),len(games),len(observed))
