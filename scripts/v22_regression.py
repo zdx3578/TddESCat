@@ -292,7 +292,7 @@ class Checks:
             ("v22_whole_role",), ("v22_command_regions",), ("v22_context_regions",), ("v22_region_feedback",),
             ("v22_generated_objects",), ("v22_generated_route_audit",), ("v22_step_followup",),
             ("v22_dependency_impact",), ("v22_control_risk_admission",),
-            ("v22_fibre_policy",), ("v22_generated_value",), ("v22_ranking_attempts",),
+            ("v22_fibre_policy",), ("v22_generated_value",), ("v22_ranking_attempts",), ("v22_decision_json",),
             ("v22_step_review",), ("v22_unified_search",), ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_phase_availability",),

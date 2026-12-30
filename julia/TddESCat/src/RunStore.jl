@@ -90,9 +90,11 @@ function atomic_write(path, bytes)
     end
 end
 
-function atomic_json(path, value; digest=false)
+atomic_json(path, value; digest=false) = write_json_atomically(JSON.json,path,value,digest)
+
+function write_json_atomically(writer, path, value, digest)
     return atomic_write(path) do io
-        JSON.json(io, value)
+        writer(io, value)
         write(io, UInt8('\n'))
         digest || return nothing
         flush(io)
@@ -262,7 +264,7 @@ function write_effect_question_decision(path,record,storage)
             write(io,UInt8(','))
             JSON.json(io,key)
             write(io,UInt8(':'))
-            JSON.json(io,value)
+            DecisionJSON.write_field(io,value)
         end
         write(io,"}\n")
         flush(io)
@@ -310,6 +312,7 @@ end
 
 include("QueryBranchStorage.jl")
 include("RankingAttemptStorage.jl")
+include("DecisionJSON.jl")
 
 function write_public_decision(store, filename, record)
     path = store_path(store, "decisions", filename)
@@ -328,7 +331,7 @@ function write_public_decision(store, filename, record)
         delete!(saved, "effect_declarations")
         saved["effect_declarations_storage"] = (;codec, count=length(declarations), chunks)
     end
-    return isnothing(question_lists) ? atomic_json(path,saved;digest=true) :
+    return isnothing(question_lists) ? write_json_atomically(DecisionJSON.writer(saved),path,saved,true) :
         write_effect_question_decision(path,saved,question_lists)
 end
 
