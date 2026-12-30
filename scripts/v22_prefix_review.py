@@ -14,7 +14,7 @@ from scripts.v22_health import identity, require
 from scripts.v22_health_catalog import coverage
 from scripts.v22_health_review import Review
 from scripts.v22_live_health import root_for
-from scripts.v22_phase_contract import producer_contract, producer_projection, supervision
+from scripts.v22_phase_contract import producer_availability, producer_contract, producer_projection, supervision
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_receipts import Receipts
 from scripts.v22_settled_effects import checked_sections
@@ -51,7 +51,7 @@ def boundary(public, through):
     return None, dict(available=paid, event=None, missing=["receipt"])
 
 
-def review_prefix(public, through, *, strict_regions=None, strict_projection=None):
+def review_prefix(public, through, *, strict_regions=None, strict_projection=None, strict_availability=None):
     cut, waiting = boundary(public, through)
     report = dict(partial=True, formal=False, requested=through)
     if waiting:
@@ -60,11 +60,14 @@ def review_prefix(public, through, *, strict_regions=None, strict_projection=Non
     producer = supervision(public)
     original = producer_contract(producer)
     projected = producer_projection(producer)
+    available = producer_availability(producer)
+    require(strict_availability is None or strict_availability is available,
+            "prefix availability does not match the build")
     require(strict_projection is None or strict_projection is projected, "prefix projection does not match the build")
     require(strict_regions is None or strict_regions is original, "prefix reader contract does not match the build")
     pinned = identity(producer["learning_build"])
     ledger = Receipts(ProjectionLedger(public, True), native=True, authority=AuthorityAudit(public),
-                      strict_regions=original, strict_projection=projected)
+                      strict_regions=original, strict_projection=projected, strict_availability=available)
     review = Review(public, 5)
     require(review.evidence.enabled, "missing native evidence contract")
     alerts = []

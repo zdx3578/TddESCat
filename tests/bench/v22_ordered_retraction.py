@@ -73,6 +73,7 @@ def run_case(directory, game, output):
     frozen = json.loads((directory/"frozen.json").read_bytes())
     verify_version(frozen, True)
     verify_version(frozen, True, field="phase_projection_version")
+    verify_version(frozen, True, field="phase_availability_version")
     report = json.loads((directory/"report.json").read_bytes())
     pins = {p: file_digest(p) for p in (directory/"frozen.json", directory/"review.jsonl.gz",
                                        directory/"report.json", directory/"lineages.json")}

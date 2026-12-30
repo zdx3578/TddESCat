@@ -137,9 +137,10 @@ def audit(path, *, producer=None):
     # The original compact diagnostic streams carried no build attestation.
     # They remain confined to their pre-projection scope. They cannot credit
     # newer clients. Current evidence needs an independently pinned build.
-    from scripts.v22_phase_contract import contract_at, projection_at
+    from scripts.v22_phase_contract import availability_at, contract_at, projection_at
     regions = True if producer is None else contract_at(producer)
     projected = False if producer is None else projection_at(producer)
+    available = False if producer is None else availability_at(producer)
     records, totals, cases, proposals = {}, {}, [], []
     previous = prior = current = None
     with gzip.open(path) as stream:
@@ -152,7 +153,8 @@ def audit(path, *, producer=None):
                 history, ledger, counts = [], {}, Counter()
                 records[game], totals[game], current = history, counts, game
                 prefix = digest([game])
-                m2 = GeneratedReadAudit(strict_regions=regions, strict_projection=projected)
+                m2 = GeneratedReadAudit(strict_regions=regions, strict_projection=projected,
+                                        strict_availability=available)
                 m3 = RouteReview()
             else:
                 require(current == game and len(history) == step and data["guid"] == prior["guid"],

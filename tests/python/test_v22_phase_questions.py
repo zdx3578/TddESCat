@@ -70,6 +70,7 @@ class PhaseQuestions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("scripts.v22_phase_trials.versions", return_value={}), \
                 patch("scripts.v22_phase_trials.action_category_identity", return_value={}), \
                 patch("scripts.v22_phase_trials.contract_at", return_value=True), \
+                patch("scripts.v22_phase_trials.availability_at", return_value=False), \
                 patch("scripts.v22_phase_trials.projection_at", return_value=False) as project:
             path = Path(folder)/"intent.json"
             path.write_text(json.dumps(seed))

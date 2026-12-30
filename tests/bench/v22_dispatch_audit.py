@@ -161,8 +161,8 @@ def entries(rows):
 
 
 class Deliveries:
-    def __init__(self, regions, projected):
-        self.reads = GeneratedReadAudit(strict_regions=regions, strict_projection=projected)
+    def __init__(self, regions, projected, available=True):
+        self.reads = GeneratedReadAudit(strict_regions=regions, strict_projection=projected, strict_availability=available)
         self.routes = RouteReview()
         self.schedule = {}
         self.events = {}

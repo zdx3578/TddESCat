@@ -50,9 +50,10 @@ def original(public, game, *, controls=False):
     from scripts.v22_generated_methods import MethodReview, review_method_payment
     from scripts.v22_generated_reads import GeneratedReadAudit
     rows = timeline(public, game)
-    from scripts.v22_phase_contract import public_contracts
-    strict, projected = public_contracts(public)
-    methods, readers, finite = MethodReview(), GeneratedReadAudit(strict_regions=strict, strict_projection=projected), FiniteAudit()
+    from scripts.v22_phase_contract import public_reader_contracts
+    strict, projected, available = public_reader_contracts(public)
+    methods, finite = MethodReview(), FiniteAudit()
+    readers = GeneratedReadAudit(strict_regions=strict, strict_projection=projected, strict_availability=available)
     witnesses, known, groups = [], [], {}
     if controls:
         from tests.bench.v22_method_chains import History

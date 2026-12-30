@@ -327,7 +327,8 @@ def position_feedback(result, prior, previous, action, observed):
 
 
 class Receipts:
-    def __init__(self, projections=None, *, native=False, authority=None, strict_regions=True, strict_projection=True):
+    def __init__(self, projections=None, *, native=False, authority=None, strict_regions=True, strict_projection=True,
+                 strict_availability=True):
         self.authority = authority
         self.native = native
         self.projections = projections
@@ -338,7 +339,8 @@ class Receipts:
         self.uses = []
         self.history = {}
         self.position_events = {}
-        self.generated_reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection)
+        self.generated_reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection,
+                                                   strict_availability=strict_availability)
         self.finite = FiniteAudit()
         self.route_review = RouteReview()
         self.previous = None
@@ -572,12 +574,14 @@ def receipt_evidence(directory):
 
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
-            health_review=None, review_times=None, strict_regions=True, strict_projection=True):
+            health_review=None, review_times=None, strict_regions=True, strict_projection=True,
+            strict_availability=True):
     directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
     authority = AuthorityAudit(public) if require_native else None
     ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority,
-                      strict_regions=strict_regions, strict_projection=strict_projection)
+                      strict_regions=strict_regions, strict_projection=strict_projection,
+                      strict_availability=strict_availability)
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
         if health_review is not None:

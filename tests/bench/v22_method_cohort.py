@@ -22,9 +22,10 @@ def recheck_methods(public, directory, receipt):
     require(session.get("common_action_version") == receipt["protocol"] >= 57 and not session["frozen"],
             "unsigned method session")
     review = MethodReview()
-    from scripts.v22_phase_contract import public_contracts
-    strict, projected = public_contracts(public)
-    reads, finite, routes = GeneratedReadAudit(strict_regions=strict, strict_projection=projected), FiniteAudit(), RouteReview()
+    from scripts.v22_phase_contract import public_reader_contracts
+    strict, projected, available = public_reader_contracts(public)
+    reads = GeneratedReadAudit(strict_regions=strict, strict_projection=projected, strict_availability=available)
+    finite, routes = FiniteAudit(), RouteReview()
     cases, prior, previous = [], None, None
     prefix = digest([receipt["game"]])
     for path in ordered_event_paths(public):

@@ -13,7 +13,7 @@ from scripts.v21_collect import save
 from scripts.v22_finite_capabilities import DOMAIN, FiniteAudit, pattern, surface
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_operational import action, digest, require
-from scripts.v22_phase_contract import public_contracts, supervision
+from scripts.v22_phase_contract import public_reader_contracts, supervision
 from tests.bench.v21_common_online import audit, classify
 
 
@@ -60,8 +60,8 @@ def counters(rows, known):
 
 def extract(public, traces=None):
     producer = supervision(public)["implementation_commit"]
-    strict, projected = public_contracts(public, producer)
-    reads = GeneratedReadAudit(strict_regions=strict, strict_projection=projected)
+    strict, projected, available = public_reader_contracts(public, producer)
+    reads = GeneratedReadAudit(strict_regions=strict, strict_projection=projected, strict_availability=available)
     ledger = FiniteAudit()
     stages = Counter()
     requests, results = [], []

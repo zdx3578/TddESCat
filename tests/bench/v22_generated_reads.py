@@ -100,7 +100,7 @@ def windows(rows):
                    generated_reads=counts)
 
 
-def replay(info, folder, out, *, strict_regions=True, strict_projection=True):
+def replay(info, folder, out, *, strict_regions=True, strict_projection=True, strict_availability=True):
     source = SOURCE/info["source"]
     require(source.parent == SOURCE and source.is_file() and not source.is_symlink() and
             checksum(source) == info["digest"], "detached public archive")
@@ -114,7 +114,9 @@ def replay(info, folder, out, *, strict_regions=True, strict_projection=True):
     from scripts.v22_phase_contract import verify_version
     verify_version(info, strict_regions, field="phase_version")
     verify_version(info, strict_projection, field="phase_projection_version")
-    verifier = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection)
+    verify_version(info, strict_availability, field="phase_availability_version")
+    verifier = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection,
+                                  strict_availability=strict_availability)
     clock = perf_counter_ns()
     with gzip.open(source, "rb") as archive, gzip.open(trace, "rb") as tickets:
         for raw in archive:
@@ -162,14 +164,16 @@ def replay(info, folder, out, *, strict_regions=True, strict_projection=True):
 
 
 def run(manifest, out, *, producer=None):
-    from scripts.v22_phase_contract import contract_at, projection_at
+    from scripts.v22_phase_contract import availability_at, contract_at, projection_at
     strict = True if producer is None else contract_at(producer)
     projected = True if producer is None else projection_at(producer)
+    available = True if producer is None else availability_at(producer)
     records = json.loads(manifest.read_bytes())["results"]
     require(records and len({r["source"] for r in records}) == len(records), "empty or repeated archive")
     totals = Counter()
     for info in records:
-        row = replay(info, manifest.parent, out, strict_regions=strict, strict_projection=projected)
+        row = replay(info, manifest.parent, out, strict_regions=strict, strict_projection=projected,
+                     strict_availability=available)
         totals.update(row["counts"])
         print(json.dumps(dict(game=row["game"], actions=row["actions"], elapsed_ns=row["elapsed_ns"],
                               commitments=row["commitments"])), flush=True)

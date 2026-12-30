@@ -40,7 +40,9 @@ class OriginTests(TestCase):
                     standalone_regions(root, source)
             old_region = "6adb69a229c530a415ed15ce7da4c92a3c1b112d", file_digest(summary)
             self.assertTrue(standalone_regions(root, old_region))
+            old_projection = "dedf85c4ae53b80475d1b4fb1290bbe374d41a76", file_digest(summary)
+            self.assertTrue(standalone_regions(root, old_projection))
             with (patch("scripts.v22_phase_contract.contract_at", return_value=True),
-                  patch("scripts.v22_phase_contract.projection_at", return_value=True)):
+                  patch("scripts.v22_phase_contract.availability_at", return_value=True)):
                 with self.assertRaisesRegex(ValueError, "legacy"):
                     standalone_regions(root, (source[0], file_digest(summary)))
