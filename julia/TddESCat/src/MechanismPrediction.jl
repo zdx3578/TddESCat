@@ -234,6 +234,7 @@ end
 EffectDefinitionPass() = EffectDefinitionPass(Dict{ScalarEffectExpression,EffectExpressionEncoding}(),
     Dict{Tuple{String,String},EffectDefinitionBucket}())
 
+include("RankingAttempts.jl")
 include("CountPlan.jl")
 
 mutable struct EffectDefinitionMemo
@@ -832,6 +833,18 @@ struct EffectFeedbackDomain{D}
     end
 end
 
+# Binding failures cannot emit, retire or defer a declaration. Check the
+# same precondition before opening an otherwise empty query in a ranking.
+function eligible_effect_binding(active,selected)
+    parts=selected.fragments
+    reason=selected.reason
+    joint=reason=="competing_joint_outputs"
+    (active.condition.feasible || joint) && length(parts)==length(active.rule.effects) &&
+        (joint || reason in ("joint_role_placement","incomplete_effect_binding","unresolved_joint_output") ||
+         (reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown",
+            "competing_measurement_successors","measurement_interaction_unproved") && !any(isnothing,parts)))
+end
+
 # Each declaration owns one effect query. A sufficient rule with a false guard
 # abstains, while a total rule with the same guard predicts absence of this effect.
 function frozen_effect_queries(active,selected,frame,history,context,prior;source,transients,components=nothing,
@@ -844,13 +857,11 @@ function frozen_effect_queries(active,selected,frame,history,context,prior;sourc
     feedback_definitions=prior isa EffectFeedbackDomain ? prior.definitions : nothing
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
-    (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
+    eligible_effect_binding(active,selected) || return NamedTuple[]
     separate = selected.reason=="joint_role_placement"
     local_ports=separate ? separated_motion_ports(rule,parts,frame,origin,action) : nothing
     separate && !any(local_ports) && return NamedTuple[]
     partial = separate || selected.reason in ("incomplete_effect_binding","unresolved_joint_output")
-    joint || partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
-        "learned_condition_unknown","competing_measurement_successors","measurement_interaction_unproved")) || return NamedTuple[]
     default = default_effect_port(rule.effects)
     local_slices() = [independent_effect_slice(rule,slot,origin,source_frame) for slot in eachindex(parts)]
     need_slices = partial || length(parts)>1
@@ -1239,7 +1250,7 @@ end
 # The group exists even when every qualification was withdrawn. Protection
 # is an attribute of a tried key, never a fourth disposition.
 activation_counts(a)=isnothing(a) ? (0,0) : (a.dormant,a.protected)
-function record_attempt!(groups,version,claims,retired,activation,start,attempted;demand=nothing)
+function record_attempt!(groups,version,claims,retired,activation,start,attempted;demand=nothing,slot=nothing)
     dormant,protected=activation_counts(activation) .- start
     active=length(claims)
     withdrawn=length(retired)
@@ -1247,7 +1258,7 @@ function record_attempt!(groups,version,claims,retired,activation,start,attempte
     aliases=claims isa ProjectedClaims ? active-length(claims.bodies) : 0
     attempted==active+withdrawn+dormant || error("Unaccounted logical declaration")
     row=(;version,attempted,active,withdrawn,dormant,protected,programs,aliases)
-    push!(groups,isnothing(demand) ? row : merge(row,(demand=demand[],)))
+    save_attempt!(groups,slot,isnothing(demand) ? row : merge(row,(demand=demand[],)))
 end
 
 function record_disputed_claims!(domains,claims)
@@ -1298,12 +1309,12 @@ function ranking_disagreement(forecasts;work=nothing,action=nothing,activation=n
             report=merge(report,(projection=merge(summary,(bodies=total-summary.aliases,)),))
         end
         if !isnothing(attempts)
-            sum(g->g.active,attempts;init=0)==total || error("Live forecasts changed group")
+            sum(g->g.active,recorded_attempts(attempts);init=0)==total || error("Live forecasts changed group")
             report=merge(report,(;attempts))
         end
         if !isnothing(activation)
             a=activation
-            withdrawn=isnothing(attempts) ? 0 : sum(g->g.withdrawn,attempts;init=0)
+            withdrawn=isnothing(attempts) ? 0 : sum(g->g.withdrawn,recorded_attempts(attempts);init=0)
             record=(;a.version,a.ports,a.candidates,a.protected,a.dormant,before_filter=total+a.dormant+withdrawn)
             a.version>=2 && (record=merge(record,(;a.mixed,a.prefiltered)))
             report=merge(report,(meter_activation=record,))
@@ -2020,6 +2031,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     prior_feedback=scalar_work_version==2 ? EffectFeedbackDomain(knowledge.query_feedback) : knowledge.query_feedback
     feedback_digests=meter_activation>=2 ? covered_feedback_digests(knowledge.query_feedback,effect_definition_memo()) : nothing
+    attempt_columns=Dict{Int,Vector{String}}()
     function project_action(action,numeric_cache=nothing,shared_work=nothing,required=false,
                              guard_components=frame_regions,identity_table=nothing,diagrams=nothing,
                              relation_leaves=relation_leaf_cache(),name_reader=nothing)
@@ -2045,12 +2057,16 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
         activation=nothing
-        ledger=meter_activation==3 && !isnothing(shared_work) ? NamedTuple[] : nothing
+        ledger=if meter_activation==3 && !isnothing(shared_work)
+            action["id"]==6 && !required && !isempty(models) ?
+                ranking_attempts(attempt_columns,6,length(models),COUNT_BRANCH_DEMAND[]) : NamedTuple[]
+        end
+        unbound=0
         guard_work=COUNT_GUARD_PLAN[] && !isnothing(ledger) ? CountGuardWork() : nothing
         can_activate=meter_activation!=0 && !isnothing(shared_work) && isempty(pending_choices) && !isempty(meters)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
             role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
-        for model in models
+        for (model_slot,model) in enumerate(models)
             if !isnothing(identity_table) && !haskey(versions,model.rule.id)
                 versions[model.rule.id],digests[model.rule.id]=
                     mechanism_names!(identity_table,knowledge,model;mode=identity_mode,reader=name_reader)
@@ -2078,47 +2094,58 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                     joint_frame_ref[],action,values.groups)
             end
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
-            retired = NamedTuple[]
             if can_activate && isnothing(activation) && !isempty(shared_work.projections)
                 activation=action_meter_activation(models,shared_work,values.frame,values.groups,meters,Int(meter_activation),feedback_digests)
                 can_activate=false
             end
-            start=activation_counts(activation)
-            attempted=isnothing(ledger) ? nothing : Ref(0)
-            count_bases=COUNT_EXPRESSION_READS[] ? NamedTuple[] : nothing
-            demand=COUNT_BRANCH_DEMAND[] && !isnothing(ledger) ? Ref{Any}(nothing) : nothing
-            claims = frozen_effect_queries(model,selected,values.frame,history,context,prior_feedback;count_bases,
-                source=guard_source,transients,components=guard_components,
-                origin=get(knowledge.observations,model.rule.training_event,nothing),
-                source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
-                version=version(model,name_reader),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
-                typed_control_sources=!isnothing(confirmation_groups),prediction_training,
-                project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work,required)
-            isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand)
-            if !isnothing(qualified_state_history)
-                with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
-                claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :
-                    with_history.(claims)
-                retired = [merge(r,(;query=with_history(r.query))) for r in retired]
+            # A failed binding cannot declare a claim or owe a recheck.
+            # Keep its public source for the independent proof and veto.
+            if ledger isa RankingAttempts
+                bind_attempt!(ledger,model_slot,version(model,name_reader))
             end
-            if !isempty(recheck_scopes)
-                relevant=any(q->effect_read_scope(q) in recheck_scopes,comparison_bodies(claims)) ? claims : ()
-                for q in Iterators.flatten((relevant,(r.query for r in retired)))
-                    effect_read_scope(q) in recheck_scopes || continue
-                    if !isnothing(q.numeric_scope)
-                        numeric=numeric_read_contract(model.rule.effects[q.port],selected.fragments[q.port];
-                            value_only=hasproperty(q,:open_owner))
-                        q=merge(q,(candidate_numeric=numeric,))
+            if ledger isa RankingAttempts && !eligible_effect_binding(model,selected)
+                unbound+=1
+                claims=retired=()
+                count_bases=nothing
+            else
+                retired=NamedTuple[]
+                start=activation_counts(activation)
+                attempted=isnothing(ledger) ? nothing : Ref(0)
+                count_bases=COUNT_EXPRESSION_READS[] ? NamedTuple[] : nothing
+                demand=COUNT_BRANCH_DEMAND[] && !isnothing(ledger) ? Ref{Any}(nothing) : nothing
+                claims = frozen_effect_queries(model,selected,values.frame,history,context,prior_feedback;count_bases,
+                    source=guard_source,transients,components=guard_components,
+                    origin=get(knowledge.observations,model.rule.training_event,nothing),
+                    source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
+                    version=version(model,name_reader),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
+                    typed_control_sources=!isnothing(confirmation_groups),prediction_training,
+                    project_declarations=scalar_work_version==2,activation,attempted,demand,guard_work,required)
+                isnothing(ledger) || record_attempt!(ledger,version(model),claims,retired,activation,start,attempted[];demand,slot=model_slot)
+                if !isnothing(qualified_state_history)
+                    with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
+                    claims = claims isa ProjectedClaims ? add_history_reads!(claims,qualified_state_history.reads) :
+                        with_history.(claims)
+                    retired = [merge(r,(;query=with_history(r.query))) for r in retired]
+                end
+                if !isempty(recheck_scopes)
+                    relevant=any(q->effect_read_scope(q) in recheck_scopes,comparison_bodies(claims)) ? claims : ()
+                    for q in Iterators.flatten((relevant,(r.query for r in retired)))
+                        effect_read_scope(q) in recheck_scopes || continue
+                        if !isnothing(q.numeric_scope)
+                            numeric=numeric_read_contract(model.rule.effects[q.port],selected.fragments[q.port];
+                                value_only=hasproperty(q,:open_owner))
+                            q=merge(q,(candidate_numeric=numeric,))
+                        end
+                        push!(rechecked_queries,q)
                     end
-                    push!(rechecked_queries,q)
                 end
-            end
-            if !isempty(claims)
-                forecast_choice=(model=model.rule,fragments=selected.fragments)
-                if !isnothing(count_bases) && !isempty(count_bases)
-                    forecast_choice=merge(forecast_choice,(;count_bases))
+                if !isempty(claims)
+                    forecast_choice=(model=model.rule,fragments=selected.fragments)
+                    if !isnothing(count_bases) && !isempty(count_bases)
+                        forecast_choice=merge(forecast_choice,(;count_bases))
+                    end
+                    push!(forecasts,(choice=forecast_choice,claims,qualification=selected.reason))
                 end
-                push!(forecasts,(choice=forecast_choice,claims,qualification=selected.reason))
             end
             if selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown")
                 for atom in ranking_relation_leaves!(relation_leaves,model.condition.atoms)
@@ -2128,6 +2155,11 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             end
             push!(reasons,selected.reason)
             push!(sources,(;model,selected,claims,retired,count_bases))
+        end
+        if ledger isa RankingAttempts
+            count_work!("ranking_attempt_candidates",length(ledger))
+            count_work!("ranking_attempt_unbound",unbound)
+            count_work!("ranking_attempt_records",length(ledger.rows))
         end
         proof_codes=public_proof_demand(sources,get(licenses,action["id"],()),action["id"],composing,diagrams)
         obligations=NamedTuple[]

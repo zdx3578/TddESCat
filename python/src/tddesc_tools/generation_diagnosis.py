@@ -163,7 +163,8 @@ def decision_demand(decision):
     from scripts.v18_scalar_work import action_key, checked_attempts
 
     recovery_version = count_recovery_version(decision)
-    votes = list(decision["scalar_work"]["competition"])
+    from scripts.v22_ranking_attempts import expand_ranking_attempts
+    votes = list(expand_ranking_attempts(decision)["scalar_work"]["competition"])
     if decision.get("scalar_supplement"):
         votes.extend(decision["scalar_supplement"]["work"]["competition"])
     selected = action_key(decision["action"])

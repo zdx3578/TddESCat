@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from scripts.v22_ranking_attempts import expand_ranking_attempts
 from scripts.v19_execution import checkpoint_timings, read_execution
 from tddesc_tools.resource_watch import checkpoint_reviews
 from tddesc_tools.review_catalog import ReviewCatalog
@@ -525,7 +526,7 @@ def cost_row(public, row, *, groups=None, predecessors=None):
     evidence = row["evidence"]
     name = row["command"] + ".json"
     raw = verified_bytes(public, Path("decisions") / name, evidence["decision_sha256"])
-    decision = json.loads(raw)
+    decision = expand_ranking_attempts(json.loads(raw))
     check = verified_bytes(public, Path("checks") / name, evidence["check_sha256"])
     size = len(check)
     check = expand_effect_verdicts(json.loads(check), effect_declaration_rows(public, decision, verdict_only=True), evidence["decision_sha256"])
@@ -572,7 +573,7 @@ def ranking_profile(public, progress, actions):
     for step, row in enumerate(actions, 1):
         evidence = row["evidence"]
         name = row["command"] + ".json"
-        decision = json.loads(verified_bytes(public, Path("decisions") / name, evidence["decision_sha256"]))
+        decision = expand_ranking_attempts(json.loads(verified_bytes(public, Path("decisions") / name, evidence["decision_sha256"])))
         work = decision["scalar_work"]
         if (work["before"] != row["before"] or decision["action"] != evidence["action"] or
                 decision["command_id"] != row["command"]):

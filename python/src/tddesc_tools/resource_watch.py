@@ -198,7 +198,8 @@ def program_metrics(decision):
     """Count program uses per proposal, never distinct definitions or control grants."""
     action = decision["action"]
     selected = (action["id"], action.get("x", -1), action.get("y", -1))
-    stages = [decision["scalar_work"]]
+    from scripts.v22_ranking_attempts import expand_ranking_attempts
+    stages = [expand_ranking_attempts(decision)["scalar_work"]]
     if decision.get("scalar_supplement"):
         stages.append(decision["scalar_supplement"]["work"])
     matches = live = chosen = transferred = chosen_transfers = 0

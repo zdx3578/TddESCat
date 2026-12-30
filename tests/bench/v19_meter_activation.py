@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
+from scripts.v22_ranking_attempts import expand_ranking_attempts
 from scripts.v14_public_prefix import effect_declaration_rows, live_cognitive_progress, public_blob
 from scripts.v18_numeric_dispatch import DispatchGraph
 from scripts.v18_scalar_work import action_key
@@ -159,7 +160,7 @@ def audit(public):
             predecessors.clear()
         evidence = row["evidence"]
         raw = verified_bytes(public, Path("decisions") / (row["command"] + ".json"), evidence["decision_sha256"])
-        decision = json.loads(raw)
+        decision = expand_ranking_attempts(json.loads(raw))
         work = (decision.get("scalar_supplement") or {}).get("work", decision["scalar_work"])
         votes = [v for v in work["competition"] if tuple(v["action"]) == action_key(evidence["action"])]
         require(len(votes) == 1, "No unique selected candidate")

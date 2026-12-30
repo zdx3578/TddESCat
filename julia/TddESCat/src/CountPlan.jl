@@ -250,7 +250,7 @@ function settle_computation_plan!(decision)
     probes=paired && isnothing(prior) ? (inputs=Dict{String,NamedTuple}(),readers=NamedTuple[]) : nothing
     first_deviation=nothing
     for (stage,work) in enumerate(stages), (vote_id,vote) in pairs(work.competition),
-        (attempt,group) in pairs(get(vote,:attempts,()))
+        (attempt,group) in recorded_attempt_pairs(get(vote,:attempts,()))
         demand=group.demand
         isnothing(demand) && continue
         physical=demand.physical
@@ -314,7 +314,7 @@ function count_observations(decision)
     supplement=get(decision,"scalar_supplement",nothing)
     stages=isnothing(supplement) ? (decision["scalar_work"],) : (decision["scalar_work"],supplement.work)
     rows=NamedTuple[]
-    for stage in stages, vote in stage.competition, group in get(vote,:attempts,())
+    for stage in stages, vote in stage.competition, group in recorded_attempts(get(vote,:attempts,()))
         d=group.demand
         (isnothing(d) || isnothing(d.physical)) && continue
         plan=d.physical

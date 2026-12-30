@@ -743,7 +743,8 @@ def expand_query_branches(record):
 
 
 def expand_effect_question_lists(public, record):
-    return _expand_question_lists(public, expand_query_branches(record))
+    from scripts.v22_ranking_attempts import expand_ranking_attempts
+    return _expand_question_lists(public, expand_query_branches(expand_ranking_attempts(record)))
 
 
 def _expand_question_lists(public, record):
@@ -797,6 +798,9 @@ def public_decision_matches(public, contents, decision):
         record = expand_query_branches(record)
     if "effect_question_storage" not in decision:
         record = _expand_question_lists(public, record)
+    if "attempt_storage" not in (decision.get("scalar_work") or {}):
+        from scripts.v22_ranking_attempts import expand_ranking_attempts
+        record = expand_ranking_attempts(record)
     storage = effect_declarations_storage(record)
     if storage is None or "effect_declarations_storage" in decision:
         return record == decision
