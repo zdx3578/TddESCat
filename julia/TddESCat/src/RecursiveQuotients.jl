@@ -15,6 +15,7 @@ struct QuotientRule
     kinds::Vector{Int}
 end
 
+include("QuotientBlocks.jl")
 include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
 include("RoleBindings.jl")
@@ -25,7 +26,7 @@ include("RoleProposals.jl")
 mutable struct QuotientLearning
     worker::ActionKernel
     samples::Dict{QuotientScope,Vector{QuotientSample}}
-    rules::Dict{QuotientScope,Vector{QuotientRule}}
+    rules::Dict{QuotientScope,QuotientBank}
     trials::Dict{Any,Tuple{Int,Int}}
     predictions::Dict{Command,NamedTuple}
     counts::Dict{Symbol,Int}
@@ -34,7 +35,7 @@ mutable struct QuotientLearning
 end
 QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict(),MemberQuotients(),ResponseIndex())
 function count_quotient!(learning,name,amount=1)
-    learning.counts[name]=get(learning.counts,name,0)+amount
+    learning.counts[name]=Base.checked_add(get(learning.counts,name,0),amount)
 end
 
 function relative_quotient_answer(sample,reference)
@@ -78,8 +79,6 @@ function quotient_roots(search)
     end
     active
 end
-
-const QuotientOption=Tuple{Int,Int,QuotientAxis}
 
 # Version 2 of the family reply gives direct numerical edges in parent-first
 # order. A column may be shared across families, the set of executable
@@ -211,12 +210,15 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
     cursor,attach=fit ? quotient_paths!(learning,roots,columns,ids,data) : (7,identity)
     steps=QuotientSteps()
     minima=Set(Tuple(ids[axes[first(alias)].column] for alias in seed.aliases) for seed in search.solutions)
+    images=Set{Tuple{Tuple,Tuple}}()
+    ranks=Dict{Tuple{Int,Int},Int}()
     for _ in 1:blocks
         width=data[cursor]
         cursor+=1
         0<=width<=length(axes) || error("Invalid quotient width")
         product=Vector{QuotientOption}[]
         base=Int[]
+        targets=Int[]
         for _ in 1:width
             count=data[cursor]
             cursor+=1
@@ -228,6 +230,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
                 cursor+=3
                 1<=i<=length(roots) && 1<=j<=length(roots[i]) && 1<=rank<=length(roots[i]) ||
                     error("Unknown quotient program")
+                get!(ranks,(i,rank),j)==j || error("Ambiguous quotient rank")
                 a,b=first(roots[i]).column,roots[i][j].column
                 if isempty(options)
                     origin,target=ids[a],ids[b]
@@ -238,9 +241,13 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
             end
             allunique(options) || error("Repeated quotient program")
             push!(base,origin)
+            push!(targets,target)
             push!(product,QuotientOption[(i,rank,roots[i][j]) for (i,j,rank) in options])
         end
         Tuple(base) in minima || error("Unknown quotient ancestor")
+        # The native walk visits (minimum, image) once. With an injective
+        # rank per root, separate blocks cannot yield the same recipe.
+        in!((Tuple(base),Tuple(targets)),images) && error("Repeated quotient block")
         emit(product,attach)
     end
     cursor==length(data)+1 || error("Broken quotient frontier")
@@ -251,17 +258,14 @@ end
 # partition. Establish the joint image once, before the alias product.
 # Even with a shared diagram, keep all program definitions, order,
 # evidence and trial identities distinct.
-function quotient_frontier!(learning,axes,alternatives,answers,search,active=quotient_roots(search);fit=false)
-    order=Tuple{Vector{Int},Vector{Int}}[]
-    solutions=Vector{QuotientAxis}[]
-    diagrams=QuotientProof[]
+function quotient_blocks!(emit,learning,axes,alternatives,answers,search,active;fit)
     proofs=Dict{Vector{Int},QuotientProof}()
     quotient_products!(learning,axes,alternatives,answers,search,active;fit) do product,attach
         if fit
             n=length(answers)
             joint=joint_column((first(options)[3].column for options in product),n)
             count_quotient!(learning,:joint_blocks)
-            size=prod(length,product;init=1)
+            size=product_count(product)
             if maximum(joint)==n
                 # No support can reach two observations for any alias.
                 count_quotient!(learning,:unsupported_programs,size)
@@ -280,6 +284,16 @@ function quotient_frontier!(learning,axes,alternatives,answers,search,active=quo
                 end
             end
         end
+        emit(product,fit ? proof : nothing)
+    end
+end
+
+# Explicit traversal for consumers requesting the entire finite frontier.
+function quotient_frontier!(learning,axes,alternatives,answers,search,active=quotient_roots(search);fit=false)
+    order=Tuple{Vector{Int},Vector{Int}}[]
+    solutions=Vector{QuotientAxis}[]
+    diagrams=QuotientProof[]
+    quotient_blocks!(learning,axes,alternatives,answers,search,active;fit) do product,proof
         for recipe in Iterators.product(product...)
             choices=sort!(collect(QuotientOption,recipe);by=first)
             push!(order,([a[1] for a in choices],[a[2] for a in choices]))
@@ -348,7 +362,7 @@ function fit_quotient!(learning,samples,reference,rules)
     for k in (:columns,:unique_columns,:queued,:pruned,:nodes,:asks,:constructed,:tested,:transmitted,:delta)
         count_quotient!(learning,Symbol("search_",k),getproperty(search,k))
     end
-    nmin=sum((prod(length,s.aliases;init=1) for s in search.solutions);init=0)
+    nmin=foldl(Base.checked_add,(product_count(s.aliases) for s in search.solutions);init=0)
     count_quotient!(learning,:minimal_readings,nmin)
     nmin>1 && count_quotient!(learning,:antichains)
     # Constructors are lazy in the native minimum. Preserve all aliases
@@ -363,9 +377,22 @@ function fit_quotient!(learning,samples,reference,rules)
         alternatives[index]=children
         is_invented_read(axis) && count_quotient!(learning,:invented_coarsenings,length(children))
     end
-    solutions=quotient_frontier!(learning,axes,alternatives,answers,search,active;fit=true)
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]
+    if rules isa QuotientCatalog
+        quotient_blocks!(learning,axes,alternatives,answers,search,active;fit=true) do choices,proof
+            keep_quotient_block!(rules,reference,choices,proof,representatives,unresolved,dependencies,kinds)
+            logical=product_count(choices)
+            count_quotient!(learning,:retained_blocks)
+            count_quotient!(learning,:retained_options,sum(length,choices;init=0))
+            count_quotient!(learning,:operator_fits,logical)
+            invented=count_including(choices,is_invented_read)
+            invented>0 && count_quotient!(learning,:invented_fits,invented)
+            length(primary)-length(choices)>=2 && count_quotient!(learning,:recursive_fits,logical)
+        end
+        return
+    end
+    solutions=quotient_frontier!(learning,axes,alternatives,answers,search,active;fit=true)
     for (selection,proof) in solutions
         push!(rules,QuotientRule(reference,selection,proof,representatives,unresolved,dependencies,kinds))
         count_quotient!(learning,:operator_fits)
@@ -465,6 +492,7 @@ end
 
 # A block of rules can share its input rows. Exact aliases of the
 # dependency vector are traversed once, including non-matching rules.
+read_quotient_sources!(reads,book::QuotientCatalog)=read_quotient_sources!(reads,book.blocks)
 function read_quotient_sources!(reads,rules)
     seen=Base.IdSet{Vector{String}}()
     for rule in rules
@@ -487,7 +515,7 @@ function quotient_forecast(memory,frame,command)
         if !isnothing(rules) && !isempty(rules)
             scan=QuotientBindingScan(input)
             read_quotient_sources!(reads,rules)
-            for rule in rules
+            for rule in bound_quotients(rules,scan,:endpoint)
                 candidate=instantiate_quotient(rule,scan)
                 isnothing(candidate) || push!(candidates,candidate)
             end
@@ -529,7 +557,7 @@ function learn_quotient!(memory,change,frame;menu=Int[],response_roots=String[],
         scope=quotient_scope(input)
         samples=get!(Vector{QuotientSample},learning.samples,scope)
         push!(samples,QuotientSample(input,copy(change.endpoint),change.before,change.event))
-        rules=QuotientRule[]
+        rules=QuotientCatalog()
         for reference in (:screen,:member,:click)
             reference===:member && !scope[1] && continue
             reference===:click && !scope[3] && continue

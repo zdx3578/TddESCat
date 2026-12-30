@@ -3,6 +3,7 @@ const T=TddESCat
 const Effects=T.AdjacentEffects
 const A=Effects
 include(joinpath(@__DIR__,"../bench/v22_test_kernel.jl"))
+include("v22_factored_quotients.jl")
 
 with_test_kernel(first(ARGS)) do worker
     @testset "从生效程序反查真商父边、别名、回执与联合分解" begin

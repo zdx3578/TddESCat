@@ -5,7 +5,7 @@ const MemberScope=Tuple{QuotientScope,Symbol,Int,Int}
 mutable struct MemberQuotients
     ports::Vector{EffectPort}
     samples::Dict{MemberScope,Vector{QuotientSample}}
-    rules::Dict{MemberScope,Vector{QuotientRule}}
+    rules::Dict{MemberScope,QuotientBank}
 end
 MemberQuotients()=MemberQuotients(EffectPort[],Dict(),Dict())
 
@@ -54,7 +54,7 @@ function learn_members!(learning,input,change,report)
             target=only(sample.endpoint)[4]
             0<=target<256
         end,rows) || continue
-        rules=QuotientRule[]
+        rules=QuotientCatalog()
         fit_quotient!(learning,rows,:port,rules)
         count_quotient!(learning,:member_fits,length(rules))
         learning.members.rules[scope]=rules
@@ -119,7 +119,7 @@ function member_predictions(learning,input,reads)
             relative=member_binding(scope,sites,input.command)
             read_quotient_sources!(reads,rules)
             isnothing(scan) && (scan=QuotientBindingScan(input))
-            for (ordinal,rule) in pairs(rules)
+            for rule in bound_quotients(rules,scan,:member)
                 binding=bind_quotient(rule,scan)
                 isnothing(binding) && continue
                 value=only(binding.answer)[4]
@@ -133,7 +133,7 @@ function member_predictions(learning,input,reads)
                 verified=successes>0 && failures==0
                 distinction=verified && scope[2]===:point ?
                     click_distinction(rule,binding,learning.members.samples[scope],observed,value;input) : nothing
-                push!(candidates,(;value,identity,sensitive,verified,distinction,ordinal,reading=binding.identity,sources=rule.dependencies,
+                push!(candidates,(;value,identity,sensitive,verified,distinction,rule,reading=binding.identity,sources=rule.dependencies,
                     invented=any(is_invented_read,rule.axes)))
             end
         end

@@ -70,7 +70,8 @@ function sample(variant,lines,round)
         GC.gc(true)
         obs=@timed run(Val(variant),worker,lines)
         reports,counts=obs.value
-        work=[pop!(counts,k,0) for k in (:joint_blocks,:unsupported_programs,:shared_programs)]
+        work=[pop!(counts,k,0) for k in (:joint_blocks,:unsupported_programs,:shared_programs,
+               :retained_blocks,:retained_options)]
         println(round," ",variant," ",length(reports)," ",obs.time," ",obs.bytes," ",
             counts[:operator_fits]," ",counts[:proof_diagrams]," ",join(work,' '))
         flush(stdout)

@@ -147,7 +147,7 @@ function quotient_click_candidates(memory,frame,attempts;permitted=nothing)
     isnothing(rules) && return result
     records=learning.members.samples[scope]
     profiles=NamedTuple[]
-    for rule in rules
+    for rule in confirmed_point_rules(rules,scope,learning.trials)
         any(axis->axis.program[1:2]==(:relative_cell,:click),rule.axes) || continue
         seen=Set{Tuple{Int,Int}}()
         for (index,group) in pairs(rule.proof.classes)
@@ -395,7 +395,7 @@ function paid_quotient_bindings(memory,forecast;diagrams=false)
         m=report.members[i]
         m.value>=0 || error("Conflicting member use")
         samples=diagrams ? memory.quotient.members.samples[m.scope] : nothing
-        items=((x.reading,x.sources,diagrams ? memory.quotient.members.rules[m.scope][x.ordinal] : nothing)
+        items=((x.reading,x.sources,diagrams ? x.rule : nothing)
                for x in m.candidates if x.verified)
         targets=Edit[(site...,m.observed,m.value) for site in m.sites]
         push!(groups,paid_quotient_group("member",m.scope,targets,items,samples))
