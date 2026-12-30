@@ -389,9 +389,10 @@ class CapabilityEvidence(unittest.TestCase):
     def test_public_reader_requires_every_raw_ledger(self):
         from unittest.mock import patch
         from scripts.v22_receipts import receipt_evidence
-        from scripts.v22_phase_contract import contract_at, projection_at
+        from scripts.v22_phase_contract import availability_at, contract_at, projection_at
         strict = contract_at(self.older)
         projected = projection_at(self.older)
+        available = availability_at(self.older)
         sealed = b'def receipt_evidence(' in C.git("show", self.older+":scripts/v22_receipts.py")
 
         def export(path):
@@ -408,6 +409,8 @@ class CapabilityEvidence(unittest.TestCase):
             launch["phase_region_version"] = 1
         if projected:
             launch["phase_projection_version"] = 1
+        if available:
+            launch["phase_availability_version"] = 1
         accounting = patch("scripts.v22_capabilities.launch_accounting", return_value=(False, None, False))
         accounting.start()
         self.addCleanup(accounting.stop)
@@ -430,9 +433,11 @@ class CapabilityEvidence(unittest.TestCase):
         self.save("captures/collection-end.json", dict(ending=launch, rows=rows))
         status = dict(summary=dict(games=25, planned_actions=1250, selected=25))
 
-        def inspect(public, out, *, require_native, require_projections, require_modes, strict_regions, strict_projection):
+        def inspect(public, out, *, require_native, require_projections, require_modes, strict_regions,
+                    strict_projection, strict_availability):
             self.assertIs(strict_regions, strict)
             self.assertIs(strict_projection, projected)
+            self.assertIs(strict_availability, available)
             self.assertFalse(require_modes)
             self.assertTrue(require_native and require_projections)
             fixture = dict(rows[games.index(public.parent.name)]["receipts"], receipt_evidence=export(out))

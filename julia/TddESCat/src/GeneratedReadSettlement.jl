@@ -138,6 +138,8 @@ function freeze(d,index,obs,before,action;isolated=false)
     isnothing(region) || (body=merge(body,(;region,)))
     phase_projection=project_phases(d,body,index.invalid)
     isnothing(phase_projection) || (body=merge(body,(;phase_projection,)))
+    phase_availability=availability_plan(d,index,body)
+    isnothing(phase_availability) || (body=merge(body,(;phase_availability,)))
     (;body...,seal=semantic_hash(body))
 end
 
@@ -153,6 +155,7 @@ function permissions(index,obs,before,action,plan)
         all(p->isdisjoint((p.notice,p.revision),index.invalid),plan.feedback.use) &&
         (!hasproperty(plan,:region) || phase_permissions(plan,index.invalid)) &&
         projection_permissions(plan,index.invalid) &&
+        availability_permissions(index,obs,plan) &&
         semantic_hash(Base.structdiff(plan,(;seal=nothing)))==plan.seal ||
         error("Changed, withdrawn or late generated reader")
     true
@@ -311,8 +314,11 @@ function settle!(index,before,after,event,plan)
         phase_projection=projection_settlement!(index,plan,active ? after : nothing,ref)
         result=merge(result,(;phase_projection,))
     end
+    availability=availability_settlement!(index,plan,active ? after : nothing,ref)
+    isnothing(availability.result) || (result=merge(result,(;phase_availability=availability.result,)))
     cursor=(;kind=:generated_read_cursor,event=ref,sequence=event["sequence"],digest,
         anchor=plan.anchor,pending=queue,result,feedback=followup.queue)
+    isempty(availability.queue) || (cursor=merge(cursor,(;availability=availability.queue,)))
     register_consumer!(index,CURSOR,cursor)
     result
 end

@@ -253,7 +253,7 @@ def run_archive(trial, source, trace, setting):
             file_digest(trace) == setting["signed_sha256"], "changed chronological slice")
     log, prior = trial.log, None
     previous, step = None, 0
-    old_audit = GeneratedReadAudit(strict_regions=False, strict_projection=False)
+    old_audit = GeneratedReadAudit(strict_regions=False, strict_projection=False, strict_availability=False)
     with gzip.open(source, "rb") as inputs, gzip.open(trace, "rb") as old:
         for raw in inputs:
             packet = json.loads(raw)

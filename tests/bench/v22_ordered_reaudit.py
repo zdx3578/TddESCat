@@ -15,6 +15,11 @@ from tests.bench.v22_method_chains import aggregate
 from tests.bench.v22_ordered_archive import MANIFEST, SOURCE, STATUS
 from tests.bench.v22_ordered_panel import data, encode
 
+# The registered V7 study predates the availability consumer. Its two
+# independently pinned files bind every historical input and native trace.
+OLD_ARCHIVE = "39b57c8b2be11509a67a0de14a4123c3b0d44bdd2b25c679e2b85ea30cf196e6"
+OLD_PANEL = "fc528b150bb58dafc10e33444d7c817d1f1c410acc2f7432c940841c8a12abe4"
+
 
 def inventory(source, directory):
     summary = source/"summary.json"
@@ -36,10 +41,10 @@ def inventory(source, directory):
 
 class Recall:
     """Audit each raw paid obligation, including pure tests that produced no authority."""
-    def __init__(self, game):
+    def __init__(self, game, *, availability=True):
         self.game = game
         self.revisions = Revisions(game, 7)
-        self.reads = GeneratedReadAudit(strict_regions=True)
+        self.reads = GeneratedReadAudit(strict_regions=True, strict_availability=availability)
         self.finite = FiniteAudit()
         self.before = self.previous = self.sequence = None
         self.step = 0
@@ -91,7 +96,13 @@ class Recall:
 
 def recover(source, directory, ref):
     game = ref["game"]
-    state = Recall(game)
+    legacy = file_digest(directory/"report.json") == OLD_PANEL
+    if legacy:
+        original = json.loads((directory/"report.json").read_bytes())["games"][game]
+        require(file_digest(source/"summary.json") == OLD_ARCHIVE and original["source"] == ref and
+                file_digest(source/(game+".json.gz")) == ref["records"] and
+                file_digest(directory/(game+".jsonl.gz")) == original["trace"], "changed historical panel")
+    state = Recall(game, availability=not legacy)
     with gzip.open(source/(game+".json.gz")) as contents, gzip.open(directory/(game+".jsonl.gz")) as trace:
         for row in json.load(contents):
             if row["command"][0]:

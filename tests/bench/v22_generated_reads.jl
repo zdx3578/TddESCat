@@ -7,6 +7,7 @@ const T=TddESCat
 const A=T.AdjacentEffects
 const N=T.NativeActionCategory
 const G=T.GeneratedReads
+include("v22_observation_probe.jl")
 const ROOT=normpath(joinpath(@__DIR__,"../.."))
 const DATA=joinpath(ROOT,"docs/changelog/2026-12-24-V21相邻动作差分与算子验证/evidence/third")
 
@@ -20,7 +21,7 @@ function observation(packet,action)
         row["win_levels"],action,Int.(row["available_actions"]),row["full_reset"])
 end
 
-function replay(path,trace=nothing;limit=typemax(Int))
+function replay(path,trace=nothing;limit=typemax(Int),probe=false)
     digest=T.content_hash_file(path)
     d=G.History()
     index=T.DependencyIndex()
@@ -52,7 +53,14 @@ function replay(path,trace=nothing;limit=typemax(Int))
                 pair=T.generated_prediction_pair(d,anchor,action)
                 frozen=T.freeze_generated_reads(d,index,prior,anchor,action)
                 add("freeze_ns",Int(time_ns()-paid))
-                isnothing(trace) || println(trace,T.JSON.json((;number=n,command=c,issue=frozen)))
+                if !isnothing(trace)
+                    entry=(;number=n,command=c,issue=frozen)
+                    if probe
+                        issued=ObservationProbe.timed(()->ObservationProbe.issue(d,index,frozen))
+                        entry=merge(entry,(;probe=issued,))
+                    end
+                    println(trace,T.JSON.json(entry))
+                end
             end
             # Reading the receipt is intentionally after both programs freeze.
             line=readline(stream)
@@ -71,7 +79,14 @@ function replay(path,trace=nothing;limit=typemax(Int))
                 paid=time_ns()
                 result=isnothing(frozen) ? nothing : T.settle_generated_reads!(index,prior,after,event,frozen)
                 add("settlement_ns",Int(time_ns()-paid))
-                isnothing(trace) || println(trace,T.JSON.json((;number=n,event,result)))
+                if !isnothing(trace)
+                    entry=(;number=n,event,result)
+                    if probe
+                        checked=ObservationProbe.timed(()->ObservationProbe.settlement(index,frozen,result))
+                        entry=merge(entry,(;probe=checked,))
+                    end
+                    println(trace,T.JSON.json(entry))
+                end
                 if isnothing(result) || result.status!="settled"
                     add("boundary")
                     G.begin!(d,ref,last(after.frames))
@@ -121,23 +136,25 @@ function replay(path,trace=nothing;limit=typemax(Int))
         end
     end
     digest==T.content_hash_file(path) || error("Archive changed during replay")
-    (;source=basename(path),digest,counts,examples,elapsed_ns=Int(time_ns()-start),phase_version=1,phase_projection_version=1)
+    (;source=basename(path),digest,counts,examples,elapsed_ns=Int(time_ns()-start),
+        phase_version=1,phase_projection_version=1,phase_availability_version=1)
 end
 
-function traced_replay(path,out)
+function traced_replay(path,out;probe=false)
     name=joinpath(dirname(out),"events-"*basename(path))
     ispath(name) && error("Archive comparison trace already exists")
     open(name,"w") do raw
         trace=T.CodecZlib.GzipCompressorStream(raw;level=1)
         try
-            replay(path,trace)
+            replay(path,trace;probe)
         finally
             close(trace)
         end
     end
 end
 
-function run(out,names;trace=false)
+function run(out,names;trace=false,probe=false)
+    probe && !trace && error("An availability intervention requires a trace")
     mkpath(dirname(out))
     ispath(out) && error("Archive comparison output already exists")
     native=N.contract()
@@ -147,7 +164,7 @@ function run(out,names;trace=false)
     isempty(paths) && error("No original archive")
     N.with_backend(native) do
         for path in paths
-            info=trace ? traced_replay(path,out) : replay(path)
+            info=trace ? traced_replay(path,out;probe) : replay(path)
             push!(results,info)
             println(T.JSON.json((;info.source,info.counts,info.elapsed_ns)))
             flush(stdout)
@@ -175,5 +192,6 @@ function run(out,names;trace=false)
         end
     end
 end
-run(abspath(first(ARGS)),filter(!=("--trace"),ARGS[2:end]);trace="--trace" in ARGS)
+run(abspath(first(ARGS)),filter(arg->arg ∉ ("--trace","--availability-probes"),ARGS[2:end]);
+    trace="--trace" in ARGS,probe="--availability-probes" in ARGS)
 end

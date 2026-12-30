@@ -15,7 +15,8 @@ from scripts.v21_capture_identity import ROOT, action_category_identity, file_di
 from scripts.v22_finite_capabilities import FiniteAudit
 from scripts.v22_generated_reads import GeneratedReadAudit, Prefix
 from scripts.v22_operational import action, digest, require
-from scripts.v22_phase_contract import contract_at, projection_at, verify_version
+from scripts.v22_phase_availability import audit_availability
+from scripts.v22_phase_contract import availability_at, contract_at, projection_at, verify_version
 from scripts.v22_phase_menu import SelectionTotals, select
 from scripts.v22_phase_projection import audit_projection
 from scripts.v22_phase_questions import challenge_group, discover, unpaired, verify_cut
@@ -112,7 +113,7 @@ def native(out, *, program="v22_phase_stream.jl"):
             require(code == 0, "phase process failed")
 
 
-def challenge(prefix, plan, actual, proof, totals, *, strict_projection=True):
+def challenge(prefix, plan, actual, proof, totals, *, strict_projection=True, strict_availability=True):
     claim = plan.get("region")
     if claim is None:
         require(proof is None, "unexpected withdrawal")
@@ -126,7 +127,9 @@ def challenge(prefix, plan, actual, proof, totals, *, strict_projection=True):
         totals["withdrawals"] += 1
         root = row["ref"]
         require(row["retired"] == claim["id"], "lost dependency")
-        totals[verify_cut(prefix, plan, root, row["restored"], strict_projection=strict_projection)] += 1
+        outcome = verify_cut(prefix, plan, root, row["restored"], strict_projection=strict_projection,
+                             strict_availability=strict_availability)
+        totals[outcome] += 1
 
 
 def opening(frame, menu, budget):
@@ -182,9 +185,10 @@ def paid_loss(plan, settlement, event):
 
 
 def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=0, adaptive=False, recover=False,
-         balanced=False, menu_budget=0, strict_projection=True):
+         balanced=False, menu_budget=0, strict_projection=True, strict_availability=True):
     fresh = log.fresh
-    reads = GeneratedReadAudit(strict_regions=True, strict_projection=strict_projection)
+    reads = GeneratedReadAudit(strict_regions=True, strict_projection=strict_projection,
+                               strict_availability=strict_availability)
     finite, totals, examples = FiniteAudit(), Counter(), []
     phases = SelectionTotals() if strict_projection else None
     prior = state = anchor = None
@@ -262,6 +266,7 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
             require(plan["seal"] == digest({k: v for k, v in plan.items() if k != "seal"}), "broken native seal")
             claim = audit_region(prefix, plan, (), strict=True)
             audit_projection(prefix, plan, (), strict=strict_projection)
+            audit_availability(prefix, plan, reads.availability, (), strict=strict_availability)
             if proposal:
                 require(claim and any(o["kind"] == proposal["kind"] and o["added"] > 0 for o in claim["options"]),
                         "new command has no previously missed observation")
@@ -297,12 +302,13 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
             capability = finite.verify(event, ticket, check, prior, visible, boundary, reads.predictions)
             totals.update(attempted=1, continuous=int(boundary == "continuous"),
                           finite_uses=len(capability["uses"]), legacy_uses=result["counts"]["uses"])
-            totals.update({k: v for k, v in result["counts"].items() if k.startswith(("region_", "phase_projection_"))})
+            totals.update({k: v for k, v in result["counts"].items()
+                           if k.startswith(("region_", "phase_projection_", "observation_"))})
             if phases is not None:
                 require(bool(plan["phases"]) == ("phase_projection" in result), "incomplete phase coverage")
                 phases.record(n, result.get("phase_projection"))
             challenge(prefix, plan, check["generated_reads"], row["withdrawal"], totals,
-                      strict_projection=strict_projection)
+                      strict_projection=strict_projection, strict_availability=strict_availability)
             if adaptive and proposal is None:
                 seeds.add(ref)
             history.add(tuple(cmd))
@@ -325,7 +331,7 @@ def paid(log, game, program, initial, worker, sdk, questions=0, *, reset_budget=
                         totals["autonomous_extra"] += r["options"][0]["added"]
                     if check["generated_reads"]["status"] == "settled":
                         cuts = challenge_group(prefix, plan, seeds, row["group"], totals,
-                                               strict_projection=strict_projection)
+                                               strict_projection=strict_projection, strict_availability=strict_availability)
                     else:
                         require(row["group"] is None, "an unresolved trial acquired an answer")
                         cuts = None
@@ -370,6 +376,8 @@ def stimulus(game, through, questions, prefix_ticket):
     require(verify_version(seed, contract_at(seed.get("producer"))), "unverified historical reader")
     if verify_version(seed, projection_at(seed["producer"]), field="phase_projection_version"):
         fields.add("phase_projection_version")
+    if verify_version(seed, availability_at(seed["producer"]), field="phase_availability_version"):
+        fields.add("phase_availability_version")
     require(set(seed) == fields and seed["game"] == game and
             seed["ordinary_credit"] is False and seed["authority"] is False
             and seed["sdk"] == versions() and seed["native"] == action_category_identity() and
@@ -402,9 +410,12 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
                 if fresh else json.loads(manifest.read_bytes())["producer"])
     require(contract_at(producer), "issuer predates ordered readers")
     strict_projection = projection_at(producer)
+    strict_availability = availability_at(producer)
     require(strict_projection or not from_menu, "menu predates phase projection")
     if strict_projection:
         extension["phase_projection_version"] = 1
+    if strict_availability:
+        extension["phase_availability_version"] = 1
     expected = action_category_identity()
     intent = dict(producer=producer, sdk=versions(), game=game, source=file_digest(source) if source else None,
                   commands=program, ordinary_credit=False, authority=False, phase_region_version=1,
@@ -413,13 +424,15 @@ def collect(game, through, out, worker=None, sdk=None, *, questions=0, prefix_ti
         recorded = json.loads(manifest.read_bytes())
         verify_version(recorded, True)
         verify_version(recorded, strict_projection, field="phase_projection_version")
+        verify_version(recorded, strict_availability, field="phase_availability_version")
         require(digest(recorded) == digest(intent), "altered issuer or trial option")
     stamp = seal(manifest, intent, fresh)
     path = out/"paid.jsonl.gz"
     with gzip.open(path, "xb" if fresh else "rb", compresslevel=3) as raw:
         summary = paid(Log(raw, stamp, fresh), game, program, expected, worker, sdk, questions,
                        reset_budget=through if from_reset else 0, adaptive=adaptive, recover=recover, balanced=balanced,
-                       menu_budget=through if from_menu else 0, strict_projection=strict_projection)
+                       menu_budget=through if from_menu else 0, strict_projection=strict_projection,
+                       strict_availability=strict_availability)
     require(file_digest(manifest) == stamp and (not source or file_digest(source) == intent["source"]),
             "changed fixed stimulus")
     result = dict(producer=producer, game=game, authority=False, ordinary_credit=False, intent=stamp,

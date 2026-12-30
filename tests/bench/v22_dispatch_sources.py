@@ -7,7 +7,7 @@ from scripts.v22_collection_io import CollectionPublication, streamed, verify_he
 from scripts.v22_forks import file_digest, read, timeline
 from scripts.v22_operational import require
 from scripts.v22_paid_chain import selected_capture
-from scripts.v22_phase_contract import contract_for_launch, projection_for_launch, public_contracts
+from scripts.v22_phase_contract import availability_for_launch, contract_for_launch, projection_for_launch, public_reader_contracts
 from scripts.v22_receipts import receipt_evidence
 from tests.bench.v22_dispatch_audit import Deliveries
 from tests.bench.v22_dispatch_rounds import rounds
@@ -66,6 +66,8 @@ def screen(root, build, *, preview):
     stamp = dict(build=build, manifest=file_digest(root/"manifest.json"), stage=manifest["stage"],
                  formal=not preview, games=games, budget=budget, approval=seal,
                  regions=contract_for_launch(launch), projection=projection_for_launch(launch))
+    if availability_for_launch(launch):
+        stamp["availability"] = True
     return stamp, launch, members
 
 
@@ -73,8 +75,8 @@ def paid_case(root, source, launch, members, game, *, load_history):
     directory = root/"checks"/game/"receipts"
     formal, build = source["formal"], source["build"]
     public = selected_capture(root/"captures", directory, game, preview=not formal)
-    switches = public_contracts(public, build)
-    require(switches == (source["regions"], source["projection"]), "inconsistent solver issue")
+    switches = public_reader_contracts(public, build)
+    require(switches == (source["regions"], source["projection"], source.get("availability", False)), "inconsistent solver issue")
     if formal:
         member = members[game]
         current = original_case(root/"captures"/game, game, launch)

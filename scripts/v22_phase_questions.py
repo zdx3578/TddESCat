@@ -7,6 +7,7 @@ import numpy as np
 
 from scripts.v22_generated_reads import Prefix
 from scripts.v22_operational import digest, require
+from scripts.v22_phase_availability import audit_availability
 from scripts.v22_phase_projection import audit_projection
 from scripts.v22_phase_regions import audit_region, projection
 
@@ -90,7 +91,7 @@ def discover(samples, image, paid, seeds, *, balanced=False):
     return dict(**proposal, id=digest(proposal))
 
 
-def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True):
+def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True, strict_availability=True):
     """The immediate follower refers to the withdrawn predecessor too."""
     index = next(i for i, r in enumerate(prefix.samples) if r.event == root)
     if index == len(prefix.samples)-1:
@@ -107,6 +108,7 @@ def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True):
     claim = plan["region"]
     other = audit_region(remaining, next_plan, [claim["id"]], strict=True)
     audit_projection(remaining, next_plan, [claim["id"]], strict=strict_projection)
+    audit_availability(remaining, next_plan, [], [claim["id"]], strict=strict_availability)
     if not other:
         return "closed"
     if other["status"] == "disputed":
@@ -116,7 +118,7 @@ def verify_cut(prefix, plan, root, next_plan, *, strict_projection=True):
     return "rebound" if same else "different"
 
 
-def challenge_group(prefix, plan, seeds, proof, totals, *, strict_projection=True):
+def challenge_group(prefix, plan, seeds, proof, totals, *, strict_projection=True, strict_availability=True):
     claim = plan["region"]
     classes = set()
     rows = {s.event: s for s in prefix.samples}
@@ -142,7 +144,7 @@ def challenge_group(prefix, plan, seeds, proof, totals, *, strict_projection=Tru
         else:
             require(cut and cut["refs"] == removed and cut["retired"] == claim["id"], "incomplete class removal")
             outcomes[name] = verify_cut(prefix, plan, removed[-1], cut["restored"],
-                                        strict_projection=strict_projection)
+                                        strict_projection=strict_projection, strict_availability=strict_availability)
             totals[name+"_withdrawn"] += len(removed)
         totals[name+"_"+outcomes[name]] += 1
     return outcomes

@@ -131,9 +131,10 @@ def _review(work):
         native = _native(root, out, row, seal)
         timing = v22_review_timing.ReviewTimes()
         review = v22_health_review.Review(public, config["stages"]["diagnosis"])
-        from scripts.v22_phase_contract import contract_for_launch, projection_for_launch
+        from scripts.v22_phase_contract import availability_for_launch, contract_for_launch, projection_for_launch
         detail = inspect(public, out / "receipts", require_projections=True, require_native=True,
                          strict_regions=contract_for_launch(seal), strict_projection=projection_for_launch(seal),
+                         strict_availability=availability_for_launch(seal),
                          health_review=review, review_times=timing)
         measured = row["category_measurements"]
         require(detail["game"] == game and detail["protocol"] == config["solver_protocol"]

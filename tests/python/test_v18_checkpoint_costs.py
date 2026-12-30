@@ -1,8 +1,9 @@
 from itertools import product
+from pathlib import Path
 import unittest
 
 from tests.bench.v18_checkpoint_costs import (
-    ORDINARY_PHASES, account, checked_pages, checkpoint_windows, measured_time,
+    ORDINARY_PHASES, account, checked_cursor_clock, checked_pages, checkpoint_windows, cursor_clock, measured_time,
 )
 
 
@@ -13,6 +14,57 @@ def cost(step, phase, ns):
 
 
 class CheckpointArithmetic(unittest.TestCase):
+    def test_cursor_timing_contract_is_pinned_to_the_writer(self):
+        source = (Path(__file__).resolve().parents[2]/"julia/TddESCat/src/CognitiveStore.jl").read_bytes()
+        old = b"store_construction_cursors(store,release,previous;metrics)"
+        self.assertEqual(cursor_clock(old), "nested")
+        self.assertEqual(cursor_clock(source), "exclusive")
+        for changed in (b"", old + source, source.replace(b"record_release_cost!", b"other"),
+                        source.replace(b"metrics=cursor_costs", b"metrics=unknown")):
+            self.assertRaises(ValueError, cursor_clock, changed)
+
+    def test_cursor_writes_are_exclusive_and_reuse_never_claims_a_write(self):
+        def task(cursors):
+            return dict(knowledge_release=dict(pending=dict(open_construction=dict(cursors=cursors))))
+
+        marker = dict(format="construction-cursors/v1", count=32, source=dict(bytes=16384, sha256="a"*64))
+        before = task(dict(marker, source=dict(marker["source"], sha256="b"*64)))
+        after = task(marker)
+        inline = task([])
+        legacy = dict(walk_and_evidence_refs_ns=1, codec_ns=7, raw_hash_ns=20, knowledge_release_ns=19)
+        fields = dict(legacy, construction_cursor_codec_ns=9, construction_cursor_raw_hash_ns=2,
+                      construction_cursor_content_write_and_verify_ns=13)
+
+        def test(counters, old=before, new=after, protocol="exclusive"):
+            timer = dict(total_before_publication_ns=100, stages_ns=counters)
+            measured, gap = measured_time(dict(manifest="after", timing=timer), "after")
+            self.assertIsNone(gap)
+            checked_cursor_clock(measured, new, old, lambda: protocol)
+
+        test(fields)
+        test(fields, None)
+        test(fields, inline)
+        receipt = dict(fields, construction_cursor_compression_verification_and_receipts_ns=4)
+        test(receipt)
+        del receipt["construction_cursor_content_write_and_verify_ns"]
+        test(receipt)
+        for protocol in ("exclusive", "nested"):
+            test(legacy, after, after, protocol)
+            test(legacy, after, inline, protocol)
+            # Below the total, yet known to count the same write in two intervals.
+            self.assertRaises(ValueError, test, legacy, before, after, protocol)
+            self.assertRaises(ValueError, test, fields, after, after, protocol)
+            self.assertRaises(ValueError, test, fields, before, inline, protocol)
+        self.assertRaises(ValueError, test, fields, before, after, "nested")
+        self.assertRaises(ValueError, test, legacy, after, task(dict(marker, count=33)))
+        for field in ("knowledge_release_ns", "construction_cursor_codec_ns", "construction_cursor_raw_hash_ns",
+                      "construction_cursor_content_write_and_verify_ns"):
+            self.assertRaises(ValueError, test, {k: v for k, v in fields.items() if k != field})
+        for extra in (dict(construction_cursor_other_ns=1), dict(construction_cursor_codec_ns=True),
+                      dict(knowledge_release_ns=90)):
+            self.assertRaises(ValueError, test, dict(fields, **extra))
+        checked_cursor_clock(None, after, before, lambda: self.fail("Missing timing was inferred"))
+
     def test_window_partition(self):
         for n in range(18):
             rows = [cost(i, phase, i) for i in range(1, n+1) for phase in ORDINARY_PHASES]

@@ -327,8 +327,9 @@ def select(folder, seal, row):
     verify_windows(folder/"checks"/game, seal, row)
     target = case/game/("transport-retry" if current["selected"] == "transport-retry" else "")/"public"
     require(Path(row["public"]).resolve() == target.resolve() and target.is_dir(), "incorrect selected attempt")
-    from scripts.v22_phase_contract import contract_for_launch, projection_for_launch
-    ledger = Receipts(strict_regions=contract_for_launch(seal), strict_projection=projection_for_launch(seal))
+    from scripts.v22_phase_contract import availability_for_launch, contract_for_launch, projection_for_launch
+    ledger = Receipts(strict_regions=contract_for_launch(seal), strict_projection=projection_for_launch(seal),
+                      strict_availability=availability_for_launch(seal))
     verified = audit(target, on_receipt=ledger)
     previous = folder/"checks"/game/"receipts"
     require(verified["game"] == game and verified["commitment_sha256"] == row["receipts"]["commitments"]

@@ -37,11 +37,12 @@ def lifetimes(review):
     return dict(snapshots=len(refs), pixels=sum(len(delayed.history[e][1]) for e in refs), pending=len(delayed.gaps))
 
 
-def audit_case(game, source, trace, version, *, strict_regions=True, strict_projection=True):
+def audit_case(game, source, trace, version, *, strict_regions=True, strict_projection=True, strict_availability=True):
     """Recover both the live and the ancestor-deleted branch at the first real use."""
     review, renamed = MethodReview(version), MethodReview(version)
     links, finite = RevisionLinks(), FiniteAudit()
-    reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection)
+    reads = GeneratedReadAudit(strict_regions=strict_regions, strict_projection=strict_projection,
+                               strict_availability=strict_availability)
     work, rows = Counter(), []
     before = prior = shadow = None
     blocked, fresh, seen = set(), set(), set()
@@ -132,31 +133,35 @@ def audit_case(game, source, trace, version, *, strict_regions=True, strict_proj
 
 def legacy_argument(parser, *, flag="--legacy-source"):
     parser.add_argument(flag, nargs=2, metavar=("COMMIT", "REPORT_SHA256"),
-                        help="Original pre-projection build and separately recorded report.json SHA256")
+                        help="Original pre-availability build and separately recorded report.json SHA256")
 
 
 def standalone_regions(directory, legacy=None):
     if legacy is None:
         return True
-    from scripts.v22_phase_contract import contract_at, projection_at
+    from scripts.v22_phase_contract import availability_at, contract_at
     require(not (directory.parent/"manifest.json").is_file(), "cannot override a signed trial's producer")
     commit, seal = legacy
     require(file_digest(directory/"report.json") == seal, "different independent historical receipt")
     strict = contract_at(commit)
-    require(not strict or not projection_at(commit), "new producer supplied for legacy evidence")
+    require(not strict or not availability_at(commit), "new producer supplied for legacy evidence")
     return strict
 
 
-def review_revisions(directory, pop, build, *, strict_regions=True, strict_projection=True, legacy=None):
+def review_revisions(directory, pop, build, *, strict_regions=True, strict_projection=True, strict_availability=True,
+                     legacy=None):
     frozen, ledger, links = (directory/name for name in ("frozen.json", "review.jsonl.gz", "lineages.json"))
     path = directory/"report.json"
     contents = path.read_bytes()
     if legacy is not None:
         from hashlib import sha256
-        require(strict_regions is True and strict_projection is True and sha256(contents).hexdigest() == legacy[1],
+        require(strict_regions is True and strict_projection is True and strict_availability is True
+                and sha256(contents).hexdigest() == legacy[1],
                 "inconsistent independent historical source")
         strict_regions = standalone_regions(directory, legacy)
-        strict_projection = False
+        from scripts.v22_phase_contract import projection_at
+        strict_projection = strict_regions and projection_at(legacy[0])
+        strict_availability = False
     report = json.loads(contents)
     version = report.get("method_protocol", 2 if "peak" in report else 1)
     require(file_digest(frozen) == report["seal"] and file_digest(ledger) == report["trace"]
@@ -169,6 +174,8 @@ def review_revisions(directory, pop, build, *, strict_regions=True, strict_proje
     registration.pop("phase_region_version", None)
     verify_version(registration, strict_projection, field="phase_projection_version")
     registration.pop("phase_projection_version", None)
+    verify_version(registration, strict_availability, field="phase_availability_version")
+    registration.pop("phase_availability_version", None)
     if "method_protocol" in report:
         require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7),
                 "wrong projection-discovery protocol")
@@ -188,7 +195,7 @@ def review_revisions(directory, pop, build, *, strict_regions=True, strict_proje
         trace = map(json.loads, stream)
         for game, source in sorted(pop["captures"].items()):
             rows, work, chain = audit_case(game, source, trace, version, strict_regions=strict_regions,
-                                           strict_projection=strict_projection)
+                                           strict_projection=strict_projection, strict_availability=strict_availability)
             require(len(rows) == 50 and digest(proof[game]) == digest(chain),
                     "different trial horizon, actual consumption or generation")
             charges = report["costs"][game]

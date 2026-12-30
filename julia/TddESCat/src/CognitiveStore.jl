@@ -1868,6 +1868,20 @@ function parent_checkpoint_timing(epoch,parent)
     return (;manifest=parent,total_before_publication_ns=total,stages_ns=stages,publish_and_sync_ns=sync)
 end
 
+function record_release_cost!(metrics,children,elapsed)
+    # Chunk compression, hashing and publication execute inside the release
+    # interval. Keep them separate from page costs, then charge its remainder.
+    remaining=elapsed
+    for (label,cost) in children
+        0<=cost<=remaining || error("Overlapping construction cursor timing")
+        key="construction_cursor_"*label
+        !haskey(metrics,key) || error("Duplicate construction cursor timing")
+        metrics[key]=cost
+        remaining-=cost
+    end
+    metrics["knowledge_release_ns"]=remaining
+end
+
 Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(value),build,response_refs,epoch,tx)
     started=time_ns()
     snapshot=Ref{Any}(value)
@@ -1960,13 +1974,14 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             metrics["manifest_fields_ns"]=Int(now-boundary)
             boundary=now
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
+            cursor_costs=Dict{String,Int}()
             if !isnothing(release)
-                stored=store_construction_cursors(store,release,previous;metrics)
+                stored=store_construction_cursors(store,release,previous;metrics=cursor_costs)
                 manifest=merge(manifest,(knowledge_release=stored,))
             end
             now=time_ns()
-            metrics["knowledge_release_ns"]=Int(now-boundary)
-            boundary=now
+            record_release_cost!(metrics,cursor_costs,Int(now-boundary))
+            boundary=time_ns()
             diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,to_pack.run,release) : nothing
             isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
             now=time_ns()
@@ -1977,6 +1992,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             ref=(;manifest=digest)
             metrics["manifest_write_verify_ns"]=Int(time_ns()-boundary)
             timing=(;total_before_publication_ns=Int(time_ns()-started),stages_ns=copy(metrics))
+            all(>=(0),values(metrics)) && sum(values(metrics))<=timing.total_before_publication_ns ||
+                error("Invalid or overlapping checkpoint stage timing")
             cognitive_duration(metrics,"publish_and_sync_ns") do
                 atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),(;ref...,timing))
                 if !isnothing(progress)

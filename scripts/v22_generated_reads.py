@@ -13,6 +13,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts.v22_operational import action, digest, legal, require
+from scripts.v22_phase_availability import audit_availability, settle_availability
 from scripts.v22_phase_projection import audit_projection, settle_projection
 from scripts.v22_phase_regions import audit_region, settle_region
 
@@ -683,7 +684,9 @@ def feedback_result(plan, pending, received, event, observed):
 
 
 class GeneratedReadAudit:
-    def __init__(self, *, strict_regions=True, strict_projection=True):
+    def __init__(self, *, strict_regions=True, strict_projection=True, strict_availability=True):
+        require(type(strict_availability) is bool, "invalid phase availability contract")
+        self.strict_availability = strict_availability
         require(type(strict_projection) is bool, "invalid phase projection contract")
         self.strict_projection = strict_projection
         require(type(strict_regions) is bool, "invalid ordered reading contract")
@@ -692,6 +695,7 @@ class GeneratedReadAudit:
         self.seen = set()
         self.waiting = []
         self.feedback = []
+        self.availability = []
         self.registered = set()
         self.origin = {}
         self.profiles = set()
@@ -745,6 +749,7 @@ class GeneratedReadAudit:
         self.predictions = None
         self.waiting.clear()
         self.feedback.clear()
+        self.availability.clear()
 
     def verify(self, event, decision, check, prior, data, boundary, *, retired=()):
         self.predictions = None
@@ -757,7 +762,8 @@ class GeneratedReadAudit:
         excluded = not 1 <= command[0] <= 6 or "isolated_probe" in decision
         if excluded or issue is None:
             require(issue is None and result is None and "generated_read_version" not in decision and
-                    (excluded or (not self.strict_regions and not self.strict_projection and version < 57)),
+                    (excluded or (not self.strict_regions and not self.strict_projection
+                                  and not self.strict_availability and version < 57)),
                     "missing or prohibited generated read")
             # An isolated probe earns no use. Its actual, continuous public
             # action still belongs to the same trial archive.
@@ -788,6 +794,7 @@ class GeneratedReadAudit:
                 del self.samples[:lost]
                 self.waiting.clear()
                 self.feedback.clear()
+                self.availability.clear()
         ids = [s.before for s in self.samples]+[before]
         require(issue["reads"] == ids and issue["anchor"] == ids[0] and
                 issue["status"] == ("frozen" if self.samples else "no_samples"), "disconnected or late discovery evidence")
@@ -802,6 +809,8 @@ class GeneratedReadAudit:
         require(announced == issue["feedback"], "changed correction or suppressed notice")
         region = audit_region(prefix, issue, retired, strict=self.strict_regions)
         read = audit_projection(prefix, issue, retired, strict=self.strict_projection)
+        offered = audit_availability(prefix, issue, self.availability, retired, strict=self.strict_availability)
+        requests = self.availability.copy()
         # The current response is not used before all predictions are reconstructed.
         active = boundary == "continuous"
         expected = dict(status="settled" if active else boundary, event=ref, source=issue["seal"],
@@ -843,11 +852,23 @@ class GeneratedReadAudit:
             candidate = credit["cells"]["candidate"]
             counts["phase_projection_fixed"] += candidate["wrong_right"]
             counts["phase_projection_added"] += candidate["right_wrong"]
+        if self.strict_availability:
+            answer, self.availability = settle_availability(issue, requests, ref, sample if active else None, retired)
+            if answer is not None:
+                expected["phase_availability"] = answer
+                counts.update(observation_received=len(answer["received"]), observation_dropped=len(answer["dropped"]),
+                              observation_retired=len(answer["retired"]), observation_pending=answer["waiting"],
+                              observation_reopened=sum(r["generation"] > 1 for r in answer["received"]))
+                for u in answer["uses"]:
+                    counts["observation_mode_"+u["mode"]] += 1
+                    counts["observation_"+u["status"]] += 1
+                    counts.update(observation_agreed=u["agreed"], observation_disagreed=u["disagreed"],
+                                  observation_missed=u["missed"])
         self.predictions = predictions
         require(result and expected.keys() == result.keys(), "incomplete discovery receipt")
         for field, expected_value in expected.items():
             same = (digest(result[field]) == digest(expected_value)
-                    if field in ("region", "phase_projection") else result[field] == expected_value)
+                    if field in ("region", "phase_projection", "phase_availability") else result[field] == expected_value)
             require(same, "incorrect discovery " + field)
         counts.update(checked=1, settled=int(active), boundary=int(not active), waiting=result["waiting"])
         counts.update({k: len(result[k]) for k in ("uses", "failures", "repairs", "omissions", "candidates")})
@@ -881,4 +902,6 @@ class GeneratedReadAudit:
             report["region"] = dict(issue=region, settlement=outcome)
         if read is not None:
             report["phase_projection"] = credit
+        if "phase_availability" in expected:
+            report["phase_availability"] = dict(issue=offered, settlement=expected["phase_availability"])
         return report
