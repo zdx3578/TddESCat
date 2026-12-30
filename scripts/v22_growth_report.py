@@ -261,7 +261,37 @@ def directional_chains(rows, account):
     return list(pairs.values())
 
 
-def analyze(rows, game, public, earlier=0):
+def review_values(rows, public):
+    """Only the analysis extension comes from this reader. Its base checks use the measured build."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location("value_continuity",ROOT/"scripts/v22_value_continuity.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.analyze(rows,public)
+
+
+def valuation_summary(reports):
+    states, totals, followup = Counter(),Counter(),Counter()
+    first, longest = {},0
+    for r in reports:
+        detail = r.get("valuation")
+        if detail is None:
+            states["not_reviewed"] += 1
+            continue
+        states[detail["status"]] += 1
+        totals.update(detail["counts"])
+        for key in ("first_mismatch","first_unpriced","first_blocked"):
+            if detail[key]:
+                first.setdefault(key,dict(game=r["game"],**detail[key]))
+        for case in detail["cases"]:
+            longest = max(longest,case["longest_unrecovered"])
+            if case["first_unpriced"]:
+                followup[case["after_unpriced"]] += 1
+    return dict(states=states,counts=totals,first=first,after_unpriced=followup,longest_unrecovered=longest)
+
+
+def analyze(rows, game, public, earlier=0, *, prices=False):
     account = evidence.Growth()
     periods = []
     for row in rows:
@@ -288,6 +318,7 @@ def analyze(rows, game, public, earlier=0):
                 demands=requests_for_review(rows,account.states.values()),recoveries=list(account.recoveries.values()),
                 by_issued_action=issued,served=accounting,
                 by_problem_direction=directional_chains(rows,account),
+                valuation=review_values(rows,public) if prices else None,
                 local=list(account.chains.values()),prefixes=[step_of(r) for r in rows])
 
 
@@ -323,6 +354,7 @@ def pool(reports):
                        for name in evidence.PEERS}
     return dict(games=games,counts=dict(counts),directions=dict(directions),recoveries=dict(recovered),
                 service=dict(counts=dict(paid),**issues),problem_directions=dict(problem_directions),
+                valuation=valuation_summary(reports),
                 distribution=interval({g:game["growth"]["local_chains"] for g,game in games.items()}),
                 search=dict(search),experiments=dict(trials),charged=sum(x["charged"] for x in games.values()),
                 comparisons=peer,closure_rate=None,control_gain=None,stable_gain=None,
@@ -383,7 +415,7 @@ def group_case(path, seal, game):
             require(cap.digest(recorded.get(name))==cap.digest(raw.get(name)), "search history changed in "+name)
     del prior
     paid = sum(q["charged_actions"] for q in row["original"]["attempts"] if not q["selected"])
-    review = analyze(ledger.rows,game,public,paid)
+    review = analyze(ledger.rows,game,public,paid,prices=True)
     verify_summary(review,receipt)
     verify_receipt_files(case,seal,receipt)
     require(file_digest(case/"status.json")==status, "case changed during recheck")
@@ -509,7 +541,7 @@ def group(path, seal, games, out):
         print(out.name, game, r["selected"], address, flush=True)
         reports.append(dict({k:r[k] for k in ("game","selected","earlier","charged","single","first_port","growth",
                                   "search","experiments","prefixes","at","served","peak","by_issued_action",
-                                  "by_problem_direction")},address=address))
+                                  "by_problem_direction","valuation")},address=address))
         del r
     require(summary["actual"] == sum(r["charged"] for r in reports) and
             summary["selected"] == sum(r["selected"] for r in reports), "different game totals")
@@ -556,7 +588,7 @@ def diagnostic(public, out):
             and session["search_experiment_mode"] == session["unified_search_mode"], "not a live diagnostic")
     receipt = inspect(public, out/"rechecked", require_projections=True, require_native=True)
     _, rows = chain.read(out/"rechecked","steps.json")
-    review = analyze(rows,receipt["game"],public)
+    review = analyze(rows,receipt["game"],public,prices=True)
     verify_summary(review,receipt)
     require(read_public_file(public,"learning/session.json")[0] == before, "changed session")
     return dict(stage="diagnostic",mode=session["unified_search_mode"],session=sha256(before).hexdigest(),
@@ -566,11 +598,14 @@ def diagnostic(public, out):
 def reader_identity(strict):
     """Pin the external reader independently from the measured package and its verifiers."""
     build = cap.git("-C",str(ROOT),"rev-parse","HEAD").decode().strip()
-    digest = file_digest(Path(__file__).resolve())
-    modified = digest != sha256(cap.git("-C",str(ROOT),"show",build+":scripts/v22_growth_report.py")).hexdigest()
+    sources = {name:file_digest(ROOT/"scripts"/name)
+               for name in ("v22_growth_report.py","v22_value_continuity.py")}
+    digest = sources["v22_growth_report.py"]
+    modified = any(d != sha256(cap.git("-C",str(ROOT),"show",build+":scripts/"+name)).hexdigest()
+                   for name,d in sources.items())
     if strict:
         require(not modified, "uncommitted growth reader")
-    return dict(reader_build=build,reader=digest,reader_modified=modified,
+    return dict(reader_build=build,reader=digest,reader_modified=modified,sources=sources,
                 verifier_build=cap.git("rev-parse","HEAD").decode().strip(),verifier_root=str(cap.ROOT))
 
 

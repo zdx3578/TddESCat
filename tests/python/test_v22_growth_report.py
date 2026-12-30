@@ -242,6 +242,15 @@ class GrowthReport(TestCase):
         with self.assertRaises(ValueError):
             load(record,dict(manifest,launch=dict(manifest["launch"],budget=49)))
 
+    def test_value_gaps_are_part_of_the_external_reader_and_preserve_unknown(self):
+        totals = reader.pool([reader.analyze(example(),"g","public")])
+        self.assertEqual(totals["valuation"]["states"],{"not_reviewed":1})
+        self.assertIn("v22_value_continuity.py",reader.reader_identity(False)["sources"])
+        with patch.object(reader,"file_digest",side_effect=lambda p:
+                "0"*64 if p.name=="v22_value_continuity.py" else reader.sha256(p.read_bytes()).hexdigest()):
+            with self.assertRaisesRegex(ValueError,"uncommitted growth reader"):
+                reader.reader_identity(True)
+
     def test_reader_identity_records_both_sources_and_rejects_mutation(self):
         actual = reader.reader_identity(False)
         self.assertEqual(actual["verifier_root"], str(reader.cap.ROOT))

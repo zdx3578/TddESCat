@@ -258,6 +258,40 @@ class _Period:
             self.report["cases"].append(case)
 
 
+def windows(report):
+    """开启和结算分别归入实际发生的窗口，尾窗不补齐。"""
+    n = report["counts"]["actions"]
+    result = [dict(first=i+1,last=min(i+5,n),tail=i+5>n,counts=Counter(),queries=Counter())
+              for i in range(0,n,5)]
+
+    def window(event):
+        step = event["step"]
+        require(type(step) is int and 1 <= step <= n, "value evidence outside trajectory")
+        return result[(step-1)//5]
+
+    for attempt in report["attempts"]:
+        window(attempt)["counts"]["opened"] += 1
+        if attempt["status"] != "pending":
+            require(attempt["closed"]["step"] >= attempt["step"], "premature value settlement")
+            window(attempt["closed"])["counts"][attempt["status"]] += 1
+    for case in report["cases"]:
+        for query in case["queries"]:
+            window(query)["queries"][query["status"]] += 1
+    for group,key in (("withdrawals","withdrawn"),("boundaries","boundaries"),("missing","missing")):
+        for record in report[group]:
+            window(record)["counts"][key] += 1
+    pending = 0
+    for period in result:
+        counts = period["counts"]
+        pending += counts["opened"]-counts["unpriced"]-counts["completed"]
+        require(pending >= 0, "settlement without a prior opening")
+        period["pending_at_close"] = pending
+    require(report["counts"]["pending"] == pending and
+            sum(sum(w["queries"].values()) for w in result) == report["counts"]["descriptors"],
+            "incomplete value windows")
+    return result
+
+
 def analyze(rows, public=None):
     """每个 gap.length 是结算后仍欠价的连续动作数。平账当步不再累加。
 
@@ -340,4 +374,5 @@ def analyze(rows, public=None):
     report["activity"] = ("attempted" if counts["attempts"] else "unknown" if counts["missing"]
                           else "not_served" if counts["descriptors"] else "no_offer")
     report["counts"] = dict(counts)
+    report["windows"] = windows(report)
     return report
