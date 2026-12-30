@@ -1,0 +1,185 @@
+# Relate the targets of a public change to earlier *inputs* on the
+# observed support. Positions name ports, never output colours. A candidate
+# survives only if its image is exactly the arrival set on EVERY comparable
+# row, including unchanged cells and commands with no such arrival.
+const PLACEMENT="experiment-search/placement/"
+placement_key(problem)=PLACEMENT*problem
+
+function move_site(k,offset,height,width)
+    x,y=D.point(width,k).+offset
+    0<=x<width && 0<=y<height ? D.site(width,x,y) : 0
+end
+
+function position_constraints(d,c,kept,budget)
+    active=BitSet()
+    exact=Int[]
+    arrivals=Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
+    for i in kept
+        s=d.samples[i]
+        budget[]-=length(s.writes)+1
+        budget[]<0 && return nothing
+        union!(active,keys(s.writes))
+        s.command==c || continue
+        push!(exact,i)
+        for k in sort!(collect(keys(s.writes)))
+            pair=D.ends(s.writes[k])
+            push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+        end
+    end
+    # Build the inverse images once for this evidence world. No product
+    # of the sites of two successive images is materialised.
+    frames=[exact;0]
+    budget[]-=length(frames)*length(active)
+    budget[]<0 && return nothing
+    index=Dict{Tuple{Int,Int},Vector{Int}}()
+    colours=BitSet(last(t) for t in keys(arrivals))
+    for i in frames
+        frame=iszero(i) ? d.frame : d.samples[i].frame
+        for k in active
+            v=D.ink(frame,k)
+            v in colours && push!(get!(Vector{Int},index,(i,v)),k)
+        end
+    end
+    (;active,exact,arrivals,index)
+end
+
+function position_fibre(d,diagram,pair,budget)
+    (;active,exact,arrivals,index)=diagram
+    prior,value=pair
+    height,width=size(d.frame)
+    positive=arrivals[pair]
+    empty=Int[]
+    donors(i)=get(index,(i,value),empty)
+    # Any solution transports some input to this witness. Start with
+    # the smallest inverse image, then intersect the other constraints.
+    i,target=positive[argmin([length(donors(i)) for (i,_) in positive])]
+    budget[]-=length(donors(i))
+    budget[]<0 && return nothing
+    candidates=[D.point(width,target).-D.point(width,k) for k in donors(i)]
+    initial=length(candidates)
+    for (j,k) in positive
+        isempty(candidates) && break
+        budget[]-=length(candidates)
+        budget[]<0 && return nothing
+        filter!(candidates) do shift
+            source=move_site(k,(-shift[1],-shift[2]),height,width)
+            source in active && D.ink(d.samples[j].frame,source)==value
+        end
+    end
+    matched=length(candidates)
+    offset=nothing
+    function result(status;targets=Int[])
+        (;prior,value,initial,matched,arrivals=length(positive),status,offset,targets)
+    end
+    for delta in candidates
+        # The positive inclusion is already proven. A single additional
+        # prediction disproves the reverse inclusion.
+        hits=0
+        for j in exact
+            points=donors(j)
+            budget[]-=length(points)
+            budget[]<0 && return nothing
+            for k in points
+                t=move_site(k,delta,height,width)
+                !iszero(t) && D.ink(d.samples[j].frame,t)==prior && (hits+=1)
+            end
+            hits>length(positive) && break
+        end
+        hits==length(positive) || continue
+        if !isnothing(offset)
+            offset=nothing
+            return result("ambiguous")
+        end
+        offset=delta
+    end
+    isnothing(offset) && return result(iszero(matched) ? "missing" : "conflict")
+    budget[]-=length(donors(0))
+    budget[]<0 && return nothing
+    targets=Int[]
+    for k in donors(0)
+        t=move_site(k,offset,height,width)
+        !iszero(t) && D.ink(d.frame,t)==prior && push!(targets,t)
+    end
+    result(isempty(targets) ? "outside" : "defined";targets)
+end
+
+function position_solve(d,c,kept,budget)
+    graph=position_constraints(d,c,kept,budget)
+    isnothing(graph) && return nothing
+    fits=NamedTuple[]
+    for pair in sort!(collect(keys(graph.arrivals)))
+        r=position_fibre(d,graph,pair,budget)
+        isnothing(r) && return nothing
+        push!(fits,r)
+    end
+    (;graph,fits)
+end
+
+# Compile the surviving relation on its measured image. Quotient targets
+# by the incident preimage and actual effect on each observation. Duplicate
+# points within a class remain in the count and in the source digest.
+function position_program(d,graph,fit)
+    (;prior,value,offset,targets)=fit
+    height,width=size(d.frame)
+    input=Int[]
+    labels=Int[]
+    counts=NTuple{2,Int}[]
+    source(k)=move_site(k,(-offset[1],-offset[2]),height,width)
+    for i in graph.exact
+        s=d.samples[i]
+        pos=neg=0
+        for k in graph.active
+            D.ink(s.frame,k)==prior || continue
+            j=source(k)
+            read=j in graph.active && D.ink(s.frame,j)==value
+            seen=D.paint(get(s.writes,k,0),prior)==value
+            read==seen || error("Position image failed substitution")
+            if seen
+                pos+=1
+            else
+                neg+=1
+            end
+        end
+        push!(counts,(neg,pos))
+        for (v,n) in ((0,neg),(1,pos))
+            iszero(n) && continue
+            push!(input,v)
+            push!(labels,iszero(v) ? 0 : value+1)
+        end
+    end
+    sources=source.(targets)
+    all(j->j in graph.active && D.ink(d.frame,j)==value,sources) || error("Unknown source")
+    q=(;columns=[input],answers=labels,query=[1])
+    proof=proved_factor([q],Native.structure_factors!(Native.CHANNEL[],[q]),1,collect(eachindex(input)))
+    proof.status=="defined" && proof.value==value+1 || error("No supported translation")
+    (;sources,counts,proof)
+end
+
+function position_answers(fits,targets)
+    answers=Dict{Int,Int}()
+    for f in fits, k in f.targets
+        get!(answers,k,f.value)==f.value || (answers[k]=-1)
+    end
+    [get(answers,k,-1) for k in targets]
+end
+
+function placement_masks(d,c,origins,rows)
+    masks=NamedTuple[]
+    budget=Ref(COMMAND_BUDGET)
+    for origin in unique(origins)
+        isnothing(origin) && continue
+        kept=findall(x->x!=origin,origins)
+        budget[]-=sum(length(p.sites) for p in rows)
+        budget[]<0 && break
+        result=position_solve(d,c,kept,budget)
+        isnothing(result) && break
+        sites=Int[k for p in rows for k in p.sites]
+        table=Dict(zip(sites,position_answers(result.fits,sites)))
+        answers=map(rows) do p
+            values=Int[table[k] for k in p.sites]
+            allequal(values) && first(values)>=0 ? first(values) : nothing
+        end
+        push!(masks,(;origin,answers))
+    end
+    (;masks,spent=COMMAND_BUDGET-max(budget[],0),complete=budget[]>=0)
+end

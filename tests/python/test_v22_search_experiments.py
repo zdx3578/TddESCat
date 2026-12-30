@@ -7,6 +7,102 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_first_relative_read_its_commutation_and_retraction(self):
+        from collections import Counter
+        from copy import deepcopy
+        from scripts import v22_experiment_readers as ext, v22_placement_evidence as observer
+        from scripts import v22_experiment_placements as model, v22_placement_images as solver
+        from scripts.v22_generated_reads import Prefix
+        from scripts.v22_operational import digest
+        c = (1, -1, -1)
+        before = np.uint8([2, 0, 0, 0, 0, 0, 0])
+        h, groups, memory, reads = [], {}, {}, ["s0"]
+
+        def scene(k):
+            return np.roll(before, k)
+
+        def step(k):
+            event = "s"+str(len(reads))
+            frame = h[-1].windows[-1] if h else before
+            h.append(original(dict(before_ref=reads[-1], event_id=event), c, frame, [scene(k)]))
+            reads.append(event)
+            groups[event] = event
+
+        def freeze(mode="full", choice=None, status="waiting", selected=c, bad=False):
+            pool = ext.Readers(h, selected, {}, groups, None, mode)
+            prior = h[-1].windows[-1][None, :]
+            plan = dict(choice=choice, status=status)
+            forecast = dict(expects_empty=True, edits=[], command=selected)
+            args = (pool, memory, prior, plan, None, None, forecast)
+            result = model.discover(*args)
+            if result is None:
+                return None
+            signed = dict(version=1, control=False, **result, cost=dict(elapsed_ns=1, allocated=1, compile_ns=0))
+            if bad:
+                p = signed["rows"][0]
+                p["sites"] = [1]
+                raw = {k: v for k, v in p.items() if k != "binding"}
+                p["binding"] = digest([signed["programs"][p["slot"]-1]["digest"], raw])
+            issue = model.commitment(*args, signed)
+            return dict(placements=issue, reads=reads.copy(), mode=mode, selected=list(selected), before=reads[-1])
+
+        def settle(ledger, order, event):
+            prior, now = h[-1].prior, h[-1].windows[-1]
+            paid = model.measure(order, event, "continuous", prior, now, groups)
+            grid = observer.grid(order["placements"], dict(expects_empty=True, edits=[]),
+                                 prior[None, :], dict(frame=[now[None, :]]), "continuous")
+            spatial = dict(issue=order["placements"], reads=order["reads"], payments=paid, grid=grid)
+            location = dict(before=order["before"], event=event)
+            q = dict(**location, selected=list(c), mode="full", confirmation=groups[event],
+                     placements=spatial, boundary="continuous")
+            numbers = Counter()
+            ledger.record(q, location, numbers, lambda *args: None)
+            return paid, numbers, q
+
+        ledger = observer.PlacementHistory()
+        step(1)
+        self.assertIsNone(freeze("no_opportunity"))
+        self.assertIsNone(freeze("no_discovery"))
+        self.assertIsNone(freeze(status="deadline"))
+        self.assertIsNone(freeze(selected=(2, -1, -1)))
+        self.assertFalse(freeze(choice=dict(sites=[3]))["placements"]["rows"])
+        with self.assertRaises(ValueError):
+            freeze(bad=True)
+        order = freeze()
+        ticket = order["placements"]
+        row, = ticket["rows"]
+        self.assertEqual((row["offset"], row["sites"], row["value"]), ([1, 0], [3], 2))
+        self.assertEqual(ticket["masks"], [dict(origin="s1", answers=[None])])
+        step(2)
+        paid, score, _ = settle(ledger, order, "s2")
+        self.assertEqual(score["placement_trial_all_peers_wrong"], 1)
+        self.assertEqual(score["placement_trial_cold_both_right"], 1)
+        model.retain(memory, order, paid, "s2")
+        self.assertEqual(freeze("no_retention")["placements"]["rows"][0]["path"], "trial")
+        reuse = freeze()
+        current, = reuse["placements"]["rows"]
+        self.assertEqual((current["path"], current["ancestor"], current["sites"]), ("reuse", row["binding"], [4]))
+        original_grant = deepcopy(memory)
+        memory[row["problem"]]["body"]["values"][0] = 9
+        with self.assertRaises(ValueError):
+            freeze()
+        memory = original_grant
+        step(2)
+        paid, score, q = settle(ledger, reuse, "s3")
+        self.assertEqual(score["placement_reuse_final_lost"], 1)
+        self.assertEqual(score["placement_grid_reuse_lost"], 1)
+        with self.assertRaises(ValueError):
+            observer.counts(dict(q, sites=[4]))
+        with self.assertRaises(ValueError):
+            settle(observer.PlacementHistory(), reuse, "s3")
+        model.retain(memory, reuse, paid, "s3")
+        self.assertFalse(memory[row["problem"]]["authorized"])
+        self.assertFalse(freeze()["placements"]["rows"])
+        prefix = Prefix(h, scene(2)[None, :], None)
+        self.assertIsNone(solver.solve(prefix, list(c), range(3), [0]))
+        self.assertEqual(solver.alternatives(solver.solve(prefix, list(c), [0, 1], [100])["fits"])[4], 2)
+        self.assertIsNone(solver.shift(7, 1, 0, 7, 14))
+
     def test_complete_command_projection_is_not_exact(self):
         from copy import deepcopy
         from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext

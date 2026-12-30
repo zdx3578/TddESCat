@@ -638,6 +638,75 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function placement_consumers()
+    @testset "从真实到达反推相对读数，保留未变化的否证" begin
+        shape(k)=permutedims(UInt8[i==k ? 2 : 0 for i in 1:7])
+        d=D.begin!(D.History(),"e0",shape(1))
+        advance!(d,shape(2),arm)
+        book=G.Memory()
+        G.align!(book,d.anchor)
+        x=(;d,book,roots=Dict("e$i"=>"e$i" for i in 1:12),k=T.OnlineKnowledge())
+        function placement(order)
+            only(p for p in order.placements.rows if p.prior==0)
+        end
+        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        @test !hasproperty(extra_issue(x,arm;mode=:no_discovery),:placements)
+        @test !hasproperty(extra_issue(x,arm;remaining=1),:placements)
+        @test !hasproperty(extra_issue(x,other),:placements)
+        @test placement(extra_issue(x,arm;mode=:no_failure)).sites==[3]
+        trial=extra_paid!(x,arm,shape(3))
+        t=placement(trial.order)
+        @test t.path=="trial" && t.sites==[3] && t.value==2 && t.offset==(1,0)
+        @test t.previous===nothing && trial.order.placements.programs[t.slot].program.sources==[2] && isempty(t.role)
+        @test first(trial.order.placements.masks).answers==[nothing]
+        @test only(trial.paid.placements).status=="supported"
+        y=merge(x,(;book=restore(x.book)))
+        @test placement(extra_issue(y,arm;mode=:no_retention)).path=="trial"
+        @test placement(extra_issue(y,arm)).ancestor==t.binding
+        z=merge(y,(;book=restore(y.book),k=T.OnlineKnowledge()))
+        push!(z.k.dependencies.invalid,t.binding)
+        @test placement(extra_issue(z,arm)).path=="withdrawn"
+        wrong=extra_paid!(y,arm,shape(3))
+        p=placement(wrong.order)
+        @test p.path=="reuse" && p.sites==[4] && p.value==p.cold==2
+        @test p.execution.value==2 && p.execution.reads==1
+        @test p.execution.program==T.semantic_hash((t.offset,only(trial.order.placements.programs).program.proof.body))
+        @test only(wrong.paid.placements).status=="refuted"
+        @test !y.book.stats[X.placement_key(p.problem)].authorized
+        @test isempty(extra_issue(y,arm).placements.rows)
+        @test any(x->x.status=="conflict",extra_issue(y,arm).placements.obstacles)
+        # The exact same endpoint with a different input map may not
+        # inherit this permission. Removing that proof also removes reuse.
+        for kind in (:overlap,:withdrawn,:missing)
+            z=D.begin!(D.History(),"e0",shape(1))
+            advance!(z,shape(2),arm)
+            b=G.Memory()
+            G.align!(b,z.anchor)
+            roots=Dict("e1"=>"g1","e2"=>"g2")
+            kind==:overlap && (roots["e2"]="g1")
+            kind==:missing && delete!(roots,"e1")
+            run=(;d=z,book=b,roots,k=T.OnlineKnowledge())
+            out=extra_paid!(run,arm,shape(3);withdraw=kind==:withdrawn)
+            @test !haskey(b.stats,X.placement_key(t.problem))
+            if kind==:missing
+                @test out.order.placements.state=="unassigned" && isempty(out.paid.placements)
+            else
+                @test only(out.paid.placements).status==(kind==:overlap ? "unknown" : "withdrawn")
+            end
+        end
+        @test X.move_site(7,(1,0),2,7)==0 && X.move_site(8,(-1,0),2,7)==0
+        @test isnothing(X.position_solve(d,arm,eachindex(d.samples),Ref(0)))
+        budget=Ref(65536)
+        restored=X.position_solve(d,arm,[1,2],budget)
+        @test any(q->q.status=="defined" && q.targets==[4],restored.fits)
+        @test all(q->q.status!="defined" || q.prior!=0,
+                  X.position_solve(d,arm,eachindex(d.samples),budget).fits)
+        aliased=D.begin!(D.History(),"a",UInt8[2 0 2])
+        advance!(aliased,UInt8[0 2 0],arm)
+        @test only(filter(f->f.prior==0,X.position_solve(aliased,arm,[1],budget).fits)).status=="ambiguous"
+    end
+end
+
 function transport_consumers()
     @testset "新坐标先独立检验角色映射，再在同一成员上复用" begin
         frame(y)=UInt8[2 2 2 2 5 2 2 y]
@@ -703,6 +772,7 @@ function transport_consumers()
 end
 
 function finite_consumers()
+    placement_consumers()
     transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin
         function setup(z=3)

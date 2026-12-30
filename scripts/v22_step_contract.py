@@ -218,6 +218,23 @@ def scopes_supplied(commit):
 
 
 @lru_cache(maxsize=32)
+def placement_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentPlacements.jl": b"function placement_search(",
+            SRC+"PlacementImages.jl": b"function position_fibre(",
+            SRC+"ExperimentPayment.jl": b"placements=place_predictions(",
+            SRC+"ExperimentComposition.jl": b"return placement_search(",
+            "scripts/v22_experiment_placements.py": b"def permission(",
+            "scripts/v22_placement_images.py": b"def program(",
+            "scripts/v22_placement_evidence.py": b"class PlacementHistory:",
+            "scripts/v22_search_experiments.py": b"placement.commitment("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial relative placement contract")
+    return all(matches)
+
+
+@lru_cache(maxsize=32)
 def transport_supplied(commit):
     from scripts.v22_capabilities import snapshot
     tags = {SRC+"ExperimentTransport.jl": b"function transport_row!(",
@@ -311,7 +328,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                challenges=challenges_supplied(commit),
                                                                scopes=scopes_supplied(commit),
                                                                trial_reuse=trial_reuse_supplied(commit),
-                                                               transport=transport_supplied(commit))
+                                                               transport=transport_supplied(commit),
+                                                               placements=placement_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

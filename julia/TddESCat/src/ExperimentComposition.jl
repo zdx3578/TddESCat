@@ -241,6 +241,8 @@ function solve_gap_event(knowledge,snapshot,event)
         snapshot.generation==knowledge.dependencies.generation && snapshot.permissions.control===false &&
         snapshot.permissions.mode==plan.mode && isdisjoint(plan.reads,knowledge.dependencies.invalid) ||
         error("Stale recursive request")
+    hasproperty(event.data,:recursive) &&
+        return placement_search(plan,c,pool,predictions,event.data.recursive,forecast)
     recursive_rows(plan,c,pool,predictions,forecast)
 end
 

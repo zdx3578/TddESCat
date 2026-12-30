@@ -1,0 +1,241 @@
+# Construct the missing coordinate input only after the original command
+# has been chosen. A group that already had a positive example with the
+# same starting value belongs to the original address search.
+function placement_roles(d,c,plan,pool,predictions,recursive)
+    width=size(d.frame,2)
+    used=isnothing(plan.choice) ? BitSet() : BitSet(plan.choice.sites)
+    isnothing(pool.offer) || union!(used,(D.site(width,p...) for p in pool.offer.effect.members))
+    for other in (predictions,recursive)
+        isnothing(other) && continue
+        for r in other.rows
+            union!(used,r.sites)
+        end
+    end
+    for s in d.samples
+        first(s.command)==first(c) || continue
+        for (k,word) in s.writes
+            prior,_=D.ends(word)
+            D.ink(d.frame,k)==prior && push!(used,k)
+        end
+    end
+    role=Dict{Int,Vector{Int}}()
+    for b in d.groups
+        all(iszero,b.answers) && continue
+        for k in b.sites
+            role[k]=b.sites
+        end
+    end
+    (;role,used)
+end
+
+function placement_problem(d,c,fit)
+    T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+end
+
+function placement_use(pool,plan,c,fit,program,problem,graph)
+    (;book,d,invalid)=pool
+    old=plan.mode=="no_retention" ? nothing : get(book.stats,placement_key(problem),nothing)
+    ancestor=execution=nothing
+    path="trial"
+    if !isnothing(old)
+        i=findfirst(s->s.event==old.event,d.samples)
+        !isnothing(i) && i in graph.exact && d.samples[i].command==c &&
+            old.support==T.semantic_hash(plan.reads[1:i]) && old.problem==problem ||
+            error("Detached placement receipt")
+        path="reproof"
+        if old.authorized
+            T.confirmation_group(pool.groups,old.event)==old.group && old.offset==fit.offset &&
+                old.value==fit.value || error("Placement role changed")
+            # Execute the original transformation on the current ports.
+            height,width=size(d.frame)
+            input=Int[]
+            for k in graph.active
+                D.ink(d.frame,k)==old.value || continue
+                out=move_site(k,old.offset,height,width)
+                !iszero(out) && D.ink(d.frame,out)==fit.prior && push!(input,k)
+            end
+            input==program.sources || error("Different placement image")
+            calculation=T.finite_table(old.body.domain,old.body.values)
+            label=calculation([1])
+            label==program.proof.value==fit.value+1 || error("Different transported value")
+            execution=(;value=label-1,program=T.semantic_hash((old.offset,old.body)),reads=length(input))
+            path="reuse"
+            ancestor=old.binding
+        end
+        (old.event in invalid || old.binding in invalid) && (path="withdrawn")
+    end
+    (;path,previous=application_stamp(old),ancestor,execution)
+end
+
+function placement_search(plan,c,pool,predictions,recursive,forecast)
+    (;d,groups)=pool
+    d.before==plan.before && D.source_ids(d)==plan.reads && d.anchor==pool.book.anchor ||
+        error("Detached placement request")
+    origins=[T.confirmation_group(groups,s.event) for s in d.samples]
+    budget=Ref(COMMAND_BUDGET)
+    status=position_solve(d,c,eachindex(d.samples),budget)
+    empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
+        rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false)
+    isnothing(status) && return empty("incomplete")
+    (;graph,fits)=status
+    isempty(fits) && return nothing
+    basis=scope_basis(d,groups)
+    !isnothing(basis) && basis.status!="reconstructed" && return empty("unassigned")
+    exact=graph.exact
+    any(i->isnothing(origins[i]),exact) && return empty("unassigned")
+    # Missing origins can disprove a proposed action. They can never
+    # support a positive effect or supply a previously earned permission.
+    (;role,used)=placement_roles(d,c,plan,pool,predictions,recursive)
+    width=size(d.frame,2)
+    table=Dict(D.site(width,pt...)=>e.value for e in pool.tables[c] if e.phase==0 for pt in e.members)
+    endpoint=Dict{Int,Int}()
+    if !isnothing(forecast)
+        Tuple(forecast.command)==c || error("Wrong placement command")
+        for (phase,x,y,_,v) in forecast.edits
+            phase==0 && (endpoint[D.site(width,x,y)]=v)
+        end
+    end
+    signed=!isempty(endpoint) || (!isnothing(forecast) && get(forecast,:expects_empty,false)===true)
+    lastafter=last(exact)==length(d.samples) ? d.frame : d.samples[last(exact)+1].frame
+    rows=NamedTuple[]
+    programs=NamedTuple[]
+    obstacles=NamedTuple[]
+    alloffers=Int[k for f in fits for k in f.targets]
+    results=Dict(zip(alloffers,position_answers(fits,alloffers)))
+    for f in fits
+        (;prior,value,offset,targets)=f
+        push!(obstacles,(;Base.structdiff(f,(;targets=nothing))...,size=length(targets)))
+        f.status=="defined" || continue
+        # Freeze the pullback of the new image with each prior role.
+        # A previously unseen site belongs to the empty-history fibre.
+        parts=Dict{Int,Vector{Int}}()
+        for k in targets
+            (k in used || results[k]<0) && continue
+            block=haskey(role,k) ? first(role[k]) : 0
+            push!(get!(Vector{Int},parts,block),k)
+        end
+        isempty(parts) && continue
+        budget[]-=length(exact)*length(graph.active)
+        budget[]<0 && return empty("incomplete")
+        program=position_program(d,graph,f)
+        problem=placement_problem(d,c,f)
+        permission=placement_use(pool,plan,c,f,program,problem,graph)
+        cold=program.proof.value-1
+        value=isnothing(permission.execution) ? cold : permission.execution.value
+        definition=(;problem,prior,value,offset,targets,program)
+        digest=T.semantic_hash((plan.before,c,origins,definition))
+        push!(programs,(;definition...,digest))
+        slot=length(programs)
+        for block in sort!(collect(keys(parts)))
+            sites=parts[block]
+            firstsite=first(sites)
+            history=findlast(s->first(s.command)==first(c) && D.ink(s.frame,firstsite)==prior,d.samples)
+            domain_last=isnothing(history) ? nothing :
+                D.paint(get(d.samples[history].writes,firstsite,0),prior)
+            reference=Int[get(table,k,prior) for k in sites]
+            latest=Int[D.ink(lastafter,k) for k in sites]
+            final=signed ? Int[get(endpoint,k,prior) for k in sites] : nothing
+            body=(;problem,prior,value,offset,sites,role=get(role,block,Int[]),slot,
+                permission...,cold,reference,latest,domain_last,final)
+            binding=T.semantic_hash((digest,body))
+            binding in pool.invalid || push!(rows,(;body...,binding))
+        end
+    end
+    contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
+        placement_masks(d,c,origins,rows)
+    (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
+        mask_cost=contrast.spent,contrast.complete)
+end
+
+function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=nothing)
+    (isnothing(pool) || c ∉ plan.proposal_inventory || !haskey(pool.tables,c) ||
+        plan.protection.remaining<=1 || plan.mode in ("no_opportunity","no_discovery") ||
+        plan.status=="withdrawn" || !any(s->s.command==c && !isempty(s.writes),pool.d.samples)) && return nothing
+    k=pool.knowledge
+    snap=(;pool.snapshot...,generation=k.dependencies.generation)
+    event=ReadGapEvent(:before_use,plan.before,(;plan,c,pool,predictions,forecast,recursive))
+    charge=@timed T.advance_search!(k,snap,event)
+    isnothing(charge.value) && return nothing
+    cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
+    keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
+        error("Invalid placement cost")
+    (;version=1,control=false,charge.value...,cost)
+end
+
+function observed_placements(order,groups,event,prior,after,boundary)
+    s=order.placements
+    origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
+    origins==s.origins && s.version===1 && s.control===false && event ∉ order.reads ||
+        error("Changed placement evidence")
+    group=T.confirmation_group(groups,event)
+    continuous=boundary=="continuous"
+    related=!isnothing(group) && any(r->T.confirmation_group(groups,r)==group,order.reads)
+    claimed=order.reads[2:end][findall(!isnothing,origins)]
+    separation=continuous ? (related ? "overlap" :
+        string(T.assess_source_independence(groups,event,claimed).status)) : nothing
+    # Equality of the whole learned action is stricter than accuracy on
+    # the current unclaimed members. Either a missing or an extra effect
+    # refutes the action. An old covered site is never paid twice.
+    effects=Dict{Tuple{Int,Int},Vector{Int}}()
+    if continuous && !isempty(s.programs)
+        for k in 1:length(prior)
+            a,b=D.ink(prior,k),D.ink(last(after.frames),k)
+            a==b || push!(get!(Vector{Int},effects,(a,b)),k)
+        end
+    end
+    exact=map(s.programs) do q
+        q.digest==T.semantic_hash((order.before,order.selected,origins,Base.structdiff(q,(;digest=nothing)))) ||
+            error("Altered placement program")
+        continuous ? q.targets==get(effects,(q.prior,q.value),Int[]) : nothing
+    end
+    map(s.rows) do p
+        q=s.programs[p.slot]
+        p.problem==q.problem && p.binding==T.semantic_hash((q.digest,Base.structdiff(p,(;binding=nothing)))) ||
+            error("Detached placement invocation")
+        actual=continuous ? Int[D.ink(last(after.frames),k) for k in p.sites] : Int[]
+        scalar(v)=isnothing(v) ? nothing : count(!=(v),actual)
+        vector(v)=isnothing(v) ? nothing : count(i->v[i]!=actual[i],eachindex(actual))
+        errors=if continuous
+            (;predicted=scalar(p.value),original=vector(p.reference),unchanged=scalar(p.prior),
+                latest=vector(p.latest),domain_last=scalar(p.domain_last),final=vector(p.final),cold=scalar(p.cold))
+        end
+        equal=exact[p.slot]
+        status=p.path=="withdrawn" ? "withdrawn" : separation!="separate" || order.mode=="shadow" ?
+            "unknown" : equal ? "supported" : "refuted"
+        (;p.binding,group,actual,errors,separation,equal,status)
+    end
+end
+
+function allowed_placements(order,measured,live,invalid,book)
+    rows=order.placements.rows
+    denied=Set{String}()
+    for p in rows
+        old=order.mode=="no_retention" ? nothing : get(book.stats,placement_key(p.problem),nothing)
+        live && p.binding ∉ invalid && p.previous==application_stamp(old) &&
+            (isnothing(old) || (old.event ∉ invalid && old.binding ∉ invalid)) || push!(denied,p.problem)
+    end
+    [p.problem in denied ? merge(r,(;status="withdrawn")) : r for (p,r) in zip(rows,measured.placements)]
+end
+
+function update_placements!(updates,book,order,paid,event)
+    hasproperty(order,:placements) || return
+    seen=BitSet()
+    for (p,r) in zip(order.placements.rows,paid.placements)
+        (r.status=="withdrawn" || p.slot in seen) && continue
+        push!(seen,p.slot)
+        key=placement_key(p.problem)
+        old=get(book.stats,key,nothing)
+        p.previous==application_stamp(old) || error("Expired placement receipt")
+        invalid=r.equal===false
+        if r.status=="supported"
+            p.path=="reuse" && continue
+        elseif r.status!="refuted" && !(invalid && !isnothing(old) && old.authorized)
+            continue
+        end
+        body=deepcopy(order.placements.programs[p.slot].program.proof.body)
+        item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,authorized=!invalid,
+            retired=invalid ? (isnothing(old) ? p.binding : old.binding) : nothing,
+            support=T.semantic_hash(order.reads))
+        push!(updates,key=>item)
+    end
+end

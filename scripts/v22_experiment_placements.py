@@ -1,0 +1,188 @@
+"""Independently reconstruct relative inputs before reading the outcome."""
+from collections import defaultdict
+from copy import deepcopy
+from types import SimpleNamespace
+
+import numpy as np
+from scripts.v22_generated_reads import Prefix
+from scripts.v22_operational import digest, require
+from scripts import v22_experiment_scope as scoped, v22_placement_images as images
+from scripts.v22_step_readings import endpoint
+
+
+def permission(history, pool, prefix, problem, fit, sources, solution, program):
+    old = None if pool.mode == "no_retention" else history.get(problem)
+    path, ancestor, execution = "trial", None, None
+    if old:
+        i = sources.index(old["event"])
+        require(i-1 in solution["exact"] and old["support"] == digest(sources[:i]) and old["problem"] == problem,
+                "detached relative use")
+        path = "reproof"
+        if old["authorized"]:
+            require(pool.groups[old["event"]] == old["group"] and old["offset"] == fit["offset"]
+                    and old["value"] == fit["value"], "changed relative action")
+            domain = old["body"]
+            label = domain["values"][domain["domain"].index([1])]
+            inputs = [j for j in sorted(solution["active"]) if prefix.current[j-1] == old["value"] and
+                      (k := images.shift(j, *old["offset"], prefix.width, len(prefix.current))) and
+                      prefix.current[k-1] == fit["prior"]]
+            require(inputs == program["sources"] and label == program["proof"]["value"] == old["value"]+1,
+                    "unchanged placement obligation failed")
+            execution = dict(value=label-1, program=digest([old["offset"], domain]), reads=len(inputs))
+            path, ancestor = "reuse", old["binding"]
+    return dict(path=path, previous=digest(old) if old else None, ancestor=ancestor, execution=execution)
+
+
+def blocked(pool, prefix, plan, predictions, recursive):
+    seen = set(plan["choice"]["sites"] if plan["choice"] else ())
+    if pool.offer:
+        seen.update(1+x+y*prefix.width for x, y in pool.offer["effect"]["members"])
+    for other in (predictions, recursive):
+        if other:
+            for row in other["rows"]:
+                seen.update(row["sites"])
+    for s in pool.samples:
+        if s.command[0] == pool.command[0]:
+            seen.update(k for k in s.edits if prefix.current[k-1] == s.prior[k-1])
+    return seen
+
+
+def discover(pool, history, frame, plan, predictions, recursive, forecast):
+    from scripts.v22_generated_routes import frozen_effects
+    if (pool is None or pool.mode in ("no_discovery", "no_opportunity") or
+            plan["status"] in ("withdrawn", "deadline") or
+            not any(list(s.command) == pool.command and s.edits for s in pool.samples)):
+        return None
+    command = pool.command
+    h = pool.samples
+    prefix = Prefix(h, frame, None)
+    origins = [pool.groups.get(s.event) for s in h]
+    left = [images.LIMIT]
+
+    def stop(state):
+        return dict(state=state, origins=origins, spent=images.LIMIT-max(left[0], 0),
+                    obstacles=[], rows=[], programs=[], masks=[], mask_cost=0, complete=False)
+
+    solution = images.solve(prefix, command, range(len(h)), left)
+    if solution is None:
+        return stop("incomplete")
+    fits = solution["fits"]
+    if not fits:
+        return None
+    diagram = scoped.basis(SimpleNamespace(samples=h, groups=pool.groups, domain=(prefix, None)))
+    exact = solution["exact"]
+    if (diagram and diagram["status"] != "reconstructed") or any(origins[i] is None for i in exact):
+        return stop("unassigned")
+    seen = blocked(pool, prefix, plan, predictions, recursive)
+    role = {k: m for m, _ in prefix.groups() for k in m}
+    table = {1+x+prefix.width*y: e["value"] for e in frozen_effects(h, frame, command, prefix=prefix).values()
+             if e["phase"] == 0 for x, y in e["members"]}
+    changes = endpoint(forecast, frame) if forecast else ()
+    signed = bool(changes or forecast and forecast.get("expects_empty"))
+    final = {1+x+prefix.width*y: a for x, y, _, a in changes}
+    sources = [h[0].before]+[s.event for s in h]
+    rows, programs, obstacles = [], [], []
+    answers = images.alternatives(fits)
+    for fit in fits:
+        obstacles.append(dict(**{k: v for k, v in fit.items() if k != "targets"}, size=len(fit["targets"])))
+        if fit["status"] != "defined":
+            continue
+        parts = defaultdict(list)
+        for k in fit["targets"]:
+            if k not in seen and k in answers:
+                parts[role.get(k, [0])[0]].append(k)
+        if not parts:
+            continue
+        left[0] -= len(exact)*len(solution["active"])
+        if left[0] < 0:
+            return stop("incomplete")
+        program = images.program(prefix, solution, fit)
+        prior, value, offset = fit["prior"], fit["value"], fit["offset"]
+        problem = digest([sources[0], command, prior, value, offset])
+        status = permission(history, pool, prefix, problem, fit, sources, solution, program)
+        identity = dict(problem=problem, prior=prior, value=value, offset=offset)
+        definition = dict(**identity, targets=fit["targets"], program=program)
+        seal = digest([sources[-1], command, origins, definition])
+        programs.append(dict(**definition, digest=seal))
+        for k, sites in sorted(parts.items()):
+            j = sites[0]-1
+            past = next((s for s in reversed(h) if s.command[0] == command[0] and s.prior[j] == prior), None)
+            last = None if past is None else int(past.windows[-1][j])
+            body = dict(**identity, sites=sites, role=role.get(k, []), slot=len(programs), **status,
+                        cold=program["proof"]["value"]-1,
+                        reference=[table.get(t, prior) for t in sites],
+                        latest=[int(h[exact[-1]].windows[-1][t-1]) for t in sites], domain_last=last,
+                        final=[final.get(t, prior) for t in sites] if signed else None)
+            rows.append(dict(**body, binding=digest([seal, body])))
+    return dict(state="checked", origins=origins, spent=images.LIMIT-left[0], rows=rows,
+                programs=programs, obstacles=obstacles, **images.remove_origins(prefix, command, origins, rows))
+
+
+def commitment(pool, history, frame, plan, predictions, recursive, forecast, signed):
+    data = discover(pool, history, frame, plan, predictions, recursive, forecast)
+    if data is None:
+        require(signed is None, "unsolicited relative program")
+        return None
+    cost = (signed or {}).get("cost")
+    require(isinstance(cost, dict) and set(cost) == {"allocated", "compile_ns", "elapsed_ns"}
+            and all(type(n) is int and n >= 0 for n in cost.values()), "missing placement cost")
+    issue = dict(version=1, control=False, cost=cost, **data)
+    require(digest(issue) == digest(signed), "changed relative input or authority")
+    return issue
+
+
+def measure(order, event, boundary, prior, actual, groups):
+    issue = order["placements"]
+    group = groups.get(event)
+    origins = [groups.get(e) for e in order["reads"][1:]]
+    require(origins == issue["origins"] and event not in order["reads"], "changed placement origins")
+    comparable = boundary == "continuous"
+    related = group is not None and any(groups.get(e) == group for e in order["reads"])
+    separation = ("overlap" if related else "unknown" if group is None or not any(origins)
+                  else "separate") if comparable else None
+    payments = []
+    equals = []
+    for p in issue["programs"]:
+        if comparable:
+            require(prior is not None and actual.shape == prior.shape, "different placement extent")
+            targets = (np.flatnonzero((prior == p["prior"]) & (actual == p["value"])) + 1).tolist()
+            equals.append(targets == p["targets"])
+        else:
+            equals.append(None)
+    for p in issue["rows"]:
+        match = equals[p["slot"]-1]
+        ys, errors = [], None
+        if comparable:
+            result = actual[np.array(p["sites"])-1]
+            ys = result.tolist()
+            methods = dict(predicted=p["value"], original=p["reference"], unchanged=p["prior"],
+                           latest=p["latest"], domain_last=p["domain_last"], final=p["final"], cold=p["cold"])
+            errors = {k: None if v is None else int(np.count_nonzero(v != result)) for k, v in methods.items()}
+        status = ("withdrawn" if p["path"] == "withdrawn" else
+                  "unknown" if separation != "separate" or order["mode"] == "shadow" else
+                  "supported" if match else "refuted")
+        payments.append(dict(binding=p["binding"], group=group, actual=ys, separation=separation, equal=match,
+                             status=status, errors=errors))
+    return payments
+
+
+def retain(history, order, paid, event):
+    if order["mode"] in ("shadow", "no_retention", "no_discovery"):
+        return
+    seen = set()
+    for p, r in zip(order["placements"]["rows"], paid, strict=True):
+        if p["slot"] in seen or r["status"] == "withdrawn":
+            continue
+        seen.add(p["slot"])
+        old = history.get(p["problem"])
+        require((digest(old) if old else None) == p["previous"], "expired placement")
+        invalid = r["equal"] is False
+        if r["status"] == "supported":
+            if p["path"] == "reuse":
+                continue
+        elif r["status"] != "refuted" and not (invalid and old and old["authorized"]):
+            continue
+        body = order["placements"]["programs"][p["slot"]-1]["program"]["proof"]["body"]
+        history[p["problem"]] = dict(event=event, problem=p["problem"], binding=p["binding"], offset=list(p["offset"]),
+                                     value=p["value"], group=r["group"], body=deepcopy(body), authorized=not invalid,
+                                     retired=(old or p)["binding"] if invalid else None, support=digest(order["reads"]))

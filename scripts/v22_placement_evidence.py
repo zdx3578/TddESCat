@@ -1,0 +1,182 @@
+"""Measure unsigned experiments and signed terminal grids separately."""
+from collections import Counter
+
+import numpy as np
+from scripts import v22_experiment_placements as placement
+from scripts.v22_step_readings import endpoint
+from scripts.v22_operational import digest, require
+
+
+PEERS = ("original", "unchanged", "latest", "domain_last", "final")
+
+
+def grid(issue, forecast, prior, data, boundary):
+    edits = endpoint(forecast, prior) if forecast else ()
+    signed = bool(edits or forecast and forecast.get("expects_empty"))
+    require(all((r["final"] is not None) == signed for r in issue["rows"]), "wrong placement coverage")
+    if not signed or boundary != "continuous":
+        return dict(signed=signed, applied=None)
+    base = np.asarray(prior).copy()
+    for x, y, _, v in edits:
+        base[y, x] = v
+    base = base.ravel()
+    actual = np.asarray(data["frame"][-1]).ravel()
+    require(base.shape == actual.shape, "different placement grid")
+    experiment = base.copy()
+    reuse = base.copy()
+    for p in issue["rows"]:
+        indices = np.array(p["sites"])-1
+        require(p["final"] == base[indices].tolist(), "changed terminal comparator")
+        if p["path"] == "withdrawn":
+            continue
+        experiment[indices] = p["value"]
+        if p["path"] == "reuse":
+            reuse[indices] = p["value"]
+    return dict(signed=True, applied=sum(p["path"] != "withdrawn" for p in issue["rows"]),
+                original=int(np.count_nonzero(actual != base)), all=int(np.count_nonzero(actual != experiment)),
+                reuse=int(np.count_nonzero(actual != reuse)))
+
+
+def compare(counts, name, ours, base):
+    if base is None:
+        counts[name+"missing"] += 1
+        return
+    key = ("both_right" if not ours else "lost") if not base else ("won" if not ours else "both_wrong")
+    counts[name+key] += 1
+    counts[name+"net_positions"] += base-ours
+
+
+def counts(q):
+    h = q["placements"]
+    issue, bill, whole = h["issue"], h["payments"], h["grid"]
+    out = Counter(placement_commands=1, placement_rows=len(bill), placement_work=issue["spent"],
+                  placement_mask_work=issue["mask_cost"], placement_programs=len(issue["programs"]),
+                  placement_deletions=len(issue["masks"]), placement_completed=int(issue["complete"]))
+    out["placement_"+issue["state"]] += 1
+    require(issue["control"] is False and issue["version"] == 1 and len(issue["rows"]) == len(bill)
+            and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
+            "detached placement evidence")
+    for label, value in issue["cost"].items():
+        out["placement_"+label] += value
+    for obstacle in issue["obstacles"]:
+        out["placement_equations"] += 1
+        out["placement_equation_"+obstacle["status"]] += 1
+        out["placement_proposed_offsets"] += obstacle["initial"]
+        out["placement_matched_offsets"] += obstacle["matched"]
+    used = set(q.get("sites", ()))
+    for previous in ("predictions", "recursive"):
+        if previous in q:
+            for row in q[previous]["issue"]["rows"]:
+                used.update(row["sites"])
+    delta = Counter()
+    scored = set()
+    for m in issue["masks"]:
+        require(len(m["answers"]) == len(bill), "incomplete withdrawal")
+    if bill and issue["complete"]:
+        require([m["origin"] for m in issue["masks"]] ==
+                list(dict.fromkeys(x for x in issue["origins"] if x is not None)), "omitted origin")
+    for j, (p, r) in enumerate(zip(issue["rows"], bill, strict=True)):
+        law = issue["programs"][p["slot"]-1]
+        raw = {k: v for k, v in p.items() if k != "binding"}
+        proof = {k: v for k, v in law.items() if k != "digest"}
+        key = digest([h["reads"][0], q["selected"], p["prior"], p["value"], p["offset"]])
+        sites, ys = p["sites"], r["actual"]
+        require(1 <= p["slot"] <= len(issue["programs"]) and key == p["problem"] == law["problem"] and
+                law["digest"] == digest([q["before"], q["selected"], issue["origins"], proof])
+                and r["binding"] == p["binding"] == digest([law["digest"], raw])
+                and p["cold"] == p["value"] == law["value"] and p["offset"] == law["offset"]
+                and sites == sorted(set(sites)) and sites and set(sites) <= set(law["targets"])
+                and (not p["role"] or set(sites) <= set(p["role"])) and used.isdisjoint(sites)
+                and r["group"] == q["confirmation"] and (p["final"] is not None) == whole["signed"]
+                and len(ys) == (len(sites) if q["boundary"] == "continuous" else 0),
+                "altered placement or duplicated member")
+        used.update(sites)
+        prefix = "placement_"+p["path"]+"_"
+        out[prefix+"questions"] += 1
+        out[prefix+r["status"]] += 1
+        out[prefix+"members"] += len(sites)
+        out[prefix+"new_sites"] += int(not p["role"])
+        out[prefix+"moved_into_existing_role"] += int(bool(p["role"]))
+        if issue["complete"]:
+            out[prefix+"lost_after_removal"] += sum(m["answers"][j] != p["value"] for m in issue["masks"])
+        if not ys:
+            require(r["errors"] is None and r["equal"] is None, "placement crossed boundary")
+            continue
+        def error(v):
+            if isinstance(v, list):
+                return sum(x != y for x, y in zip(v, ys, strict=True))
+            return None if v is None else sum(v != y for y in ys)
+        errors = dict(predicted=error(p["value"]), original=error(p["reference"]), unchanged=error(p["prior"]),
+                      latest=error(p["latest"]), domain_last=error(p["domain_last"]), final=error(p["final"]),
+                      cold=error(p["cold"]))
+        require(r["errors"] == errors, "wrong placement score")
+        miss = errors["predicted"]
+        if p["path"] != "withdrawn" and errors["final"] is not None:
+            for part in ("all", "reuse") if p["path"] == "reuse" else ("all",):
+                delta[part] += errors["final"]-miss
+                scored.add(part)
+        if r["status"] not in ("supported", "refuted"):
+            continue
+        require(r["group"] is not None and r["group"] not in issue["origins"] and
+                r["separation"] == "separate" and q["mode"] != "shadow" and
+                (r["status"] == "supported") == r["equal"] and (not r["equal"] or not miss),
+                "unconfirmed placement gain")
+        out[prefix+"verified"] += 1
+        out[prefix+"correct"] += int(not miss)
+        out[prefix+"all_peers_wrong"] += int(not miss and all(errors[k] for k in PEERS))
+        out[prefix+"verified_members"] += len(sites)
+        out[prefix+"misses"] += miss
+        for k in PEERS+("cold",):
+            compare(out, prefix+k+"_", miss, errors[k])
+    if whole["applied"] is not None:
+        require(whole["applied"] == sum(p["path"] != "withdrawn" for p in issue["rows"]),
+                "missing placement grid")
+        for part in ("all", "reuse"):
+            require(whole["original"]-whole[part] == delta[part], "changed placement grid")
+            if part in scored:
+                compare(out, "placement_grid_"+part+"_", whole[part], whole["original"])
+    return out
+
+
+class PlacementHistory:
+    def __init__(self):
+        self.history = {}
+        self.openings = {}
+
+    def record(self, q, location, tally, remember):
+        h = q["placements"]
+        issue = h["issue"]
+        require(location["event"] == q["event"] and location["before"] == q["before"],
+                "crossed placement command")
+        tally.update(counts(q))
+        for p, r in zip(issue["rows"], h["payments"], strict=True):
+            key = p["problem"]
+            old = self.history.get(key)
+            require(p["previous"] == (digest(old) if old else None), "changed relative authority")
+            prior = None
+            if p["path"] == "reuse":
+                require(old and old["authorized"] and old["event"] in h["reads"] and
+                        old["binding"] == p["ancestor"] and old["offset"] == p["offset"],
+                        "unconfirmed relative reuse")
+                i = h["reads"].index(old["event"])
+                require(old["support"] == digest(h["reads"][:i]) and old["group"] == issue["origins"][i-1],
+                        "detached relative history")
+                proof = issue["programs"][p["slot"]-1]["program"]
+                require(p["execution"] == dict(program=digest([old["offset"], old["body"]]),
+                        reads=len(proof["sources"]), value=old["value"]) and old["value"] == p["value"] and
+                        old["body"]["values"][old["body"]["domain"].index([1])] == old["value"]+1,
+                        "missing previous-program execution")
+                prior = self.openings[old["binding"]]
+            elif p["path"] != "withdrawn":
+                require(p["execution"] is None and p["ancestor"] is None, "unearned placement grant")
+            now = dict(location, binding=p["binding"], command=q["selected"], sites=p["sites"],
+                       offset=p["offset"], group=r["group"], status=r["status"], errors=r["errors"])
+            if r["status"] == "supported":
+                self.openings[p["binding"]] = now
+                if all(r["errors"][k] for k in PEERS):
+                    remember("placement_"+p["path"]+"_over_peers", dict(prior=prior, current=now))
+            if r["equal"] is False and prior and r["status"] != "withdrawn":
+                remember("placement_restriction", dict(prior=prior, current=now))
+        if q["boundary"] == "continuous":
+            order = dict(reads=h["reads"], mode=q["mode"], placements=issue)
+            placement.retain(self.history, order, h["payments"], q["event"])

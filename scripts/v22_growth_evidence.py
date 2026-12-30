@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from scripts.v22_experiment_readers import PredictionHistory
 from scripts.v22_application_evidence import ApplicationHistory
+from scripts.v22_placement_evidence import PlacementHistory
 from scripts.v22_operational import require
 
 PEERS = ("original", "unchanged", "latest")
@@ -36,6 +37,7 @@ class Growth:
         self.assignments = set()
         self.predictions = PredictionHistory()
         self.applications = ApplicationHistory()
+        self.placements = PlacementHistory()
         self.chains = {}
         self.recoveries = {}
         self.first = {}
@@ -189,6 +191,8 @@ class Growth:
             self.predictions.record(q, locate(row), self.counts, remember)
         if "recursive" in q:
             self.applications.record(q, locate(row), self.counts, remember)
+        if "placements" in q:
+            self.placements.record(q, locate(row), self.counts, remember)
         chosen = q["problem"]
         require(sum(x["problem"] == chosen for x in q["candidates"]) == int(chosen is not None),
                 "unobserved or repeated experiment")

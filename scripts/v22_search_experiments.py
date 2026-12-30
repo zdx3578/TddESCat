@@ -5,6 +5,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts import v22_application_evidence as evidence
+from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext, v22_search_reach as reach
 from scripts.v22_generated_reads import Prefix, points
@@ -314,7 +315,7 @@ def verify_service(decision, contract, event, check):
             else ("pending", "search_unread"))
 
 
-def admission(arb, plan, selected, *, companions=False, predictions=None, recursive=None):
+def admission(arb, plan, selected, *, companions=False, predictions=None, recursive=None, placements=None):
     offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
     trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
     require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
@@ -350,10 +351,12 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
         body["predictions"] = predictions
     if recursive is not None:
         body["recursive"] = recursive
+    if placements is not None:
+        body["placements"] = placements
     return dict(body, seal=digest(body))
 
 
-def measure(order, event, boundary, data, groups):
+def measure(order, event, boundary, data, groups, *, prior=None):
     status = "unknown" if order["served"] else "not_issued"
     actual, errors = [], []
     reference = net = feedback = separation = withdrawn = retained = None
@@ -388,6 +391,9 @@ def measure(order, event, boundary, data, groups):
     if "recursive" in order:
         image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
         payment["recursive"] = comp.measure(order, event, boundary, image, groups)
+    if "placements" in order:
+        image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
+        payment["placements"] = placement.measure(order, event, boundary, prior, image, groups)
     return payment
 
 
@@ -396,7 +402,8 @@ class ExperimentReview:
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  readers=False, reachability=False, composition=False, extensions=False, definitions=False,
-                 applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False):
+                 applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
+                 placements=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -411,6 +418,7 @@ class ExperimentReview:
         self.scopes = scopes
         self.trial_reuse = trial_reuse
         self.transport = transport
+        self.placements = placements
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -423,6 +431,7 @@ class ExperimentReview:
         self.predictions = {}
         self.recipes = {}
         self.usage = {}
+        self.position_history = {}
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
@@ -488,8 +497,13 @@ class ExperimentReview:
                                         application_history=self.usage if self.applications else None,
                                         products=self.products, challenges=self.challenges, scopes=self.scopes,
                                         trial_reuse=self.trial_reuse, transport=self.transport)
+        placements = None
+        if self.placements:
+            placements = placement.commitment(pool, self.position_history, frame, plan, predictions, recursive,
+                                              decision["adjacent_effect"]["forecast"],
+                                              decision["search_experiment"].get("placements"))
         order = admission(arb, plan, selected, companions=self.companions,
-                          predictions=predictions, recursive=recursive)
+                          predictions=predictions, recursive=recursive, placements=placements)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         # Freeze the peers before looking at the response. Exact commands include both click axes.
@@ -497,11 +511,15 @@ class ExperimentReview:
         latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
         # The response enters only after the complete contract has been reproduced.
         self.observe(event, decision, prior, data)
-        result = measure(order, received, boundary, data, self.groups)
+        result = measure(order, received, boundary, data, self.groups, prior=frame.ravel())
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         terminal = {}
         if recursive is not None and self.applications:
             terminal["grid"] = evidence.grid(recursive, decision["adjacent_effect"]["forecast"], frame, data, boundary)
+        spatial = None
+        if placements is not None:
+            whole = positions.grid(placements, decision["adjacent_effect"]["forecast"], frame, data, boundary)
+            spatial = dict(issue=placements, payments=result["placements"], reads=reads, grid=whole)
         self.last = received
         if self.reachability:
             if boundary != "continuous":
@@ -519,7 +537,10 @@ class ExperimentReview:
             self.predictions.clear()
             self.recipes.clear()
             self.usage.clear()
+            self.position_history.clear()
         else:
+            if placements is not None:
+                placement.retain(self.position_history, order, result["placements"], received)
             if predictions is not None:
                 ext.retain(self.predictions, order, result["predictions"], received)
             if recursive is not None:
@@ -566,6 +587,7 @@ class ExperimentReview:
                        if predictions is not None else {}),
                     **({"extensions": dict(issue=plan["frontier"]["extensions"], trials=result["extensions"])}
                        if "extensions" in result else {}),
+                    **({"placements": spatial} if spatial is not None else {}),
                     **({"recursive": dict(issue=recursive, payments=result["recursive"], **terminal)}
                        if recursive is not None else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
@@ -603,6 +625,8 @@ def summary(rows):
             counts.update(ext.counts(p["issue"], p["payments"]))
         if "recursive" in trial:
             counts.update(evidence.application_counts(trial))
+        if "placements" in trial:
+            counts.update(positions.counts(trial))
         if not trial["binding"]:
             continue
         for use in ("all", trial["trigger"]):

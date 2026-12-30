@@ -1,0 +1,152 @@
+"""Solve the incidence equations on raw command and colour arrays."""
+from collections import defaultdict
+from scripts.v22_experiment_definitions import fibre
+from scripts.v22_operational import require
+
+
+LIMIT = 8 * 65536
+
+
+def shift(k, dx, dy, width, size):
+    x = (k-1) % width + dx
+    target = k + dx + width*dy
+    return target if 0 <= x < width and 0 < target <= size else None
+
+
+def solve(prefix, command, kept, budget):
+    selected, active = [], set()
+    pairs = defaultdict(list)
+    for i in kept:
+        s = prefix.samples[i]
+        budget[0] -= 1 + len(s.edits)
+        if budget[0] < 0:
+            return None
+        active.update(s.edits)
+        if list(s.command) == command:
+            selected.append(i)
+            for k in sorted(s.edits):
+                a, b = int(s.prior[k-1]), int(s.windows[-1][k-1])
+                require(a != b, "empty public transition")
+                pairs[a, b].append((i, k))
+    budget[0] -= (len(selected)+1)*len(active)
+    if budget[0] < 0:
+        return None
+    width = prefix.width
+    size = len(prefix.current)
+    inputs = {i: prefix.samples[i].prior for i in selected}
+    inputs[None] = prefix.current
+    ordered = sorted(active)
+    index = defaultdict(list)
+    colours = {v for _, v in pairs}
+    for i, ink in inputs.items():
+        for k in ordered:
+            v = int(ink[k-1])
+            if v in colours:
+                index[i, v].append(k)
+    fits = []
+    for (a, b), changed in sorted(pairs.items()):
+        first, k = min(changed, key=lambda p: len(index[p[0], b]))
+        y, x = divmod(k-1, width)
+        candidates = [(x-(j-1) % width, y-(j-1)//width) for j in index[first, b]]
+        initial = len(candidates)
+        budget[0] -= initial
+        for i, target in changed:
+            if not candidates:
+                break
+            budget[0] -= len(candidates)
+            if budget[0] < 0:
+                return None
+            candidates = [(u, v) for u, v in candidates
+                          if (j := shift(target, -u, -v, width, size)) in active and inputs[i][j-1] == b]
+        # Check actual index sets, independently of the producer's
+        # inclusion test and count of unmatched predictions.
+        valid = []
+        for u, v in candidates:
+            found = set()
+            for i in selected:
+                budget[0] -= len(index[i, b])
+                if budget[0] < 0:
+                    return None
+                for j in index[i, b]:
+                    k = shift(j, u, v, width, size)
+                    if k and inputs[i][k-1] == a:
+                        found.add((i, k))
+                if len(found) > len(changed):
+                    break
+            if found == set(changed):
+                valid.append((u, v))
+                if len(valid) == 2:
+                    break
+        targets = []
+        offset = None
+        if len(valid) == 1:
+            u, v = valid[0]
+            offset = [u, v]
+            budget[0] -= len(index[None, b])
+            if budget[0] < 0:
+                return None
+            targets = [j for t in index[None, b]
+                       if (j := shift(t, u, v, width, size)) and prefix.current[j-1] == a]
+            status = "defined" if targets else "outside"
+        else:
+            status = "ambiguous" if valid else "conflict" if candidates else "missing"
+        fits.append(dict(prior=a, value=b, offset=offset, targets=targets, initial=initial,
+                         arrivals=len(changed), matched=len(candidates), status=status))
+    return dict(fits=fits, active=active, exact=selected)
+
+
+def program(prefix, result, fit):
+    a, b = fit["prior"], fit["value"]
+    u, v = fit["offset"]
+    keys, outputs, counts = [], [], []
+    active = result["active"]
+
+    def earlier(k):
+        return shift(k, -u, -v, prefix.width, len(prefix.current))
+
+    for i in result["exact"]:
+        row = prefix.samples[i]
+        matched = [k for k in active if row.prior[k-1] == a]
+        actual = {k for k in matched if row.windows[-1][k-1] == b}
+        expected = {k for k in matched if (j := earlier(k)) in active and row.prior[j-1] == b}
+        require(actual == expected, "unobserved placement")
+        counts.append([len(matched)-len(actual), len(actual)])
+        for bit, n in enumerate(counts[-1]):
+            if n:
+                keys.append((bit,))
+                outputs.append(b+1 if bit else 0)
+    proof = fibre(keys, outputs, (1,), list(range(1, len(keys)+1)))
+    sources = [earlier(k) for k in fit["targets"]]
+    require(proof["value"] == b+1 and all(j in active and prefix.current[j-1] == b for j in sources),
+            "placement outside observed support")
+    return dict(sources=sources, counts=counts, proof=proof)
+
+
+def alternatives(fits):
+    labels = defaultdict(set)
+    for r in fits:
+        for k in r["targets"]:
+            labels[k].add(r["value"])
+    return {k: next(iter(y)) for k, y in labels.items() if len(y) == 1}
+
+
+def remove_origins(prefix, command, origins, rows):
+    masks, left = [], [LIMIT]
+    if rows:
+        for group in dict.fromkeys(origins):
+            if group is None:
+                continue
+            kept = [j for j, v in enumerate(origins) if v != group]
+            left[0] -= sum(len(p["sites"]) for p in rows)
+            if left[0] < 0:
+                break
+            solution = solve(prefix, command, kept, left)
+            if solution is None:
+                break
+            other = alternatives(solution["fits"])
+            replies = []
+            for p in rows:
+                found = {other.get(k) for k in p["sites"]}
+                replies.append(next(iter(found)) if len(found) == 1 else None)
+            masks.append(dict(origin=group, answers=replies))
+    return dict(masks=masks, mask_cost=LIMIT-max(left[0], 0), complete=left[0] >= 0)
