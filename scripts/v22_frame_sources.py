@@ -1,5 +1,6 @@
 """Authenticate prior RESET observations without promoting them to action receipts."""
 import json
+import re
 
 from scripts.v14_public_prefix import public_blob
 from scripts.v22_health import require
@@ -18,6 +19,26 @@ def check_binding(proof, sources, step, resets):
     require(entry is not None and type(entry[0]) is int and 0 <= entry[0] < step
             and blob == entry[1] and sources == [ref] and _scope(scope, ref),
             "foreign or future RESET operand")
+
+
+def hypothetical_join(body, positions, resets):
+    """Keep simulated operands out of the action graph even if their values coincide."""
+    scope = body.get("scope")
+    if not isinstance(scope, list) or scope[:1] != ["hypothetical-frame"]:
+        return False
+    require(len(scope) == 5 and scope[2] == "components-exact" and scope[4] == "before"
+            and isinstance(scope[1], str) and re.fullmatch("[0-9a-f]{64}", scope[1])
+            and isinstance(scope[3], str) and re.fullmatch("(color-support|count-domain)-[0-9a-f]{64}", scope[3])
+            and scope[1] not in positions and scope[1] not in resets
+            and body["sources"] == [scope[1]] and "join" in body and body["join"].get("request"),
+            "unbound or mixed hypothetical Join")
+    for table in [*body["inputs"], body["output"]]:
+        require(table["scope"] == scope and table["role"] == "observation"
+                and all(column[1] in ("before", "timeless") for column in table["columns"])
+                and all(row["sources"] == body["sources"] and row["valid"] is True for row in table["rows"])
+                and table.get("completion_sources", body["sources"]) == body["sources"]
+                and table.get("completion_valid", True) is True, "mixed hypothetical Join table")
+    return True
 
 
 class ResetFrames:

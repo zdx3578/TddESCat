@@ -104,7 +104,8 @@ class Effects:
         if not continuous:
             self.segment += 1
         if decision.get("information_route_version") == 1 and "isolated_probe" not in decision:
-            result = information(event, decision, check, prior, data, self.groups, self.events, continuous)
+            result = information(event, decision, check, prior, data, self.groups, self.events, continuous,
+                                 model_read=lambda ref: json.loads(public_blob(self.public,ref)))
             if result["routing"] or result["branches"]:
                 self.rows["53"].append(dict(current, **result))
         if not self.enabled:
@@ -207,16 +208,16 @@ def summarize(task, rows, steps, width):
                     c["no_design_for_issued"] += int("forecast" not in route)
                     if "observed" in route:
                         c["paid_outcomes"] += 1
-                    if "version" in route:
-                        key = segment, route["model"], route["version"]
-                        if key in offers and key not in used and route["ready"] and s["group"] is not None:
+                    for version in route.get("versions", [route] if "version" in route else []):
+                        key = segment, version["model"], version["version"]
+                        if key in offers and key not in used and version["ready"] and s["group"] is not None:
                             parent = offers[key]
                             if s["group"] != parent["group"] and parent["group"] is not None:
                                 if key not in opportunities:
                                     c["later_ranking_opportunities"] += 1
                                     opportunities.add(key)
                                     parent["opportunity"] = e
-                                if route["rank_reads"]:
+                                if version["rank_reads"]:
                                     c["reused"] += 1
                                     used.add(key)
                                     parent["reuse"] = e

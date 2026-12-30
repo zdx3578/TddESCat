@@ -1121,31 +1121,47 @@ def launch_accounting(manifest):
     return b'summary["native_traffic"]' in source.get(files[0], b""), version, modes
 
 
+def regression_commands(data):
+    """Read the measured build without executing it. Receipt names must be unique."""
+    body = next(f for f in ast.walk(ast.parse(data))
+                if isinstance(f, ast.FunctionDef) and f.name == "regression")
+    names, julia = {}, set()
+
+    def register(kind, name, line):
+        key = "julia-"+name if kind == "jl" else name
+        require(key not in names, f"Duplicate regression command {key} at lines {names.get(key)}, {line}")
+        names[key] = line
+        if kind == "jl":
+            julia.add(key)
+
+    for node in ast.walk(body):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "suites"
+                                                for t in node.targets):
+            for row in node.value.elts:
+                register("jl", row.elts[0].value, row.lineno)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            f, args = node.func, node.args
+        elif isinstance(node, ast.Tuple) and node.elts and isinstance(node.elts[0], ast.Attribute):
+            f, *args = node.elts
+        else:
+            continue
+        if isinstance(f.value, ast.Name) and f.value.id == "self":
+            if f.attr == "protocol":
+                register("run", "transport", node.lineno)
+            elif f.attr in ("run", "bench", "jl") and args and isinstance(args[0], ast.Constant):
+                register(f.attr, args[0].value, node.lineno)
+    required = set(names)
+    require({"gap", "syntax", "unittest", "compute", "transport"} <= required, "Incomplete regression commands")
+    return julia, required
+
+
 def command_chain(root, status, build):
     """Read the command inventory from the measured build without running its code."""
     summary = status["summary"]
     if status["stage"] == "regression":
         data = git("show", build+":scripts/v22_regression.py")
-        body = next(f for f in ast.walk(ast.parse(data))
-                    if isinstance(f, ast.FunctionDef) and f.name == "regression")
-        jl = {"julia-"+row.elts[0].value for node in ast.walk(body) if isinstance(node, ast.Assign)
-              and any(isinstance(t, ast.Name) and t.id == "suites" for t in node.targets) for row in node.value.elts}
-        required = {"transport"}
-        for node in ast.walk(body):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                f, args = node.func, node.args
-            elif isinstance(node, ast.Tuple) and node.elts and isinstance(node.elts[0], ast.Attribute):
-                f, *args = node.elts
-            else:
-                continue
-            if isinstance(f.value, ast.Name) and f.value.id == "self" and args and isinstance(args[0], ast.Constant):
-                if f.attr == "jl":
-                    jl.add("julia-"+args[0].value)
-                elif f.attr in ("run", "bench"):
-                    required.add(args[0].value)
-        require(jl == set(summary["julia"]) and {"gap", "syntax", "unittest", "compute"} <= required,
-                "altered regression suite")
-        required |= jl
+        jl, required = regression_commands(data)
+        require(jl == set(summary["julia"]), "altered regression suite")
     else:
         required = {"composition", "historical-dense", "historical-fresh", "historical-restricted",
                     "member-projection", "v22_domain_prefix", "v22_role_equivalence"}

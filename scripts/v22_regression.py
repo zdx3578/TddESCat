@@ -48,7 +48,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
           "test_v22_finite_lineage.", "test_v22_finite_feedback.", "test_v22_query_branches.",
           "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_component_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_blind_evidence.", "test_v22_outcome_history.", "test_v22_paid_chain.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
-          "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_special_effects.",
+          "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_fork_identity.", "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
           "test_v22_construction_review.", "test_v22_transfer_scope.", "test_v22_transfer_plan.", "test_v22_partial_roles.",
@@ -77,9 +77,13 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_generated_objects.", "test_v22_observation_blind.", "test_v22_observation_colours.",
           "test_v22_observation_order.", "test_v22_reader_semantics.", "test_v22_receipt_contracts.",
           "test_v22_step_recheck.", "test_v22_waiting_prices.",
-          "test_v22_fibre_policy.", "test_v22_ranking_attempts.", "test_v22_generated_value.",
+          "test_v22_fibre_policy.", "test_v22_ranking_attempts.", "test_v22_generated_value.", "test_v22_value_continuity.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_search_arms.", "test_v22_search_methods.",
-          "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.",
+          "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
+          "test_v22_experiment_factor.",
+          "test_v22_growth_report.", "test_v22_posterior_domains.",
+          "test_v22_method_holdout.", "test_v22_observed_long.",
+          "test_v22_public_trajectory.", "test_v22_public_comparisons.", "test_v22_handoff_continuity.",
           "test_v22_failed_cases.", "test_v22_waiting_check.", "test_v22_waiting_trials.",
           "test_v22_conditional_prices.", "test_v22_circuit_grouping.",
           "test_v22_conditional_live.", "test_v22_conditional_opening.", "test_v22_conditional_plan.",
@@ -117,7 +121,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_role_health.", "test_v22_guard_recovery.", "test_v22_guard_images.",
           "test_v22_scoped_programs.", "test_v21_review_delivery.","test_v21_review_cadence.","test_v22_reflection.","test_v21_operator_monitor.","test_v21_projection.","test_v21_control_sufficiency.","test_v21_quotient_live.",
           "test_v21_quotient_control.","test_v22_kernel.","test_v22_protocol.", "test_v22_role_prefix.","test_v22_operational.",
-          "test_v22_capability_sources.",
+          "test_v22_capability_sources.", "test_v22_regression_commands.",
           "test_v22_current_probes.", "test_v22_capabilities.", "test_v22_reader_runtime.", "test_v22_object_history.", "test_v22_object_closure.", "test_v22_handoffs.", "test_v22_role_fit.",
           "test_v22_transfer.", "test_v22_notebook.", "test_v22_transfer_runtime.","test_v22_transfer_seal.","test_v22_transfer_kernel.","test_v22_transfer_sequences.", "test_v22_transfer_methods.", "test_v22_method_review.",
           "test_v22_repair_interventions.", "test_v22_frame_transfer.",
@@ -232,6 +236,8 @@ class Checks:
             raise ValueError("Unverified crash or transport behavior")
 
     def regression(self):
+        from scripts.v22_capabilities import regression_commands
+        _, commands = regression_commands(Path(__file__).read_bytes())
         out = self.root
         paths = sorted(str(p.relative_to(ROOT)) for directory in ("julia/TddESCat/src", "tests/bench",
                                                                   "tests/julia", "scripts")
@@ -283,7 +289,7 @@ class Checks:
             ("v22_order_retrieval",), ("v21_order_invalidation",), ("v21_order_domains",),
             ("v22_whole_role",), ("v22_command_regions",), ("v22_context_regions",), ("v22_region_feedback",),
             ("v22_generated_objects",), ("v22_generated_route_audit",), ("v22_step_followup",),
-            ("v22_guard_offsets",), ("v22_dependency_impact",), ("v22_control_risk_admission",),
+            ("v22_dependency_impact",), ("v22_control_risk_admission",),
             ("v22_fibre_policy",), ("v22_generated_value",), ("v22_ranking_attempts",),
             ("v22_step_review",), ("v22_unified_search",), ("v22_search_experiments",),
             ("v22_phase_availability",),
@@ -405,6 +411,8 @@ class Checks:
         for suite, minimum in expected.items():
             if self.results["julia-"+suite]["passed"] < minimum:
                 raise ValueError("Missing original tests in "+suite)
+        if self.results.keys() != commands:
+            raise ValueError(f"Changed regression command set {sorted(self.results.keys() ^ commands)}")
         inventory = json.loads((out/"tests.json").read_bytes())
         return dict(task_cut=file_digest(out/"cut"/"seal.json"),
                     compute=int(re.search(r"Ran (\d+) tests", compute)[1]), julia={k: v["passed"] for k, v in self.results.items() if k.startswith("julia-")},

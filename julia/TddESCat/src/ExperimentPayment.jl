@@ -1,3 +1,38 @@
+# A winner may first enter the ranking during the scalar supplement, or
+# already be there and move. Bind the order before arbitration and keep just
+# its digest plus the winner's original slot. No second full menu is stored.
+function competition_stamp(commands,selected)
+    allunique(commands) || error("Duplicate proposal command")
+    (;version=1,slot=something(findfirst(==(selected),commands),0),seal=T.semantic_hash(commands))
+end
+
+# Called before projecting the decision into a compact recovery ticket.
+function supplement_proof(record)
+    extra=get(record,"scalar_supplement",nothing)
+    isnothing(extra) && return nothing
+    initial,work=record["scalar_work"],extra.work
+    order=record["search_experiment"]
+    initial.before==work.before==order.before && length(work.competition)==1 &&
+        only(work.competition).action==order.selected &&
+        all(c->c.action!=order.selected,initial.competition) ||
+        error("Unbound post-arbitration command")
+    (;order.before,order.selected)
+end
+
+function proposal_commands(ranked,selected,before,stamp,record)
+    allunique(ranked) && selected in ranked && stamp.version===1 &&
+        stamp.slot isa Int && 0<=stamp.slot<=length(ranked) || error("Invalid proposal inventory")
+    extra=get(record,"search_supplement",nothing)
+    commands=ranked
+    if !isnothing(extra)
+        extra==(;before,selected) || error("Unbound post-arbitration command")
+        commands=filter(!=(selected),ranked)
+        iszero(stamp.slot) || insert!(commands,stamp.slot,selected)
+    end
+    competition_stamp(commands,selected)==stamp || error("Proposal inventory changed before issue")
+    commands
+end
+
 # Replay one new binding before admission. All other suppliers, including
 # the original generated route, remain in the ballot. "changed" can be
 # indirect and is never used as a label for the unissued counterfactual.
@@ -31,7 +66,9 @@ function freeze(plan,ar,contracts)
             (!served || (ranked && selected==probe.command && only(paid).search_probe==probe)) ||
             error("Detached experimental comparison")
     end
-    body=(;Base.structdiff(plan,(;offers=nothing))...,selected,question,ranked,served,without,
+    competition=competition_stamp(plan.proposal_inventory,selected)
+    body=(;Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing))...,competition,
+          selected,question,ranked,served,without,
           changed,changed_question,authority=false)
     (;body...,seal=T.semantic_hash(body))
 end
@@ -53,7 +90,8 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
         order.reads==D.source_ids(history) && isdisjoint(order.reads,knowledge.dependencies.invalid) &&
         order.mode==string(T.search_mode()) && control.remaining==order.protection.remaining ||
         error("Stale experimental authority")
-    commands=Command[T.action_key(r.action) for r in ticket.decision.ranked]
+    ranked=Command[T.action_key(r.action) for r in ticket.decision.ranked]
+    commands=proposal_commands(ranked,order.selected,before,order.competition,record)
     limited=representatives(history,commands,obs)
     forecasts=D.forecasts(history,obs,before,limited)
     route=record["generated_route"]
@@ -70,9 +108,9 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     end
     plan=prepare(knowledge,history,book,obs,commands,forecasts,route,
         control.remaining,groups,order.build)
-    Base.structdiff(order,(;selected=nothing,question=nothing,ranked=nothing,served=nothing,
+    Base.structdiff(order,(;competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
-        Base.structdiff(plan,(;offers=nothing)) || error("Experimental binding changed before issue")
+        Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
     question=isempty(plan.offers) ? nothing : only(plan.offers).search_probe.question
     question==order.question && order.served==(question in ticket.arbitration.served) &&

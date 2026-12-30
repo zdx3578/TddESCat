@@ -23,6 +23,32 @@ def representatives(samples, frame, commands):
     return list(groups.values())
 
 
+def proposal_commands(ranked, selected, before, decision):
+    """Rebuild the pre-arbitration ranking. Only the winning command can be inserted or rescored."""
+    marker = decision["search_experiment"].get("competition")
+    require(isinstance(marker,dict) and set(marker)=={"slot","version","seal"}
+            and type(marker["version"]) is int and marker["version"]==1
+            and type(marker["slot"]) is int and 0<=marker["slot"]<=len(ranked)
+            and selected in ranked and len(set(ranked))==len(ranked), "missing or changed proposal inventory")
+    slot = marker["slot"]
+    commands = list(ranked)
+    extra = decision.get("scalar_supplement")
+    if extra is not None:
+        initial,work = decision["scalar_work"],extra["work"]
+        ordinary = [tuple(v["action"]) for v in initial["competition"]]
+        require(work["before"]==initial["before"]==before and
+                [tuple(v["action"]) for v in work["competition"]]==[selected] and
+                selected not in ordinary and set(ordinary)<=set(ranked),
+                "unbound post-arbitration command")
+        commands.remove(selected)
+        if slot:
+            commands.insert(slot-1,selected)
+    else:
+        require(slot==commands.index(selected)+1, "unexplained command insertion")
+    require(marker["seal"]==digest(commands),"changed proposal inventory")
+    return commands
+
+
 def discover(samples, frame, commands, history, mode, remaining, offer, *, projections=None, available=True, audit=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
@@ -251,8 +277,9 @@ def measure(order, event, boundary, data, groups):
 class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
-    def __init__(self, mode, build):
+    def __init__(self, mode, build, *, bound_competition=False):
         self.mode, self.build = mode, build
+        self.bound_competition = bound_competition
         self.groups = {}
         self.reset()
 
@@ -279,8 +306,11 @@ class ExperimentReview:
         frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
         menu = sorted(set(prior["available_actions"]))
         arb = decision["task_arbitration"]
-        commands = [action(c["action"]) for c in decision["candidates"] if c["action"]["id"] in menu]
+        ranked = [action(c["action"]) for c in decision["candidates"]]
         selected = list(action(event["action"]))
+        if self.bound_competition:
+            ranked = proposal_commands(ranked,tuple(selected),before,decision)
+        commands = [c for c in ranked if c[0] in menu]
         remaining = decision["step_review"]["route"]["remaining"]
         require(remaining == arb.get("remaining_actions", remaining), "changed experiment budget")
         route = decision["generated_route"]
@@ -302,6 +332,9 @@ class ExperimentReview:
         protection = dict(remaining=remaining, image=digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()]))
         plan = dict(version=1, before=before, anchor=anchor, build=self.build, catalog=CATALOG, mode=self.mode, menu=menu,
                     protection=protection, reads=reads, origins=origins, **explored)
+        if self.bound_competition:
+            slot = ranked.index(tuple(selected))+1 if tuple(selected) in ranked else 0
+            plan["competition"] = dict(version=1,slot=slot,seal=digest(ranked))
         order = admission(arb, plan, selected)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")

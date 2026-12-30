@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from scripts.v22_effect_metrics import CONSTRUCT as TASK_RATES
-from scripts.v22_frame_sources import ResetFrames, check_binding
+from scripts.v22_frame_sources import ResetFrames, check_binding, hypothetical_join
 
 from scripts.v22_health import History, identity, rate, require
 
@@ -43,7 +43,7 @@ def _relations(public, positions, session, on_count=None, frames=None):
     from tests.bench.v14_program_process import checked_count_snapshot
 
     samples, consumers, deliveries, tables = [], defaultdict(list), {}, Counter()
-    omitted = Counter()
+    omitted, simulated = Counter(), []
     for path in sorted((public / "learning/operations").glob("*.json")):
         with open_public_file(public, path.relative_to(public)) as (stream, _):
             header = stream.peek(100)
@@ -62,8 +62,12 @@ def _relations(public, positions, session, on_count=None, frames=None):
         require(path.stem == sha256(raw).hexdigest(), "44 changed operation " + path.stem)
         body = rec["body"]
         try:
+            hypothetical = op == "Join" and hypothetical_join(
+                body, positions, frames.entries if frames is not None else {})
             proof = frames.operand(body) if frames is not None else None
-            if proof:
+            if hypothetical:
+                omitted["hypothetical_only"] += 1
+            elif proof:
                 check_binding(proof, body["sources"], positions[cutoff], frames.entries)
             else:
                 require(all(ref in positions and positions[ref] <= positions[cutoff] for ref in body["sources"]),
@@ -72,8 +76,12 @@ def _relations(public, positions, session, on_count=None, frames=None):
                 if "join" in body:
                     proof = checked_join(body)
                     request = proof["request"]
-                    tables[cutoff, _tables(body["output"])] += 1
-                    samples.append(dict(operation=path.stem, cutoff=cutoff, **proof))
+                    record = dict(operation=path.stem, cutoff=cutoff, **proof)
+                    if hypothetical:
+                        simulated.append(record)
+                    else:
+                        tables[cutoff, _tables(body["output"])] += 1
+                        samples.append(record)
                 else:
                     request = body.get("execution")
                     omitted["no_pair_proof"] += 1
@@ -85,7 +93,7 @@ def _relations(public, positions, session, on_count=None, frames=None):
                     if "window_review" in body.get("join", {}):
                         row["window_review"] = body["join"]["window_review"]
                     deliveries[request] = row
-                if "join" not in body:
+                if hypothetical or "join" not in body:
                     continue
             elif "count_update" in body:
                 snapshot = checked_count_snapshot(body, required_version=session.get("count_dependency_version", 0))
@@ -125,7 +133,12 @@ def _relations(public, positions, session, on_count=None, frames=None):
         candidate = [entry for entry in consumers.get(key, []) if entry[0] != sample["operation"]]
         sample["ambiguous"] = bool(candidate and tables[key] != 1)
         sample["readers"] = [] if sample["ambiguous"] or not sample["complete"] else candidate
-    return samples, dict(accounts=accounts, omissions=dict(omitted))
+    ledger = dict(accounts=accounts, omissions=dict(omitted))
+    if simulated:
+        for record in simulated:
+            record["accounted"] = record["request"] in paid
+        ledger["hypothetical"] = simulated
+    return samples, ledger
 
 
 def _incidence(public, events, positions):
@@ -401,7 +414,7 @@ def _origin(row, counts, pending):
     return True
 
 
-def _join(row, counts, pending):
+def _check_join(row):
     require(row["correct"] == row["expected"] and row["first"] is None
             and not any(row[k] for k in ("wrong", "missing", "extra"))
             and 0 <= row["values"] <= row["surviving"] <= row["correct"] <= row["left"]*row["right"]
@@ -410,6 +423,10 @@ def _join(row, counts, pending):
             and len(set(map(tuple, row["readers"]))) == len(row["readers"])
             and (not row["readers"] or row["complete"] and not row["ambiguous"]),
             "44 inconsistent pair proof or downstream table")
+
+
+def _join(row, counts, pending):
+    _check_join(row)
     counts.update({k: row[k] for k in ("expected", "correct", "wrong", "missing", "extra", "common", "values",
                                         "surviving", "withdrawn")})
     counts.update(samples=1, complete=int(row["complete"]), consumed=int(bool(row["readers"])),
@@ -515,6 +532,22 @@ def _task(task, events, steps, width, physical):
             if record["open"]:
                 pending["open"] += record["open"]
     by_ref = {s["event"]: s for s in steps}
+    if task == "44" and physical is not None:
+        hypothetical = physical.get("hypothetical", [])
+        require(physical.get("omissions", {}).get("hypothetical_only", 0) == len(hypothetical),
+                "44 changed hypothetical count")
+        if hypothetical:
+            requests = {r["request"] for r in hypothetical}
+            operations = {r["operation"] for r in hypothetical}
+            require(len(requests) == len(operations) == len(hypothetical)
+                    and all(r["request"] not in requests and r["operation"] not in operations for r in events),
+                    "44 duplicate or credited hypothetical Join")
+            for row in hypothetical:
+                require(row["cutoff"] in by_ref and "readers" not in row and "event" not in row
+                        and type(row["accounted"]) is bool, "44 hypothetical source or reader")
+                _check_join(dict(row, readers=[]))
+            counts["hypothetical_paid"] = sum(r["accounted"] for r in hypothetical)
+            pending["hypothetical_only"] = len(hypothetical)
     seen, known, groups, revisions = set(), {}, defaultdict(list), []
     first, unresolved = None, []
     for row in events:
@@ -562,8 +595,10 @@ def _task(task, events, steps, width, physical):
                                    age=len(steps)-row["step"]))
     if task == "44":
         require(len(set(r["operation"] for r in events)) == len(events), "44 repeated operation")
-        if counts["requests"] > counts["audited"]:
-            pending["unsampled_or_unverified"] += counts["requests"] - counts["audited"]
+        checked = counts["audited"] + counts["hypothetical_paid"]
+        require(checked <= counts["requests"], "44 accounted more than requested")
+        if counts["requests"] > checked:
+            pending["unsampled_or_unverified"] += counts["requests"] - checked
         if counts["samples"] > counts["audited"]:
             pending["no_physical_ledger"] += counts["samples"] - counts["audited"]
     histories = {}

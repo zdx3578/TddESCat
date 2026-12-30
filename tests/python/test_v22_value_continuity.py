@@ -82,6 +82,31 @@ class Continuity(TestCase):
     def report(self):
         return analyze(self.rows, self.public)
 
+    def test_cross_window_opening_paid_in_tail_is_not_a_loss(self):
+        for _ in range(4):
+            self.push()
+        self.push(context="a",served=True)
+        self.push(context="a",attempts=1,completed=5)
+        report=self.report()
+        first, tail=report["windows"]
+        self.assertEqual((first["last"], first["pending_at_close"], first["counts"]["opened"]), (5,1,1))
+        self.assertEqual((tail["last"], tail["pending_at_close"], tail["counts"]["completed"]), (6,0,1))
+        self.assertEqual(tail["queries"], {"pending":1})
+        self.assertTrue(tail["tail"])
+        self.assertFalse(first["tail"])
+        self.assertEqual(report["counts"]["unpriced"],0)
+        self.assertEqual(report["counts"]["pending"],0)
+
+    def test_unknown_does_not_fill_a_window_with_success(self):
+        self.push(context="a",served=True)
+        self.push(expired=1)
+        self.push(context="a",attempts=1)
+        rows = analyze(self.rows)
+        self.assertEqual(rows["windows"][0]["counts"]["missing"],3)
+        self.assertEqual(rows["windows"][0]["counts"]["unpriced"],1)
+        self.assertEqual(rows["windows"][0]["queries"],{})
+        self.assertEqual(self.report()["windows"][0]["queries"],{"untried":1,"unpriced":1})
+
     def test_expired_attempt_survives_a_later_completion_and_offers(self):
         self.push(context="a", served=True)
         self.push(expired=1)

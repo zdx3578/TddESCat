@@ -7,6 +7,28 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_no_retroactive_click_after_arbitration(self):
+        from scripts.v22_search_experiments import proposal_commands
+        from scripts.v22_operational import digest
+        a,b,c = (6,1,0),(6,2,0),(6,3,0)
+        def stamp(order):
+            return dict(version=1,slot=order.index(c)+1 if c in order else 0,seal=digest(order))
+        def replay(order, marker, selected=c, before="e", supplemental=True):
+            original = dict(before="e",competition=[dict(action=list(k)) for k in (a,b)])
+            extra = dict(work=dict(before="e",competition=[dict(action=list(c))]))
+            record = dict(scalar_work=original,scalar_supplement=extra if supplemental else None,
+                          search_experiment=dict(competition=marker))
+            return proposal_commands(order,selected,before,record)
+        issued = [a,c,b]
+        self.assertEqual(replay(issued,stamp([a,b])),[a,b])
+        self.assertEqual(replay(issued,stamp([c,a,b])),[c,a,b])
+        for args in (([b,c,a],stamp([a,b])), (issued,stamp([a,b]),c,"e",False),
+                     (issued,stamp([a,b]),c,"f"), (issued,dict(stamp([a,b]),slot=1)),
+                     (issued,stamp([a,b]),a), (issued,None), (issued,dict(stamp([a,b]),slot=False)),
+                     ([a,b,c,c],stamp([a,b])),(issued,dict(stamp([a,b]),version=2))):
+            with self.assertRaises(ValueError):
+                replay(*args)
+
     def test_both_triggers_and_removal(self):
         images = [np.array([1, 2, 2, 2]), np.array([2, 3, 4, 3]), np.array([1, 3, 4, 3]),
                   np.array([3, 3, 4, 3]), np.array([1, 4, 4, 5])]
@@ -63,14 +85,25 @@ class SearchExperiments(TestCase):
         self.assertEqual(measure(order, "e3", "continuous", data, dict(roots, e3="e2"))["separation"], "overlap")
         self.assertIsNone(measure(order, "e3", "boundary", data, roots)["net"])
 
-        def verify(**updates):
-            r = ExperimentReview("full", "build")
+        def verify(bound=False, **updates):
+            r = ExperimentReview("full", "build", bound_competition=bound)
             r.groups.update(groups)
             args = dict(event=event, decision=decision, check=check, prior=prior, data=data,
                         boundary="continuous", samples=samples, projections={})
             return r.verify(**{**args, **updates})
 
         row = verify()
+        marker = dict(version=1,slot=1,seal=digest([selected]))
+        stamped = admission(arb,dict(plan,competition=marker),selected)
+        payment = dict(search_experiment=measure(stamped,"e3","continuous",data,roots))
+        frozen = dict(decision,search_experiment=stamped)
+        rebound = verify(True,decision=frozen,check=payment)
+        self.assertEqual((row["problem"],row["selected"],row["errors"]),
+                         (rebound["problem"],rebound["selected"],rebound["errors"]))
+        with self.assertRaises(ValueError):
+            verify(True)
+        with self.assertRaises(ValueError):
+            verify(False,decision=frozen,check=payment)
         self.assertEqual(row["result"], "refuted")
         self.assertEqual(["origin"],row["origins"])
         self.assertEqual((row["confirmation"], row["actual"], row["errors"][0]),("e3",[2],1))
