@@ -179,11 +179,13 @@ def grade(frame, relations, frames, boundary, end_count, isolated):
 class EffectAudit:
     def __init__(self):
         self.history = []
+        self.effect_grants = {}
         self.counts = Counter()
         self.by_command = defaultdict(Counter)
 
     def reset(self):
         self.history.clear()
+        self.effect_grants.clear()
 
     def prepare(self, contract, previous, action, frozen=False):
         event, prior = previous
@@ -231,13 +233,34 @@ class EffectAudit:
         if not version:
             return
         contract, judgment = decision[key], check[key]
-        command, relations, end = self.prepare(contract, previous, event["action"], session["frozen"])
+        from scripts import v22_effect_completion as completion
+        base = completion.baseline(contract)
+        command, relations, end = self.prepare(base, previous, event["action"], session["frozen"])
         prior = previous[1]
         frame, frames = prior["frame"][-1], response["frame"]
-        outcome, changes = grade(frame, relations, frames, receipt_boundary(event, prior, response),
-                                 end, command[0] == 7)
-        outcome.update(seal=contract["seal"], event=event["event_id"])
+        experiment = decision.get("search_experiment")
+        if "completion" in contract:
+            import numpy as np
+            require(not session["frozen"] and experiment, "unbound final application")
+            completion.verify_order(decision, experiment, np.asarray(frame, dtype=np.uint8), self.effect_grants, True)
+            outcome, changes = completion.grade_use(decision, experiment, check["search_experiment"],
+                                                     prior, response, event)
+        else:
+            outcome, changes = grade(frame, relations, frames, receipt_boundary(event, prior, response),
+                                     end, command[0] == 7)
+            outcome.update(seal=contract["seal"], event=event["event_id"])
         require(canonical(outcome) == canonical(judgment), "Incorrect effect settlement for " + event["event_id"])
+        if experiment and (experiment.get("placements") or {}).get("version", 0) >= 5:
+            completion.remember(self.effect_grants, experiment, check["search_experiment"])
+        if "completion" in outcome:
+            use = outcome["completion"]
+            self.counts["terminal_application"] += 1
+            self.counts["terminal_"+use["status"]] += 1
+            if use["delta"] is not None:
+                self.counts["terminal_added"] += outcome["verdicts"][0]["committed"]
+                for k, net in use["delta"].items():
+                    if net is not None:
+                        self.counts["terminal_vs_"+k] += net
         if continuous_history(event, prior, response):
             self.history.append((command, dict(event_id=event["event_id"], before_id=event["before_ref"]), frame, frames))
         else:

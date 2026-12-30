@@ -1506,7 +1506,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(generated) || (check_record["generated_route"]=generated)
     isnothing(adjacent_verdict) || (check_record["adjacent_effect"]=adjacent_verdict)
     isnothing(invention) || (check_record["effect_invention"]=invention)
-    if haskey(decision_record,"action_effect_task")
+    if haskey(decision_record,"action_effect_task") && !hasproperty(decision_record["action_effect_task"],:completion)
         check_record["action_effect_task"]=judge_effect_relation(decision_record["action_effect_task"],
             entry,resulting,after_regions.pattern;endpoint_view)
     end
@@ -1714,6 +1714,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["search_experiment"]=ExperimentSearch.pay!(knowledge,state.generated_routes,
             decision_record["search_experiment"],entry,resulting,confirmations.seen,search_experiment;
             route=decision_record["generated_route"],generated)
+        task=get(decision_record,"action_effect_task",nothing)
+        if !isnothing(task) && hasproperty(task,:completion)
+            check_record["action_effect_task"]=judge_completed_effect(task,decision_record["search_experiment"],
+                check_record["search_experiment"],entry,resulting,after_regions.pattern,knowledge.dependencies.invalid;
+                endpoint_view)
+        end
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
@@ -2317,6 +2323,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
                 supplied || error("Experimental vote has no source history")
                 ExperimentSearch.authorize(context.knowledge,context.state.generated_routes,history,
                     context.state.confirmations.seen,ticket,obs,before,action)
+                authorize_effect_completion(record,context,action)
             end
         else
             StepReview.require_keys(record,("step_review_version","step_review","generated_objects",

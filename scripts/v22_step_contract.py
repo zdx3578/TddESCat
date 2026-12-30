@@ -397,6 +397,7 @@ def declaration(commit, record, frozen=False):
 
 
 def configure(ledger, commit, *, session=None, build=None):
+    from scripts.v22_effect_completion import supplied as effect_completion_supplied
     ledger.revision_inputs = revision_inputs(commit)
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
@@ -425,6 +426,7 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                scopes=scopes_supplied(commit),
                                                                trial_reuse=trial_reuse_supplied(commit),
                                                                transport=transport_supplied(commit),
+                                                               fill_effects=effect_completion_supplied(commit),
                                                                placements=placement_supplied(commit))
 
 

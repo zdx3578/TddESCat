@@ -316,6 +316,8 @@ function receipt!(knowledge,snapshot,event)
         end
         if live && !isempty(order.frontier.eligible)
             eligibility=(;order.before,event=event.origin,slot=length(order.reads),order.seal,order.frontier.eligible)
+            qualified=T.qualified_effects(order,paid)
+            isempty(qualified) || (eligibility=merge(eligibility,(;qualified)))
             if order.ranked || order.served
                 eligibility=merge(eligibility,(;reserved=order.question))
             end

@@ -1,4 +1,5 @@
 include("v22_discrimination.jl")
+include("v22_effect_completion.jl")
 module SearchExperimentTests
 using TddESCat, Test
 const T=TddESCat

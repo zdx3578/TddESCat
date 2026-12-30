@@ -5,6 +5,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts import v22_application_evidence as evidence
+from scripts import v22_effect_completion as completion
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_discrimination as contrasts
@@ -445,7 +446,7 @@ class ExperimentReview:
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  discrimination=False, readers=False, reachability=False, composition=False, extensions=False, definitions=False,
                  applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
-                 placements=False):
+                 placements=False, fill_effects=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -462,6 +463,7 @@ class ExperimentReview:
         self.trial_reuse = trial_reuse
         self.transport = transport
         self.placements = placements
+        self.fill_effects = fill_effects
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -475,6 +477,7 @@ class ExperimentReview:
         self.recipes = {}
         self.usage = {}
         self.position_history = {}
+        self.effect_grants = {}
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
@@ -551,6 +554,7 @@ class ExperimentReview:
                           predictions=predictions, recursive=recursive, placements=placements)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
+        completion.verify_order(decision, order, frame, self.effect_grants, self.fill_effects)
         # Freeze the peers before looking at the response. Exact commands include both click axes.
         peer = next((s for s in reversed(samples) if choice and list(s.command) == choice["command"]), None)
         latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
@@ -558,6 +562,9 @@ class ExperimentReview:
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel())
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
+        if self.fill_effects:
+            completion.verify_use(decision, order, result, prior, data, event, check)
+            completion.remember(self.effect_grants, order, result)
         terminal = {}
         if recursive is not None and self.applications:
             terminal["grid"] = evidence.grid(recursive, decision["adjacent_effect"]["forecast"], frame, data, boundary)

@@ -13,6 +13,7 @@ using ..TddESCat: recover_positions!, position_readout, retire_trial_memos!
 using ..TddESCat: revisit_projection, prepare_response_prefix!, admit_response_roles, freeze_response_domain
 using ..TddESCat: NativeActionCategory, AdjacentEffects, adjacent_selection, ranking_input, adjacent_commitment, CommonControl, COMMON_ACTION_VERSION
 using ..TddESCat: bind_self_forecast!, bind_read_generation, bind_member_journal!, open_member_command!, record_member_decision!
+using ..TddESCat: bind_effect_completion!
 using ..TddESCat: record_effect_task!, effect_menu, bind_effect_menu, EFFECT_CONSTRUCTION_VERSION
 using ..TddESCat: blocked_goal_reason, register_dispatch!, seal_dispatch_inventory!, read_repaint_precedent, click_withdrawal, cognitive_run_protocol, cognitive_run_record
 using ..TddESCat: policy_confirmation_snapshot, check_policy_sources
@@ -2330,6 +2331,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if search_enabled && !isnothing(generated_record)
                 decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts;
                     readers=search_readers[],forecast=decision_record["adjacent_effect"].forecast)
+                bind_effect_completion!(decision_record,entry,generated_routes,knowledge.dependencies.invalid)
             end
             route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
                 generated,generated_record,arbitration,contracts,obs,remaining;
