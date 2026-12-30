@@ -70,8 +70,9 @@ function prepare(x;mode=:full,commands=[arm],remaining=8)
     forecasts=D.forecasts(d,obs,d.before,commands)
     route=G.prepare(book,obs,d.before,commands,forecasts,(),remaining;
         assess_value=true,review_sources=true,observations=d.samples)
-    plan=X.prepare(k,d,book,obs,commands,forecasts,route,remaining,roots,"build";mode)
-    (;obs,route,plan)
+    capture=Ref{Any}(nothing)
+    plan=X.prepare(k,d,book,obs,commands,forecasts,route,remaining,roots,"build";mode,readers=capture)
+    (;obs,route,plan,readers=capture[])
 end
 
 @testset "同一输入和使用义务的三次求解" begin
@@ -124,7 +125,7 @@ end
 
 function scenario(x=setup();base=arm,commands=[arm],mode=:full,frames=[UInt8[4 3 4 3]],carry=false,level=0,companion=false)
     (;k,d,book,roots)=x
-    (;obs,route,plan)=prepare(x;commands,mode)
+    (;obs,route,plan,readers)=prepare(x;commands,mode)
     service=T.ServiceRound()
     if companion
         push!(service.remaining,T.service_question_key(:base,("coverage",base)))
@@ -137,7 +138,7 @@ function scenario(x=setup();base=arm,commands=[arm],mode=:full,frames=[UInt8[4 3
         program=false,conditional=false,continuing_contact=false,object_probes=false,
         generated_offers=route.offers,open_questions=plan.offers,compatible_service_votes=true,source_routes=true,service)
     contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action),d.before,(),nothing)
-    order=X.freeze(plan,ar,contracts)
+    order=X.freeze(plan,ar,contracts;readers)
     record=Dict{String,Any}("search_experiment"=>order,"generated_route"=>G.freeze(route,ar;
         lookup=extra->D.forecasts(d,obs,d.before,extra)))
     ticket=(;decision_record=record,dispatch_scope=(;remaining=8),
@@ -494,6 +495,12 @@ function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full)
         ticket=(;decision_record=record,dispatch_scope=(;remaining,),
             decision=(;ranked=[(;action=G.action(c))]),arbitration=(;ar.served,ar.ranking_ready,contracts))
         @test X.authorize(k,book,d,roots,restore(ticket),obs,d.before,G.action(c))
+        if hasproperty(order,:recursive)
+            body=Base.structdiff(order,(;recursive=nothing,seal=nothing))
+            dropped=(;body...,seal=T.semantic_hash(body))
+            altered=merge(ticket,(;decision_record=merge(record,Dict("search_experiment"=>dropped))))
+            @test_throws ErrorException X.authorize(k,book,d,roots,restore(altered),obs,d.before,G.action(c))
+        end
         if hasproperty(order,:predictions)
             body=Base.structdiff(order,(;predictions=nothing,seal=nothing))
             dropped=(;body...,seal=T.semantic_hash(body))
@@ -610,6 +617,66 @@ function secondary_readers()
     end
 end
 
+function failed_reader(button=arm)
+    d=D.begin!(D.History(),"e0",UInt8[0 8 9 7 8 0])
+    for (i,f) in enumerate((UInt8[1 1 4 9 4 0], UInt8[1 1 5 9 5 0],
+                            UInt8[1 2 2 6 2 0], UInt8[1 2 8 7 8 0]))
+        advance!(d,f,other)
+        response=copy(f)
+        response[6]=i+3
+        advance!(d,response,button)
+    end
+    advance!(d,UInt8[1 1 4 6 4 0],other)
+    book=G.Memory()
+    G.align!(book,d.anchor)
+    (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
+end
+
+function composed_readers()
+    @testset "从同令缺答递归计算，独立支付、撤回与重算" begin
+        x=failed_reader()
+        @test !hasproperty(extra_issue(x,arm;mode=:no_failure),:recursive)
+        @test !hasproperty(extra_issue(x,arm;mode=:no_discovery),:recursive)
+        @test !hasproperty(extra_issue(x,arm;remaining=1),:recursive)
+        paid=extra_paid!(x,arm,UInt8[1 1 4 6 4 4])
+        record=paid.order.recursive
+        first_row=only(record.rows)
+        @test first_row.sites==[6] && first_row.trial.value==4 && first_row.trial.path=="new"
+        @test [f for (f,_) in first_row.trial.program.ops]==["equal_colour","select_colour"]
+        @test only(record.requests).cold.counts==[(4,"2")]
+        @test only(r for r in record.masks if r.excluded==[3]).result.status=="agreed"
+        @test last(record.masks).result.status=="no_match"
+        @test only(paid.paid.recursive).status=="supported"
+        extra_paid!(x,other,UInt8[1 1 5 6 3 0])
+        y=merge(x,(;book=restore(x.book)))
+        @test isnothing(only(extra_issue(y,arm;mode=:no_retention).recursive.rows).trial)
+        again=extra_paid!(y,arm,UInt8[1 1 5 6 3 3])
+        p=only(again.order.recursive.rows)
+        @test p.previous.binding==first_row.binding && p.trial.path=="reuse" && p.trial.value==5
+        @test only(again.paid.recursive).status=="refuted"
+        extra_paid!(y,other,UInt8[1 1 5 6 3 0])
+        revised=extra_paid!(y,arm,UInt8[1 1 5 6 3 3])
+        r=only(revised.order.recursive.rows)
+        @test r.trial.path=="reproof" && r.trial.value==3 && r.previous.retired==p.binding
+        extra_paid!(y,other,UInt8[1 1 5 6 8 0])
+        reuse=extra_paid!(y,arm,UInt8[1 1 5 6 8 8])
+        @test only(reuse.order.recursive.rows).trial.path=="reuse"
+        @test only(reuse.paid.recursive).status=="supported"
+        for cause in (:withdrawn,:overlap,:unknown)
+            z=failed_reader()
+            cause==:overlap && (z.roots["e10"]="e1")
+            cause==:unknown && delete!(z.roots,"e2")
+            test=extra_paid!(z,arm,UInt8[1 1 4 6 4 4];withdraw=cause==:withdrawn)
+            @test only(test.paid.recursive).status==(cause==:withdrawn ? "withdrawn" : "unknown")
+            @test !haskey(z.book.stats,X.recipe_key(first_row.problem,arm))
+        end
+        click=(6,2,0)
+        q=only(extra_issue(failed_reader(click),click).recursive.rows)
+        @test 0 in q.trial.program.sites && q.trial.value==4
+    end
+end
+
+composed_readers()
 secondary_readers()
 prerequisites()
 test_receipt()
@@ -617,6 +684,7 @@ recovery()
 protected()
 T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
     T.NativeActionCategory.begin_dispatch!()
+    composed_readers()
     secondary_readers()
     prerequisites()
     test_receipt()

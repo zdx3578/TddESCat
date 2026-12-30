@@ -7,6 +7,66 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_recursive_first_commitment_mask_and_reuse(self):
+        from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext
+        a, b = (1, -1, -1), (2, -1, -1)
+        initial = np.uint8([0, 8, 9, 7, 8, 0, 7])
+        samples, history = [], {}
+        groups = {f"e{i}": f"e{i}" for i in range(18)}
+
+        def advance(c, frame):
+            nonlocal initial
+            n = len(samples)
+            next_frame = np.uint8(frame)
+            samples.append(original(dict(before_ref=f"e{n}", event_id=f"e{n+1}"), c, initial, [next_frame]))
+            initial = next_frame
+
+        for v, f in enumerate(([1, 1, 4, 9, 4], [1, 1, 5, 9, 5], [1, 2, 2, 6, 2], [1, 2, 8, 7, 8]), 4):
+            advance(b, f+[0, 0])
+            advance(a, f+[v, v])
+
+        for i, (u, v, target, path, result) in enumerate(((4, 4, 4, "new", "supported"),
+                                                         (5, 3, 3, "reuse", "refuted"),
+                                                         (5, 3, 3, "reproof", "supported"),
+                                                         (5, 8, 8, "reuse", "supported"))):
+            frame = [1, 1, u, 6, v]
+            advance(b, frame+[0, 0])
+            pool = ext.Readers(samples, a, {}, groups, None, "full")
+            plan = discover(samples, initial[None, :], [a], {}, "full", 8, None, readers=pool)
+            choice = plan["choice"]
+            predictions = dict(rows=pool.predictions(choice))
+            final = dict(command=list(a), edits=[[0, 5, 0, 0, target]])
+            data = comp.reproduce(pool, history, choice, predictions, final)
+            rows = data["rows"]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(data["requests"]), 1)
+            self.assertEqual([p["trial"]["path"] for p in rows], [path]*2)
+            self.assertEqual(rows[0]["tests"], rows[1]["tests"])
+            self.assertNotEqual(rows[0]["binding"], rows[1]["binding"])
+            self.assertEqual(rows[0]["trial"]["value"], 5 if result == "refuted" else target)
+            sealed = dict(version=1, control=False, **data, cost=dict(elapsed_ns=0, compile_ns=0, allocated=0))
+            self.assertEqual(comp.commitment(pool, history, choice, predictions, final, sealed), sealed)
+            for altered in (None, dict(sealed, masks=[]), dict(sealed, rows=rows[:1]), dict(sealed, control=True)):
+                with self.assertRaises(ValueError):
+                    comp.commitment(pool, history, choice, predictions, final, altered)
+            if i == 0:
+                self.assertEqual(data["requests"][0]["cold"]["counts"], [[4, "2"]])
+                self.assertEqual(data["masks"][2]["result"]["status"], "agreed")
+            refs = [f"e{k}" for k in range(len(samples)+1)]
+            order = dict(mode="full", reads=refs, before=refs[-1], selected=a, recursive=sealed)
+            image = np.uint8(frame+[target, target])
+            event = f"e{len(refs)}"
+            paid = comp.measure(order, event, "continuous", image, groups)
+            self.assertEqual([r["status"] for r in paid], [result]*2)
+            self.assertEqual([r["errors"]["final"] for r in paid], [0, 1])
+            self.assertEqual(comp.measure(order, event, "continuous", image, dict(groups, **{event:"e3"}))[0]["status"],
+                             "unknown")
+            self.assertIsNone(comp.measure(order, event, "reset", None, groups)[0]["errors"])
+            with self.assertRaises(ValueError):
+                comp.commitment(pool, history, choice, predictions, final, dict(sealed, remaining=None))
+            comp.retain(history, order, paid, event)
+            advance(a, image)
+
     def test_equal_addresses_must_rejoin_before_their_outcomes_are_known(self):
         from scripts import v22_experiment_readers as ext
         from scripts.v22_growth_evidence import Growth

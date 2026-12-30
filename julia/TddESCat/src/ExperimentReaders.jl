@@ -4,8 +4,9 @@
 const PREDICTION="experiment-search/prediction/"
 prediction_key(problem,command)=PREDICTION*T.semantic_hash((problem,command))
 
-function reader_pool(d,book,offer,groups,invalid)
-    (;d,book,offer,groups,invalid,by_button=Dict{Int,Vector{NamedTuple}}(),tables=Dict{Command,Any}())
+function reader_pool(d,book,offer,groups,invalid,knowledge,snapshot)
+    (;d,book,offer,groups,invalid,knowledge,snapshot,gaps=Dict{Int,Vector{NamedTuple}}(),
+        by_button=Dict{Int,Vector{NamedTuple}}(),tables=Dict{Command,Any}())
 end
 
 function record_readers!(pool,problem,indices,ports,answers,sources,sites,prior,conflict,mode,basis)

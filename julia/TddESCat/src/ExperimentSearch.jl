@@ -215,6 +215,7 @@ end
 
 include("ExperimentReach.jl")
 include("ExperimentReaders.jl")
+include("ExperimentComposition.jl")
 
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)
@@ -265,6 +266,7 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                 waiting+=1
                 if !isnothing(diff)
                     failures+=1
+                    record_gap!(readers,problem,indices,answers,b.sites,prior,conflict,mode)
                     isnothing(unresolved) && (unresolved=(;problem,conflict,reason="no_matching_input",
                         wake="new_projection_or_role_split"))
                 end
@@ -369,7 +371,7 @@ function before_use(knowledge,snapshot,event)
         error("Stale experimental prefix")
     reads=D.source_ids(d)
     capture=get(event.data,:readers,nothing)
-    readers=isnothing(capture) ? nothing : reader_pool(d,book,route.offer,groups,index.invalid)
+    readers=isnothing(capture) ? nothing : reader_pool(d,book,route.offer,groups,index.invalid,knowledge,snapshot)
     result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid;readers,groups)
     isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()
@@ -382,6 +384,9 @@ end
 
 include("ExperimentPayment.jl")
 end
+
+search_step!(knowledge,snapshot,event::ExperimentSearch.ReadGapEvent)=
+    ExperimentSearch.solve_gap_event(knowledge,snapshot,event)
 
 function search_step!(knowledge,snapshot,event::ExperimentSearch.ExperimentEvent)
     event.kind===:before_use && return ExperimentSearch.before_use(knowledge,snapshot,event)

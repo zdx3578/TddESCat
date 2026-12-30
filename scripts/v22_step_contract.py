@@ -118,6 +118,20 @@ def reachability_supplied(commit):
     return all(matches)
 
 
+def composition_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentComposition.jl": b"function recursive_rows(",
+            SRC+"ExperimentSearch.jl": b"record_gap!(readers,",
+            SRC+"ExperimentPayment.jl": b"recursive=compose_predictions(",
+            SRC+"OnlineDriver.jl": b'readers=search_readers[],forecast=decision_record["adjacent_effect"].forecast',
+            "scripts/v22_experiment_composition.py": b"def reproduce(",
+            "scripts/v22_search_experiments.py": b"recursive = comp.commitment("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial recursive composition contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -172,7 +186,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                waiting_protocol=waiting_supplied(commit),
                                                                companions=search_companions(commit),
                                                                readers=search_readers(commit),
-                                                               reachability=reachability_supplied(commit))
+                                                               reachability=reachability_supplied(commit),
+                                                               composition=composition_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

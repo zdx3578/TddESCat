@@ -42,6 +42,8 @@ class Readers:
         self.offer = offer
         self.mode = mode
         self.pending = []
+        self.gaps = []
+        self.domain = None
 
     def collect(self, prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit, basis=None):
         cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None

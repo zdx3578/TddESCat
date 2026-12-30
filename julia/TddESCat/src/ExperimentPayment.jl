@@ -36,7 +36,7 @@ end
 # Replay one new binding before admission. All other suppliers, including
 # the original generated route, remain in the ballot. "changed" can be
 # indirect and is never used as a label for the unissued counterfactual.
-function freeze(plan,ar,contracts;readers=nothing)
+function freeze(plan,ar,contracts;readers=nothing,forecast=nothing)
     selected=T.action_key(ar.choice.action)
     first(selected)==7 && return nothing
     probes=findall(c->hasproperty(c,:search_probe),ar.candidates)
@@ -76,6 +76,8 @@ function freeze(plan,ar,contracts;readers=nothing)
     served && !ranked && (body=merge(body,(;companion=true)))
     predictions=extra_predictions(plan,selected,readers)
     isnothing(predictions) || (body=merge(body,(;predictions)))
+    recursive=compose_predictions(plan,selected,readers,predictions,forecast)
+    isnothing(recursive) || (body=merge(body,(;recursive)))
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -128,7 +130,13 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     signed=get(order,:predictions,nothing)
     signed==extra_predictions(plan,order.selected,readers[];recorded=isnothing(signed) ? nothing : signed.cost) ||
         error("Detached selected-command predictions")
-    Base.structdiff(order,(;predictions=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
+    recursive=get(order,:recursive,nothing)
+    final=get(record,"adjacent_effect",nothing)
+    forecast=isnothing(final) ? nothing : final.forecast
+    recursive==compose_predictions(plan,order.selected,readers[],signed,forecast;
+        recorded=isnothing(recursive) ? nothing : recursive.cost) ||
+        error("Detached selected-command composition")
+    Base.structdiff(order,(;predictions=nothing,recursive=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
         Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
@@ -186,9 +194,15 @@ function measure(order,entry,resulting,groups)
     end
     payment=(;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
       status,boundary,separation,actual,errors,reference,net,feedback,withdrawn,retained)
-    hasproperty(order,:predictions) || return payment
-    predictions=observed_predictions(order,groups,event,after,boundary)
-    (;payment...,predictions)
+    if hasproperty(order,:predictions)
+        predictions=observed_predictions(order,groups,event,after,boundary)
+        payment=merge(payment,(;predictions))
+    end
+    if hasproperty(order,:recursive)
+        recursive=observed_recipes(order,groups,event,after,boundary)
+        payment=merge(payment,(;recursive))
+    end
+    payment
 end
 
 function pay!(knowledge,book,order,entry,resulting,groups,measured)
@@ -244,6 +258,10 @@ function receipt!(knowledge,snapshot,event)
         predictions=permitted_predictions(order,measured,live,knowledge.dependencies.invalid)
         paid=merge(paid,(;predictions))
     end
+    if hasproperty(order,:recursive)
+        recursive=permitted_recipes(order,measured,live,knowledge.dependencies.invalid)
+        paid=merge(paid,(;recursive))
+    end
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
@@ -255,13 +273,14 @@ function receipt!(knowledge,snapshot,event)
         # Both the use and the opening it cites must still be current before
         # either can change the ledger, including after a restart.
         updates=retained_predictions(book,order,paid,event.origin)
+        update_recipes!(updates,book,order,paid,event.origin)
         live && settle_prerequisites!(book,order,event.origin)
         # Discard explicitly revoked grants even when that problem was
         # absent from the ballot. A future discovery needs a fresh proof.
         invalid=knowledge.dependencies.invalid
         if !isempty(invalid)
             filter!(book.stats) do pair
-                !startswith(pair.first,PREDICTION) ||
+                !(startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
                     (pair.second.event ∉ invalid && pair.second.binding ∉ invalid)
             end
         end

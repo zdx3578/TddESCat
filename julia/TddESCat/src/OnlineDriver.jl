@@ -2329,7 +2329,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if step_review
             if search_enabled && !isnothing(generated_record)
                 decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts;
-                    readers=search_readers[])
+                    readers=search_readers[],forecast=decision_record["adjacent_effect"].forecast)
             end
             route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
                 generated,generated_record,arbitration,contracts,obs,remaining;

@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import numpy as np
 
-from scripts import v22_experiment_readers as ext, v22_search_reach as reach
+from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext, v22_search_reach as reach
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
 
@@ -147,6 +147,11 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                                       options=0, masked=0, aliases=0, status="missing_input"))
                 if conflict:
                     counters["failures"] += 1
+                    if readers is not None and readers.command[0] == button and mode not in ("no_failure", "no_discovery"):
+                        readers.domain = prefix, fixed
+                        readers.gaps.append(dict(problem=problem, sites=sites, prior=prior, conflict=conflict,
+                                                 sources=sources, answers=answers,
+                                                 reference=reference(tuple(readers.command), k, prior)))
                     if waiting is None:
                         waiting = dict(problem=problem, conflict=conflict, reason="no_matching_input",
                                        wake="new_projection_or_role_split")
@@ -302,7 +307,7 @@ def verify_service(decision, contract, event, check):
             else ("pending", "search_unread"))
 
 
-def admission(arb, plan, selected, *, companions=False, predictions=None):
+def admission(arb, plan, selected, *, companions=False, predictions=None, recursive=None):
     offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
     trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
     require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
@@ -336,6 +341,8 @@ def admission(arb, plan, selected, *, companions=False, predictions=None):
         passive_search(body, arb)
     if predictions is not None:
         body["predictions"] = predictions
+    if recursive is not None:
+        body["recursive"] = recursive
     return dict(body, seal=digest(body))
 
 
@@ -368,6 +375,9 @@ def measure(order, event, boundary, data, groups):
     if "predictions" in order:
         image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
         payment["predictions"] = ext.measure(order, event, boundary, image, groups)
+    if "recursive" in order:
+        image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
+        payment["recursive"] = comp.measure(order, event, boundary, image, groups)
     return payment
 
 
@@ -375,13 +385,14 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False, reachability=False):
+                 readers=False, reachability=False, composition=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
         self.companions = companions
         self.readers = readers
         self.reachability = reachability
+        self.composition = composition
         self.groups = {}
         self.reset()
 
@@ -390,6 +401,7 @@ class ExperimentReview:
         self.cursors = []
         self.history = {}
         self.predictions = {}
+        self.recipes = {}
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
@@ -448,7 +460,12 @@ class ExperimentReview:
             plan["competition"] = dict(version=1,slot=slot,seal=digest(ranked))
         signed = decision["search_experiment"].get("predictions")
         predictions = ext.check_forecast(pool.predictions(choice) if pool else [], signed)
-        order = admission(arb, plan, selected, companions=self.companions, predictions=predictions)
+        recursive = None
+        if self.composition:
+            recursive = comp.commitment(pool, self.recipes, choice, predictions, decision["adjacent_effect"]["forecast"],
+                                        decision["search_experiment"].get("recursive"))
+        order = admission(arb, plan, selected, companions=self.companions,
+                          predictions=predictions, recursive=recursive)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         # Freeze the peers before looking at the response. Exact commands include both click axes.
@@ -467,8 +484,12 @@ class ExperimentReview:
                                          eligible=plan["frontier"]["eligible"]))
         if boundary != "continuous":
             self.predictions.clear()
-        elif predictions is not None:
-            ext.retain(self.predictions, order, result["predictions"], received)
+            self.recipes.clear()
+        else:
+            if predictions is not None:
+                ext.retain(self.predictions, order, result["predictions"], received)
+            if recursive is not None:
+                comp.retain(self.recipes, order, result["recursive"], received)
         if self.waiting_protocol and boundary != "continuous":
             self.pending.clear()
         elif self.waiting_protocol and self.mode not in ("shadow", "no_discovery", "no_retention"):
@@ -506,6 +527,8 @@ class ExperimentReview:
                     **({"companion": True} if "companion" in order else {}),
                     **({"predictions": dict(issue=predictions, payments=result["predictions"])}
                        if predictions is not None else {}),
+                    **({"recursive": dict(issue=recursive, payments=result["recursive"])}
+                       if recursive is not None else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
                     boundary=boundary, withdrawn=result["withdrawn"], retained=result["retained"])
 
