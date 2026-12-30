@@ -1,6 +1,7 @@
 """Account only for checkpoints reachable from one stable cognitive root."""
 
 from collections import Counter, defaultdict
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -92,6 +93,67 @@ def measured_time(entry, manifest, sealed=None, *, superseded=False):
     stored = validate_time(sealed)
     require(current is None or current == stored, "Checkpoint seal differs from its matching journal")
     return dict(stored, publish_and_sync_ns=sealed["publish_and_sync_ns"]), None
+
+
+def cursor_clock(source):
+    """The producer, never a claimed stage name, selects the historical timing contract."""
+    old = b"store_construction_cursors(store,release,previous;metrics)" in source
+    parts = (b"store_construction_cursors(store,release,previous;metrics=cursor_costs)" in source,
+             b"record_release_cost!(metrics,cursor_costs," in source,
+             b'key="construction_cursor_"*label' in source)
+    require(not (old and any(parts)) and (all(parts) or not any(parts)), "Partial cursor timing contract")
+    if old:
+        return "nested"
+    require(all(parts), "Unknown cursor timing contract")
+    return "exclusive"
+
+
+@lru_cache(maxsize=16)
+def _writer(commit):
+    from scripts.v22_capabilities import git
+    return cursor_clock(git("show", commit+":julia/TddESCat/src/CognitiveStore.jl"))
+
+
+def public_cursor_clock(public, manifest):
+    from scripts.v22_phase_contract import producer_contract, supervision
+    pin = supervision(public)
+    require(pin["learning_build"] == manifest["build"]["build"], "Changed cognitive checkpoint producer")
+    producer_contract(pin)  # Also authenticates the complete pinned source tree.
+    return _writer(pin["implementation_commit"])
+
+
+def checked_cursor_clock(timing, manifest, parent, clock):
+    """Check only a measured interval. A missing journal and seal stay missing in measured_time."""
+    if timing is None:
+        return
+    stages = timing["stages_ns"]
+    prefix = "construction_cursor_"
+    costs = {k.removeprefix(prefix) for k in stages if k.startswith(prefix)}
+
+    def cursor(item):
+        work = (item or {}).get("knowledge_release", {}).get("pending", {}).get("open_construction")
+        return None if work is None else work["cursors"]
+
+    marker = cursor(manifest)
+    if marker is None or isinstance(marker, list):
+        require(not costs, "Inline cursor charged an external owner")
+        return
+    require(isinstance(marker, dict) and marker.get("format") == "construction-cursors/v1" and
+            type(marker.get("count")) is int and marker["count"] >= 32 and
+            natural(marker["source"]["bytes"]) and marker["source"]["bytes"] >= 16_384,
+            "Invalid timed cursor owner")
+    prior = cursor(parent)
+    if isinstance(prior, dict) and prior["source"]["sha256"] == marker["source"]["sha256"]:
+        require(marker == prior and not costs, "Reused cursor charged as a new write")
+        return
+    # In the older writer page and cursor work shared counters while the outer
+    # knowledge-release interval included cursor work too. Unmeasured gaps can
+    # mask that overlap even when the total happens to exceed the stage sum.
+    require(clock() == "exclusive", "Overlapping historical cursor and knowledge release timing")
+    required = {"codec_ns", "raw_hash_ns"}
+    writes = {"content_write_and_verify_ns", "compression_verification_and_receipts_ns"}
+    require("knowledge_release_ns" in stages and required <= costs <= required | writes and costs & writes,
+            "Missing or foreign construction cursor timing")
 
 
 def account(rows):
@@ -233,6 +295,12 @@ def checked_checkpoint_costs(public, event_ids, actions):
     ref = head = json.loads(pointer)["manifest"]
     events, steps = action_index(public, event_ids, actions)
     manifest = json.loads(public_blob(public, ref))
+    producer = {"build": manifest["build"]}
+
+    @lru_cache(maxsize=1)
+    def clock():
+        return public_cursor_clock(public, producer)
+
     require(manifest["event"] == event_ids[-1], "Checkpoint head is outside the complete confirmed archive")
     child = None
     seen, journals, publications = set(), {}, set()
@@ -263,6 +331,7 @@ def checked_checkpoint_costs(public, event_ids, actions):
             except FileNotFoundError:
                 journals[phase] = None
         timing, gap = measured_time(journals[phase], ref, (child or {}).get("parent_timing"), superseded=superseded)
+        checked_cursor_clock(timing, manifest, parent, clock)
         diagnosis = manifest.get("self_diagnosis")
         prior = (parent or {}).get("self_diagnosis") or {}
         if diagnosis and diagnosis["record"] == prior.get("record"):
