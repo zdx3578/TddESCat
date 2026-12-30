@@ -2,8 +2,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from types import SimpleNamespace
 
-from scripts.v22_public_trajectory import guard, horizon, pool, windows
+from scripts.v22_public_trajectory import guard, growth_prefix, horizon, pool, windows, group_prefixes
 
 
 def row(i, checks=True, health=True):
@@ -15,6 +16,50 @@ def row(i, checks=True, health=True):
 
 
 class Trajectory(TestCase):
+    def test_unobserved_growth_is_not_zero(self):
+        ledger = SimpleNamespace(unified_search=False, rows=[row(1)])
+        profile = growth_prefix(ledger,"x",Path("."))
+        self.assertEqual((profile["status"],profile["result"]),("unavailable",None))
+        ledger.unified_search = SimpleNamespace(version=2)
+        with self.assertRaises(ValueError):
+            growth_prefix(ledger,"x",Path("."))
+        ledger.rows = []
+        profile = growth_prefix(ledger,"x",Path("."))
+        self.assertEqual((profile["status"],profile["result"]),("no_receipt",None))
+
+    def test_prefix_witnesses_require_both_paid_uses(self):
+        from tests.python.test_v22_growth_report import example
+        rows = example()
+        for r in rows:
+            r["decision"] = "d"+r["event"]
+            r["unified_search"] = dict(status="boundary", counts=dict(boundary=1))
+        ledger = SimpleNamespace(unified_search=SimpleNamespace(version=2), rows=rows[:5])
+        a = growth_prefix(ledger,"x",Path("."))
+        ledger.rows = rows
+        b = growth_prefix(ledger,"x",Path("."))
+        self.assertEqual(a["result"]["growth"]["local_chains"],0)
+        self.assertEqual(b["result"]["growth"]["local_chains"],1)
+        self.assertEqual([x["last"] for x in b["result"]["windows"]],[5,6])
+        self.assertEqual([s["event"] for s in b["evidence"]],[r["event"] for r in rows])
+        self.assertEqual(b["result"]["search"],{"boundary":6})
+        for field in ("after_prefix","unified_search","decision"):
+            saved = rows[1].pop(field)
+            with self.assertRaises(ValueError):
+                growth_prefix(ledger,"x",Path("."))
+            rows[1][field] = saved
+        # 第六笔已实收但缺独立检查时，不能用它补齐前五笔的结果。
+        record = dict(game="x",original=dict(selected=True,charged_actions=6),
+                      horizon=horizon([row(i,i<6) for i in range(1,7)]),
+                      prefix_growth=a,valuations=None)
+        data = group_prefixes([dict(record,original=dict(selected=False,charged_actions=6)),record])
+        self.assertEqual(data["coverage"],dict(selected=1,unselected=1,charged=6,receipts=6,checked=5))
+        self.assertEqual(data["verified"]["counts"]["local_chains"],0)
+        self.assertIsNone(group_prefixes([])["verified"])
+        with self.assertRaises(ValueError):
+            group_prefixes([record,record])
+        with self.assertRaises(ValueError):
+            group_prefixes([dict(record,prefix_growth=b)])
+
     def test_receipt_without_check_charged_and_tail_not_valued(self):
         rows = [row(i, i < 6, i != 2 and i != 6) for i in range(1,7)]
         state = horizon(rows)

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path[:0] = [str(ROOT), str(ROOT/"scripts"), str(ROOT/"python/src")]
 
-from scripts import v22_failed_cases, v22_value_continuity
+from scripts import v22_failed_cases, v22_growth_report, v22_value_continuity
 from scripts.v14_public_prefix import checked_payment_seal, read_public_file
 from scripts.v20_control import checked_action_opportunities, command
 from scripts.v21_capture_identity import attempt_ledger
@@ -174,6 +174,55 @@ def receive(public, game):
     return rows,segment
 
 
+def growth_prefix(ledger, game, public):
+    """只在已确认且已独立复算的连续前缀上结算。保留逐步输入供重查。"""
+    observer = ledger.unified_search
+    if not observer or observer.version != 2:
+        return dict(status="unavailable", result=None, evidence=None)
+    if not ledger.rows:
+        return dict(status="no_receipt", result=None, evidence=[])
+    fields = ("step","command","event","before","prefix","action","decision","after_prefix","unified_search")
+    require(all(all(k in row for k in fields) and row["after_prefix"]
+                and isinstance(row["unified_search"],dict) for row in ledger.rows),
+            "incomplete search receipt")
+    evidence = [{k:row[k] for k in (*fields,"search_experiment") if k in row} for row in ledger.rows]
+    result = v22_growth_report.analyze(evidence,game,public)
+    return dict(status="checked_prefix",result=result,evidence=evidence)
+
+
+def group_prefixes(records):
+    """同一游戏只汇总原批选定的尝试。此前收费和尾步缺票独立列账。"""
+    states, coverage, seen = Counter(), Counter(), set()
+    reports = []
+    for d in records:
+        if not d["original"].get("selected"):
+            coverage["unselected"] += 1
+            continue
+        key, h, prefix = d["game"],d["horizon"],d["prefix_growth"]
+        require(key not in seen, "multiple selected attempts")
+        seen.add(key)
+        coverage.update(selected=1,charged=d["original"]["charged_actions"],
+                        receipts=h["receipts"],checked=h["checks"])
+        states[prefix["status"]] += 1
+        result = prefix["result"]
+        if result is None:
+            require(prefix["status"] == "unavailable" or
+                    (prefix["status"] == "no_receipt" and not h["checks"]), "lost search report")
+            continue
+        require(prefix["status"]=="checked_prefix" and result["game"]==key and
+                result["selected"]==len(prefix["evidence"])==h["checks"] and
+                result["prefixes"]==[v22_growth_report.step_of(row) for row in prefix["evidence"]],
+                "wrong search horizon")
+        reports.append(dict(result,valuation=d["valuations"]))
+    verified = v22_growth_report.pool(reports) if reports else None
+    if verified:
+        # 生长报告的计数范围限于已检查前缀，不能拿来替代整局费用。
+        for counts in (verified,*verified["games"].values()):
+            counts["verified_actions"] = counts.pop("charged")
+    return dict(coverage=coverage,states=states,verified=verified,
+                scope="selected_verified_prefixes_only",formal_acceptance=False)
+
+
 def settle(public, build, game, rows):
     """重读已结算的连续前缀，不要求在线监控完整，也不拟造监控。"""
     producer = supervision(public)
@@ -189,7 +238,7 @@ def settle(public, build, game, rows):
         for old, paid in zip(rows,ledger.rows,strict=True):
             require(all(old[k]==paid[k] for k in ("event","command","prefix","decision","before","progress"))
                     and old["action"]==list(paid["action"]), "different value occurrence")
-    return v22_value_continuity.analyze(ledger.rows,public)
+    return v22_value_continuity.analyze(ledger.rows,public), growth_prefix(ledger,game,public)
 
 
 def inspect(public, build, game, issued):
@@ -199,10 +248,10 @@ def inspect(public, build, game, issued):
     require(issued["charged_actions"] >= len(rows) and issued["resets"] >= resets and
             issued["charged_actions"]-len(rows)+issued["resets"]-resets == issued["unconfirmed"],
             "unequal physical accounting")
-    values = settle(public,build,game,rows[:bounds["checks"]])
+    values, growth = settle(public,build,game,rows[:bounds["checks"]])
     return dict(game=game, public=str(public), producer=build, original=issued, horizon=bounds, resets=resets,
                 unconfirmed_actions=issued["charged_actions"]-len(rows), identity_missing=missing,
-                **count(rows), windows=windows(rows), steps=rows, valuations=values,
+                **count(rows), windows=windows(rows), steps=rows, valuations=values, prefix_growth=growth,
                 peak=max((max(r["progress"]) for r in rows),default=None),
                 final=rows[-1]["final"] if rows else None,formal_acceptance=False), cards,guids
 
@@ -245,7 +294,7 @@ def recheck(task):
 
 def pool(output, outcomes):
     totals, costs, protection, ids = Counter(),Counter(),Counter(),set()
-    rows, cases = [],[]
+    rows, cases, profiles = [],[],[]
     for case,identity in outcomes:
         for key in identity:
             require(key not in ids,"reused game token across attempts")
@@ -270,6 +319,7 @@ def pool(output, outcomes):
             require(h == horizon(d["steps"]) and h["checks"]==d["valuations"]["counts"]["actions"]
                     and d["windows"]==windows(d["steps"]), "changed accounting window")
             rows.extend(d["steps"])
+            profiles.append({k:d[k] for k in ("game","original","horizon","prefix_growth","valuations")})
             costs.update(d["valuations"]["counts"])
             protection.update(d["guards"])
             totals.update(checked_attempts=1,unconfirmed_actions=d["unconfirmed_actions"],
@@ -279,7 +329,7 @@ def pool(output, outcomes):
         if not case["failure"] and case["charged"] is not None:
             require(charged==case["charged"],"paid attempt lost")
     totals.update(receipts=len(rows))
-    return dict(cases=cases, counts=totals, value_counts=costs, guards=protection,
+    return dict(cases=cases, prefix_growth=group_prefixes(profiles), counts=totals, value_counts=costs, guards=protection,
                 physical=aggregate(rows), status="failed" if totals["faults"] else "reviewed")
 
 
