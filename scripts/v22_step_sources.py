@@ -15,14 +15,12 @@ from scripts.v22_live_health import check_scorecard_open
 from scripts.v22_step_recheck import command_reading, frame
 
 
-def original_records(public, game):
-    """Read only the signed subset needed here. Query verdicts have their own independent replay."""
+def original_dispatches(public, game):
+    """每次公开实收先独立对上物理派发。尚无检查的尾步仍算实收。"""
     def load(name):
         return json.loads(read_public_file(public, name)[0], object_pairs_hook=fields)
 
-    session = load("learning/session.json")
     previous = prior = None
-    paid = []
     for index, path in enumerate(ordered_event_paths(public), 1):
         event = load(path.relative_to(public))
         ref, key = event["command_ref"], event["event_id"]
@@ -44,17 +42,27 @@ def original_records(public, game):
         if event["action"]["id"]:
             decision = check_dispatch_seal(public, event, order, (previous, prior))
             require(decision is not None, "unsigned paid decision")
-            raw = read_public_file(public, "checks/"+ref+".json")[0]
-            checked_payment_seal(public, session, decision, event, event["dispatch"]["decision_sha256"],
-                                 sha256(raw).hexdigest())
-            checked = json.loads(raw, object_pairs_hook=fields)
-            del raw
-            paid.append(ref)
-            yield event, decision, checked, prior, data
-            del decision, checked
+            yield event, decision, prior, data
+            del decision
         else:
             require(event.get("dispatch") is None, "forecast charged to a reset")
         previous, prior = event, data
+
+
+def original_records(public, game):
+    """Read only the signed subset needed here. Query verdicts have their own independent replay."""
+    session = json.loads(read_public_file(public, "learning/session.json")[0], object_pairs_hook=fields)
+    paid = []
+    for event, decision, prior, data in original_dispatches(public, game):
+        ref = event["command_ref"]
+        raw = read_public_file(public, "checks/"+ref+".json")[0]
+        checked_payment_seal(public, session, decision, event, event["dispatch"]["decision_sha256"],
+                             sha256(raw).hexdigest())
+        checked = json.loads(raw, object_pairs_hook=fields)
+        del raw
+        paid.append(ref)
+        yield event, decision, checked, prior, data
+        del decision, checked
     checked_payment_index(public, session, paid)
 
 
