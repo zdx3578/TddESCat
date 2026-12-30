@@ -302,7 +302,9 @@ class MethodReview:
             self.ordered = OrderRevisions()
         if version == 8:
             from scripts.v22_fibre_runtime import FibreReview
+            from scripts.v22_fibre_policy import FibreReviewPolicy
             self.fibre = FibreReview()
+            self.selection = FibreReviewPolicy()
         self.evidence = None
         self.checked_readers = set()
         self.library = Publications(version)
@@ -310,7 +312,7 @@ class MethodReview:
         self.previous = None
         self.sequence = -1
 
-    def forecast(self, sequence, before, cmd, frame, requests=None, profile=None):
+    def forecast(self, sequence, before, cmd, frame, requests=None, profile=None, *, review=False):
         p = self.previous
         ready = p and self.sequence+1 == sequence and p["event"] == before and cmd[0] not in (0, 7)
         calls, reads, unknown = [], set(), 0
@@ -366,6 +368,8 @@ class MethodReview:
             body["clients"] = client.client_seal(requests, profile)
         if self.version == 8:
             body["fibre"] = self.fibre.preview(self, body, frame, requests or {}, profile, bool(ready))
+            if review:
+                body["fibre"] = self.selection.preview(self, body, body["fibre"])
             body["reads"] = sorted(reads.union(body["fibre"]["reads"]))
         return dict(body, seal=digest(body))
 
@@ -375,7 +379,9 @@ class MethodReview:
     def simulate(self, sequence, before, event, group, cmd, frame, frames, continuous, decision=None, check=None):
         require(self.sequence < sequence, "duplicate method settlement")
         requests, profile = client.clients(decision, before, cmd, frame, bounded=self.version >= 5)
-        plan = self.forecast(sequence, before, cmd, frame, requests, profile)
+        from scripts.v22_fibre_policy import reviewed
+        use_policy = self.version == 8 and reviewed(decision)
+        plan = self.forecast(sequence, before, cmd, frame, requests, profile, review=use_policy)
         p = self.previous
         eligible = continuous and cmd[0] not in (0, 7)
         valid = eligible and p and p["event"] == before and self.sequence+1 == sequence
@@ -392,6 +398,8 @@ class MethodReview:
             paid.update(obstructions=delayed.opened, reopened=[])
         if self.version == 8:
             paid["fibre"] = self.fibre.settle(self, plan, frame, after, answers, event, group, bool(valid))
+            if use_policy:
+                paid["fibre"]["policy"] = self.selection.settle(plan, paid["fibre"], event, eligible)
         if self.version >= 5:
             paid["challenges"] = []
         if self.version >= 7:

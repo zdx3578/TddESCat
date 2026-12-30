@@ -48,8 +48,9 @@ def worker(folder):
 
 class Production:
     """No hidden solution state or source program is passed to a request."""
-    def __init__(self,submit,teachers=()):
+    def __init__(self,submit,teachers=(),*,review=False):
         self.submit,self.teachers = submit,teachers
+        self.review = review
         self.live = MethodReview(8)
         self.pending = self.event = self.sequence = None
         self.finite = FiniteAudit()
@@ -64,7 +65,7 @@ class Production:
         opening = dict(sequence=seq,event=event,visible=public_fields(raw))
         if self.sequence is None:
             source = self.live.fibre.install(self.teachers,seq) if self.teachers else None
-            result = self.submit(dict(op="start",teachers=self.teachers,**opening))
+            result = self.submit(dict(op="start-policy" if self.review else "start",teachers=self.teachers,**opening))
             require(result==dict(ready=event,source=source),"different teaching transfer")
         else:
             require(self.pending is None and seq==self.sequence+1,"skipped opening")
@@ -81,7 +82,8 @@ class Production:
         ticket = packet["ticket"]
         image = self.prior["frame"][-1]
         req,profile = clients(ticket,self.event,cmd,image,bounded=True)
-        plan = self.live.forecast(seq,self.event,cmd,image,req,profile)
+        require(("step_review_version" in ticket) == self.review, "missing review contract")
+        plan = self.live.forecast(seq,self.event,cmd,image,req,profile,review=self.review)
         require(encode(packet["plan"])==encode(plan),f"different prospective order at {seq}")
         self.pending = packet
         return packet
