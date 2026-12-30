@@ -30,6 +30,7 @@ end
 
 function placement_problem(d,c,fit)
     base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+    fit.context.state=="reciprocal" && return T.semantic_hash((base,"reciprocal"))
     fit.context.state=="contact" && return T.semantic_hash((base,"contact",fit.context.via))
     fit.context.state=="successor" && return T.semantic_hash((base,"successor",fit.context.period,fit.context.shape))
     isempty(fit.context.misses) ? base : T.semantic_hash((base,fit.context.required))
@@ -62,6 +63,9 @@ function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_
             isnothing(test)==isnothing(old.test) || error("Changed placement condition")
             if fit.context.state=="contact"
                 input=invoke_contact(d,graph,fit,old,program,budget)
+                isnothing(input) && return nothing
+            elseif fit.context.state=="reciprocal"
+                input=invoke_reciprocal(d,graph,fit,old,budget)
                 isnothing(input) && return nothing
             elseif fit.context.state=="successor"
                 input=invoke_successor(d,fit,old,program)
@@ -107,7 +111,7 @@ function placement_trigger(f)
                 error("Detached contact parent")
         end
         return extension ? "opportunity" : "failure"
-    elseif c.state=="successor"
+    elseif c.state in ("successor","reciprocal")
         arrival_gap(c.parent) || error("Missing predecessor failure")
         return "failure"
     elseif c.state=="repaired"
@@ -134,7 +138,17 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
     # Suppressing a question must never suppress a competing answer.
     # Reconstruct the same candidate set in every discovery arm, including
     # every deletion world. Gate only its service on the chosen command.
-    status=position_solve(d,c,eachindex(d.samples),budget;ordered=true,origins)
+    width=size(d.frame,2)
+    endpoint=Dict{Int,Int}()
+    if !isnothing(forecast)
+        Tuple(forecast.command)==c || error("Wrong placement command")
+        for (phase,x,y,_,v) in forecast.edits
+            phase==0 && (endpoint[D.site(width,x,y)]=v)
+        end
+    end
+    signed=!isempty(endpoint) || (!isnothing(forecast) && get(forecast,:expects_empty,false)===true)
+    gate=signed ? endpoint : nothing
+    status=position_solve(d,c,eachindex(d.samples),budget;ordered=true,origins,endpoint=gate)
     empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
         rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false,consumer=nothing)
     isnothing(status) && return empty("incomplete")
@@ -147,16 +161,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
     # Missing origins can disprove a proposed action. They can never
     # support a positive effect or supply a previously earned permission.
     (;role,used)=placement_roles(d,c,plan,pool,predictions,recursive)
-    width=size(d.frame,2)
     table=Dict(D.site(width,pt...)=>e.value for e in pool.tables[c] if e.phase==0 for pt in e.members)
-    endpoint=Dict{Int,Int}()
-    if !isnothing(forecast)
-        Tuple(forecast.command)==c || error("Wrong placement command")
-        for (phase,x,y,_,v) in forecast.edits
-            phase==0 && (endpoint[D.site(width,x,y)]=v)
-        end
-    end
-    signed=!isempty(endpoint) || (!isnothing(forecast) && get(forecast,:expects_empty,false)===true)
     lastafter=last(exact)==length(d.samples) ? d.frame : d.samples[last(exact)+1].frame
     rows=NamedTuple[]
     programs=NamedTuple[]
@@ -182,7 +187,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
         isempty(parts) && continue
         problem=placement_problem(d,c,f)
-        if f.context.state=="contact" && isempty(covered) && signed &&
+        if f.context.state in ("contact","reciprocal") && isempty(covered) && signed &&
            (plan.mode=="no_retention" || !haskey(pool.book.stats,placement_key(problem))) &&
            all(k->get(endpoint,k,prior)==value,Iterators.flatten(values(parts)))
             # No new answer on the available ports. A later difference,
@@ -224,7 +229,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows;ordered=true,basis=graph,programs)
+        placement_masks(d,c,origins,rows;ordered=true,basis=graph,programs,endpoint=gate)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
         mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
@@ -241,13 +246,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=8,control=false,charge.value...,cost)
+    (;version=9,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===8 && s.control===false && event ∉ order.reads &&
+    origins==s.origins && s.version===9 && s.control===false && event ∉ order.reads &&
         placement_permitted(order.mode,s) ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
@@ -269,7 +274,9 @@ function observed_placements(order,groups,event,prior,after,boundary)
     exact=map(s.programs) do q
         q.digest==T.semantic_hash((order.before,order.selected,origins,Base.structdiff(q,(;digest=nothing)))) ||
             error("Altered placement program")
-        continuous ? q.targets==get(effects,(q.prior,q.value),Int[]) : nothing
+        continuous || return nothing
+        q.targets==get(effects,(q.prior,q.value),Int[]) &&
+            (q.context.state!="reciprocal" || q.context.forward==get(effects,(q.value,q.prior),Int[]))
     end
     map(s.rows) do p
         q=s.programs[p.slot]

@@ -61,10 +61,18 @@ def conditional_counts(issue, j, p, r, law, out):
     required = set(ctx.get("required", []))
     successor = state == "successor"
     contact = state == "contact"
+    inverse = state == "reciprocal"
+    if inverse:
+        require(issue["version"] >= 9 and ctx["parent"] in ("ambiguous", "conflict", "conditional_ambiguity", "missing")
+                and ctx["guard"] is (p["final"] is not None) and ctx["forward"] == law["program"]["sources"]
+                and len(ctx["forward"]) == len(law["targets"]) > 0
+                and ctx["forward"] == sorted(set(ctx["forward"])) and set(ctx["forward"]).isdisjoint(law["targets"]),
+                "unsupported reciprocal image")
+        out["placement_reciprocal_"+p["path"]+"_"+r["status"]] += 1
     if contact:
         gate = law["program"]["condition"]
         prior, value = law["prior"], law["value"]
-        require(issue["version"] in (6, 7, 8) and len({prior, value, ctx["via"]}) == 3 and ctx["pivots"] and
+        require(issue["version"] in (6, 7, 8, 9) and len({prior, value, ctx["via"]}) == 3 and ctx["pivots"] and
                 ctx["pivots"] == sorted(set(ctx["pivots"])) and ctx["hits"] and
                 ctx["hits"] == sorted(set(ctx["hits"])) and gate["eligible"] and gate["value"] == 1 and
                 set(ctx["covered"]) < set(law["targets"]) and set(p["sites"]).isdisjoint(ctx["covered"]),
@@ -73,7 +81,7 @@ def conditional_counts(issue, j, p, r, law, out):
     if successor:
         hits = ctx["hits"]
         gate = law["program"]["condition"]
-        require(issue["version"] in (3, 4, 5, 6, 7, 8) and hits and ctx["period"] > 0 and
+        require(issue["version"] in (3, 4, 5, 6, 7, 8, 9) and hits and ctx["period"] > 0 and
                 hits == list(range(hits[0], len(issue["origins"])+1, ctx["period"])) and
                 len(issue["origins"])+1-hits[-1] == ctx["period"] and gate["eligible"] and
                 gate["value"] == 1 and gate["deletions"][0], "unproved arrival schedule")
@@ -83,7 +91,7 @@ def conditional_counts(issue, j, p, r, law, out):
         hits, period, age = (timing[k] for k in ("hits", "period", "age"))
         gate = law["program"]["alternative"]
         count = len(issue["origins"])
-        require(issue["version"] in (5, 6, 7, 8) and state == "consistent" and not p["use"] and
+        require(issue["version"] in (5, 6, 7, 8, 9) and state == "consistent" and not p["use"] and
                 len(hits) > 1 and period > 0 and hits == list(range(hits[0], count+1, period)) and
                 0 < age == count+1-hits[-1] < period and set(hits[1:]).intersection(ctx["hits"]) and
                 all(g is not None for g in issue["origins"][hits[0]-1:]) and
@@ -95,9 +103,10 @@ def conditional_counts(issue, j, p, r, law, out):
     repaired = state == "repaired"
     require(sorted(required-current) == ctx["missing"] and
             repaired == bool(ctx["misses"]) and (repaired or successor or contact) == bool(law["program"]["condition"])
-            and state in ("consistent", "distinguish", "repaired", "successor", "contact")
+            and state in ("consistent", "distinguish", "repaired", "successor", "contact", "reciprocal")
             and (state == "distinguish") == bool(ctx["missing"]) and
-            p["use"] is (p["path"] == "reuse" and not ctx["missing"] and timing is None), "altered incident condition")
+            p["use"] is (p["path"] == "reuse" and not ctx["missing"] and timing is None
+                             and ctx.get("guard", True)), "altered incident condition")
     out["placement_context_"+state] += 1
     if issue["complete"]:
         out["placement_context_lost_permission"] += sum(not m["admitted"][j] for m in issue["masks"])
@@ -169,7 +178,7 @@ def counts(q):
             out["placement_forecast_"+projection["state"]] += 1
             out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4, 5, 6, 7, 8) and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4, 5, 6, 7, 8, 9) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
     drives = placement_drives(issue, q["mode"], out) if issue["version"] >= 8 else None
@@ -182,17 +191,19 @@ def counts(q):
             out["placement_successor_result_"+path["state"]] += 1
         if "contact" in obstacle:
             question = obstacle["contact"]
-            require(issue["version"] in (6, 7, 8) and question["related"] > 0 and
+            require(issue["version"] in (6, 7, 8, 9) and question["related"] > 0 and
                     0 <= question["verified"] <= question["tried"] and
                     question["state"] in ("defined", "unresolved", "ambiguous"), "invalid incidence search")
             out["placement_contact_from_"+question["parent"]] += 1
             out["placement_contact_result_"+question["state"]] += 1
         if "deferred" in obstacle:
             choice = obstacle["deferred"]
-            require(issue["version"] in (6, 7, 8) and choice["reason"] == "same_endpoint" and choice["sites"] and
-                    obstacle["contact"]["state"] == "defined" and not obstacle["context"]["covered"],
+            require(issue["version"] in (6, 7, 8, 9) and choice["reason"] == "same_endpoint" and choice["sites"] and
+                    ((obstacle["context"]["state"] == "reciprocal" and obstacle["context"]["guard"] and
+                      issue["version"] >= 9) or (obstacle["contact"]["state"] == "defined" and
+                                               not obstacle["context"]["covered"])),
                     "unjustified deferral")
-            out["placement_contact_deferred"] += 1
+            out["placement_"+obstacle["context"]["state"]+"_deferred"] += 1
         out["placement_equations"] += 1
         out["placement_equation_"+obstacle["status"]] += 1
         out["placement_proposed_offsets"] += obstacle["initial"]
@@ -238,6 +249,8 @@ def counts(q):
         key = digest([h["reads"][0], q["selected"], p["prior"], p["value"], p["offset"]])
         if law.get("context", {}).get("state") == "successor":
             key = placement.images.successor.identity(key, law["context"])
+        elif law.get("context", {}).get("state") == "reciprocal":
+            key = digest([key, "reciprocal"])
         elif law.get("context", {}).get("state") == "contact":
             key = digest([key, "contact", law["context"]["via"]])
         elif law["program"].get("condition"):

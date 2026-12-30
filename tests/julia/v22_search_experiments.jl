@@ -769,7 +769,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test only(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[3,10]
         first=extra_issue(x,arm).placements
-        @test first.version==8
+        @test first.version==9
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -1097,7 +1097,50 @@ end
 
 include("v22_placement_drives.jl")
 
+function reciprocal_consumers()
+    @testset "失败的原像在实测双射上求逆，额外变化即撤销" begin
+        d=D.begin!(D.History(),"e0",UInt8[1 0 0 2])
+        advance!(d,UInt8[1 0 0 0],other)
+        advance!(d,UInt8[0 1 0 0],arm)
+        k=T.OnlineKnowledge()
+        book=G.Memory()
+        G.align!(book,d.anchor)
+        roots=Dict("e$i"=>"e$i" for i in 1:8)
+        x=(;d,book,k,roots)
+        pick(s)=only(f for f in s.fits if f.prior==1)
+        solve(endpoint)=X.position_solve(d,arm,eachindex(d.samples),Ref(X.COMMAND_BUDGET);ordered=true,endpoint)
+        raw=X.position_solve(d,arm,1:2,Ref(X.COMMAND_BUDGET))
+        @test pick(raw).status=="ambiguous"
+        @test pick(solve(Dict{Int,Int}())).inverse.reason=="incompatible_endpoint"
+        @test pick(solve(Dict(3=>1,2=>2))).status=="ambiguous"
+        s=solve(Dict(3=>1))
+        f=pick(s)
+        @test f.targets==[2] && f.offset==(-1,0) && f.context.forward==[3] && 3 ∉ s.graph.active
+        @test f.context.state=="reciprocal" && X.placement_supported(f.context)
+        @test !X.placement_supported(pick(solve(nothing)).context)
+        a=X.position_program(d,s.graph,f)
+        @test a.sources==[3] && a.proof.value==1 && a.counts==[(0,1)]
+        nofail=extra_issue(x,arm;mode=:no_failure).placements
+        @test !any(r->r.prior==1,nofail.rows)
+        @test any(f->f.prior==1 && f.trigger=="failure" && f.masked,nofail.obstacles)
+        @test only(r for r in extra_issue(x,arm;mode=:no_opportunity).placements.rows if r.prior==1).path=="trial"
+        trial=extra_paid!(x,arm,UInt8[0 0 1 0])
+        row=only(p for p in trial.order.placements.rows if p.prior==1)
+        @test !row.use && row.path=="trial"
+        @test only(r for r in trial.paid.placements if r.binding==row.binding).status=="supported"
+        @test X.invoke_reciprocal(d,solve(Dict(4=>1)).graph,pick(solve(Dict(4=>1))),row,Ref(30))==[4]
+        # The local cell is correct but the other image has an extra port.
+        counter=extra_paid!(x,arm,UInt8[1 0 0 1])
+        reuse=only(p for p in counter.order.placements.rows if p.prior==1)
+        receipt=only(r for r in counter.paid.placements if r.binding==reuse.binding)
+        @test reuse.path=="reuse" && !reuse.use && reuse.ancestor==row.binding
+        @test receipt.errors.predicted==0 && !receipt.equal && receipt.status=="refuted"
+        @test !book.stats[X.placement_key(row.problem)].authorized
+    end
+end
+
 function finite_consumers()
+    reciprocal_consumers()
     placement_drives()
     contact_consumers()
     placement_consumers()

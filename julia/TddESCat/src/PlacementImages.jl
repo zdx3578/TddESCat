@@ -233,7 +233,7 @@ function position_fibre(d,diagram,pair,budget;repair=true,screen=false,basis=not
 end
 
 function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing,
-                        focus=nothing,basis=nothing,projection=nothing,removed=nothing)
+                        focus=nothing,basis=nothing,projection=nothing,removed=nothing,endpoint=nothing)
     graph=position_constraints(d,c,kept,budget;focus,basis,ordered,projection,removed)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
@@ -246,6 +246,7 @@ function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothin
     if ordered
         complete_arrivals!(d,graph,kept,origins,fits,budget;repair) || return nothing
         complete_contacts!(d,graph,fits,budget;repair) || return nothing
+        repair && !complete_reciprocals!(d,graph,fits,budget,endpoint) && return nothing
         isnothing(focus) || filter!(f->f.prior in focus,fits)
     end
     (;graph,fits)
@@ -262,6 +263,8 @@ function position_program(d,graph,fit,budget=Ref(COMMAND_BUDGET))
     input=Int[]
     labels=Int[]
     counts=NTuple{2,Int}[]
+    reciprocal=fit.context.state=="reciprocal"
+    eligible(j)=reciprocal ? !iszero(j) : j in graph.active
     source(k)=move_site(k,(-offset[1],-offset[2]),height,width)
     for i in graph.exact
         s=d.samples[i]
@@ -269,7 +272,7 @@ function position_program(d,graph,fit,budget=Ref(COMMAND_BUDGET))
         for k in graph.active
             D.ink(s.frame,k)==prior || continue
             j=source(k)
-            read=i ∉ fit.context.misses && j in graph.active && D.ink(s.frame,j)==value
+            read=i ∉ fit.context.misses && eligible(j) && D.ink(s.frame,j)==value
             seen=D.paint(get(s.writes,k,0),prior)==value
             read==seen || error("Position image failed substitution")
             if seen
@@ -286,7 +289,7 @@ function position_program(d,graph,fit,budget=Ref(COMMAND_BUDGET))
         end
     end
     sources=source.(targets)
-    all(j->j in graph.active && D.ink(d.frame,j)==value,sources) || error("Unknown source")
+    all(j->eligible(j) && D.ink(d.frame,j)==value,sources) || error("Unknown source")
     q=(;columns=[input],answers=labels,query=[1])
     proof=proved_factor([q],Native.structure_factors!(Native.CHANNEL[],[q]),1,collect(eachindex(input)))
     proof.status=="defined" && proof.value==value+1 || error("No supported translation")
@@ -296,7 +299,7 @@ function position_program(d,graph,fit,budget=Ref(COMMAND_BUDGET))
     merge(base,(;alternative=timing_test(d,graph,fit.context.timing)))
 end
 
-placement_supported(ctx)=isempty(ctx.missing) && !hasproperty(ctx,:timing)
+placement_supported(ctx)=isempty(ctx.missing) && !hasproperty(ctx,:timing) && get(ctx,:guard,true)
 
 # Compare the same pair of whole images after re-solving. If the nonempty
 # alternative has itself changed, the old question is no longer available.
@@ -319,7 +322,7 @@ function position_answers(fits,targets)
     [get(answers,k,-1) for k in targets]
 end
 
-function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothing,programs=())
+function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothing,programs=(),endpoint=nothing)
     masks=NamedTuple[]
     budget=Ref(COMMAND_BUDGET)
     # A competing answer at k must start at its current colour. Rebuild
@@ -332,7 +335,7 @@ function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothin
         kept=findall(x->x!=origin,origins)
         budget[]-=sum(length(p.sites) for p in rows)
         budget[]<0 && break
-        result=position_solve(d,c,kept,budget;repair,ordered,origins,focus,basis,projection,removed=origin)
+        result=position_solve(d,c,kept,budget;repair,ordered,origins,focus,basis,projection,endpoint,removed=origin)
         isnothing(result) && break
         sites=Int[k for p in rows for k in p.sites]
         table=Dict(zip(sites,position_answers(result.fits,sites)))

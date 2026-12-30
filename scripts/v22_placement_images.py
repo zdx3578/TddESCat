@@ -2,6 +2,7 @@
 from collections import defaultdict
 from scripts.v22_experiment_definitions import fibre
 from scripts.v22_operational import require
+from scripts import v22_reciprocal_images as reciprocal
 from scripts import v22_contact_images as contact, v22_incidence_deletions as reduced
 from scripts import v22_placement_contexts as conditions, v22_arrival_successors as successor
 
@@ -16,7 +17,8 @@ def shift(k, dx, dy, width, size):
 
 
 def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None,
-          focus=None, basis=None, publish=False, timing=False, contacts=False, indexed=False, projection=None, removed=None):
+          focus=None, basis=None, publish=False, timing=False, contacts=False, indexed=False, projection=None, removed=None,
+          invert=False, endpoint=None):
     selected, active = [], set()
     pairs = defaultdict(list)
     incident = defaultdict(list) if contacts and focus is not None else pairs
@@ -240,6 +242,8 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
         if not contact.extend(prefix, fits, incident, selected, active, index, budget, shift, repair, pairs,
                               memo=projection.components if projection is not None else None):
             return None
+        if invert and repair and not reciprocal.extend(prefix, fits, pairs, incident, active, budget, shift, endpoint):
+            return None
         fits = [f for f in fits if (f["prior"], f["value"]) in pairs]
     result = dict(fits=fits, active=active, exact=selected)
     if publish:
@@ -257,6 +261,11 @@ def program(prefix, result, fit, left=None):
     keys, outputs, counts = [], [], []
     active = result["active"]
 
+    inverse = (fit.get("context") or {}).get("state") == "reciprocal"
+
+    def eligible(k):
+        return k is not None if inverse else k in active
+
     def earlier(k):
         return shift(k, -u, -v, prefix.width, len(prefix.current))
 
@@ -264,7 +273,7 @@ def program(prefix, result, fit, left=None):
         row = prefix.samples[i]
         matched = [k for k in active if row.prior[k-1] == a]
         actual = {k for k in matched if row.windows[-1][k-1] == b}
-        expected = {k for k in matched if (j := earlier(k)) in active and row.prior[j-1] == b}
+        expected = {k for k in matched if eligible(j := earlier(k)) and row.prior[j-1] == b}
         if i+1 in fit.get("context", {}).get("misses", ()):
             expected.clear()
         require(actual == expected, "unobserved placement")
@@ -275,7 +284,7 @@ def program(prefix, result, fit, left=None):
                 outputs.append(b+1 if bit else 0)
     proof = fibre(keys, outputs, (1,), list(range(1, len(keys)+1)))
     sources = [earlier(k) for k in fit["targets"]]
-    require(proof["value"] == b+1 and all(j in active and prefix.current[j-1] == b for j in sources),
+    require(proof["value"] == b+1 and all(eligible(j) and prefix.current[j-1] == b for j in sources),
             "placement outside observed support")
     exact = result["exact"]
     result = dict(sources=sources, counts=counts, proof=proof)
@@ -318,7 +327,8 @@ def remove_origins(prefix, command, origins, rows, *, focused=False, programs=()
             entry = dict(origin=group, answers=replies)
             if flags.get("contextual"):
                 common = alternatives([r for r in solution["fits"] if r["targets"]
-                                       and not r["context"]["missing"] and "timing" not in r["context"]])
+                                       and not r["context"]["missing"] and "timing" not in r["context"]
+                                       and r["context"].get("guard", True)])
                 entry["admitted"] = [all(other.get(k) == p["value"] == common.get(k) for k in p["sites"]) for p in rows]
             contrasts = []
             for slot, law in enumerate(programs, 1):

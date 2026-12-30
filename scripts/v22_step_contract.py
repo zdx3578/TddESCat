@@ -311,7 +311,18 @@ def placement_supplied(commit):
                "scripts/v22_placement_evidence.py": b'in (3, 4, 5, 6, 7) and hits'}
     folded = snapshot(commit, indexed)
     shares = [tag in folded.get(path, b"") for path, tag in indexed.items()]
-    separated = {current: b"version=8,control=false",
+    inverse = {current: b"version=9,control=false",
+               SRC+"ReciprocalImages.jl": b"function complete_reciprocals!(",
+               SRC+"PlacementImages.jl": b"complete_reciprocals!(",
+               "scripts/v22_reciprocal_images.py": b"def extend(",
+               "scripts/v22_placement_images.py": b"reciprocal.extend(",
+               "scripts/v22_experiment_placements.py": b"invert=version >= 9",
+               "scripts/v22_placement_evidence.py": b'unsupported reciprocal image'}
+    trial = snapshot(commit, inverse)
+    inverses = [tag in trial.get(path, b"") for path, tag in inverse.items()]
+    if any(inverses):
+        require(all(inverses) and b"version=8,control=false" not in trial[current], "partial reciprocal binding")
+    separated = {current: inverse[current] if all(inverses) else b"version=8,control=false",
                  SRC+"EffectCompletion.jl": b"ExperimentSearch.placement_permitted(",
                  "scripts/v22_experiment_placements.py": b"def placement_trigger(",
                  "scripts/v22_placement_evidence.py": b"def placement_drives(",
@@ -323,7 +334,8 @@ def placement_supplied(commit):
                 not shares[0] and not shares[-1] and all(shares[1:-1]) and
                 b"masked=masked_trigger(Symbol(plan.mode),trigger)" in sources[current] and
                 b"repair=version >= 8 or pool.mode" in sources["scripts/v22_experiment_placements.py"] and
-                b"in (3, 4, 5, 6, 7, 8) and hits" in sources["scripts/v22_placement_evidence.py"],
+                (b"in (3, 4, 5, 6, 7, 8, 9) and hits" if all(inverses) else
+                 b"in (3, 4, 5, 6, 7, 8) and hits") in sources["scripts/v22_placement_evidence.py"],
                 "partial placement driver separation")
     elif any(shares):
         require(all(shares) and not linked[0] and all(linked[1:]), "partial incidence projection")
@@ -345,7 +357,7 @@ def placement_supplied(commit):
                     all(tag in projection.get(path, b"") for path, tag in focused.items()
                         if path not in (current, "scripts/v22_placement_evidence.py")),
                     "partial arrival timing contrast")
-            return 8 if all(split) else 7 if all(shares) else 6 if any(linked) else 5
+            return 9 if all(inverses) else 8 if all(split) else 7 if all(shares) else 6 if any(linked) else 5
         if any(narrowed):
             require(all(narrowed) and continuation[current] not in data.get(current, b""),
                     "partial placement deletion projection")

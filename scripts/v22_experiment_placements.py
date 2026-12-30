@@ -38,6 +38,11 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program, 
                                                left if left is not None else [images.LIMIT], images.shift)
                 if inputs is None:
                     return None
+            elif ctx and ctx["state"] == "reciprocal":
+                inputs = images.reciprocal.invoke(prefix, solution, fit, old,
+                                                  left if left is not None else [images.LIMIT], images.shift)
+                if inputs is None:
+                    return None
             elif successor:
                 inputs = images.successor.invoke(prefix, fit, old, program, images.shift)
             else:
@@ -61,7 +66,8 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program, 
             path, ancestor = "reuse", old["binding"]
     data = dict(path=path, previous=digest(old) if old else None, ancestor=ancestor, execution=execution)
     if ctx:
-        data.update(use=path == "reuse" and not ctx["missing"] and "timing" not in ctx, revision=revision)
+        data.update(use=path == "reuse" and not ctx["missing"] and "timing" not in ctx
+                    and ctx.get("guard", True), revision=revision)
     return data
 
 
@@ -94,7 +100,7 @@ def placement_trigger(fit):
                     (trace["parent"] == "defined" if extended else trace["parent"] in gaps),
                     "unbound equivalent contact parent")
         return "opportunity" if extended else "failure"
-    if state == "successor":
+    if state in ("successor", "reciprocal"):
         require(ctx["parent"] in gaps, "ordered extension with no failed input")
         return "failure"
     if state == "repaired":
@@ -131,9 +137,13 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3, 4, 5, 6, 7, 8), "unknown incidence version")
+    changes = endpoint(forecast, frame) if forecast else ()
+    signed = bool(changes or forecast and forecast.get("expects_empty"))
+    final = {1+x+prefix.width*y: a for x, y, _, a in changes}
+    require(version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=version >= 8 or pool.mode != "no_failure", ordered=version >= 3,
-                 groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7)
+                 groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7,
+                 invert=version >= 9, endpoint=final if signed else None)
     solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
         return stop("incomplete")
@@ -148,9 +158,6 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
     role = {k: m for m, _ in prefix.groups() for k in m}
     table = {1+x+prefix.width*y: e["value"] for e in frozen_effects(h, frame, command, prefix=prefix).values()
              if e["phase"] == 0 for x, y in e["members"]}
-    changes = endpoint(forecast, frame) if forecast else ()
-    signed = bool(changes or forecast and forecast.get("expects_empty"))
-    final = {1+x+prefix.width*y: a for x, y, _, a in changes}
     sources = [h[0].before]+[s.event for s in h]
     rows, programs, obstacles = [], [], []
     answers = images.alternatives(fits)
@@ -173,8 +180,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             continue
         prior, value, offset = fit["prior"], fit["value"], fit["offset"]
         problem = digest([sources[0], command, prior, value, offset])
-        if version >= 6 and fit["context"]["state"] == "contact":
-            problem = digest([problem, "contact", fit["context"]["via"]])
+        if version >= 6 and fit["context"]["state"] in ("contact", "reciprocal"):
+            token = ["contact", fit["context"]["via"]] if fit["context"]["state"] == "contact" else ["reciprocal"]
+            problem = digest([problem, *token])
             if not covered and signed and (pool.mode == "no_retention" or problem not in history):
                 available = sorted(k for block in parts.values() for k in block)
                 if all(final.get(k, prior) == value for k in available):
@@ -252,8 +260,12 @@ def measure(order, event, boundary, prior, actual, groups):
         if comparable:
             require(prior is not None and actual.shape == prior.shape, "different placement extent")
             targets = (np.flatnonzero((prior == p["prior"]) & (actual == p["value"])) + 1).tolist()
-            equals.append(targets == p["targets"])
             ctx = p.get("context", {})
+            same = targets == p["targets"]
+            if ctx.get("state") == "reciprocal":
+                forward = (np.flatnonzero((prior == p["value"]) & (actual == p["prior"])) + 1).tolist()
+                same = same and forward == ctx["forward"]
+            equals.append(same)
             alternatives.append(not targets if ctx.get("state") == "distinguish" or "timing" in ctx else None)
         else:
             equals.append(None)

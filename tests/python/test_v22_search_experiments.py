@@ -203,8 +203,10 @@ class PlacementDrives(TestCase):
             return {k: (tree/k).read_bytes().replace(remove.encode(), b"removed") for k in paths}
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=snapshot):
-            self.assertEqual(placement_supplied("complete_drivers"), 8)
-            for marker in ("version=8,control=false", "ExperimentSearch.placement_permitted(",
+            self.assertEqual(placement_supplied("complete_drivers"), 9)
+            for marker in ("version=9,control=false", "function complete_reciprocals!(", "reciprocal.extend(",
+                           "def extend(", "invert=version >= 9", "unsupported reciprocal image",
+                           "ExperimentSearch.placement_permitted(",
                            "def placement_trigger(", "def placement_drives(", "masked=masked_trigger(",
                            "repair=version >= 8 or pool.mode", "def overpredicts(",
                            'placement_permitted(order["mode"], issue)'):
@@ -228,7 +230,7 @@ class SearchExperiments(TestCase):
 
         total = 0
         frames = [np.array(row, dtype=np.uint8) for row in product((0, 1), repeat=3)]
-        flags = dict(contextual=True, ordered=True, groups=["p", "q"])
+        flags = dict(contextual=True, ordered=True, groups=["p", "q"], timing=True, contacts=True, invert=True)
         for seq in product(frames, repeat=3):
             prefix = source(seq)
             raw = solve(prefix, command, [0, 1], [65536], publish=True, indexed=True, **flags)
@@ -263,6 +265,90 @@ class SearchExperiments(TestCase):
         self.assertTrue(b["complete"])
         self.assertEqual(a["masks"], b["masks"])
         self.assertGreater(a["mask_cost"], b["mask_cost"])
+
+    def test_inverse_on_observed_pairs_only_and_no_automatic_reverse_vote(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_placements as model, v22_experiment_readers as ext
+        from scripts import v22_placement_evidence as evidence
+        from scripts.v22_operational import digest
+
+        arm = (1, -1, -1)
+        samples, groups, history = [], {}, {}
+        reads = ["e0"]
+
+        def add(row, command=arm):
+            before = samples[-1].windows[-1] if samples else np.array([1, 0, 0, 2], np.uint8)
+            ref = "e" + str(len(reads))
+            samples.append(original(dict(before_ref=reads[-1], event_id=ref), command, before, [np.array(row, np.uint8)]))
+            reads.append(ref)
+            groups[ref] = ref
+            return ref
+
+        def issue(edits=None, *, version=9, corrupt=False, mode="full"):
+            pool = ext.Readers(samples, arm, {}, groups, None, mode)
+            forecast = None if edits is None else dict(command=arm, edits=edits, expects_empty=not edits)
+            args = (pool, history, samples[-1].windows[-1][None, :], dict(choice=None, status="waiting"),
+                    None, None, forecast)
+            ticket = dict(version=version, control=False, cost=dict(elapsed_ns=0, allocated=0, compile_ns=0),
+                          **model.discover(*args, version=version))
+            if corrupt:
+                law = next(p for p in ticket["programs"] if p["prior"] == 1)
+                law["context"] = dict(deepcopy(law["context"]), forward=[1])
+                law["digest"] = digest([reads[-1], list(arm), ticket["origins"],
+                                        {k: v for k, v in law.items() if k != "digest"}])
+                for r in ticket["rows"]:
+                    if r["prior"] == 1:
+                        r["binding"] = digest([law["digest"], {k: v for k, v in r.items() if k != "binding"}])
+            sealed = model.commitment(*args, ticket, version=version)
+            return dict(mode=mode, placements=sealed, reads=reads[:], before=reads[-1], selected=list(arm))
+
+        ledger = evidence.PlacementHistory()
+
+        def accept(ticket, row, forecast=None):
+            from collections import Counter
+            ref = add(row)
+            x, y = samples[-1].prior, samples[-1].windows[-1]
+            paid = model.measure(ticket, ref, "continuous", x, y, groups)
+            grid = evidence.grid(ticket["placements"], forecast, x[None, :], dict(frame=[y[None, :]]), "continuous")
+            spatial = dict(issue=ticket["placements"], reads=ticket["reads"], payments=paid, grid=grid)
+            loc = dict(before=ticket["before"], event=ref)
+            q = dict(**loc, selected=list(arm), mode=ticket["mode"], confirmation=groups[ref],
+                     placements=spatial, boundary="continuous")
+            tally = Counter()
+            ledger.record(q, loc, tally, lambda *args: None)
+            self.assertEqual(sum(v for k, v in tally.items() if k.startswith("placement_reciprocal_")), 1)
+            model.retain(history, ticket, paid, ref)
+            self.assertEqual(history, ledger.history)
+            return next(t for r, t in zip(ticket["placements"]["rows"], paid, strict=True) if r["prior"] == 1)
+
+        add([1, 0, 0, 0], (2, -1, -1))
+        add([0, 1, 0, 0])
+        for baseline in (issue(version=8), issue([]), issue([[0, 2, 0, 0, 1], [0, 1, 0, 1, 2]]),
+                         issue(mode="no_failure")):
+            self.assertFalse(any(p["prior"] == 1 for p in baseline["placements"]["rows"]))
+        with self.assertRaises(ValueError):
+            issue(corrupt=True)
+        self.assertTrue(any(p["prior"] == 1 for p in issue(mode="no_opportunity")["placements"]["rows"]))
+        first = issue()
+        law = next(p for p in first["placements"]["programs"] if p["prior"] == 1)
+        self.assertFalse(law["context"]["guard"])
+        self.assertEqual((law["targets"], law["program"]["sources"]), ([2], [3]))
+        self.assertEqual(accept(first, [0, 0, 1, 0])["status"], "supported")
+        held = next(p for p in issue()["placements"]["rows"] if p["prior"] == 1)
+        self.assertEqual((held["path"], held["use"]), ("reuse", False))
+        forward = [[0, 3, 0, 0, 1]]
+        ticket = issue(forward)
+        current = ticket["placements"]
+        self.assertTrue(current["complete"])
+        p = next(p for p in current["rows"] if p["prior"] == 1)
+        self.assertEqual((p["path"], p["use"], p["sites"]), ("reuse", True, [3]))
+        self.assertEqual(current["consumer"]["edits"], [[3, 1, 0]])
+        measure = evidence.grid(current, dict(edits=forward), samples[-1].windows[-1][None, :],
+                                dict(frame=[np.array([[0, 0, 0, 1]])]), "continuous")
+        self.assertEqual((measure["original"], measure["qualified"]), (1, 0))
+        counter = accept(ticket, [1, 0, 0, 1], dict(edits=forward))
+        self.assertEqual((counter["errors"]["predicted"], counter["status"]), (0, "refuted"))
+        self.assertFalse(history[p["problem"]]["authorized"])
 
     def test_anchored_recovery_requires_a_new_receipt_and_a_complete_image(self):
         from collections import Counter
