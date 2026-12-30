@@ -5,7 +5,7 @@ selection and dispatch are fixed, including comparability. The comparison
 measures conditional agreement on complete groups, never online control.
 """
 from collections import Counter, defaultdict
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import subprocess
@@ -28,15 +28,16 @@ MODES = ("no_discovery", "no_failure", "no_opportunity")
 BUDGET = 50
 
 
-def quotas(index):
+def quotas(index, *, limit=BUDGET):
     """The public dispatch ordinal counts all actions, including excluded ones."""
+    require(type(limit) is int and limit in (BUDGET, 300), "unregistered history")
     previous = defaultdict(int)
     for i, row in enumerate(index, 1):
         n, archive = row["number"], row["archive"]
-        require(row["i"] == i and type(n) is int and previous[archive] < n <= BUDGET,
+        require(row["i"] == i and type(n) is int and previous[archive] < n <= limit,
                 "changed dispatch ordinal")
         previous[archive] = n
-        yield dict(i=i, remaining=BUDGET+1-n)
+        yield dict(i=i, remaining=limit+1-n)
 
 
 def route_for(effects, command, remaining):
@@ -79,7 +80,7 @@ def prospective(i, before, samples, prior, menu, command, remaining, build):
     plan = dict(version=1, before=before, anchor=anchor, build=build, catalog=CATALOG,
                 mode="shadow", menu=sorted(set(menu)), protection=dict(remaining=remaining, image=protected),
                 reads=[anchor]+[s.event for s in samples], origins=[None]*len(choice["sources"]) if choice else [],
-                offers=[], **found)
+                proposal_inventory=[list(command)], offers=[], **found)
     controls = {m: solve(m) for m in MODES}
     for mode, row in controls.items():
         alt = row["choice"]
@@ -98,15 +99,17 @@ def compare(choice, windows):
     return "reference_only" if actual == {choice["reference"]} else "neither"
 
 
-def check(frames, index, budgets, issues, build):
+def check(frames, index, budgets, issues, build, *, limit=BUDGET):
     samples = []
     before = previous = last = None
     frames, budgets, issues = map(iter, (frames, budgets, issues))
-    for meta in index:
+    index = list(index)
+    for meta, planned in zip(index, quotas(index, limit=limit), strict=True):
         i = meta["i"]
         row, budget, issue = next(frames, None), next(budgets, None), next(issues, None)
         require(row and budget and issue and row["i"] == i and
-                budget == dict(i=i, remaining=BUDGET+1-meta["number"]), "missing prefix or changed budget")
+                budget == planned and type(budget["remaining"]) is int and
+                budget["remaining"]+meta["number"] == limit+1, "missing prefix or changed budget")
         prior = frame(row["prior"])
         if row["reset"]:
             samples, before = [], "a"+str(i)
@@ -132,14 +135,15 @@ def check(frames, index, budgets, issues, build):
     require(all(next(items, None) is None for items in (frames, budgets, issues)), "extra experiment rows")
 
 
-def audit(output, build):
-    index = list(map(json.loads, (output/"index.jsonl").read_text().splitlines()))
+def audit(output, build, *, limit=BUDGET):
+    index = map(json.loads, (output/"index.jsonl").read_text().splitlines())
     status, counts, causes, problems = Counter(), Counter(), Counter(), set()
     controls, results = {mode: Counter() for mode in MODES}, defaultdict(Counter)
     sites = segments = 0
     with ((output/"frames.jsonl").open() as frames, (output/"quotas.jsonl").open() as budgets,
           (output/"shadow.jsonl").open() as issues, (output/"checked.jsonl").open("x") as checked):
-        for row in check(map(json.loads, frames), index, map(json.loads, budgets), map(json.loads, issues), build):
+        for row in check(map(json.loads, frames), index, map(json.loads, budgets), map(json.loads, issues),
+                         build, limit=limit):
             emit(checked, row)
             segments += int(row["reset"])
             status[row["status"]] += 1
@@ -156,15 +160,29 @@ def audit(output, build):
                 sites=sites, complete_group_outcomes=results, removal_status=controls)
 
 
-def main(output):
+def sealed(path):
+    with path.open("rb") as src:
+        return file_digest(src, "sha256").hexdigest()
+
+
+def main(output, *, long=False):
+    limit, archive = BUDGET, material
+    if long:
+        from tests.bench.v22_observed_long import material as archive
+        limit = 300
     output.mkdir(parents=True, exist_ok=False)
-    source = material(output)
+    source = archive(output)
     with (output/"index.jsonl").open() as index, (output/"quotas.jsonl").open("x") as budgets:
-        for quota in quotas(map(json.loads, index)):
+        for quota in quotas(map(json.loads, index), limit=limit):
             emit(budgets, quota)
     scripts = [Path(__file__), Path(__file__).with_suffix(".jl")]
+    scripts.append(Path(sys.modules[archive.__module__].__file__))
+    inputs = {p.name: sealed(p) for p in sorted(output.iterdir())}
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    provenance = dict(commit=commit, scripts={p.name: sha256(p.read_bytes()).hexdigest() for p in scripts})
+    provenance = dict(commit=commit, scripts={p.name: sealed(p) for p in scripts},
+                      budget=limit, inputs=inputs, dispatches=0, retention=False)
+    with (output/"registration.json").open("x") as out:
+        emit(out, provenance)
     build = digest(provenance)
     runtime = runtime_paths(ROOT)
     command = julia_command(ROOT, runtime, "-O0", "--compiled-modules=existing", str(scripts[1].resolve()),
@@ -173,15 +191,24 @@ def main(output):
     with (output/"native.log").open("xb") as log:
         subprocess.run(command, cwd=ROOT, env=julia_environment(runtime), stdout=log, stderr=log, check=True)
     native = perf_counter_ns()-start
-    proof = audit(output, build)
+    proof = audit(output, build, limit=limit)
     require(sum(proof["status"].values()) == source["comparable"], "incomplete shadow replay")
-    files = {p.name: sha256(p.read_bytes()).hexdigest() for p in sorted(output.iterdir())}
+    files = {p.name: sealed(p) for p in sorted(output.iterdir())}
+    require(all(files[k] == v for k, v in inputs.items())
+            and all(sealed(p) == provenance["scripts"][p.name] for p in scripts)
+            and digest(json.loads((output/"registration.json").read_bytes())) == build,
+            "changed prospective input or auditor")
     with (output/"experiment-shadow.json").open("x") as report:
         emit(report, dict(kind="archived_single_command_shadow", dispatches=0, formal_acceptance=False,
-                          budget=BUDGET, source=source, provenance=provenance, build=build,
+                          budget=limit, source=source, provenance=provenance, build=build,
                           native_ns=native, elapsed_ns=perf_counter_ns()-start, files=files, **proof))
     print(output/"experiment-shadow.json")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--long", action="store_true", help="use the fixed 300-dispatch archives")
+    args = parser.parse_args()
+    main(args.output.resolve(), long=args.long)

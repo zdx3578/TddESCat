@@ -68,6 +68,33 @@ class ExperimentShadow(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(quotas(self.index))
 
+    def test_long_replay_keeps_dispatch_gaps_and_cannot_replace_short_history(self):
+        index = [dict(i=1, archive="sealed", number=51), dict(i=2, archive="sealed", number=300)]
+        with self.assertRaises(ValueError):
+            list(quotas(index))
+        budget = list(quotas(index, limit=300))
+        self.assertEqual(budget, [dict(i=1, remaining=250), dict(i=2, remaining=1)])
+        with self.assertRaises(ValueError):
+            list(check(self.frames, index, budget, self.issues, "fixture", limit=300))
+        with self.assertRaises(ValueError):
+            list(check(self.frames, self.index, self.quotas, self.issues, "fixture", limit=300))
+        for quota, row in zip(budget, self.issues, strict=True):
+            row["plan"]["protection"]["remaining"] = quota["remaining"]
+        terminal = self.issues[-1]
+        for found in (terminal["plan"], *terminal["controls"].values()):
+            found["status"] = "deadline"
+        rows = list(check(self.frames, index, budget, self.issues, "fixture", limit=300))
+        self.assertEqual(rows[-1]["status"], "deadline")
+        with self.assertRaises(ValueError):
+            list(check(self.frames, index, budget, self.issues, "fixture"))
+
+    def test_unissued_and_extra_commands_cannot_enter_the_frozen_inventory(self):
+        self.assertEqual(self.issues[0]["plan"]["proposal_inventory"], [[1, -1, -1]])
+        for extra in ([], [[1, -1, -1], [2, -1, -1]], [[2, -1, -1]]):
+            self.issues[0]["plan"]["proposal_inventory"] = extra
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.audit()
+
     def test_multivalued_readings_do_not_count_as_point_predictions(self):
         choice = dict(phase=0, sites=[1, 2], values=[2], reference=5)
         self.assertEqual(compare(choice, [np.array([5, 5]), np.array([2, 2])]), "candidate_only")
