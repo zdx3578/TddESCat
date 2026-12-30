@@ -71,6 +71,40 @@ class Accounting(TestCase):
         with self.assertRaises(ValueError):
             summarize([a,a])
 
+    def test_generator_has_three_distinct_counterfactuals(self):
+        def applied(n, prior, used=True):
+            chain = dict(origin="e2", receiver=f"e{n}", trigger="opportunity", used=False,
+                         valid_sibling=False, prior_valid=prior, conditional_gain=False)
+            issued = dict(confirmed="e2" if used else None, enabled=used,
+                          definition="rule", fields=[1, 2])
+            method = dict(gain=True, valid=True, applied=used, solved=False, withdrawn=None)
+            task = dict(problem="role", status="checked", paths={}, queries=[], trigger="failure",
+                        witness=[31, 47], published=[], revoked=["old"], chain=chain,
+                        prior_method=issued, method=method)
+            return row(n, unified_search=task)
+
+        rows = [row(1), row(2), applied(3, True), applied(4, False, False),
+                applied(5, None), applied(6, False)]
+        windows, account = summarize(rows)
+        counts = account["counts"]
+        self.assertEqual(counts["generator_conditional"], 4)
+        self.assertEqual(counts["generator_used"], 3)
+        self.assertEqual(counts["generator_direct_same"], 3)
+        self.assertEqual(counts["generator_prior_valid"], 1)
+        self.assertEqual(counts["generator_prior_missing"], 1)
+        self.assertEqual(counts["generator_prior_failed"], 1)
+        self.assertNotIn("generator_prior_failed", windows[0]["counts"])
+        self.assertEqual(windows[1]["counts"]["generator_prior_failed"], 1)
+        self.assertEqual(account["first"]["conditional_method"]["at"]["step"], 3)
+        self.assertEqual(account["first"]["method_over_prior"]["at"]["step"], 6)
+        self.assertIsNone(account["first_success"])
+        self.assertIsNone(account["control_gain"])
+        for change in (dict(valid_sibling=True), dict(prior_valid=0), dict(used=True)):
+            damaged = deepcopy(rows)
+            damaged[2]["unified_search"]["chain"].update(change)
+            with self.assertRaises(ValueError):
+                summarize(damaged)
+
     def test_direct_guard_preserved_and_recovery_uses_the_new_receipt(self):
         def part(n, cause, origin=None, used=False):
             r=dict(problem="p",status="checked",paths=dict(untouched=9),queries=[],trigger=cause,

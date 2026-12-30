@@ -107,10 +107,25 @@ class Growth:
             counts["generator_used"] += int(method["applied"])
             if method["applied"]:
                 prior = q["prior_method"]
-                require(prior and prior["enabled"] and prior["confirmed"] != row["event"] and
-                        method["gain"] and not chain["used"], "unconfirmed intervention by generator")
-                self.first.setdefault("conditional_method", dict(at=locate(row), proof=prior["confirmed"],
-                                      definition=prior["definition"], fields=prior["fields"], direct_same=True))
+                require(prior and prior["enabled"] and prior["confirmed"] in self.opportunities and
+                        prior["confirmed"] != row["event"] and method["valid"] and method["gain"] and
+                        q["witness"] and chain and not chain["used"] and not chain["valid_sibling"],
+                        "unconfirmed intervention by generator")
+                # The regular plan and its siblings failed. A projection it
+                # superseded can still work on this same occurrence. Keep
+                # that comparison separate from the direct whole-domain guard.
+                old = chain["prior_valid"]
+                require(old is None or type(old) is bool, "invalid superseded projection verdict")
+                outcome = "missing" if old is None else "valid" if old else "failed"
+                counts["generator_prior_"+outcome] += 1
+                counts["generator_direct_same"] += 1
+                evidence = dict(at=locate(row), proof=prior["confirmed"], definition=prior["definition"],
+                                fields=prior["fields"], prior_valid=old, direct_same=True)
+                self.first.setdefault("conditional_method", evidence)
+                self.window_first.setdefault("conditional_method", evidence)
+                if old is False:
+                    self.first.setdefault("method_over_prior", evidence)
+                    self.window_first.setdefault("method_over_prior", evidence)
 
     def score(self, row, q):
         key = q["problem"], q["confirmation"]
