@@ -10,13 +10,13 @@ from scripts import v22_experiment_scope as scoped, v22_placement_images as imag
 from scripts.v22_step_readings import endpoint
 
 
-def permission(history, pool, prefix, problem, fit, sources, solution, program):
+def permission(history, pool, prefix, problem, fit, sources, solution, program, left=None):
     old = None if pool.mode == "no_retention" else history.get(problem)
     path, ancestor, execution = "trial", None, None
     proof = program.get("condition")
     ctx = fit.get("context")
     revision = None
-    if proof and ctx["state"] != "successor" and pool.mode != "no_retention":
+    if proof and ctx["state"] == "repaired" and pool.mode != "no_retention":
         base = digest([sources[0], pool.command, fit["prior"], fit["value"], fit["offset"]])
         older = history.get(base)
         if older and not older["authorized"] and sources.index(older["event"]) in ctx["misses"]:
@@ -32,7 +32,13 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
             domain = old["body"]
             label = domain["values"][domain["domain"].index([1])]
             successor = ctx and ctx["state"] == "successor"
-            if successor:
+            contact = ctx and ctx["state"] == "contact"
+            if contact:
+                inputs = images.contact.invoke(prefix, solution, fit, old, program,
+                                               left if left is not None else [images.LIMIT], images.shift)
+                if inputs is None:
+                    return None
+            elif successor:
                 inputs = images.successor.invoke(prefix, fit, old, program, images.shift)
             else:
                 inputs = [j for j in sorted(solution["active"]) if prefix.current[j-1] == old["value"] and
@@ -45,7 +51,7 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
                 test = old["test"]
                 key.append(test)
                 require(bool(test) == bool(proof), "unearned condition")
-                if test and not successor:
+                if test and not successor and not contact:
                     require(test["required"] == ctx["required"], "different placement condition")
                     query = [int(v in ctx["available"]) for v in test["required"]]
                     lookup = test["body"]
@@ -92,9 +98,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3, 4, 5), "unknown incidence version")
+    require(version in (1, 2, 3, 4, 5, 6), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3,
-                 groups=origins, timing=version >= 5)
+                 groups=origins, timing=version >= 5, contacts=version >= 6)
     solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
         return stop("incomplete")
@@ -120,25 +126,37 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
         if fit["status"] != "defined":
             continue
         parts = defaultdict(list)
+        covered = set((fit.get("context") or {}).get("covered", []))
         for k in fit["targets"]:
-            if k not in seen and k in answers:
+            if k not in seen and k not in covered and k in answers:
                 parts[role.get(k, [0])[0]].append(k)
         if not parts:
             continue
+        prior, value, offset = fit["prior"], fit["value"], fit["offset"]
+        problem = digest([sources[0], command, prior, value, offset])
+        if version >= 6 and fit["context"]["state"] == "contact":
+            problem = digest([problem, "contact", fit["context"]["via"]])
+            if not covered and signed and (pool.mode == "no_retention" or problem not in history):
+                available = sorted(k for block in parts.values() for k in block)
+                if all(final.get(k, prior) == value for k in available):
+                    obstacles[-1]["deferred"] = dict(reason="same_endpoint", sites=available)
+                    continue
         successor = version >= 3 and fit["context"]["state"] == "successor"
         left[0] -= 2*(len(h)-fit["context"]["hits"][0]) if successor else len(exact)*len(solution["active"])
         if "timing" in fit.get("context", {}):
             left[0] -= len(h)-fit["context"]["timing"]["hits"][0]
         if left[0] < 0:
             return stop("incomplete")
-        program = images.program(prefix, solution, fit)
-        prior, value, offset = fit["prior"], fit["value"], fit["offset"]
-        problem = digest([sources[0], command, prior, value, offset])
+        program = images.program(prefix, solution, fit, left)
+        if program is None:
+            return stop("incomplete")
         if successor:
             problem = images.successor.identity(problem, fit["context"])
-        elif program.get("condition"):
+        elif program.get("condition") and fit["context"]["state"] != "contact":
             problem = digest([problem, fit["context"]["required"]])
-        status = permission(history, pool, prefix, problem, fit, sources, solution, program)
+        status = permission(history, pool, prefix, problem, fit, sources, solution, program, left)
+        if status is None:
+            return stop("incomplete")
         identity = dict(problem=problem, prior=prior, value=value, offset=offset)
         definition = dict(**identity, targets=fit["targets"], program=program)
         if version >= 2:
@@ -241,7 +259,9 @@ def retain(history, order, paid, event):
             law = order["placements"]["programs"][p["slot"]-1]
             condition = law["program"]["condition"]
             ctx = law["context"]
-            if ctx["state"] == "successor":
+            if ctx["state"] == "contact":
+                test = dict(via=ctx["via"], body=condition["body"])
+            elif ctx["state"] == "successor":
                 test = dict(period=ctx["period"], shape=ctx["shape"], body=condition["body"])
             else:
                 test = dict(body=condition["body"], required=ctx["required"]) if condition else None

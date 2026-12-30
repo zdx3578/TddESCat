@@ -2,6 +2,7 @@
 from collections import defaultdict
 from scripts.v22_experiment_definitions import fibre
 from scripts.v22_operational import require
+from scripts import v22_contact_images as contact
 from scripts import v22_placement_contexts as conditions, v22_arrival_successors as successor
 
 
@@ -15,9 +16,10 @@ def shift(k, dx, dy, width, size):
 
 
 def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None,
-          focus=None, basis=None, publish=False, timing=False):
+          focus=None, basis=None, publish=False, timing=False, contacts=False):
     selected, active = [], set()
     pairs = defaultdict(list)
+    incident = defaultdict(list) if contacts and focus is not None else pairs
     history = defaultdict(lambda: defaultdict(list)) if ordered and (repair or timing) and focus is not None else None
     for i in kept:
         s = prefix.samples[i]
@@ -34,8 +36,9 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
             a, b = int(s.prior[k-1]), int(s.windows[-1][k-1])
             require(a != b, "empty public transition")
             if focus is not None and a not in focus:
-                continue
-            if exact:
+                if exact and contacts:
+                    incident[a, b].append((i, k))
+            elif exact:
                 pairs[a, b].append((i, k))
             if history is not None:
                 history[a, b][i+1].append(k)
@@ -45,6 +48,14 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
     inputs[None] = prefix.current
     index = defaultdict(list)
     colours = {v for _, v in pairs}
+    if incident is not pairs:
+        def support(events):
+            return tuple(dict.fromkeys(i for i, _ in events))
+
+        needed = {(b, support(rows)) for (_, b), rows in pairs.items()}
+        incident = {p: rows for p, rows in incident.items() if (p[0], support(rows)) in needed}
+        incident.update(pairs)
+        colours.update(b for _, b in incident)
     if basis is not None:
         # The retained active set is a subset. A full row can be
         # reused verbatim only if no position disappeared.
@@ -73,7 +84,7 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
                 if v in colours:
                     index[i, v].append(k)
     fits = []
-    for (a, b), changed in sorted(pairs.items()):
+    for (a, b), changed in sorted(incident.items()):
         first, k = min(changed, key=lambda p: len(index[p[0], b]))
         y, x = divmod(k-1, width)
         candidates = [(x-(j-1) % width, y-(j-1)//width) for j in index[first, b]]
@@ -153,7 +164,7 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
         def inspect(delta, start=tuple(changed), x=a, y=b):
             return conditions.context(prefix, selected, index, start, x, y, delta, shift, budget)
 
-        if contextual and repair and not valid:
+        if contextual and repair and (a, b) in pairs and not valid:
             recovered = []
             for delta in viable:
                 alternative = inspect(delta)
@@ -190,16 +201,23 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
         if contextual:
             row["context"] = ctx
         fits.append(row)
+    schedules = [f for f in fits if (f["prior"], f["value"]) in pairs or f["targets"]]
     if ordered and (repair or timing) and not successor.extend(
-            prefix, fits, selected, kept, groups, budget, shift, history=history, repair=repair, timing=timing):
+            prefix, schedules, selected, kept, groups, budget, shift, history=history, repair=repair, timing=timing):
         return None
+    if contacts:
+        if not contact.extend(prefix, fits, incident, selected, active, index, budget, shift, repair, pairs):
+            return None
+        fits = [f for f in fits if (f["prior"], f["value"]) in pairs]
     result = dict(fits=fits, active=active, exact=selected)
     if publish:
         result['basis'] = (len(active), index)
     return result
 
 
-def program(prefix, result, fit):
+def program(prefix, result, fit, left=None):
+    if (fit.get("context") or {}).get("state") == "contact":
+        return contact.compile_program(prefix, result, fit, left if left is not None else [LIMIT], shift)
     if (fit.get("context") or {}).get("state") == "successor":
         return successor.compile_program(prefix, result, fit)
     a, b = fit["prior"], fit["value"]
@@ -278,5 +296,9 @@ def remove_origins(prefix, command, origins, rows, *, focused=False, programs=()
                 contrasts.append(dict(slot=slot, retained=None if same is None else "timing" in same["context"]))
             if contrasts:
                 entry["contrast"] = contrasts
+            if flags.get("contacts"):
+                contacts = contact.removal(solution["fits"], programs)
+                if contacts:
+                    entry["contacts"] = contacts
             masks.append(entry)
     return dict(masks=masks, mask_cost=LIMIT-max(left[0], 0), complete=left[0] >= 0)

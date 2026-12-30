@@ -30,16 +30,17 @@ end
 
 function placement_problem(d,c,fit)
     base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+    fit.context.state=="contact" && return T.semantic_hash((base,"contact",fit.context.via))
     fit.context.state=="successor" && return T.semantic_hash((base,"successor",fit.context.period,fit.context.shape))
     isempty(fit.context.misses) ? base : T.semantic_hash((base,fit.context.required))
 end
 
-function placement_use(pool,plan,c,fit,program,problem,graph)
+function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_BUDGET))
     (;book,d,invalid)=pool
     old=plan.mode=="no_retention" ? nothing : get(book.stats,placement_key(problem),nothing)
     revision=ancestor=execution=nothing
     test=program.condition
-    if !isnothing(test) && fit.context.state!="successor" && plan.mode!="no_retention"
+    if !isnothing(test) && fit.context.state=="repaired" && plan.mode!="no_retention"
         # No authority is inherited from the broader claim.
         base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
         failed=get(book.stats,placement_key(base),nothing)
@@ -59,7 +60,10 @@ function placement_use(pool,plan,c,fit,program,problem,graph)
             T.confirmation_group(pool.groups,old.event)==old.group && old.offset==fit.offset &&
                 old.value==fit.value || error("Placement role changed")
             isnothing(test)==isnothing(old.test) || error("Changed placement condition")
-            if fit.context.state=="successor"
+            if fit.context.state=="contact"
+                input=invoke_contact(d,graph,fit,old,program,budget)
+                isnothing(input) && return nothing
+            elseif fit.context.state=="successor"
                 input=invoke_successor(d,fit,old,program)
             else
                 height,width=size(d.frame)
@@ -133,21 +137,33 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         # Freeze the pullback of the new image with each prior role.
         # A previously unseen site belongs to the empty-history fibre.
         parts=Dict{Int,Vector{Int}}()
+        covered=BitSet(get(f.context,:covered,Int[]))
         for k in targets
-            (k in used || results[k]<0) && continue
+            (k in used || k in covered || results[k]<0) && continue
             block=haskey(role,k) ? first(role[k]) : 0
             push!(get!(Vector{Int},parts,block),k)
         end
         isempty(parts) && continue
+        problem=placement_problem(d,c,f)
+        if f.context.state=="contact" && isempty(covered) && signed &&
+           (plan.mode=="no_retention" || !haskey(pool.book.stats,placement_key(problem))) &&
+           all(k->get(endpoint,k,prior)==value,Iterators.flatten(values(parts)))
+            # No new answer on the available ports. A later difference,
+            # missing endpoint or disagreement with a live parent reopens it.
+            deferred=(;reason="same_endpoint",sites=sort!(collect(Iterators.flatten(values(parts)))))
+            obstacles[end]=merge(obstacles[end],(;deferred))
+            continue
+        end
         budget[]-=f.context.state=="successor" ? 2*(length(d.samples)-first(f.context.hits)) :
             length(exact)*length(graph.active)
         if hasproperty(f.context,:timing)
             budget[]-=length(d.samples)-first(f.context.timing.hits)
         end
         budget[]<0 && return empty("incomplete")
-        program=position_program(d,graph,f)
-        problem=placement_problem(d,c,f)
-        permission=placement_use(pool,plan,c,f,program,problem,graph)
+        program=position_program(d,graph,f,budget)
+        isnothing(program) && return empty("incomplete")
+        permission=placement_use(pool,plan,c,f,program,problem,graph,budget)
+        isnothing(permission) && return empty("incomplete")
         cold=program.proof.value-1
         value=isnothing(permission.execution) ? cold : permission.execution.value
         definition=(;problem,prior,value,offset,targets,program,f.context)
@@ -187,13 +203,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=5,control=false,charge.value...,cost)
+    (;version=6,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===5 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===6 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"

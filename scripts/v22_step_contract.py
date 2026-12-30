@@ -289,18 +289,36 @@ def placement_supplied(commit):
               "scripts/v22_placement_evidence.py": b'in (3, 4, 5) and hits'}
     timing = snapshot(commit, rivals)
     temporal = [tag in timing.get(path, b"") for path, tag in rivals.items()]
-    if any(started) or any(narrowed) or any(temporal):
+    contacts = {current: b"version=6,control=false",
+                SRC+"ContactImages.jl": b"function invoke_contact(",
+                SRC+"ExperimentSearch.jl": b'include("ContactImages.jl")',
+                SRC+"ArrivalSuccessors.jl": b'c.state=="contact"',
+                SRC+"PlacementImages.jl": b"complete_contacts!(",
+                "scripts/v22_contact_images.py": b"def preimages(",
+                "scripts/v22_placement_images.py": b"contact.extend(",
+                "scripts/v22_experiment_placements.py": b"images.contact.invoke(",
+                "scripts/v22_placement_evidence.py": b"unproved contact image"}
+    image = snapshot(commit, contacts)
+    linked = [tag in image.get(path, b"") for path, tag in contacts.items()]
+    if any(started) or any(narrowed) or any(temporal) or any(linked):
         require(all(matches) and conditional[current] not in more.get(current, b"") and
                 all(tag in more.get(path, b"") for path, tag in conditional.items() if path != current) and
                 all(tag in data.get(path, b"") for path, tag in continuation.items() if path != current),
                 "partial arrival successor contract")
-        if any(temporal):
-            require(all(temporal) and continuation[current] not in data.get(current, b"") and
+        if any(temporal) or any(linked):
+            ready = all(temporal)
+            if any(linked):
+                require(all(linked) and rivals[current] not in timing.get(current, b"") and
+                        rivals["scripts/v22_placement_evidence.py"] not in timing.get(
+                            "scripts/v22_placement_evidence.py", b""), "partial contact image")
+                ready = all(tag in timing.get(path, b"") for path, tag in rivals.items()
+                            if path not in (current, "scripts/v22_placement_evidence.py"))
+            require(ready and continuation[current] not in data.get(current, b"") and
                     focused[current] not in projection.get(current, b"") and
                     all(tag in projection.get(path, b"") for path, tag in focused.items()
                         if path not in (current, "scripts/v22_placement_evidence.py")),
                     "partial arrival timing contrast")
-            return 5
+            return 6 if any(linked) else 5
         if any(narrowed):
             require(all(narrowed) and continuation[current] not in data.get(current, b""),
                     "partial placement deletion projection")

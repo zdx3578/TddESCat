@@ -51,6 +51,115 @@ class SearchExperiments(TestCase):
         self.assertEqual(a["masks"], b["masks"])
         self.assertGreater(a["mask_cost"], b["mask_cost"])
 
+    def test_anchored_recovery_requires_a_new_receipt_and_a_complete_image(self):
+        from collections import Counter
+        from copy import deepcopy
+        from scripts import v22_experiment_readers as ext, v22_placement_evidence as audit
+        from scripts import v22_experiment_placements as model
+        from scripts.v22_operational import digest
+        from scripts.v22_generated_reads import Prefix
+        from scripts import v22_placement_images as solver
+
+        arm, other = (2, -1, -1), (1, -1, -1)
+        samples, groups, reads, history = [], {}, ["e0"], {}
+        ledger = audit.PlacementHistory()
+
+        def image(n, distractor=True):
+            frame = np.zeros(11, dtype=np.uint8)
+            frame[n-1:n+1] = [7, 2]
+            if distractor:
+                frame[8] = 2
+            return frame
+
+        def add(n, key, *, alias=None):
+            event = "e"+str(len(reads))
+            before = samples[-1].windows[-1] if samples else image(2, False)
+            samples.append(original(dict(before_ref=reads[-1], event_id=event), key, before, [image(n) if isinstance(n, int) else n]))
+            groups[event] = alias or event
+            reads.append(event)
+            return event
+
+        def issue(version=6, *, mode="full", corrupt=False, same=False):
+            pool = ext.Readers(samples, arm, {}, groups, None, mode)
+            edits = [[0, len(samples)+2, 0, 0, 2]] if same else []
+            args = (pool, history, samples[-1].windows[-1].reshape(1, 11), dict(choice=None, status="waiting"),
+                    None, None, dict(expects_empty=not edits, edits=edits, command=arm))
+            ticket = dict(version=version, control=False, cost=dict(elapsed_ns=0, allocated=0, compile_ns=0),
+                          **model.discover(*args, version=version))
+            if corrupt:
+                law = ticket["programs"][0]
+                law["context"]["pivots"][0] += 1
+                law["digest"] = digest([reads[-1], list(arm), ticket["origins"],
+                                        {k: v for k, v in law.items() if k != "digest"}])
+                for r in ticket["rows"]:
+                    r["binding"] = digest([law["digest"], {k: v for k, v in r.items() if k != "binding"}])
+            sealed = model.commitment(*args, ticket, version=version)
+            return dict(mode=mode, placements=sealed, reads=reads[:], before=reads[-1], selected=list(arm))
+
+        def settle(n, *, alias=None):
+            ticket = issue()
+            event = add(n, arm, alias=alias)
+            x, y = samples[-1].prior, samples[-1].windows[-1]
+            paid = model.measure(ticket, event, "continuous", x, y, groups)
+            sealed = ticket["placements"]
+            grid = audit.grid(sealed, dict(expects_empty=True, edits=[]), x.reshape(1, 11),
+                              dict(frame=[y.reshape(1, 11)]), "continuous")
+            spatial = dict(issue=sealed, reads=ticket["reads"], payments=paid, grid=grid)
+            loc = dict(before=ticket["before"], event=event)
+            q = dict(**loc, selected=list(arm), mode="full", confirmation=groups[event],
+                     placements=spatial, boundary="continuous")
+            counts = Counter()
+            ledger.record(q, loc, counts, lambda *args: None)
+            model.retain(history, ticket, paid, event)
+            self.assertEqual(history, ledger.history)
+            return sealed, audit.counts(q), paid[0]
+
+        add(2, other)
+        add(3, arm)
+        add(4, arm)
+        for old in (issue(5), issue(mode="no_failure")):
+            self.assertFalse(any(p["prior"] == 0 for p in old["placements"]["rows"]))
+        with self.assertRaises(ValueError):
+            issue(corrupt=True)
+        sealed = issue()["placements"]
+        p = sealed["rows"][0]
+        law = sealed["programs"][p["slot"]-1]
+        self.assertEqual(law["context"]["via"], 7)
+        self.assertEqual(law["program"]["sources"], [5])
+        self.assertEqual(p["sites"], [6])
+        self.assertEqual([m["answers"][0] for m in sealed["masks"]], [2, None, None])
+        self.assertEqual(sealed["masks"][0]["contacts"], [dict(slot=p["slot"], retained=False, alternative=True)])
+        agreed = issue(same=True)["placements"]
+        self.assertEqual(agreed["obstacles"][0]["deferred"], dict(reason="same_endpoint", sites=[6]))
+        self.assertFalse(any(r["prior"] == 0 for r in agreed["rows"]))
+        prefix = Prefix(samples, image(4)[None, :], None)
+        cold = solver.remove_origins(prefix, list(arm), sealed["origins"], sealed["rows"], contextual=True,
+                                     groups=sealed["origins"], ordered=True, timing=True, contacts=True,
+                                     programs=sealed["programs"])
+        self.assertEqual(cold["masks"], sealed["masks"])
+        trial, counts, receipt = settle(5)
+        self.assertEqual(counts["placement_contact_trial_supported"], 1)
+        self.assertEqual(receipt["status"], "supported")
+        self.assertFalse(trial["rows"][0]["use"])
+        self.assertEqual(issue(mode="no_retention")["placements"]["rows"][0]["path"], "trial")
+        self.assertEqual(issue(same=True)["placements"]["rows"][0]["path"], "reuse")
+        stale = deepcopy(history[p["problem"]])
+        history[p["problem"]]["test"]["via"] = 3
+        with self.assertRaises(ValueError):
+            issue()
+        history[p["problem"]] = stale
+        reuse, counts, receipt = settle(6)
+        self.assertEqual(counts["placement_contact_reuse_supported"], 1)
+        self.assertEqual(reuse["rows"][0]["ancestor"], p["binding"])
+        self.assertEqual(reuse["rows"][0]["sites"], [7])
+        self.assertTrue(reuse["rows"][0]["use"])
+        changed = image(7)
+        changed[-1] = 2
+        _, counts, receipt = settle(changed)
+        self.assertEqual(receipt["errors"]["predicted"], 0)
+        self.assertEqual(counts["placement_contact_reuse_refuted"], 1)
+        self.assertFalse(history[p["problem"]]["authorized"])
+
     def test_arrival_successor_requires_a_complete_chain_and_a_new_receipt(self):
         from collections import Counter
         from copy import deepcopy

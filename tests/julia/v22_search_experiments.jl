@@ -760,7 +760,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
         first=extra_issue(x,arm).placements
-        @test first.version==5
+        @test first.version==6
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -993,7 +993,83 @@ function transport_consumers()
     end
 end
 
+function contact_consumers()
+    @testset "同令共现解出相邻分量，原投影冲突、删证、独立复用及撤回" begin
+        function scene(n;distractor=true)
+            local x=zeros(UInt8,1,11)
+            x[n]=7
+            x[n+1]=2
+            distractor && (x[9]=2)
+            x
+        end
+        function setup_contact()
+            d=D.begin!(D.History(),"e0",scene(2;distractor=false))
+            advance!(d,scene(2),other)
+            advance!(d,scene(3),arm)
+            advance!(d,scene(4),arm)
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            (;d,book,roots=Dict("e$i"=>"e$i" for i in 1:12),k=T.OnlineKnowledge())
+        end
+        target(rows)=only(p for p in rows if p.prior==0 && p.value==2)
+        function claim(step)
+            issue=step.order.placements
+            i=only(findall(p->p.prior==0 && p.value==2,issue.rows))
+            local p=issue.rows[i]
+            p,issue.programs[p.slot],step.paid.placements[i]
+        end
+        x=setup_contact()
+        rows=eachindex(x.d.samples)
+        raw=X.position_solve(x.d,arm,rows,Ref(X.COMMAND_BUDGET))
+        @test target(raw.fits).status=="conflict"
+        @test isnothing(X.position_solve(x.d,arm,rows,Ref(2);ordered=true))
+        @test !any(p->p.prior==0 && p.value==2,extra_issue(x,arm;mode=:no_failure).placements.rows)
+        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        trial=extra_paid!(x,arm,scene(5))
+        issued=trial.order.placements
+        p,law,r=claim(trial)
+        @test p.path=="trial" && !p.use && r.status=="supported"
+        @test law.context.state=="contact" && law.context.via==7
+        @test law.context.pivots==[4] && law.context.hits==[2,3]
+        @test law.program.sources==[5] && law.targets==p.sites==[6]
+        @test law.program.condition.value==1 && law.program.proof.value==3
+        @test !isnothing(first(law.program.proof.deletions))
+        @test issued.complete && length(issued.masks)==3
+        ix=findfirst(==(p),issued.rows)
+        @test [mask.answers[ix] for mask in issued.masks]==[2,nothing,nothing]
+        @test [mask.admitted[ix] for mask in issued.masks]==[true,false,false]
+        @test only(first(issued.masks).contacts)==(;slot=p.slot,retained=false,alternative=true)
+
+        @test target(extra_issue(x,arm;mode=:no_retention).placements.rows).path=="trial"
+        key=X.placement_key(law.problem)
+        z=deepcopy(x)
+        push!(z.k.dependencies.invalid,p.binding)
+        @test target(extra_issue(z,arm).placements.rows).path=="withdrawn"
+        z=deepcopy(x)
+        old=z.book.stats[key]
+        z.book.stats[key]=merge(old,(;test=merge(old.test,(;via=3))))
+        @test_throws ErrorException extra_issue(z,arm)
+        current,proved,paid=claim(extra_paid!(x,arm,scene(6)))
+        @test current.path=="reuse" && current.use && current.ancestor==p.binding
+        @test current.sites==[7] && proved.program.sources==[6] && paid.equal
+        @test current.execution.value==2 && current.execution.reads==1
+        extra=scene(7)
+        extra[11]=2
+        last,_,result=claim(extra_paid!(x,arm,extra))
+        @test last.use && iszero(result.errors.predicted)
+        @test !result.equal && result.status=="refuted"
+        @test !x.book.stats[key].authorized && x.book.stats[key].retired==p.binding
+
+        linked=setup_contact()
+        linked.roots["e4"]="e2"
+        _,_,overlap=claim(extra_paid!(linked,arm,scene(5)))
+        @test overlap.status=="unknown" && !haskey(linked.book.stats,key)
+        @test X.contact_image(UInt8[0 2 4;2 0 0],0,2,[3],(1,0),Ref(100))==Int[]
+    end
+end
+
 function finite_consumers()
+    contact_consumers()
     placement_consumers()
     conditional_placements()
     projected_competitors()

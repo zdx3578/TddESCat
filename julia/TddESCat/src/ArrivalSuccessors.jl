@@ -63,7 +63,7 @@ function continue_arrivals(d,g,f,images,kept,origins,budget)
 end
 
 function complete_arrivals!(d,g,kept,origins,fits,budget;repair=true)
-    eligible(f)=(repair && arrival_gap(f)) || (!isempty(f.targets) && f.context.state=="consistent")
+    eligible(f)=(repair && arrival_gap(f) && haskey(g.arrivals,(f.prior,f.value))) || (!isempty(f.targets) && f.context.state=="consistent")
     wanted=Dict((f.prior,f.value)=>Dict{Int,Vector{Int}}() for f in fits if eligible(f))
     isempty(wanted) && return true
     retained=BitSet(kept)
@@ -161,6 +161,7 @@ function placement_condition(law)
     gate=law.program.condition
     isnothing(gate) && return nothing
     c=law.context
+    c.state=="contact" && return deepcopy((;c.via,body=gate.body))
     result=c.state=="successor" ? (;c.period,c.shape,body=gate.body) : (;c.required,body=gate.body)
     deepcopy(result)
 end

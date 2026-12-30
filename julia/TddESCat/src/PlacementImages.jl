@@ -14,6 +14,7 @@ function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordere
     active=BitSet()
     exact=Int[]
     arrivals=Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
+    incident=ordered && !isnothing(focus) ? empty(arrivals) : arrivals
     history=ordered && !isnothing(focus) ? Dict{Tuple{Int,Int},Dict{Int,Vector{Int}}}() : nothing
     for i in kept
         s=d.samples[i]
@@ -25,8 +26,11 @@ function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordere
         same || !isnothing(history) || continue
         for k in sort!(collect(keys(s.writes)))
             pair=D.ends(s.writes[k])
-            isnothing(focus) || first(pair) in focus || continue
-            same && push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+            if isnothing(focus) || first(pair) in focus
+                same && push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+            elseif ordered && same
+                push!(get!(Vector{Tuple{Int,Int}},incident,pair),(i,k))
+            end
             if !isnothing(history)
                 times=get!(Dict{Int,Vector{Int}},history,pair)
                 push!(get!(Vector{Int},times,i),k)
@@ -36,6 +40,14 @@ function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordere
     frames=[exact;0]
     index=Dict{Tuple{Int,Int},Vector{Int}}()
     colours=BitSet(last(t) for t in keys(arrivals))
+    if incident!==arrivals
+        # A focused answer a -> b may depend on any b -> r. Keep
+        # these exact rows when reopening competitors after deletion.
+        rows=Set((b,unique(first.(events))) for ((_,b),events) in arrivals)
+        filter!(p->first(first(p)) in colours && (first(first(p)),unique(first.(last(p)))) in rows,incident)
+        merge!(incident,arrivals)
+        union!(colours,(last(p) for p in keys(incident)))
+    end
     if isnothing(basis)
         budget[]-=length(frames)*length(active)
         budget[]<0 && return nothing
@@ -64,7 +76,7 @@ function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordere
             end
         end
     end
-    (;active,exact,arrivals,index,history)
+    (;active,exact,arrivals,index,history,incident)
 end
 
 # An input that passes the positive equations can still add spurious
@@ -198,13 +210,16 @@ function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothin
     graph=position_constraints(d,c,kept,budget;focus,basis,ordered)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
-    for pair in sort!(collect(keys(graph.arrivals)))
-        r=position_fibre(d,graph,pair,budget;repair,screen=!isnothing(focus))
+    allpairs=graph.incident===graph.arrivals ? graph : merge(graph,(;arrivals=graph.incident))
+    for pair in sort!(collect(keys(graph.incident)))
+        r=position_fibre(d,allpairs,pair,budget;repair=repair && haskey(graph.arrivals,pair),screen=!isnothing(focus))
         isnothing(r) && return nothing
         push!(fits,r)
     end
     if ordered
         complete_arrivals!(d,graph,kept,origins,fits,budget;repair) || return nothing
+        complete_contacts!(d,graph,fits,budget;repair) || return nothing
+        isnothing(focus) || filter!(f->f.prior in focus,fits)
     end
     (;graph,fits)
 end
@@ -212,7 +227,8 @@ end
 # Compile the surviving relation on its measured image. Quotient targets
 # by the incident preimage and actual effect on each observation. Duplicate
 # points within a class remain in the count and in the source digest.
-function position_program(d,graph,fit)
+function position_program(d,graph,fit,budget=Ref(COMMAND_BUDGET))
+    fit.context.state=="contact" && return contact_program(d,graph,fit,budget)
     fit.context.state=="successor" && return successor_program(d,graph,fit)
     (;prior,value,offset,targets)=fit
     height,width=size(d.frame)
@@ -304,7 +320,10 @@ function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothin
         end
         contrast=timing_masks(result.fits,programs)
         entry=(;origin,answers,admitted)
-        push!(masks,isempty(contrast) ? entry : merge(entry,(;contrast)))
+        contacts=contact_masks(result.fits,programs)
+        isempty(contrast) || (entry=merge(entry,(;contrast)))
+        isempty(contacts) || (entry=merge(entry,(;contacts)))
+        push!(masks,entry)
     end
     (;masks,spent=COMMAND_BUDGET-max(budget[],0),complete=budget[]>=0)
 end
