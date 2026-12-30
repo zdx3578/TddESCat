@@ -48,7 +48,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_construct_effects.", "test_v22_generated_reads.", "test_v22_generated_methods.", "test_v22_finite_capabilities.",
           "test_v22_finite_lineage.", "test_v22_finite_feedback.", "test_v22_query_branches.",
           "test_v22_numeric_effects.", "test_v22_joint_settlement.", "test_v22_component_settlement.", "test_v22_window_blocks.", "test_v22_policy_snapshots.", "test_v22_blind_reads.", "test_v22_blind_evidence.", "test_v22_outcome_history.", "test_v22_paid_chain.", "test_v22_frame_sources.", "test_v22_generated_history.", "test_v22_archive_review.",
-          "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_special_effects.",
+          "test_v19_count_demand_audit.", "test_v19_cognitive_pages.", "test_v22_fork_review.", "test_v22_fork_identity.", "test_v22_special_effects.",
           "test_v22_response_calibration.",
           "test_v22_transfer_effects.",
           "test_v22_construction_review.", "test_v22_transfer_scope.", "test_v22_transfer_plan.", "test_v22_partial_roles.",
