@@ -638,6 +638,65 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function finite_consumers()
+    @testset "同题部分表的采用、像外等待、反证和恢复" begin
+        d=D.begin!(D.History(),"e0",UInt8[4 0])
+        book=G.Memory()
+        G.align!(book,d.anchor)
+        x=(;d,book,roots=Dict("e$i"=>"e$i" for i in 0:40),k=T.OnlineKnowledge())
+        for (a,v) in ((10,0),(0,8))
+            advance!(d,UInt8[a 0],other)
+            advance!(d,UInt8[a v],arm)
+        end
+        function turn(x,a,v)
+            extra_paid!(x,other,UInt8[a 0])
+            extra_paid!(x,arm,UInt8[a v])
+        end
+        q=turn(x,10,0)
+        p=only(q.order.recursive.rows)
+        s=only(q.paid.recursive)
+        @test p.application.path=="new" && !p.application.control
+        @test p.application.use.program.kind=="factor" && p.application.use.sources==["e2"]
+        @test s.application.status=="supported" && s.application.misses==0
+        key=X.application_key(p.problem,arm)
+        @test only(x.book.stats[key].grants).binding==p.binding
+        normal=merge(x,(;book=restore(book)))
+        repeated=turn(normal,0,8)
+        current=only(repeated.order.recursive.rows).application
+        @test current.path=="reuse" && current.use.value==8 && current.cold==8
+        @test current.shared==[2] && current.ancestors==[p.binding]
+        @test first(current.families).retained==8
+        @test only(repeated.paid.recursive).application.status=="supported"
+        turn(normal,10,0)
+        loss=turn(normal,0,3)
+        lost=only(loss.order.recursive.rows)
+        paid=only(loss.paid.recursive).application
+        @test lost.application.path=="reuse" && paid.status=="refuted"
+        @test paid.withdrawn==lost.binding && paid.misses==paid.cold==1
+        @test isempty(normal.book.stats[key].grants)
+        for a in (10,0)
+            gap=turn(normal,a,a==0 ? 3 : 0)
+            @test only(gap.order.recursive.rows).application.path=="unanswered"
+        end
+        new=only(turn(normal,10,0).order.recursive.rows)
+        @test new.application.path=="reproof" && new.application.use.program.kind=="relation"
+        @test new.application.use.identity!=p.application.use.identity
+        second=only(turn(normal,0,3).order.recursive.rows)
+        @test only(second.application.probes).state=="outside"
+        @test length(normal.book.stats[key].grants)==2
+        again=turn(normal,10,0)
+        reused=only(again.order.recursive.rows)
+        @test reused.application.path=="reuse" && reused.application.ancestors==[new.binding]
+        @test only(again.paid.recursive).application.status=="supported"
+        @test length(normal.book.stats[key].grants)==2
+        push!(normal.k.dependencies.invalid,new.binding)
+        extra_paid!(normal,other,UInt8[10 0])
+        @test !haskey(normal.book.stats,key)
+        restored=only(extra_issue(normal,arm).recursive.rows)
+        @test restored.application.path=="new" && isempty(restored.application.ancestors)
+    end
+end
+
 function composed_readers()
     @testset "从同令缺答递归计算，独立支付、撤回与重算" begin
         x=failed_reader()
@@ -682,6 +741,7 @@ function composed_readers()
     end
 end
 
+finite_consumers()
 composed_readers()
 secondary_readers()
 prerequisites()
@@ -690,6 +750,7 @@ recovery()
 protected()
 T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
     T.NativeActionCategory.begin_dispatch!()
+    finite_consumers()
     composed_readers()
     secondary_readers()
     prerequisites()

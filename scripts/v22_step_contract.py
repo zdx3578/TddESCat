@@ -159,6 +159,23 @@ def definitions_supplied(commit):
     return all(matches)
 
 
+@lru_cache(maxsize=32)
+def applications_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentComposition.jl": b"application=forecast_definition(",
+            SRC+"ExperimentPayment.jl": b"update_applications!(updates,book,order,paid,",
+            SRC+"ExperimentApplications.jl": b"function apply_definition(",
+            "scripts/v22_experiment_composition.py": b"consumer.forecast(",
+            "scripts/v22_experiment_applications.py": b"def rebind(",
+            "scripts/v22_application_evidence.py": b"class ApplicationHistory:",
+            "scripts/v22_growth_evidence.py": b"self.applications.record(",
+            "scripts/v22_search_experiments.py": b"consumer.retain("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial finite application contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -216,7 +233,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                reachability=reachability_supplied(commit),
                                                                composition=composition_supplied(commit),
                                                                extensions=extensions_supplied(commit),
-                                                               definitions=definitions_supplied(commit))
+                                                               definitions=definitions_supplied(commit),
+                                                               applications=applications_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

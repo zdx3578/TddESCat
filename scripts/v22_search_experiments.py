@@ -4,6 +4,8 @@ from hashlib import sha256
 
 import numpy as np
 
+from scripts import v22_application_evidence as evidence
+from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext, v22_search_reach as reach
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
@@ -393,7 +395,8 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False, reachability=False, composition=False, extensions=False, definitions=False):
+                 readers=False, reachability=False, composition=False, extensions=False, definitions=False,
+                 applications=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -402,6 +405,7 @@ class ExperimentReview:
         self.reachability = reachability
         self.composition = composition
         self.definitions = definitions
+        self.applications = applications
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -413,6 +417,7 @@ class ExperimentReview:
         self.history = {}
         self.predictions = {}
         self.recipes = {}
+        self.usage = {}
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
@@ -474,7 +479,8 @@ class ExperimentReview:
         recursive = None
         if self.composition:
             recursive = comp.commitment(pool, self.recipes, choice, predictions, decision["adjacent_effect"]["forecast"],
-                                        decision["search_experiment"].get("recursive"), definitions=self.definitions)
+                                        decision["search_experiment"].get("recursive"), definitions=self.definitions,
+                                        application_history=self.usage if self.applications else None)
         order = admission(arb, plan, selected, companions=self.companions,
                           predictions=predictions, recursive=recursive)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
@@ -486,6 +492,9 @@ class ExperimentReview:
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
+        terminal = {}
+        if recursive is not None and self.applications:
+            terminal["grid"] = evidence.grid(recursive, decision["adjacent_effect"]["forecast"], frame, data, boundary)
         self.last = received
         if self.reachability:
             if boundary != "continuous":
@@ -502,11 +511,14 @@ class ExperimentReview:
         if boundary != "continuous":
             self.predictions.clear()
             self.recipes.clear()
+            self.usage.clear()
         else:
             if predictions is not None:
                 ext.retain(self.predictions, order, result["predictions"], received)
             if recursive is not None:
                 comp.retain(self.recipes, order, result["recursive"], received)
+                if self.applications:
+                    consumer.retain(self.usage, order, result["recursive"], received)
         if self.waiting_protocol and boundary != "continuous":
             self.pending.clear()
         elif self.waiting_protocol and self.mode not in ("shadow", "no_discovery", "no_retention"):
@@ -547,7 +559,7 @@ class ExperimentReview:
                        if predictions is not None else {}),
                     **({"extensions": dict(issue=plan["frontier"]["extensions"], trials=result["extensions"])}
                        if "extensions" in result else {}),
-                    **({"recursive": dict(issue=recursive, payments=result["recursive"])}
+                    **({"recursive": dict(issue=recursive, payments=result["recursive"], **terminal)}
                        if recursive is not None else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
                     boundary=boundary, withdrawn=result["withdrawn"], retained=result["retained"])
@@ -582,6 +594,8 @@ def summary(rows):
         if "predictions" in trial:
             p = trial["predictions"]
             counts.update(ext.counts(p["issue"], p["payments"]))
+        if "recursive" in trial:
+            counts.update(evidence.application_counts(trial))
         if not trial["binding"]:
             continue
         for use in ("all", trial["trigger"]):

@@ -157,6 +157,9 @@ function recursive_rows(plan,c,pool,predictions,forecast)
             phase==0 && (endpoint[D.site(width,x,y)]=v)
         end
     end
+    # Follow the signed terminal forecast. A process-only forecast cannot
+    # silently acquire a commitment to keep every cell unchanged.
+    issued=!isnothing(forecast) && (!isempty(endpoint) || get(forecast,:expects_empty,false)===true)
     cache=Dict{Vector{Int},NamedTuple}()
     by_request=Dict{Tuple{Vector{Int},Vector{Int}},Int}()
     remaining=Ref(COMMAND_BUDGET)
@@ -175,10 +178,11 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         !isnothing(old) && old.binding in pool.invalid && continue
         trial=bind_recipe(d,c,ports,g,old,requests[index].cold,sources)
         latest=isnothing(prior_frame) ? nothing : D.ink(prior_frame,k)
-        final=isnothing(forecast) ? nothing : Int[get(endpoint,j,prior) for j in sites]
+        final=issued ? Int[get(endpoint,j,prior) for j in sites] : nothing
+        explicit=issued && (get(forecast,:expects_empty,false)===true || all(j->haskey(endpoint,j),sites))
         origins=[T.confirmation_group(groups,r) for r in sources]
         push!(pending,(;problem,sites,prior,conflict,index,sources,origins,
-            reference=get(table,k,prior),latest,final,previous=old,trial))
+            reference=get(table,k,prior),latest,final,explicit,previous=old,trial))
     end
     isempty(pending) && return nothing
     # Each used leaf and the whole support are withdrawn in separate
@@ -202,7 +206,15 @@ function recursive_rows(plan,c,pool,predictions,forecast)
             end
         end
         operand_image=supported_recipes(d,c,requests[p.index],ports,p.trial,components.inputs)
-        body=(;p...,tests,operand_image)
+        q=requests[p.index]
+        # Recompute the canonical agreement without a retained program,
+        # even if the latter also fits or the cold search returned a split.
+        witness=q.cold.status=="agreed" ?
+            (;q.cold.program,value=first(only(q.cold.counts))) : nothing
+        canonical=supported_recipes(d,c,q,ports,witness,components.inputs)
+        application=forecast_definition(pool,c,ports,q,p,components.definitions[p.index],
+            witness,canonical,components.inputs[q.indices].data,plan.mode)
+        body=(;p...,tests,operand_image,application)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
@@ -240,6 +252,11 @@ function observed_recipes(order,groups,ref,after,boundary)
         allunique(p.problem for p in sealed.rows) && ref ∉ order.reads || error("Invalid recursive use")
     group=T.confirmation_group(groups,ref)
     related=!isnothing(group) && any(r->T.confirmation_group(groups,r)==group,order.reads)
+    # Every confirmed transition in the prefix participates in grouping.
+    # The segment anchor is the initial observation, not a paid transition.
+    ancestry=if boundary=="continuous"
+        related ? "overlap" : string(T.assess_source_independence(groups,ref,order.reads[2:end]).status)
+    end
     payments=NamedTuple[]
     for p in sealed.rows
         request=sealed.requests[p.index]
@@ -264,16 +281,23 @@ function observed_recipes(order,groups,ref,after,boundary)
                 status=="refuted" && (withdrawn=p.binding)
             end
         end
-        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn))
+        application=measured_application(p,actual,ancestry,order.mode)
+        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application))
     end
     payments
 end
 
-function permitted_recipes(order,measured,live,invalid)
+function permitted_recipes(order,measured,live,invalid,book)
     uses=NamedTuple[]
     for (p,r) in zip(order.recursive.rows,measured.recursive)
         allowed=live && p.binding ∉ invalid && (isnothing(p.previous) || p.previous.binding ∉ invalid)
-        push!(uses,allowed ? r : merge(r,(;status="withdrawn",withdrawn=nothing)))
+        old=order.mode=="no_retention" ? nothing :
+            get(book.stats,application_key(p.problem,order.selected),nothing)
+        eligible=allowed && application_stamp(old)==p.application.previous &&
+            (isnothing(old) || live_application(old,invalid))
+        row=allowed ? r : merge(r,(;status="withdrawn",withdrawn=nothing))
+        application=eligible ? r.application : merge(r.application,(;status="withdrawn",withdrawn=nothing))
+        push!(uses,merge(row,(;application)))
     end
     uses
 end

@@ -61,6 +61,106 @@ class SearchExperiments(TestCase):
             self.assertEqual(reach.observe_extensions(order, groups, "e3", after)[0]["verdict"], "split")
         self.assertEqual(reach.observe_extensions(order, groups, "e3", None)[0]["verdict"], "unobserved")
 
+    def test_consumer_requires_a_signed_endpoint_and_an_independent_later_use(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_applications as apps, v22_experiment_composition as comp
+        from scripts import v22_experiment_readers as ext, v22_application_evidence as account
+        from scripts.v22_growth_evidence import Growth
+        from scripts.v22_operational import digest
+
+        a, b = (1, -1, -1), (2, -1, -1)
+        initial = np.uint8([4, 0])
+        samples, usage, history = [], {}, {}
+        groups = {f"e{i}": f"e{i}" for i in range(40)}
+        stream = Growth()
+
+        def add(c, frame):
+            nonlocal initial
+            i = len(samples)
+            y = np.uint8(frame)
+            samples.append(original(dict(before_ref=f"e{i}", event_id=f"e{i+1}"), c, initial, [y]))
+            initial = y
+
+        for x, y in ((10, 0), (0, 8)):
+            add(b, [x, 0])
+            add(a, [x, y])
+        paths = []
+        events = [(10, 0), (0, 8), (10, 0), (0, 3), (10, 0), (0, 3), (10, 0), (0, 3), (10, 0)]
+        for i, (x, y) in enumerate(events, 1):
+            add(b, [x, 0])
+            pool = ext.Readers(samples, a, {}, groups, None, "full")
+            plan = discover(samples, initial[None, :], [a], {}, "full", 8, None, readers=pool)
+            choice = plan["choice"]
+            pred = dict(rows=pool.predictions(choice))
+            issued = dict(command=list(a), edits=[[1, 1, 0, 0, 1]], expects_empty=i != 1)
+            config = dict(definitions=True, application_history=usage)
+            body = comp.reproduce(pool, history, choice, pred, issued, **config)
+            data = dict(**body, version=1, control=False, cost=dict(elapsed_ns=3, allocated=8, compile_ns=1))
+            self.assertEqual(comp.commitment(pool, history, choice, pred, issued, data, **config), data)
+            record, = data["rows"]
+            app = record["application"]
+            self.assertEqual(record["final"], None if i == 1 else [0])
+            self.assertEqual(record["explicit"], i != 1)
+            paths.append(app["path"])
+            if i == 2:
+                self.assertEqual(app["shared"], [2])
+                self.assertEqual(app["use"]["sources"], ["e4"])
+                self.assertEqual(app["revisit"], "e6")
+                self.assertFalse(app["control"])
+                for k, v in (("shared", []), ("revisit", None), ("ancestors", []), ("control", True)):
+                    altered = deepcopy(data)
+                    altered["rows"][0]["application"][k] = v
+                    with self.assertRaises(ValueError):
+                        comp.commitment(pool, history, choice, pred, issued, altered, **config)
+            refs = [f"e{n}" for n in range(len(samples)+1)]
+            event = f"e{len(refs)}"
+            order = dict(mode="full", reads=refs, selected=list(a), before=refs[-1], recursive=data)
+            actual = np.uint8([x, y])
+            paid = comp.measure(order, event, "continuous", actual, groups)
+            overlap = comp.measure(order, event, "continuous", actual, dict(groups, **{event: "e1"}))
+            unknown = comp.measure(order, event, "continuous", actual, {j: v for j, v in groups.items() if j != "e1"})
+            if app["use"]:
+                for alt in (overlap, unknown):
+                    self.assertEqual(alt[0]["application"]["status"], "unknown")
+            if i == 4:
+                self.assertEqual(paid[0]["application"]["withdrawn"], record["binding"])
+            grid = account.grid(data, issued, initial[None, :], dict(frame=[[actual.tolist()]]), "continuous")
+            evidence = dict(issue=data, payments=paid, grid=grid)
+            trial = dict(mode="full", selected=list(a), event=event, before=refs[-1], confirmation=event, candidates=[],
+                         problem=None, recursive=evidence, boundary="continuous")
+            stream.ingest(dict(step=i, event=event, before=refs[-1], search_experiment=trial))
+            if i == 5:
+                first = stream.close()
+            if i == 2:
+                self.assertEqual(grid, dict(signed=True, applied=1, original=1, misses=0, changed=1))
+                altered = deepcopy(trial)
+                altered["recursive"]["payments"][0]["application"]["misses"] = 1
+                with self.assertRaises(ValueError):
+                    account.application_counts(altered)
+                altered = deepcopy(trial)
+                fake = altered["recursive"]["issue"]["rows"][0]
+                fake["final"] = [8]
+                raw = {k: v for k, v in fake.items() if k != "binding"}
+                fake["binding"] = digest([refs[-1], a, data["requests"][0], raw])
+                altered["recursive"]["payments"][0]["binding"] = fake["binding"]
+                with self.assertRaises(ValueError):
+                    account.application_counts(altered)
+            apps.retain(usage, order, paid, event)
+            comp.retain(history, order, paid, event)
+            add(a, [x, y])
+        tail = stream.close()
+        self.assertEqual((first["last"], tail["last"]), (5, 9))
+        total = stream.result()["counts"]
+        self.assertEqual(paths, ["new", "reuse", "reuse", "reuse", "unanswered", "unanswered",
+                                 "reproof", "reproof", "reuse"])
+        self.assertEqual(total["application_questions"], 9)
+        self.assertEqual(total["application_used"], 7)
+        self.assertEqual(total["application_restored"], 1)
+        self.assertEqual(total["application_final_missing"], 1)
+        self.assertEqual(total["application_elapsed_ns"], 27)
+        self.assertEqual(stream.result()["local_chains"], 0)
+        self.assertEqual(len(next(iter(usage.values()))["grants"]), 2)
+
     def test_recursive_first_commitment_mask_and_reuse(self):
         from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext
         a, b = (1, -1, -1), (2, -1, -1)

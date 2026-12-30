@@ -263,7 +263,7 @@ function receipt!(knowledge,snapshot,event)
         paid=merge(paid,(;predictions))
     end
     if hasproperty(order,:recursive)
-        recursive=permitted_recipes(order,measured,live,knowledge.dependencies.invalid)
+        recursive=permitted_recipes(order,measured,live,knowledge.dependencies.invalid,book)
         paid=merge(paid,(;recursive))
     end
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
@@ -278,6 +278,7 @@ function receipt!(knowledge,snapshot,event)
         # either can change the ledger, including after a restart.
         updates=retained_predictions(book,order,paid,event.origin)
         update_recipes!(updates,book,order,paid,event.origin)
+        update_applications!(updates,book,order,paid,event.origin)
         live && settle_prerequisites!(book,order,event.origin)
         live && keep_extensions!(book,order,event.origin)
         # Discard explicitly revoked grants even when that problem was
@@ -285,8 +286,10 @@ function receipt!(knowledge,snapshot,event)
         invalid=knowledge.dependencies.invalid
         if !isempty(invalid)
             filter!(book.stats) do pair
-                !(startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
-                    (pair.second.event ∉ invalid && pair.second.binding ∉ invalid)
+                app=startswith(pair.first,APPLICATION)
+                !(app || startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
+                    (pair.second.event ∉ invalid && pair.second.binding ∉ invalid &&
+                     (!app || live_application(pair.second,invalid)))
             end
         end
         for (id,item) in updates

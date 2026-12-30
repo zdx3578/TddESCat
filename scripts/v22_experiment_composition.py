@@ -2,7 +2,7 @@
 import numpy as np
 
 from scripts.v22_operational import digest, require
-from scripts import v22_experiment_definitions as factors
+from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
 from scripts.v22_read_requirements import evaluate, solve
 
 READ_BUDGET = 65536
@@ -15,7 +15,7 @@ def operands(samples, current, command, width, ports, indices):
 
     def fill(i, frame, c):
         table[i] = frame[static]
-        if ports[0] == 0:
+        if ports and ports[0] == 0:
             require(c[0] == 6, "unbound command projection")
             table[i, 0] = frame[c[2] * width + c[1]]
 
@@ -45,7 +45,7 @@ def bind(ports, data, old, cold, sources, answers):
     return dict(path="new" if old is None else "reproof", program=cold["program"], value=result[-1])
 
 
-def reproduce(pool, history, choice, predictions, forecast, *, definitions=False):
+def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -64,6 +64,7 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
     if forecast is not None:
         require(list(forecast["command"]) == command, "wrong command for final endpoint")
         endpoint = {1 + y * width + x: v for phase, x, y, _, v in forecast["edits"] if not phase}
+    covered = bool(endpoint) or (forecast is not None and forecast.get("expects_empty") is True)
     remaining = COMMAND_BUDGET
     matrices = {}
 
@@ -95,8 +96,11 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
         old = None if pool.mode == "no_retention" else history.get((g["problem"], tuple(command)))
         trial = bind(ports, matrices.get(tuple(indices)), old, requests[index-1]["cold"], sources, answers)
         latest = None if recent is None else int(recent.windows[-1][sites[0]-1])
-        final = None if forecast is None else [endpoint.get(j, g["prior"]) for j in sites]
+        issued = covered if application_history is not None else forecast is not None
+        final = [endpoint.get(j, g["prior"]) for j in sites] if issued else None
         body = {k: v for k, v in g.items() if k != "answers"}
+        if application_history is not None:
+            body["explicit"] = covered and (forecast.get("expects_empty") is True or all(i in endpoint for i in sites))
         pending.append(dict(**body, index=index, origins=[pool.groups.get(s) for s in sources],
                             latest=latest, final=final, previous=old, trial=trial))
     applications = []
@@ -125,13 +129,17 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             data = matrices[tuple(request["indices"])]
             body["operand_image"] = factors.operand_image(ports, data, p["trial"], applications[index-1]["exact"],
                                                          request["answers"])
+            if application_history is not None:
+                body["application"] = consumer.forecast(ports, application_history, pool.mode, command, data,
+                                                        request, applications[index-1], body)
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
                 **({"definitions": applications} if definitions else {}))
 
 
-def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False):
-    data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions)
+def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None):
+    data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
+                      application_history=application_history)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")
@@ -149,6 +157,11 @@ def measure(order, event, boundary, image, groups):
     claim = order["recursive"]
     group = groups.get(event)
     overlap = group is not None and any(groups.get(s) == group for s in order["reads"])
+    ancestry = None
+    if boundary == "continuous":
+        missing_prefix = group is None or len(order["reads"]) < 2 or any(
+            groups.get(r) is None for r in order["reads"][1:])
+        ancestry = "overlap" if overlap else "unknown" if missing_prefix else "separate"
     results = []
     for p in claim["rows"]:
         trial = p["trial"]
@@ -174,6 +187,8 @@ def measure(order, event, boundary, image, groups):
                     withdrawn = p["binding"]
         results.append(dict(binding=p["binding"], status=status, separation=separation, group=group,
                             actual=actual, errors=errors, withdrawn=withdrawn))
+        if "application" in p:
+            results[-1]["application"] = consumer.measure(p, actual, ancestry, order["mode"])
     return results
 
 
