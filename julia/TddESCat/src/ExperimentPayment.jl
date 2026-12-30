@@ -176,6 +176,22 @@ function pay!(knowledge,book,order,entry,resulting,groups,measured)
     T.advance_search!(knowledge,snap,ExperimentEvent(:receipt,origin,data))
 end
 
+# Only remember the first sealed request. Its confirming event is a cursor
+# in the prefix, never a successful prediction or an independent payment.
+function settle_prerequisites!(book,order,event)
+    frontier=order.frontier
+    for r in frontier.resumed
+        get(book.stats,WAIT*r.problem,nothing)==r.previous || error("Expired missing-input request")
+    end
+    for r in frontier.resumed
+        delete!(book.stats,WAIT*r.problem)
+    end
+    opened=(;order.before,event,slot=length(order.reads),order.seal)
+    for r in frontier.pending
+        get!(book.stats,WAIT*r.problem,opened)
+    end
+end
+
 function receipt!(knowledge,snapshot,event)
     (;book,order,entry,resulting,groups,measured)=event.data
     snapshot.phase===:after && event.origin==snapshot.prefix==book.last==measured.event &&
@@ -192,11 +208,18 @@ function receipt!(knowledge,snapshot,event)
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
-        if measured.status in ("supported","refuted") &&
-                isdisjoint(order.reads,knowledge.dependencies.invalid)
+        valid_reads=isdisjoint(order.reads,knowledge.dependencies.invalid)
+        assessed=measured.status in ("supported","refuted") && valid_reads
+        if assessed
             p=order.choice
             key=ROLE*p.problem
             get(book.stats,key,nothing)==p.previous || error("Expired experimental feedback")
+        end
+        # Both the use and the opening it cites must still be current before
+        # either can change the ledger, including after a restart.
+        valid_reads && event.origin ∉ knowledge.dependencies.invalid &&
+            settle_prerequisites!(book,order,event.origin)
+        if assessed
             valid=!isnothing(measured.retained)
             book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
                 status=valid ? "retained" : "restricted",retired=measured.withdrawn)

@@ -12,6 +12,7 @@ const Command=G.Command
 const VERSION=1
 const HEAD="experiment-search/head"
 const ROLE="experiment-search/use/"
+const WAIT="experiment-search/wait/"
 const MODES=(:full,:shadow,:no_failure,:no_opportunity,:no_discovery,:no_retention)
 
 struct ExperimentEvent
@@ -183,6 +184,27 @@ function ready_input(d,ports,c,accepted)
     (;ports=inputs,values)
 end
 
+# A missing input grants no vote and cannot affect the ranking. Reopening
+# requires the same role, action class and prior, and a port which fits the
+# entire (now longer) prefix. An old static column or click that already
+# failed cannot start fitting by appending rows. Only a newly visible
+# column can do so. Recover its first net edit from the confirmed prefix.
+function resume_input!(resumed,activated,d,book,problem,ports,sources)
+    previous=get(book.stats,WAIT*problem,nothing)
+    isnothing(previous) && return
+    input=first(ports)
+    slot=previous.slot
+    input>0 && slot in eachindex(d.samples) &&
+        d.samples[slot].event==previous.event && d.samples[slot].before==previous.before ||
+        error("Detached missing-input receipt")
+    start=get!(activated,input) do
+        something(findfirst(s->haskey(s.writes,input),d.samples),0)
+    end
+    start>=slot || error("Projection was already visible at the missing-input prefix")
+    push!(resumed,(;problem,previous,input,appeared=d.samples[start].event,
+                    source=first(sources),support=length(sources)))
+end
+
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
     active=representatives(d,commands,obs)
     supplied=Dict(t.command=>t.effects for t in forecasts)
@@ -198,6 +220,8 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
         get(values,site,prior)
     end
     winner=best=unresolved=nothing
+    frontier=(;pending=NamedTuple[],resumed=NamedTuple[])
+    activated=Dict{Int,Int}()
     selected=Int[]
     failures=opportunities=attempted=matched=masked=aliases=waiting=0
     ready=remaining>1 && isempty(intersect(Set(D.source_ids(d)),invalid))
@@ -230,10 +254,15 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
                     failures+=1
                     isnothing(unresolved) && (unresolved=(;problem,conflict,reason="no_matching_input",
                         wake="new_projection_or_role_split"))
+                else
+                    push!(frontier.pending,(;problem,button,site=k,members=length(b.sites),prior,
+                                             source=first(sources),support=length(sources)))
                 end
                 continue
             end
             matched+=1
+            mode in (:shadow,:no_discovery,:no_retention) ||
+                resume_input!(frontier.resumed,activated,d,book,problem,ports,sources)
             old=mode==:no_retention ? nothing : get(book.stats,ROLE*problem,nothing)
             qualifies=!isnothing(old) && old.status=="retained" && !isnothing(old.port) && old.port in ports && old.event in sources
             accepted=qualifies ? old.port : nothing
@@ -282,13 +311,17 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
     end
     counts=(;commands=length(active),blocks=length(blocks),attempted,matched,failures,opportunities,
         masked,aliases,waiting)
+    if isnothing(unresolved) && !isempty(frontier.pending)
+        unresolved=(;problem=first(frontier.pending).problem,conflict=String[],
+                    reason="missing_input",wake="new_visible_input")
+    end
     status=remaining<=1 ? "deadline" : !ready ? "withdrawn" : !isnothing(winner) ?
         (mode==:shadow ? "shadow" : "proposal") : !isnothing(unresolved) ? "waiting" : "no_opportunity"
-    isnothing(winner) && return (;status,counts,unresolved,choice=nothing)
+    isnothing(winner) && return (;status,counts,unresolved,choice=nothing,frontier)
     verification=fit_program(d,winner,selected)
     binding=T.semantic_hash((d.before,winner,verification))
     choice=(;winner...,verification,binding)
-    (;status,counts,unresolved,choice)
+    (;status,counts,unresolved,choice,frontier)
 end
 
 function offer(before,choice)

@@ -122,6 +122,91 @@ function settle!(x)
     X.pay!(k,book,order,entry,result,roots,paid)
 end
 
+function waiting_prefix(;mode=:full,activate=true)
+    x=setup()
+    d=D.begin!(x.d,"e0",UInt8[1 2])
+    advance!(d,UInt8[2 2],arm)
+    advance!(d,UInt8[1 2],other)
+    first=scenario(x;mode,frames=[UInt8[2 2]])
+    @test first.order.status=="waiting" && first.order.counts.waiting==1
+    @test !first.order.served && isnothing(first.order.choice) && isempty(x.book.stats)
+    @test settle!(first).status=="not_issued"
+    advance!(d,last(first.result.observation.frames),arm)
+    after=activate ? UInt8[1 3] : UInt8[1 2]
+    step=scenario(x;mode,commands=[other],base=other,frames=[after])
+    settle!(step)
+    advance!(d,after,other)
+    (;x=merge(x,(;book=restore(x.book))),first=first.order)
+end
+
+function prerequisites()
+    @testset "同一问题只在新输入实际可见且拟合原证据后恢复" begin
+        (;x,first)=waiting_prefix()
+        problem=T.semantic_hash(("e0",1,[1],1,0))
+        @test first.unresolved==(;problem,conflict=String[],reason="missing_input",wake="new_visible_input")
+        @test only(first.frontier.pending)==(;problem,button=1,site=1,members=1,prior=1,source="e1",support=1)
+        @test isempty(first.frontier.resumed)
+        @test isempty(prepare(x;remaining=1).plan.frontier.resumed)
+        push!(x.k.dependencies.invalid,"e1")
+        @test isempty(prepare(x).plan.frontier.resumed)
+        delete!(x.k.dependencies.invalid,"e1")
+        trial=scenario(x;frames=[UInt8[3 3]])
+        q=trial.order.choice
+        @test q.problem==problem && q.ports==[2] && q.values==[3] && q.sources==["e1","e3"]
+        @test q.path=="new" && isnothing(q.previous) && q==prepare(x;mode=:no_retention).plan.choice
+        @test isempty(prepare(x;mode=:no_retention).plan.frontier.resumed)
+        r=only(trial.order.frontier.resumed)
+        @test r.previous==(;before="e2",event="e3",slot=3,seal=first.seal)
+        @test r.problem==problem && r.input==2 && r.appeared=="e4" && r.source=="e1" && r.support==2
+        @test X.authorize(x.k,x.book,x.d,x.roots,trial.ticket,trial.obs,x.d.before,trial.ar.choice.action)
+        forged=merge(trial.order,(;frontier=merge(trial.order.frontier,(;resumed=[merge(r,(;appeared="e3"))]))))
+        @test_throws ErrorException X.checked(forged)
+        body=Base.structdiff(forged,(;seal=nothing))
+        trial.record["search_experiment"]=(;body...,seal=T.semantic_hash(body))
+        @test_throws ErrorException X.authorize(x.k,x.book,x.d,x.roots,trial.ticket,trial.obs,x.d.before,trial.ar.choice.action)
+        trial.record["search_experiment"]=trial.order
+        stale=restore(x.book)
+        stale.stats[X.WAIT*problem]=merge(r.previous,(;seal="another"))
+        G.settle!(stale,trial.record["generated_route"],trial.entry,trial.result)
+        held=deepcopy(stale.stats)
+        paid=X.measure(trial.order,trial.entry,trial.result,x.roots)
+        @test_throws ErrorException X.pay!(x.k,stale,trial.order,trial.entry,trial.result,x.roots,paid)
+        @test stale.stats==held
+        @test settle!(trial).status=="supported"
+        @test !haskey(x.book.stats,X.WAIT*problem)
+        again=waiting_prefix(activate=false).x
+        stuck=prepare(again).plan
+        @test stuck.status=="waiting" && isempty(stuck.frontier.resumed)
+        @test only(stuck.frontier.pending).support==2
+        replay=scenario(again;frames=[UInt8[2 2]])
+        @test settle!(replay).status=="not_issued"
+        @test again.book.stats[X.WAIT*problem].event=="e3"
+        G.align!(again.book,"another")
+        @test !haskey(again.book.stats,X.WAIT*problem)
+        for mode in (:shadow,:no_retention,:no_discovery)
+            bypass=waiting_prefix(;mode).x
+            @test isempty(prepare(bypass;mode).plan.frontier.resumed)
+            @test !haskey(bypass.book.stats,X.WAIT*problem)
+        end
+    end
+    @testset "已存在冲突和可仲裁提案均保持原有优先级" begin
+        x=setup()
+        d=D.begin!(x.d,"e0",UInt8[1 2])
+        for (a,b) in ((UInt8[3 4],arm),(UInt8[1 2],other),(UInt8[3 5],arm),(UInt8[1 2],other))
+            advance!(d,a,b)
+        end
+        mixed=prepare(x).plan
+        @test mixed.status=="waiting" && mixed.counts.waiting==2 && mixed.counts.failures==1
+        @test only(mixed.frontier.pending).site==1 && mixed.unresolved.conflict==["e1","e3"]
+        D.begin!(d,"e0",UInt8[1 2 2 2 0])
+        advance!(d,UInt8[2 3 4 3 5],arm)
+        advance!(d,UInt8[1 3 4 3 0],other)
+        plan=prepare(x).plan
+        @test plan.status=="proposal" && plan.choice.sites==[1] && length(plan.offers)==1
+        @test only(plan.frontier.pending).site==5 && plan.counts.waiting==1
+    end
+end
+
 function test_receipt()
     @testset "仲裁后的补算不能改写提案时的候选" begin
         a,b,c=(6,1,0),(6,2,0),(6,3,0)
@@ -298,11 +383,13 @@ function protected()
     end
 end
 
+prerequisites()
 test_receipt()
 recovery()
 protected()
 T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
     T.NativeActionCategory.begin_dispatch!()
+    prerequisites()
     test_receipt()
     recovery()
     protected()
