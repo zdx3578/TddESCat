@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "registered": "2026-12-30T08:25:48+08:00",
+  "issuer": "118225bf97a6d5442955d5eda436d43c8283d7c7",
+  "receipt_sha256": "16fe00688bf8c6cdf677dcb24a65f758658a92981cb90833503909718774b384",
+  "disclosure": "Retrospective only. The entire trajectory, aggregate totals and examples have been seen. The new nominal read did not itself assert that the old colour should still hold. Older original actuals remain unknown.",
+  "prior": {"actions": 7500, "received": 343, "different": 305, "overlapping_terminal": 72},
+  "selection": "Start with every newly permitted measured read whose complete actual member vector differs at one or more positions from the old requested colour. Preserve the full original group, original phase, command, original member priors and source. Keep just the first following full-command issue with every old member back at its original prior, irrespective of whether it can be answered and irrespective of later availability. Keep every reset, boundary, no-opportunity and already occupied outcome. Do not cross a discontinuity.",
+  "question": "Given that a new demand for these exact members and phase has arisen, do historical measurements yield a better prediction of their complete vector? First infer a valid frame permission using the signed binary reader. Then learn a vector on the training rows for which that phase was actually measured. Omitting a label leaves the visible frame, history and lag source indices intact. If the binary reader defers or is unresolved, leave the conditional prediction unanswered.",
+  "comparisons": ["old requested colour", "last actual vector that triggered the question", "complete-member tuple with a missing phase token", "separate frame permission then conditional tuple", "same permission with just the initiating actual vector label omitted"],
+  "limits": "Never charge a projected answer as a production call. Report opportunities and already-served points separately. Compare outcomes only against the first subsequent independent payment. No changes to control, main schedules or SDK calls."
+}
