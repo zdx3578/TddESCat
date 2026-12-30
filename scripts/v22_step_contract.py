@@ -36,6 +36,19 @@ def experiments_supplied(commit):
     return all(present)
 
 
+@lru_cache(maxsize=32)
+def bound_competition(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentSearch.jl": b"proposal_inventory=copy(commands)",
+            SRC+"ExperimentPayment.jl": b"function competition_stamp(",
+            SRC+"OnlineSession.jl": b"ExperimentSearch.supplement_proof(record)",
+            "scripts/v22_search_experiments.py": b"def proposal_commands("}
+    files = snapshot(commit,tags)
+    present = [marker in files.get(name,b"") for name,marker in tags.items()]
+    require(not any(present) or all(present),"incomplete pre-arbitration binding")
+    return all(present)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -85,7 +98,7 @@ def configure(ledger, commit, *, session=None, build=None):
         if mode is not None:
             from scripts.v22_search_experiments import ExperimentReview
             require(ledger.step_review and build, "experiment without reviewed build")
-            ledger.route_review.experiments = ExperimentReview(mode, build)
+            ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):

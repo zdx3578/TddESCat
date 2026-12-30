@@ -123,6 +123,28 @@ function settle!(x)
 end
 
 function test_receipt()
+    @testset "仲裁后的补算不能改写提案时的候选" begin
+        a,b,c=(6,1,0),(6,2,0),(6,3,0)
+        prefix="e"
+        ranking=(;before=prefix,competition=[(;action=q) for q in [a,b]])
+        extra=(;work=(;before=prefix,competition=[(;action=c)]))
+        raw=Dict{String,Any}("scalar_work"=>ranking,"scalar_supplement"=>extra,
+            "search_experiment"=>(;before=prefix,selected=c))
+        choice=(;action=G.action(c),source=:base,question="q",control=false)
+        record=T.receipt_dispatch_inputs(raw,"content",prefix,nothing,choice).decision_record
+        @test record["search_supplement"]==(;before=prefix,selected=c)
+        @test !haskey(record,"scalar_work") && !haskey(record,"scalar_supplement")
+        @test_throws ErrorException X.supplement_proof(merge(raw,Dict("search_experiment"=>(;before=prefix,selected=b))))
+        late=X.competition_stamp([a,b],c)
+        @test X.proposal_commands([a,c,b],c,prefix,late,record)==[a,b]
+        @test X.proposal_commands([a,c,b],c,prefix,X.competition_stamp([c,a,b],c),record)==[c,a,b]
+        @test_throws ErrorException X.proposal_commands([b,c,a],c,prefix,late,record)
+        @test_throws ErrorException X.proposal_commands([a,c,b],c,prefix,merge(late,(;slot=1)),record)
+        @test_throws ErrorException X.proposal_commands([a,c,b],c,"moved",late,record)
+        @test_throws ErrorException X.proposal_commands([a,c,b],c,prefix,late,Dict())
+        @test_throws ErrorException X.proposal_commands([a,c,c,b],c,prefix,late,record)
+        @test X.proposal_commands([a,c,b],c,prefix,X.competition_stamp([a,c,b],c),Dict())==[a,c,b]
+    end
     @testset "唯一仲裁、完整屏蔽和实际服务" begin
         x=scenario()
         (;k,d,book,roots,obs,ar,order,record,ticket,entry,result)=x

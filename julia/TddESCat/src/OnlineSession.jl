@@ -247,6 +247,10 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     # this projection. A mechanism's string identifier is not a protocol.
     retained=Dict{String,Any}(k=>v for (k,v) in record if k in keys_read ||
         (endswith(k,"_version") && v isa Int))
+    if haskey(record,"search_experiment")
+        proof=ExperimentSearch.supplement_proof(record)
+        isnothing(proof) || (retained["search_supplement"]=proof)
+    end
     haskey(record,"dispatch_inventory") &&
         (retained["inventory_root"]=semantic_hash(parse_json(JSON.json(record["dispatch_inventory"]))))
     if get(record,"control_components_version",0)==2 && haskey(record,"public_goal_recheck")

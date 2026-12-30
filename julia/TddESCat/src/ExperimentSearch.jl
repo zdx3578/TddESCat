@@ -325,7 +325,7 @@ function before_use(knowledge,snapshot,event)
         Union{Nothing,String}[T.confirmation_group(groups,s) for s in result.choice.sources]
     body=(;version=VERSION,before=d.before,d.anchor,snapshot.build,snapshot.catalog,
           snapshot.permissions.mode,snapshot.menu,snapshot.protection,reads,origins,result...)
-    (;body...,offers)
+    (;body...,proposal_inventory=copy(commands),offers)
 end
 
 include("ExperimentPayment.jl")
