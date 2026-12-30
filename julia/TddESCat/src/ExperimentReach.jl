@@ -158,10 +158,108 @@ function reach_proof(d,c,basis,ports)
       without_rows=sort!(unique(values_at(basis.earlier))),basis.support,previous_rows=basis.n,paths=length(ports))
 end
 
-function motivation(d,c,request,ports,conflict,mode)
-    reach=reach_proof(d,c,reach_basis(request,c),ports)
+# Replaying a copy on the old rows verifies the identity only on its
+# image. A constant and an identity can agree on every old use and part
+# company on this one. The new result is then an experiment, not a licence.
+const SPLIT="experiment-search/separation/"
+
+function image_guard(d,c,request,ports,problem,mode)
+    (;indices,answers,index)=request
+    exact=findall(j->d.samples[indices[j]].command==c,eachindex(indices))
+    observed=sort!(unique(answers[exact]))
+    image=sort!(unique(answers))
+    constant=length(image)==1 ? only(image) : nothing
+    emissions=Dict{Int,Vector{Int}}()
+    for k in ports
+        v=k==0 ? G.at(d.frame,c[2:3]...) : D.ink(d.frame,k)
+        push!(get!(Vector{Int},emissions,v),k)
+    end
+    values=sort!(collect(keys(emissions)))
+    outside=setdiff(values,image)
+    inside=intersect(values,observed)
+    unsupported=setdiff(values,inside,outside)
+    # Separate support for the whole command from equality obtained by
+    # pooling all clicks. New coordinates cannot inherit another click's use.
+    role=isempty(exact) ? "transport" : "observed"
+    guard=(;image,observed,inside,unsupported,outside,role,constant)
+    (isnothing(constant) || isempty(outside)) && return (;guard,test=nothing)
+    experiments=NamedTuple[]
+    for v in outside
+        key=T.semantic_hash((problem,c,constant,v))
+        prior=index.retained ? get(index.book.stats,SPLIT*key,nothing) : nothing
+        push!(experiments,(;key,value=v,ports=sort(emissions[v]),previous=prior))
+    end
+    # All distinct deterministic outcomes partition the same observation.
+    # Every incompatible pair is eliminated by any complete response,
+    # including a mixed group or a value outside both proposed extensions.
+    outcomes=sort!([constant;outside])
+    pairs=length(outcomes)*(length(outcomes)-1)÷2
+    fresh=!isempty(exact) && any(e->isnothing(e.previous),experiments)
+    support=String[d.samples[indices[j]].event for j in exact]
+    test=(;constant,outside,experiments,support,fresh,pairs,
+           masked=mode==:no_discovery || (mode==:no_opportunity && fresh),authority=false)
+    (;guard,test)
+end
+
+function guarded_reach(reach,guard)
+    reach.kind in ("new_domain","new_result","decidable") || return reach
+    values=reach.kind=="decidable" ? reach.current : reach.added
+    admitted=intersect(values,guard.inside)
+    kind=!isempty(admitted) ? reach.kind : isempty(guard.observed) ? "transport" : "outside"
+    (;reach...,kind,projection=reach.kind,admitted)
+end
+
+function motivation(d,c,request,ports,conflict,mode,problem)
+    (;guard,test)=image_guard(d,c,request,ports,problem,mode)
+    reach=guarded_reach(reach_proof(d,c,reach_basis(request,c),ports),guard)
     failed=!isempty(conflict)
-    new=reach.kind in ("new_domain","new_result","decidable")
+    new=reach.kind in ("new_domain","new_result","decidable") || !isnothing(test) && test.fresh
     trigger=trigger_for(failed,new,mode)
-    (;trigger,legacy_trigger=failed ? "failure" : "opportunity",reach)
+    (;trigger,legacy_trigger=failed ? "failure" : "opportunity",reach,guard,test)
+end
+
+# These measurements have no vote. Where the same member was consumed by
+# another prediction, that receipt remains its only source of payment.
+function observe_extensions(order,groups,event,after,boundary)
+    group=T.confirmation_group(groups,event)
+    overlap=!isnothing(group) && any(r->T.confirmation_group(groups,r)==group,order.reads)
+    trials=NamedTuple[]
+    for t in order.frontier.extensions
+        t.command==order.selected && !t.masked || continue
+        issubset(t.support,order.reads) && !t.authority && !isempty(t.outside) ||
+            error("Detached extension test")
+        role=if order.served && t.problem==order.choice.problem
+            "ballot"
+        elseif hasproperty(order,:predictions) && any(r->r.problem==t.problem,order.predictions.rows)
+            "prediction"
+        else
+            "passive"
+        end
+        separation=nothing
+        actual=Int[]
+        verdict="unobserved"
+        errors=Int[]
+        if boundary=="continuous"
+            # Full extension support includes the validation rows used for
+            # the button-level fit as well as exact-command examples.
+            basis=T.assess_source_independence(groups,event,t.sources)
+            separation=overlap ? "overlap" : string(basis.status)
+            actual=Int[D.ink(last(after.frames),k) for k in t.sites]
+            errors=Int[count(!=(v),actual) for v in [t.constant;t.outside]]
+            verdict=iszero(first(errors)) ? "constant" : any(iszero,errors) ? "copy" :
+                allequal(actual) ? "neither" : "split"
+        end
+        push!(trials,(;t.problem,role,separation,actual,errors,verdict,credit=false))
+    end
+    trials
+end
+
+function keep_extensions!(book,order,event)
+    cursor=(;event,order.before,order.seal)
+    for t in order.frontier.extensions
+        t.masked && continue
+        for e in t.experiments
+            get!(book.stats,SPLIT*e.key,cursor)
+        end
+    end
 end

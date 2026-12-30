@@ -99,15 +99,17 @@ end
     x=setup()
     trial(;kw...)=prepare(x;kw...).plan
     req=trial()
-    @test req.choice.trigger=="exploration" && req.choice.command==arm
+    @test req.choice.trigger=="opportunity" && req.choice.command==arm
+    @test req.choice.guard.inside==Int[] && req.choice.guard.outside==[3,4]
+    @test req.choice.test.pairs==3 && req.choice.test.fresh && !req.choice.test.authority
     @test req.choice.reach.kind=="unknown" && req.choice.legacy_trigger=="opportunity"
-    @test req.counts.opportunities==0 && req.counts.explorations>0
+    @test req.counts.opportunities>0 && req.counts.explorations==0
     @test req.choice.sites==[1] && req.choice.sources==["e1"]
     @test req.choice.values==[3,4] && length(req.offers)==1
     @test req==trial() && isempty(x.book.stats)
     @test isempty(trial(mode=:shadow).offers)
     @test trial(mode=:shadow).choice.problem==req.choice.problem
-    @test !isempty(trial(mode=:no_opportunity).offers)
+    @test isempty(trial(mode=:no_opportunity).offers)
     @test !isempty(trial(mode=:no_failure).offers)
     @test isempty(trial(mode=:no_discovery).offers)
     @test isempty(trial(remaining=1).offers)
@@ -190,13 +192,14 @@ function prerequisites()
         q=trial.order.choice
         @test q.problem==problem && q.ports==[2] && q.values==[3] && q.sources==["e1","e3"]
         @test q.path=="new" && isnothing(q.previous) && q.ports==prepare(x;mode=:no_retention).plan.choice.ports
-        @test q.trigger=="opportunity" && q.reach.kind=="new_domain"
-        @test only(trial.order.frontier.transitions).reach==q.reach
+        @test q.trigger=="opportunity" && q.reach.kind=="outside" && q.reach.projection=="new_domain"
+        @test isempty(trial.order.frontier.transitions)
+        @test only(trial.order.frontier.extensions).constant==2 && q.test.outside==[3]
         @test q.reach.alternatives==[(;port=2,value=3,appeared="e4",other=nothing)]
         @test q.reach.previous.before=="e2" && isempty(q.reach.before) && isempty(q.reach.without_all)
         @test q.reach.current==[3] && q.reach.opened==[2] && q.reach.replaceable==0
         @test isnothing(prepare(x;mode=:no_opportunity).plan.choice)
-        @test prepare(x;mode=:no_retention).plan.choice.trigger=="exploration"
+        @test prepare(x;mode=:no_retention).plan.choice.trigger=="opportunity"
         @test isempty(prepare(x;mode=:no_retention).plan.frontier.resumed)
         r=only(trial.order.frontier.resumed)
         @test r.previous==(;before="e2",event="e3",slot=3,seal=first.seal)
@@ -539,14 +542,17 @@ function secondary_readers()
         @test issue.choice.sites==[1,2]
         first=only(issue.predictions.rows)
         @test first.sites==[3] && first.ports==[6] && first.values==[7] && first.aliases==[6,7]
-        @test first.trigger=="exploration" && first.reach.kind=="unknown" && first.reference==3 && first.latest==3
+        @test first.trigger=="opportunity" && first.reach.kind=="unknown" && first.reference==3 && first.latest==3
+        @test first.test.constant==3 && first.test.outside==[7] && first.guard.inside==Int[]
         @test !issue.predictions.control && isnothing(first.previous)
         @test !hasproperty(extra_issue(x,arm;mode=:no_discovery),:predictions)
-        @test hasproperty(extra_issue(x,arm;mode=:no_opportunity),:predictions)
+        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:predictions)
         @test !hasproperty(extra_issue(x,arm;remaining=1),:predictions)
         @test isempty(x.book.stats)
         p=extra_paid!(x,arm,UInt8[6 6 7 4 5 4 5])
         measured=only(p.paid.predictions)
+        split=only(t for t in p.paid.extensions if t.problem==first.problem)
+        @test split.verdict=="copy" && split.errors==[1,0] && !split.credit
         @test measured.status=="supported" && measured.comparison.original==1
         @test measured.comparison.cold==0 && measured.comparison.constant==1
         extra_paid!(x,other,UInt8[1 1 1 8 8 8 9])

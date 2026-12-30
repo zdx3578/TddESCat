@@ -238,7 +238,8 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
     selected=Int[]
     failures=opportunities=explorations=joint=attempted=matched=masked=aliases=waiting=0
     ready=remaining>1 && isempty(intersect(Set(D.source_ids(d)),invalid))
-    frontier=(;pending=NamedTuple[],resumed=NamedTuple[],transitions=NamedTuple[],eligible=ready ? sort!(D.code.(active)) : Int[])
+    frontier=(;pending=NamedTuple[],resumed=NamedTuple[],transitions=NamedTuple[],extensions=NamedTuple[],
+               eligible=ready ? sort!(D.code.(active)) : Int[])
     bybutton=Dict{Int,Vector{Int}}()
     for (i,s) in pairs(d.samples)
         push!(get!(Vector{Int},bybutton,first(s.command)),i)
@@ -286,7 +287,11 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                 first(c)==button || continue
                 candidate=ready_input(d,ports,c,accepted)
                 baseline=reference(c,k,prior)
-                cause=motivation(d,c,basis,ports,conflict,mode)
+                cause=motivation(d,c,basis,ports,conflict,mode,problem)
+                if !isnothing(cause.test)
+                    push!(frontier.extensions,(;problem,command=c,site=k,b.sites,prior,sources,
+                                               reference=baseline,cause.test...))
+                end
                 distinct=length(candidate.values)!=1 || only(candidate.values)!=baseline
                 if cause.reach.kind in ("new_domain","new_result","decidable")
                     push!(frontier.transitions,(;problem,command=c,failed=!isempty(conflict),distinct,cause.reach))

@@ -132,6 +132,19 @@ def composition_supplied(commit):
     return all(matches)
 
 
+def extensions_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentReach.jl": b"function image_guard(",
+            SRC+"ExperimentSearch.jl": b"push!(frontier.extensions,",
+            SRC+"ExperimentPayment.jl": b"extensions=observe_extensions(",
+            "scripts/v22_search_reach.py": b"def observe_extensions(",
+            "scripts/v22_search_experiments.py": b"reach.observe_extensions("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial image guard contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -187,7 +200,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                companions=search_companions(commit),
                                                                readers=search_readers(commit),
                                                                reachability=reachability_supplied(commit),
-                                                               composition=composition_supplied(commit))
+                                                               composition=composition_supplied(commit),
+                                                               extensions=extensions_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

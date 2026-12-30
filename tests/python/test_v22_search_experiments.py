@@ -7,6 +7,41 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_extension_is_a_distinguishing_experiment_without_authority(self):
+        from scripts import v22_experiment_readers as ext, v22_search_reach as reach
+        a, b = (1, -1, -1), (2, -1, -1)
+        f = np.uint8([[1, 1, 1, 2, 2, 3, 3], [2, 2, 3, 4, 5, 4, 5], [1, 1, 1, 6, 6, 7, 7]])
+        samples = [original(dict(event_id=f"e{i+1}", before_ref=f"e{i}"), c, f[i], [f[i+1]])
+                   for i, c in enumerate((a, b))]
+        groups = {s: s for s in ("e0", "e1", "e2", "e3")}
+
+        def issue(mode, past):
+            pool = ext.Readers(samples, a, {}, groups, None, mode)
+            req = discover(samples, f[2:3], [a], {}, mode, 3, None, readers=pool, pending={},
+                           scope=reach.Scope([], groups, past))
+            return req, pool.predictions(req["choice"])
+
+        plan, (candidate,) = issue("full", {})
+        self.assertEqual(candidate["guard"]["image"], [3])
+        self.assertEqual(candidate["guard"]["inside"], [])
+        self.assertEqual(candidate["test"]["outside"], [7])
+        self.assertEqual(candidate["test"]["pairs"], 1)
+        self.assertFalse(candidate["test"]["authority"])
+        self.assertEqual(candidate["trigger"], "opportunity")
+        self.assertEqual(plan["frontier"]["transitions"], [])
+        self.assertEqual(issue("no_opportunity", {})[1], [])
+        past = {item["key"]: {"event": "e1"} for t in plan["frontier"]["extensions"] for item in t["experiments"]}
+        self.assertEqual(issue("full", past)[1][0]["trigger"], "exploration")
+        order = dict(plan, selected=list(a), served=False, reads=["e0","e1","e2"], predictions={"rows":[candidate]})
+        for value, verdict in ((1,"neither"), (3,"constant"), (7,"copy")):
+            after = np.full(7, value, np.uint8)
+            tests = reach.observe_extensions(order, groups, "e3", after)
+            paid, = [r for r in tests if r["problem"] == candidate["problem"]]
+            self.assertEqual((paid["verdict"], paid["role"], paid["credit"]), (verdict, "prediction", False))
+            after[0] = 0
+            self.assertEqual(reach.observe_extensions(order, groups, "e3", after)[0]["verdict"], "split")
+        self.assertEqual(reach.observe_extensions(order, groups, "e3", None)[0]["verdict"], "unobserved")
+
     def test_recursive_first_commitment_mask_and_reuse(self):
         from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext
         a, b = (1, -1, -1), (2, -1, -1)

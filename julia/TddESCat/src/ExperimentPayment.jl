@@ -194,6 +194,10 @@ function measure(order,entry,resulting,groups)
     end
     payment=(;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
       status,boundary,separation,actual,errors,reference,net,feedback,withdrawn,retained)
+    if !isempty(order.frontier.extensions)
+        extensions=observe_extensions(order,groups,event,after,boundary)
+        payment=merge(payment,(;extensions))
+    end
     if hasproperty(order,:predictions)
         predictions=observed_predictions(order,groups,event,after,boundary)
         payment=merge(payment,(;predictions))
@@ -275,6 +279,7 @@ function receipt!(knowledge,snapshot,event)
         updates=retained_predictions(book,order,paid,event.origin)
         update_recipes!(updates,book,order,paid,event.origin)
         live && settle_prerequisites!(book,order,event.origin)
+        live && keep_extensions!(book,order,event.origin)
         # Discard explicitly revoked grants even when that problem was
         # absent from the ballot. A future discovery needs a fresh proof.
         invalid=knowledge.dependencies.invalid

@@ -84,6 +84,8 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
     if scope is not None:
         require(frontier is not None, "missing question history for reachability")
         frontier["transitions"] = []
+        if scope.tests is not None:
+            frontier["extensions"] = []
         frontier["eligible"] = sorted(map(reach.code, active)) if available and remaining > 1 else []
         counters.update(explorations=0, joint=0)
     activated = {}
@@ -186,7 +188,10 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                     readings.setdefault(value(prefix.current, c, p), p)
                 baseline = reference(c, k, prior)
                 cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None
-                         else reach.motivation(basis, c, conflict, mode))
+                         else reach.motivation(basis, c, conflict, mode, problem))
+                if cause.get("test"):
+                    frontier["extensions"].append(dict(problem=problem, command=list(c), site=k, sites=sites,
+                                                        prior=prior, sources=sources, reference=baseline, **cause["test"]))
                 if basis is not None and cause["reach"]["kind"] in reach.NEW:
                     frontier["transitions"].append(dict(problem=problem, command=list(c), failed=bool(conflict),
                                                          distinct=list(readings) != [baseline], reach=cause["reach"]))
@@ -372,6 +377,9 @@ def measure(order, event, boundary, data, groups):
                    selected=order["selected"], question=order["question"], status=status, boundary=boundary,
                    separation=separation, actual=actual, errors=errors, reference=reference, net=net,
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
+    if order.get("frontier", {}).get("extensions"):
+        image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
+        payment["extensions"] = reach.observe_extensions(order, groups, event, image)
     if "predictions" in order:
         image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
         payment["predictions"] = ext.measure(order, event, boundary, image, groups)
@@ -385,7 +393,7 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False, reachability=False, composition=False):
+                 readers=False, reachability=False, composition=False, extensions=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -393,12 +401,14 @@ class ExperimentReview:
         self.readers = readers
         self.reachability = reachability
         self.composition = composition
+        self.extensions = extensions
         self.groups = {}
         self.reset()
 
     def reset(self):
         self.last = None
         self.cursors = []
+        self.tests = {} if self.extensions else None
         self.history = {}
         self.predictions = {}
         self.recipes = {}
@@ -438,7 +448,7 @@ class ExperimentReview:
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
                             audit=candidates, pending=self.pending, readers=pool,
-                            scope=reach.Scope(self.cursors, self.groups) if self.reachability else None)
+                            scope=reach.Scope(self.cursors, self.groups, self.tests) if self.reachability else None)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)
                 and sum(q["status"] == "missing_input" for q in candidates) == counts["waiting"]
@@ -479,7 +489,13 @@ class ExperimentReview:
         if self.reachability:
             if boundary != "continuous":
                 self.cursors.clear()
+                if self.tests is not None:
+                    self.tests.clear()
             elif self.mode not in ("shadow", "no_discovery", "no_retention") and plan["frontier"]["eligible"]:
+                for test in plan["frontier"].get("extensions", ()):
+                    if not test["masked"]:
+                        for item in test["experiments"]:
+                            self.tests.setdefault(item["key"], dict(event=received, before=before, seal=order["seal"]))
                 self.cursors.append(dict(before=before, event=received, slot=len(reads), seal=order["seal"],
                                          eligible=plan["frontier"]["eligible"]))
         if boundary != "continuous":
@@ -518,6 +534,7 @@ class ExperimentReview:
                     **({k: choice[k] for k in ("sites", "values", "prior", "reference", "conflict", "ports",
                                                "sources", "fallback", "verification")} if choice else {}),
                     **({k:choice[k] for k in ("legacy_trigger", "reach")} if choice and self.reachability else {}),
+                    **({k:choice[k] for k in ("test", "guard")} if choice and self.extensions else {}),
                     counts=plan["counts"], trigger=choice and choice["trigger"], path=choice and choice["path"],
                     problem=choice and choice["problem"], binding=choice and choice["binding"],
                     previous=choice and choice["previous"], implementations=0 if not choice else len(choice["ports"]),
@@ -527,6 +544,8 @@ class ExperimentReview:
                     **({"companion": True} if "companion" in order else {}),
                     **({"predictions": dict(issue=predictions, payments=result["predictions"])}
                        if predictions is not None else {}),
+                    **({"extensions": dict(issue=plan["frontier"]["extensions"], trials=result["extensions"])}
+                       if "extensions" in result else {}),
                     **({"recursive": dict(issue=recursive, payments=result["recursive"])}
                        if recursive is not None else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],

@@ -47,7 +47,7 @@ class Readers:
 
     def collect(self, prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit, basis=None):
         cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None
-                 else reach.motivation(basis, self.command, conflict, self.mode))
+                 else reach.motivation(basis, self.command, conflict, self.mode, problem))
         if self.mode in ("no_discovery", "no_"+cause["trigger"]):
             return
         self.pending.append((prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit, cause))
@@ -197,7 +197,15 @@ class PredictionHistory:
         cause = "failure" if disagreement else "opportunity"
         if "reach" in p:
             require(p["legacy_trigger"] == cause, "lost legacy trigger")
-            cause = reach.trigger(bool(disagreement), p["reach"], trial["mode"])
+            test = p.get("test")
+            if test:
+                require(not disagreement and not test["authority"] and not test["masked"] and
+                        test["constant"] == answers[0] and set(test["outside"]) == set(p["values"])-set(answers)
+                        and test["outside"] == p["guard"]["outside"] and
+                        all(t["ports"] and set(t["ports"]).issubset(p["aliases"]) for t in test["experiments"]),
+                        "unbound extension test")
+            cause = ("opportunity" if test and test["fresh"]
+                     else reach.trigger(bool(disagreement), p["reach"], trial["mode"]))
         require(trial["mode"] not in ("no_discovery", "no_"+cause) and p["trigger"] == cause
                 and p["conflict"] == ([samples[0], disagreement] if disagreement else []),
                 "unobserved prediction trigger")

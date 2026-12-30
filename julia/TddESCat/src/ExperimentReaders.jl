@@ -100,7 +100,7 @@ function reader_rows(plan,c,pool)
             length(candidate.values)==1 && only(candidate.values)!=reference || continue
         end
         mode=Symbol(plan.mode)
-        cause=motivation(d,c,match.basis,match.ports,conflict,mode)
+        cause=motivation(d,c,match.basis,match.ports,conflict,mode,problem)
         masked_trigger(mode,cause.trigger) && continue
         path=isnothing(old) ? "new" : !isnothing(old.retired) || isnothing(preferred) ? "reproof" : "reuse"
         choice=(;sites,prior,command=c,sources,answers,candidate.ports,candidate.values,reference)

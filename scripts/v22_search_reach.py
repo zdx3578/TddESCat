@@ -2,7 +2,7 @@
 from collections import Counter
 
 from scripts.v22_generated_reads import Prefix
-from scripts.v22_operational import require
+from scripts.v22_operational import digest, require
 
 NEW = ("new_domain", "new_result", "decidable")
 
@@ -18,14 +18,81 @@ def trigger(failed, reach, mode):
     return "opportunity" if opportunity else "exploration"
 
 
-def motivation(basis, command, conflict, mode):
+def image_guard(basis, command, mode, problem):
+    prefix = basis.binding[0]
+    exact = [j for j, s in enumerate(basis.rows) if tuple(s.command) == tuple(command)]
+    observed = sorted({basis.answers[i] for i in exact})
+    image = sorted(set(basis.answers))
+    constant = image[0] if len(image) == 1 else None
+    emissions = {}
+    for k in sorted(basis.ports):
+        at = k-1 if k else command[2]*prefix.width + command[1]
+        emissions.setdefault(int(prefix.current[at]), []).append(k)
+    outside = sorted(set(emissions) - set(image))
+    inside = sorted(set(observed).intersection(emissions))
+    guard = dict(image=image, observed=observed, inside=inside, outside=outside,
+                 unsupported=sorted(set(emissions)-set(inside)-set(outside)),
+                 role="observed" if exact else "transport", constant=constant)
+    if constant is None or not outside:
+        return guard, None
+    experiments = []
+    for value in outside:
+        key = digest([problem, list(command), constant, value])
+        prior = basis.scope.tests.get(key)
+        experiments.append(dict(key=key, value=value, ports=emissions[value], previous=prior))
+    fresh = bool(exact) and any(e["previous"] is None for e in experiments)
+    test = dict(constant=constant, outside=outside, experiments=experiments, fresh=fresh,
+                support=[basis.rows[j].event for j in exact], pairs=len(outside)*(len(outside)+1)//2,
+                masked=mode == "no_discovery" or (mode == "no_opportunity" and fresh), authority=False)
+    return guard, test
+
+
+def motivation(basis, command, conflict, mode, problem):
     reach = basis.evaluate(command)
-    return dict(trigger=trigger(bool(conflict), reach, mode),
-                legacy_trigger="failure" if conflict else "opportunity", reach=reach)
+    legacy = "failure" if conflict else "opportunity"
+    if basis.scope.tests is None:
+        return dict(trigger=trigger(bool(conflict), reach, mode), legacy_trigger=legacy, reach=reach)
+    guard, test = image_guard(basis, command, mode, problem)
+    if reach["kind"] in NEW:
+        added = reach["current" if reach["kind"] == "decidable" else "added"]
+        admitted = sorted(set(added).intersection(guard["inside"]))
+        kind = reach["kind"] if admitted else "outside" if guard["observed"] else "transport"
+        reach = dict(reach, kind=kind, projection=reach["kind"], admitted=admitted)
+    reason = "opportunity" if test and test["fresh"] else trigger(bool(conflict), reach, mode)
+    return dict(trigger=reason, legacy_trigger=legacy, reach=reach, guard=guard, test=test)
+
+
+def observe_extensions(order, groups, event, image):
+    group = groups.get(event)
+    overlap = group is not None and any(groups.get(s) == group for s in order["reads"])
+    trials = []
+    for t in order["frontier"]["extensions"]:
+        if list(t["command"]) != list(order["selected"]) or t["masked"]:
+            continue
+        require(set(t["support"]).issubset(order["reads"]) and not t["authority"] and t["outside"],
+                "detached extension comparison")
+        role = "passive"
+        if order["served"] and order["choice"]["problem"] == t["problem"]:
+            role = "ballot"
+        elif any(r["problem"] == t["problem"] for r in order.get("predictions", {}).get("rows", ())):
+            role = "prediction"
+        verdict = "unobserved"
+        separation = None
+        errors, actual = [], []
+        if image is not None:
+            missing = group is None or any(groups.get(s) is None for s in t["sources"])
+            separation = "overlap" if overlap else "unknown" if missing else "separate"
+            actual = [int(image[k-1]) for k in t["sites"]]
+            errors = [sum(y != v for y in actual) for v in [t["constant"], *t["outside"]]]
+            verdict = "constant" if not errors[0] else "copy" if 0 in errors else "neither" if len(set(actual)) == 1 else "split"
+        trials.append(dict(problem=t["problem"], role=role, separation=separation, actual=actual, errors=errors,
+                           verdict=verdict, credit=False))
+    return trials
 
 
 class Scope:
-    def __init__(self, cursors, groups):
+    def __init__(self, cursors, groups, tests=None):
+        self.tests = tests
         self.cursors = cursors
         self.groups = groups
         self.views = {}
