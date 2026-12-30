@@ -194,6 +194,20 @@ def rebuild_guards(frame, samples, caller, sites, prior, value, *, allow_absent=
     raise ValueError("no surviving external guard")
 
 
+def source_coverage(command, samples, frame, required, holds, sources):
+    width = frame.shape[1]
+    observed = set()
+    for sample in samples:
+        if tuple(sample.command) != command:
+            continue
+        if any(sample.prior[y*width+x] != frame[y, x] for x, y in required.keys() | holds.keys()):
+            continue
+        if any(1+y*width+x in sample.words for x, y in holds):
+            return False, True
+        observed.add(sample.event)
+    return bool(observed and observed == set(sources)), False
+
+
 def verify_subgoal(plan, effect, command, frame, samples, table):
     """Reconstruct joint witnesses, explicitly keeping unobserved guard paths open."""
     caller = plan["caller"]
@@ -235,10 +249,15 @@ def verify_subgoal(plan, effect, command, frame, samples, table):
     require(any(required.items() <= r.items() for r in rows.values()) and set(rows) <= set(plan["sources"])
             and set(origin) <= set(plan["sources"]), "unwitnessed conditional preparation")
     complete = {**required, **keep}
-    require((command in plan["universal"]) == all(complete.items() <= r.items() for r in rows.values())
+    covered = True
+    if "protected" in plan:
+        covered, damage = source_coverage(tuple(command), samples, frame, required, keep, rows)
+        require(not damage and plan["protected"] == sorted(guards) and (command in plan["covered"]) == covered,
+                "uncovered or damaged protected input")
+    require((command in plan["universal"]) == (covered and all(complete.items() <= r.items() for r in rows.values()))
             and (command in plan["possible"]) == any(complete.items() <= r.items() for r in rows.values())
-            and (command in plan["unknown"]) == any(len(r) != len(complete)
-                and r.items() <= complete.items() for r in rows.values()), "unsafe command projection")
+            and (command in plan["unknown"]) == (not covered or any(len(r) != len(complete)
+                and r.items() <= complete.items() for r in rows.values())), "unsafe command projection")
 
 
 def inverse_image(plan, effect, frame, samples, commands, projections, prefix):
@@ -281,9 +300,16 @@ def inverse_image(plan, effect, frame, samples, commands, projections, prefix):
     # universal status from an empty set of observed successors.
     anchor = min(required, key=lambda pt: len(support[pt]))
     result = {key: [] for key in ("candidates", "blocked", "possible", "unknown", "universal")}
+    if "protected" in plan:
+        result.update(covered=[], negative=[])
     origins = set(effect["sources"])
     for k in support[anchor]:
         peers = groups[k]
+        covered = True
+        if "protected" in plan:
+            covered, damage = source_coverage(k, samples, frame, required, holds, rows[k])
+            if damage:
+                blocked.add(k)
         if k in blocked:
             result["blocked"].extend(peers)
             continue
@@ -291,12 +317,18 @@ def inverse_image(plan, effect, frame, samples, commands, projections, prefix):
         if any(required.items() <= row.items() for row in values):
             result["candidates"].extend(peers)
             origins.update(rows[k])
-        if any(complete.items() <= row.items() for row in values):
+        possible = any(complete.items() <= row.items() for row in values)
+        if possible:
             result["possible"].extend(peers)
-        if values and all(complete.items() <= row.items() for row in values):
+        if covered and values and all(complete.items() <= row.items() for row in values):
             result["universal"].extend(peers)
-        if not values or any(row.items() < complete.items() for row in values):
+        unknown = not covered or not values or any(row.items() < complete.items() for row in values)
+        if unknown:
             result["unknown"].extend(peers)
+        if "protected" in plan and covered:
+            result["covered"].extend(peers)
+            if not possible and not unknown:
+                result["negative"].extend(peers)
     require(tuple(plan["caller"]) in commands and plan["sources"] == sorted(origins)
             and all(plan[key] == [list(c) for c in sorted(peers)] for key, peers in result.items()),
             "changed command domain, partial witnesses or preimage")
@@ -392,11 +424,14 @@ class RouteReview:
 
     def __init__(self):
         self.version = None
+        self.experiments = None
         self.scheduled = []
         self.issued = []
         self.reset()
 
     def reset(self):
+        if self.experiments is not None:
+            self.experiments.reset()
         self.anchor = None
         self.live = None
         self.failed = set()
@@ -607,6 +642,8 @@ class RouteReview:
             if kind == "prepare":
                 require(issue["plans"] > 0 and issue["joins"]["reachable"] == issue["plans"],
                         "missing preparatory paths")
+                require(("protected" in offer["plan"]) == (self.experiments is not None),
+                        "missing or unsolicited handoff coverage")
                 verify_subgoal(offer["plan"], e, command, frame, samples, source)
                 if issue["served"]:
                     ranked = {action(row["action"]) for row in decision["candidates"]}
@@ -742,13 +779,18 @@ class RouteReview:
         if issue is None:
             require("generated_route" not in check and "generated_reads" not in decision,
                     "missing or retrospective generated route")
-            if event["action"]["id"] == 7:
+            if self.experiments is not None:
+                self.experiments.observe(event, decision, prior, data)
+            if event["action"]["id"] == 7 or self.experiments is not None and "isolated_probe" in decision:
                 self.reset()
             return None
         frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
         samples = self.align(samples, decision, event["before_ref"])
         projections = self.validate(event, decision, check, frame, prior["available_actions"], samples,
                                     level=prior["levels_completed"])
+        experiment = None
+        if self.experiments is not None:
+            experiment = self.experiments.verify(event, decision, check, prior, data, boundary, samples, projections)
         selected = issue["selected"]
         plan = paired_request(event, issue, frame, projections, step, prefix)
         if plan:
@@ -795,7 +837,10 @@ class RouteReview:
                             self.live.update(before=issue["before"], prior=hits(frame), ready=hits(frames[-1]))
             if paid["kind"] == "continue":
                 met = any(r["id"] == paid["effect"]["id"] and r["matched"] is True for r in checks)
-                status = "boundary" if cut else "executed" if met else "refuted"
+                if not cut:
+                    damage = [[i, x, y, a, int(f[y, x])] for i, f in enumerate(frames, 1)
+                              for x, y, a in paid["plan"].get("protected", ()) if f[y, x] != a]
+                status = "boundary" if cut else "violated" if damage else "executed" if met else "refuted"
                 if status == "executed":
                     self.finish(live, issue, checks, event_id)
                     if self.version == 4:
@@ -862,6 +907,8 @@ class RouteReview:
         if self.version == 5:
             row["valuation"] = answer["valuation"]
             row["priced_redirect"] = issue["valuation"]["alternative"] is not None
+        if experiment is not None:
+            row["search_experiment"] = experiment
         self.issued.append(row)
         return row
 

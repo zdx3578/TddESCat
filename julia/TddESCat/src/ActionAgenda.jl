@@ -736,6 +736,7 @@ fresh_measurement(p)=hasproperty(p,:endpoint_repetition) ||
     hasproperty(p,:generated_probe) && p.generated_probe.fresh
 
 function proposal_source(p;phase=false)
+    hasproperty(p,:search_probe) && return :search_experiment
     hasproperty(p,:generated_probe) && return :generated_route
     p.source===:operational && return :operational
     phase && hasproperty(p,:effect_probe) && return :phase_relation
@@ -906,6 +907,10 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
         hasproperty(q,:regulation_probe) && (proposals[end]=merge(last(proposals),(;q.regulation_probe)))
+        if hasproperty(q,:search_probe)
+            q.search_probe.question==last(proposals).question || error("Changed search question")
+            proposals[end]=merge(last(proposals),(;q.search_probe))
+        end
         hasproperty(q,:observation_probe) && (proposals[end]=merge(last(proposals),(;q.observation_probe)))
         hasproperty(q,:validation_queries) && (proposals[end]=merge(last(proposals),(;q.validation_queries)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
@@ -1677,6 +1682,7 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
     replay_sources && phase_routes && without_source(:phase_relation)
     replay_sources && without_source(:operational)
     replay_sources && without_source(:generated_route)
+    replay_sources && without_source(:search_experiment)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal

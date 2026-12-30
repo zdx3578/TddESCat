@@ -48,7 +48,8 @@ def review(root, status, source, launch, rows, options, *, on_game=None):
             and jobs["commit"] == summary["public_commit"] == launch["commit"]
             and [job["game"] for job in jobs["attempts"]] == [row["game"] for row in rows] == launch["games"]
             and len(set(launch["games"])) == 25, "incomplete or crossed intervention schedule")
-    from scripts import v22_generated_forks as generated
+    from scripts import v22_generated_forks as generated, v22_search_arms as search
+    paired = []
     reports, links, identities, extra = [], [], set(), []
     for job, row in zip(jobs["attempts"], rows, strict=True):
         game = job["game"]
@@ -56,12 +57,20 @@ def review(root, status, source, launch, rows, options, *, on_game=None):
         expected = dict(game=game, public=str(public), plans=ledger.pairs)
         if ledger.route_review.issued:
             expected["generated"] = ledger.route_review.scheduled
+        if launch.get("search_experiment_version") == 1:
+            require(ledger.route_review.experiments is not None, "unsigned search trials")
+            expected["search"] = search.schedule(ledger.rows)
+            require(len(expected["search"]) == row["receipts"]["search_experiment"].get("all_changed", 0),
+                    "missing pre-dispatch comparison")
         require(job == expected, "changed intervention inputs")
-        observations = timeline(public, game) if ledger.pairs or job.get("generated") or on_game is not None else []
+        observations = timeline(public, game) if (ledger.pairs or job.get("generated")
+                                                   or job.get("search") or on_game is not None) else []
         report, items = review_game(root/game, game, observations, ledger.pairs, identities)
         reports.append(report)
         if "generated" in job:
             extra.append(generated.review(root/game, game, observations, job["generated"], items, identities))
+        if "search" in job:
+            paired.append(search.review(root/game, game, observations, job["search"], identities))
         links.append(pair_chains(history_report(ledger.uses), report, items))
         if on_game is not None:
             on_game(game, ledger, report, links[-1], observations)
@@ -69,6 +78,8 @@ def review(root, status, source, launch, rows, options, *, on_game=None):
     result = statistics(reports, options)
     if extra:
         result["generated_route"] = generated.statistics(extra, options)
+    if paired:
+        result["search_experiment"] = search.statistics(paired)
     result.update(connected=sum(r["verified"] for r in links), reissued=sum(r["reissued"] for r in links),
                   connected_games=sum(r["verified"] > 0 for r in links), schedule=seal,
                   public_commit=launch["commit"], source=str(source),

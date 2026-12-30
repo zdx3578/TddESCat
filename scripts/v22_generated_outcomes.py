@@ -104,7 +104,7 @@ def _demands(commands, frame, samples, prefix):
         yield from grouped[c]
 
 
-def _predecessor(cmd, locations, needed, guards):
+def _predecessor(cmd, locations, needed, guards, *, samples=None, frame=None):
     observations = defaultdict(dict)
     for x, y in needed.keys() | guards.keys():
         for phase, v, refs in locations[cmd].get((x, y), ()):
@@ -116,9 +116,15 @@ def _predecessor(cmd, locations, needed, guards):
     if not any(needed.items() <= row.items() for row in observations.values()):
         return None
     goal = (needed | guards).items()
+    covered = True
+    if samples is not None:
+        from scripts.v22_generated_routes import source_coverage
+        covered, damage = source_coverage(cmd, samples, frame, needed, guards, observations)
+        if damage:
+            return None
     complete = [goal <= row.items() for row in observations.values()]
     unknown = any(row.items() < goal for row in observations.values())
-    return [all(complete), any(complete), unknown], observations.keys()
+    return [covered and all(complete), any(complete), not covered or unknown], observations.keys()
 
 
 def preparations(book, decision, frame, menu, samples, projections, prefix, *, audit=False):
@@ -137,7 +143,8 @@ def preparations(book, decision, frame, menu, samples, projections, prefix, *, a
         candidates = {}
         sources = set(e["sources"])
         for cmd in possible[tuple(rare)]:
-            proof = _predecessor(cmd, locations, needed, guards)
+            proof = _predecessor(cmd, locations, needed, guards, frame=frame,
+                                 samples=samples if "search_experiment_version" in decision else None)
             if proof is not None:
                 safety, events = proof
                 candidates[cmd] = safety

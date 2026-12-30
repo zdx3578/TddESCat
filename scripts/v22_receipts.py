@@ -13,6 +13,7 @@ from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts import v22_step_contract
 from scripts.v22_unified_search import count_chains
+from scripts import v22_search_experiments
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_finite_capabilities import FiniteAudit, finite_window
@@ -378,7 +379,8 @@ class Receipts:
             return
         self.step += 1
         self.followup_seal = v22_step_contract.verify(self.step_review, event, decision, check, prior,
-                                                      self.step, self.followup_seal)
+                                                      self.step, self.followup_seal,
+                                                      experiments=self.route_review.experiments is not None)
         a = cmd[0]
         ticket = decision.get("adjacent_effect")
         boundary = classify(prior, event, data)
@@ -423,6 +425,8 @@ class Receipts:
                                          self.generated_reads.samples, self.step, prefix)
         if route is not None:
             row["generated_route"] = route
+            if "search_experiment" in route:
+                row["search_experiment"] = route["search_experiment"]
         if self.objects is not None:
             objects = self.objects.verify(self.generated_reads.samples, event, decision, check, prior, data, boundary)
             if objects is not None:
@@ -569,8 +573,13 @@ class Receipts:
                                 generated_methods=sum((Counter(r.get("generated_methods", {})) for r in part), Counter()),
                                 biggest_stage=max(phases, key=phases.get) if phases else None,
                                 progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
+            if self.route_review.experiments is not None:
+                windows[-1]["search_experiment"] = v22_search_experiments.summary(part)
+        extra = {} if self.route_review.experiments is None else {
+            "search_experiment": v22_search_experiments.totals(w["search_experiment"] for w in windows)}
         return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
                     **({"unified_search": count_chains(self.rows)} if self.unified_search else {}),
+                    **extra,
                     generated_methods=sum((Counter(r.get("generated_methods", {})) for r in self.rows), Counter()),
                     last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
@@ -615,10 +624,10 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
                       strict_regions=strict_regions, strict_projection=strict_projection,
                       strict_availability=strict_availability)
     ledger.method_protocol = method_protocol
-    v22_step_contract.configure(ledger, producer["implementation_commit"])
     from scripts import v22_unified_search
     from scripts.v14_public_prefix import read_public_file
     session = json.loads(read_public_file(public, "learning/session.json")[0])
+    v22_step_contract.configure(ledger, producer["implementation_commit"], session=session, build=producer["solver_source_sha256"])
     v22_unified_search.configure(ledger, producer["implementation_commit"], producer["solver_source_sha256"], session)
 
     def reviewed(event, decision, check, prior, data):
@@ -661,7 +670,11 @@ def aggregate(rows):
     for k in METRICS:
         values = [r["rates"][k] for r in rows if r["rates"][k] is not None]
         per_game[k] = dict(games=len(values), mean=mean(values) if values else None)
-    return dict(games=len(rows), counts=counts, rates=ratios(counts), game_means=per_game,
+    extra = {}
+    if any("search_experiment" in r for r in rows):
+        require(all("search_experiment" in r for r in rows), "mixed experimental protocol")
+        extra["search_experiment"] = v22_search_experiments.totals(r["search_experiment"] for r in rows)
+    return dict(games=len(rows), counts=counts, rates=ratios(counts), game_means=per_game, **extra,
                 generated_route=route_totals(r.get("generated_route", {}) for r in rows),
                 generated_by_action={a: route_totals(r.get("generated_by_action", {}).get(a, {}) for r in rows)
                                      for a in range(1, 8)},

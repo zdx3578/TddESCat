@@ -80,6 +80,12 @@ function route_proposal(p,order,frame,domain,book,needs)
     plan=p.plan
     (!isnothing(plan) && isnothing(p.trial) && !isempty(plan.wanted) &&
         issubset(plan.sources,domain) && p.effect.phase==0) || route_error()
+    if hasproperty(plan,:protected)
+        plan.protected==filter(c->c[1:2] ∉ p.effect.members,plan.holds) &&
+            issubset(plan.universal,plan.covered) && issubset(plan.negative,plan.covered) &&
+            isdisjoint(plan.unknown,plan.universal) && isdisjoint(plan.blocked,plan.candidates) ||
+            route_error()
+    end
     if p.kind=="prepare"
         validate(p.effect,frame,domain;need=true)
         if !isnothing(needs)
@@ -321,6 +327,12 @@ function route_deadline(order,generated,source,frames,boundary)
             end
         else
             append!(planned,Clause[(q...,p.effect.value) for q in p.effect.members])
+            if p.kind=="continue"
+                for (i,f) in pairs(frames), (x,y,v) in get(p.plan,:protected,())
+                    actual=at(f,x,y)
+                    actual==v || push!(broken,(i,x,y,v,actual))
+                end
+            end
         end
         target=Set(c[1:2] for c in planned)
         outside=count(i->source[i]!=last(frames)[i],eachindex(source))-
@@ -339,7 +351,7 @@ function route_deadline(order,generated,source,frames,boundary)
             expected==generated.handoff.status || route_error()
         elseif p.kind=="continue"
             (generated.handoff.opened==p.opened && generated.handoff.status==
-                (isempty(losses) ? "executed" : "refuted")) || route_error()
+                (!isempty(broken) ? "violated" : isempty(losses) ? "executed" : "refuted")) || route_error()
         end
         status=="refuted" && p.kind!="experiment" && (withdrawn=p.proof)
     end

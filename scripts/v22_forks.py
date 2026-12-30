@@ -355,7 +355,7 @@ def intervention(ctx, requested):
     from concurrent.futures import ThreadPoolExecutor
     folder, seal, rows = original(ctx, requested)
     out = ctx.output
-    from scripts import v22_generated_forks as generated
+    from scripts import v22_generated_forks as generated, v22_search_arms as search
     from scripts.v22_object_history import history_report, pair_chains
     approved, proof = [], {}
     # Rebuild the entire schedule before opening either branch of any game.
@@ -365,6 +365,11 @@ def intervention(ctx, requested):
         job = dict(public=str(target), game=row["game"], plans=ledger.pairs)
         if ledger.route_review.issued:
             job["generated"] = ledger.route_review.scheduled
+        if seal.get("search_experiment_version") == 1:
+            require(ledger.route_review.experiments is not None, "missing signed search trials")
+            job["search"] = search.schedule(ledger.rows)
+            require(len(job["search"]) == row["receipts"]["search_experiment"].get("all_changed", 0),
+                    "dropped binding removal")
         approved.append(job)
     save(out/"schedule.json", dict(source=str(folder), commit=seal["commit"], attempts=approved))
     schedule = file_digest(out/"schedule.json")
@@ -372,11 +377,14 @@ def intervention(ctx, requested):
     def per_game(job):
         require(file_digest(out/"schedule.json") == schedule, "global schedule changed")
         game = job["game"]
-        series = timeline(Path(job["public"]), game) if job["plans"] or job.get("generated") else []
+        series = timeline(Path(job["public"]), game) if job["plans"] or job.get("generated") or job.get("search") else []
         legacy = compare(ctx.bundle, out/game, game, series, job["plans"])
         if "generated" in job:
             require(file_digest(out/"schedule.json") == schedule, "changed before generated contrast")
             generated.run(ctx.bundle, out/game, game, series, job["generated"])
+        if "search" in job:
+            require(file_digest(out/"schedule.json") == schedule, "changed before paired search")
+            search.run(ctx.bundle, out/game, game, series, job["search"])
         return legacy
 
     with ThreadPoolExecutor(max_workers=ctx.jobs) as executor:
@@ -387,6 +395,9 @@ def intervention(ctx, requested):
         result["generated_route"] = generated.statistics(additions, ctx.config["stages"])
         require(result["generated_route"]["counts"]["planned"] == sum(len(job.get("generated", ()))
                 for job in approved), "truncated generated plan set")
+    paired = [read(out/job["game"]/"search"/"summary.json") for job in approved if "search" in job]
+    if paired:
+        result["search_experiment"] = search.statistics(paired)
     links = []
     for report in reports:
         game = report["game"]

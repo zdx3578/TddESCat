@@ -159,9 +159,10 @@ end
 function close_value!(book,start,receipt,loss,ordinal,net,hits;displaced=false)
     start.opened!=receipt.event && start.ordinal<ordinal && 0<=hits<=start.members ||
         error("Unbound paid successor")
+    violations=start.violations + (start.kind=="prepare" ? length(receipt.damage) : 0)
     row=(;start.kind,start.command,start.scope,start.context,start.before,start.opened,receipt.event,
-        start.members,hits,complete=hits==start.members,net,progress=start.progress+receipt.progress,
-        start.violations,outside=start.outside+loss.outside,touched=start.touched+loss.touched,
+        start.members,hits,complete=hits==start.members && iszero(violations),net,progress=start.progress+receipt.progress,
+        violations,outside=start.outside+loss.outside,touched=start.touched+loss.touched,
         windows=start.windows+loss.windows,actions=1+Int(start.kind=="prepare"),
         displaced=start.displaced+Int(displaced),
         delay=ordinal-start.ordinal)
@@ -185,12 +186,13 @@ function settle_value!(book,order,receipt,prev,actual,live)
         if cut || isnothing(p) || p.kind!="continue"
             end_unpriced(start,cut ? "boundary" : "expired")
         else
-            receipt.handoff.status in ("executed","refuted") && live.event==p.opened &&
+            receipt.handoff.status in ("executed","refuted","violated") && live.event==p.opened &&
                 live.effect.members==p.effect.members && start.ordinal+1==ordinal ||
                 error("Unbound complete control measurement")
             e=p.effect
             hits=count(q->at(last(actual.frames),q...)==e.value,e.members)
-            (hits==length(e.members))==(receipt.handoff.status=="executed") ||
+            receipt.handoff.status==(!isempty(receipt.damage) ? "violated" :
+                hits==length(e.members) ? "executed" : "refuted") ||
                 error("Incorrect handoff outcome")
             loss=external_loss(last(prev.frames),actual.frames,e.members)
             push!(completed,close_value!(book,start,receipt,loss,ordinal,hits-start.initial,hits;displaced=order.changed))

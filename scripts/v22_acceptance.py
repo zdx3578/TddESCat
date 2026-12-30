@@ -156,6 +156,8 @@ class Context:
             launch["unified_search_version"] = 1
             launch["unified_search_build"] = source_sha256
             launch["unified_search_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
+            launch["search_experiment_version"] = 1
+            launch["search_experiment_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
             launch["phase_region_version"] = 1
             launch["phase_projection_version"] = 1
             launch["phase_availability_version"] = 1

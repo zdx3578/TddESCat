@@ -17,8 +17,9 @@ function revision_clients(record,before,command,frame)
     route=get(record,"generated_route",nothing)
     if !isnothing(route)
         route.before==before && route.selected==command || error("Foreign control obligations")
-        if route.served && route.offer.kind=="prepare"
-            for (x,y,v) in route.offer.plan.holds
+        if route.served && route.offer.kind in ("prepare","continue")
+            guard=route.offer.kind=="prepare" ? route.offer.plan.holds : get(route.offer.plan,:protected,())
+            for (x,y,v) in guard
                 0<=x<size(frame,2) && 0<=y<size(frame,1) || error("Invalid held site")
                 n=1+y*size(frame,2)+x
                 push!(get!(Vector{Int},requests,(:protection,v)),n)

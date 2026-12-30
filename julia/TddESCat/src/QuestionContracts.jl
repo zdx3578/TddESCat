@@ -231,6 +231,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 probe.answer!=probe.rival && !isempty(probe.facts) && p.subject==[probe.scope] ||
                 error("Observation probe has no competing before-bound reading")
             String[]
+        elseif hasproperty(p,:search_probe)
+            probe=p.search_probe
+            probe.before==before_ref && probe.command==action_key(item.action) && p.subject==[probe.problem] &&
+                probe.question==p.question && p.reason=="test_search_experiment" &&
+                p.source==:effect_discrimination && !p.control || error("Unbound search experiment")
+            String[]
         elseif hasproperty(p,:generated_probe)
             probe=p.generated_probe
             probe.before==before_ref && probe.command==action_key(item.action) && p.subject==[probe.scope] &&
@@ -329,6 +335,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:observation_probe) && (record=merge(record,(;p.observation_probe)))
         hasproperty(p,:operational_probe) && (record=merge(record,(;p.operational_probe)))
         hasproperty(p,:generated_probe) && (record=merge(record,(;p.generated_probe)))
+        hasproperty(p,:search_probe) && (record=merge(record,(;p.search_probe)))
         hasproperty(p,:effect_probe) && (record=merge(record,(;p.effect_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
@@ -573,6 +580,13 @@ function question_result(contract,checks,observations;event=nothing)
             row.target==contract.operational_probe.target || error("Mismatched operational settlement")
         return isnothing(row.hit) ? (:pending,:operational_boundary) :
             (:resolved,row.hit ? :operational_supported : :operational_refuted)
+    end
+    if hasproperty(contract,:search_probe)
+        verdict=observations.search_experiment
+        verdict.served && verdict.event==event && verdict.question==contract.question &&
+            verdict.selected==contract.search_probe.command || error("Unsettled search experiment")
+        return verdict.status in ("supported","refuted") ? (:resolved,:search_measured) :
+            (:pending,:search_unread)
     end
     if hasproperty(contract,:generated_probe)
         verdict=observations.generated

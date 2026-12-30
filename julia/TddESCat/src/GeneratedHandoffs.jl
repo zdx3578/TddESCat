@@ -53,7 +53,33 @@ function witnesses(index,needed,holds)
     (;damage=false,rows,sources)
 end
 
-function build_plans!(plans,offered,predictions,demands,frame)
+# Coverage is a statement about this command in the observed prefix,
+# never a generalization to an untried click. A hold lost and restored
+# within one response is still a loss.
+function originals(observations)
+    groups=Dict{Command,Vector{Int}}()
+    for (i,o) in pairs(observations)
+        push!(get!(Vector{Int},groups,o.command),i)
+    end
+    (;groups,observations)
+end
+function source_coverage(records,commands,frame,d,evidence)
+    seen=String[]
+    width=size(frame,2)
+    for command in commands
+        rows=get(records.groups,command,())
+        isempty(rows) && return (;covered=false,damage=false)
+        for i in rows
+            s=records.observations[i]
+            all(p->at(s.frame,p[1:2]...)==at(frame,p[1:2]...),Iterators.flatten((d.wanted,d.holds))) || continue
+            any(p->haskey(s.words,1+p[1]+p[2]*width),d.holds) && return (;covered=false,damage=true)
+            push!(seen,s.event)
+        end
+    end
+    (;covered=!isempty(seen) && sort!(seen)==evidence.sources,damage=false)
+end
+
+function build_plans!(plans,offered,predictions,demands,frame;observations=nothing)
     idx=support_index(predictions)
     needs=NamedTuple[]
     dictionary=Dict{Clause,Int}()
@@ -79,6 +105,7 @@ function build_plans!(plans,offered,predictions,demands,frame)
         push!(get!(Vector{Int},incoming,k),i)
     end
     memo=Dict{Vector{Vector{Int}},NamedTuple}()
+    records=isnothing(observations) || isempty(incoming) ? nothing : originals(observations)
     conflicts=0
     unknown=length(relation.right_open)
     for (k,d) in pairs(needs)
@@ -86,14 +113,23 @@ function build_plans!(plans,offered,predictions,demands,frame)
         ids=incoming[k]
         evidence=[witnesses(idx.by_point[i],d.wanted,d.holds) for i in ids]
         access=map(w->!w.damage,evidence)
+        covered=trues(length(ids))
+        if !isnothing(records)
+            for (j,i) in pairs(ids)
+                access[j] || continue
+                profile=source_coverage(records,predictions[i].commands,frame,d,evidence[j])
+                access[j]=!profile.damage
+                covered[j]=profile.covered
+            end
+        end
         rows=[w.rows for w in evidence]
         target=last.([d.wanted;d.holds])
-        full=preimage(access,rows,target;memo)
+        full=preimage(access,rows,target;covered,memo)
         n=length(d.wanted)
         # Conditional preparations are permitted as experiments only. They
         # make no claim that unmeasured protected inputs remain unchanged.
         changes=isempty(d.holds) ? full :
-            preimage(access,[[v[1:n] for v in a] for a in rows],target[1:n];memo)
+            preimage(access,[[v[1:n] for v in a] for a in rows],target[1:n];covered,memo)
         if isempty(changes.possible)
             isempty(changes.conflict) ? (unknown+=1) : (conflicts+=1)
             continue
@@ -103,6 +139,13 @@ function build_plans!(plans,offered,predictions,demands,frame)
             possible=unfold(full.possible),universal=unfold(full.universal),unknown=unfold(full.unknown),
             blocked=unfold(findall(!,access)),sources=sort!(unique!(String[d.e.sources;
                 [s for i in changes.possible for s in evidence[i].sources]])))
+        if !isnothing(records)
+            # An object's own input is consumed by the second command.
+            # External guards retain their original value until its end.
+            protected=Clause[q for q in d.holds if q[1:2] ∉ d.e.members]
+            plan=merge(plan,(;covered=unfold(findall(access .& covered)),
+                             negative=unfold(full.negative),protected))
+        end
         push!(plans,plan)
         for i in changes.possible
             c=first(predictions[ids[i]].commands)

@@ -46,7 +46,7 @@ end
 
 # Unseen clicks may have one and the same, immutable prediction table. Index
 # that table once. Keep the complete command fibre, including its coordinates.
-function tables(rows,before,frame,allowed,reads;need=false)
+function tables(rows,before,frame,allowed,reads;need=false,observed=())
     seen=Set{Command}()
     shared=IdDict{Any,Int}()
     domains=IdDict{Any,Set{String}}()
@@ -60,7 +60,8 @@ function tables(rows,before,frame,allowed,reads;need=false)
             union!(reads,row.reads)
             Set(row.reads)
         end
-        if !need && haskey(shared,row.effects)
+        reusable=!need && c ∉ observed
+        if reusable && haskey(shared,row.effects)
             t=out[shared[row.effects]]
             t.domain==domain || error("Different source domain for a shared prediction")
             push!(t.commands,c)
@@ -78,7 +79,7 @@ function tables(rows,before,frame,allowed,reads;need=false)
             ids[e.id]=e
         end
         push!(out,(;commands=Command[c],effects,domain))
-        shared[row.effects]=length(out)
+        reusable && (shared[row.effects]=length(out))
     end
     out
 end
@@ -151,14 +152,15 @@ function priority(book,p)
 end
 
 function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),
-        observations=(),assess_returns=false,purpose=nothing,assess_value=false)
+        observations=(),assess_returns=false,purpose=nothing,assess_value=false,review_sources=false)
     assess_value && (assess_returns || !isnothing(purpose)) &&
         error("Diagnostic routes cannot request production ranking")
     menu=unique(Command[c for c in commands if admissible(c,obs)])
     allowed=Set(menu)
     frame=last(obs.frames)
     domain=Set{String}()
-    predictions=tables(forecasts,before,frame,allowed,domain)
+    observed=review_sources ? Set(s.command for s in observations) : ()
+    predictions=tables(forecasts,before,frame,allowed,domain;observed)
     demands=tables(requirements,before,frame,allowed,domain;need=true)
     experiments=NamedTuple[]
     plans=NamedTuple[]
@@ -180,7 +182,8 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
                 push!(experiments,t)
                 push!(offered,proposal("experiment",c,e;trial=t))
             end
-            joins=build_plans!(plans,offered,predictions,demands,frame)
+            joins=build_plans!(plans,offered,predictions,demands,frame;
+                observations=review_sources ? observations : nothing)
         end
     elseif !valid
         empty!(predictions)
