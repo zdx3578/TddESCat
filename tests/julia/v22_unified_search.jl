@@ -213,6 +213,153 @@ end
     end
 end
 
+function test_newly_grounded_route()
+    # Both source consumers compute the same three-way decision. A direct
+    # consumer must not hide a grounded path through newly retained origins.
+    for label in (:a_direct,:z_direct)
+        book=T.compute_capabilities(;retained=true)
+        direct=T.register_capability!(book,label,:source_independence,(:groups,:event,:sources),
+            T.assess_source_independence,
+            (v,g,e,s)->T.check_independence_witness(v,T.read_confirmation_origins(g,e,s),e,s);
+            meaning=T.INDEPENDENCE_MEANING)
+        request=T.SearchBinding("e1",book,T.INDEPENDENCE_MEANING,
+            (;groups=nothing,event=nothing,sources=nothing,retained=nothing);
+            requirements=T.ORIGIN_REQUIREMENTS,added=:retained,plan_only=true)
+        found=T.advance_search!(book,snap(),request)
+        @test found.status===:ready
+        if found.status===:ready
+            @test map(c->c.name,found.plan.steps)==[:reuse_verified_origins,:assess_source_independence]
+            groups=Dict{String,Union{String,Nothing}}("e1"=>"c1","e0"=>"c0")
+            access=T.OriginAccess(groups,Tuple{String,Int,Union{Nothing,String}}[])
+            retained=T.PriorOrigins("e0"=>(1,"c0"))
+            result=T.execute_capability(found.plan,(;groups=access,event="e1",sources=["e0"],retained))
+            @test result.status===:separate
+            @test ("e0",1,"c0") in access.observed
+            @test result==direct.run(access,"e1",["e0"])
+            @test direct.verify(result,access,"e1",["e0"])
+        end
+        T.withdraw_capability!(book,:reuse_verified_origins,1)
+        @test T.advance_search!(book,snap(),request).status===:waiting
+    end
+end
+
+function test_nested_change()
+    result=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:cardinality)
+    leg=T.CapabilityMeaning(:partial_map,:argument,:finite,:all,:reject,:check,:port)
+    book=T.ComputeCapabilities()
+    seen=Symbol[]
+    function wire(name,out,args;meaning=leg,guard=false)
+        run(x...)=begin
+            push!(seen,name)
+            guard && throw(T.SearchGuard(:missing_member))
+            first(x)
+        end
+        T.register_capability!(book,name,out,args,run,(v,x...)->v==first(x);meaning)
+    end
+    wire(:a_old,:answer,(:base,);meaning=result)
+    wire(:a_shortcut,:bridge,(:base,))
+    wire(:b_first,:part,(:added,))
+    wire(:c_guard,:bridge,(:part,);guard=true)
+    wire(:d_next,:bridge,(:part,:base))
+    wire(:z_dependent,:answer,(:bridge,);meaning=result)
+    wire(:unrelated,:unused,(:added,))
+    wire(:cycle,:bridge,(:answer,:part))
+    query=T.SearchBinding("e1",book,result,(;base=3,added=3);added=:added)
+    outcome=T.advance_search!(book,snap(),query)
+    @test outcome.status===:ready
+    if outcome.status===:ready
+        @test map(c->c.name,outcome.plan.steps)==[:b_first,:d_next,:z_dependent]
+        @test outcome.value==3
+        @test all(in((:b_first,:c_guard,:d_next,:z_dependent)),seen)
+    end
+    T.withdraw_capability!(book,:d_next,1)
+    empty!(seen)
+    failed=T.advance_search!(book,snap(),query)
+    @test failed.status===:waiting && failed.reason===:guard
+    @test seen==[:b_first,:c_guard]
+
+    T.withdraw_capability!(book,:c_guard,1)
+    wire(:requires_receipt,:bridge,(:part,:receipt))
+    empty!(seen)
+    waiting=T.advance_search!(book,snap(),query)
+    @test waiting.status===:waiting
+    @test any(r->r.output===:bridge && :receipt in r.missing,waiting.unmet)
+    @test isempty(seen)
+    received=T.SearchBinding("e1",book,result,(;base=3,added=3,receipt=3);added=:added)
+    ready=T.advance_search!(book,snap(),received)
+    @test ready.status===:ready && ready.value==3
+    @test seen==[:b_first,:requires_receipt,:z_dependent]
+end
+
+@testset "新输入经多级复合到达真实消费者，不受旧直达路径遮蔽" begin
+    test_newly_grounded_route()
+    test_nested_change()
+    N.with_backend(N.contract()) do
+        test_newly_grounded_route()
+        test_nested_change()
+    end
+end
+
+
+# Independent finite check. First enumerate single-owner subgraphs, then
+# mark all supersets that admit at least one such acyclic proof using the
+# new input. Irrelevant or cyclic branches cannot taint the root.
+function addition_grid()
+    rules=((:a,(:base,)),(:a,(:added,)),(:a,(:b,)),
+           (:b,(:a,)),(:b,(:base,)),(:b,(:answer,:added)),
+           (:c,(:added,:b)),(:answer,(:base,)),(:answer,(:a,:b)),
+           (:answer,(:c,)),(:c,(:base,:a)))
+    edge(i)=1<<(i-1)
+    width=1<<length(rules)
+    expected=falses(width)
+    for mask in 1:width-1
+        ids=[i for i in eachindex(rules) if mask & edge(i)!=0]
+        allunique(first(rules[i]) for i in ids) || continue
+        known=Dict(:base=>false,:added=>true)
+        for pass in 1:length(ids)
+            for i in ids
+                (output,inputs)=rules[i]
+                all(x->haskey(known,x),inputs) || continue
+                known[output]=any(x->known[x],inputs)
+            end
+        end
+        expected[mask+1]=get(known,:answer,false)
+    end
+    for i in eachindex(rules), mask in 0:width-1
+        expected[mask+1] && (expected[(mask | edge(i))+1]=true)
+    end
+    purpose=T.CapabilityMeaning(:map,:bool,:finite,:all,:reject,:check,:result)
+    arg=T.CapabilityMeaning(:map,:bool,:finite,:all,:reject,:check,:part)
+    for (reverse_names,guard) in ((false,0),(true,0),(true,4))
+        catalogue=T.ComputeCapabilities()
+        names=[Symbol("n",lpad(reverse_names ? width-i : i,4,'0')) for i in eachindex(rules)]
+        for (i,(output,inputs)) in enumerate(rules)
+            op=let blocked=i==guard
+                (x...)->(blocked ? throw(T.SearchGuard(:unavailable)) : any(x))
+            end
+            T.register_capability!(catalogue,names[i],output,inputs,op,(v,x...)->v===any(x);
+                                   meaning=output==:answer ? purpose : arg)
+        end
+        query=T.SearchBinding("e1",catalogue,purpose,(;base=false,added=true);added=:added)
+        mismatch=Int[]
+        for mask in 0:width-1
+            empty!(catalogue.withdrawn)
+            for i in eachindex(rules)
+                mask & edge(i)==0 && T.withdraw_capability!(catalogue,names[i],1)
+            end
+            actual=T.advance_search!(catalogue,snap(),query)
+            required=expected[(iszero(guard) ? mask : mask & ~edge(guard))+1]
+            valid=required ? actual.status===:ready && actual.value===true : actual.status===:waiting
+            valid || push!(mismatch,mask)
+        end
+        @test isempty(mismatch)
+    end
+end
+
+@testset "逐个删边、反排名称和守卫拒绝后，正向搜索等价于有限无环证明" begin
+    addition_grid()
+end
+
 @testset "非专用消费者只能按契约调用有根复合" begin
     purpose=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:cardinality)
     alien=T.CapabilityMeaning(:map,:distance,:finite,:all,:reject,:check,:cardinality)

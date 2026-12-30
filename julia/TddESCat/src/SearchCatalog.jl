@@ -135,6 +135,70 @@ struct SearchGuard <: Exception
     reason::Symbol
 end
 
+# Restrict users of an added role to the backwards slice of this
+# consumer. Never wake a different task or replace a supplied role.
+function seed_search_change!(queue,e,index,goal,roles,meanings)
+    users=get(index.users,e.added,())
+    isempty(users) && return
+    needed=Set{Symbol}()
+    pending=Symbol[goal]
+    while !isempty(pending)
+        role=pop!(pending)
+        (role in roles || role in needed) && continue
+        push!(needed,role)
+        for c in get(e.catalog.producers,role,())
+            capability_available(e.catalog,c) && capability_matches(c,meanings) || continue
+            append!(pending,c.inputs)
+        end
+    end
+    for c in users
+        c.output in needed && capability_available(e.catalog,c) && capability_matches(c,meanings) || continue
+        push!(queue,(c.output=>capability_id(c),))
+    end
+end
+
+# A valid old proof may have bypassed a pinned intermediate. Every proof
+# using it must first enter the old proof at some alternative producer.
+# Rebind only those entry points, not combinations of the untaken branches.
+# Local readiness can depend on a rival, so the caller always grounds the
+# entire constrained problem again before executing or delivering it.
+function reconnect_search_change!(queue,plan,pins,role,unmet)
+    frontier=capability_derivations(plan)
+    if role ∉ plan.frontier.known
+        for r in frontier
+            r.output==role && r.status===:unmet || continue
+            push!(unmet,(;r.output,r.inputs,r.status,r.missing))
+        end
+        return
+    end
+    active=Set(c.output for c in plan.steps)
+    users=Dict{Symbol,Vector{Int}}()
+    for (i,r) in pairs(frontier)
+        r.status in (:inputs_ready,:unmet) || continue
+        for input in r.inputs
+            push!(get!(Vector{Int},users,input),i)
+        end
+    end
+    pending=Symbol[role]
+    visited=Set(pending)
+    examined=BitSet()
+    for key in pending, i in get(users,key,())
+        i in examined && continue
+        push!(examined,i)
+        r=frontier[i]
+        if r.status===:unmet
+            push!(unmet,(;r.output,r.inputs,r.status,r.missing))
+        elseif r.output in active
+            any(p->first(p)==r.output,pins) && continue
+            next=(pins...,r.output=>(r.name,r.version))
+            push!(queue,Tuple(sort!(collect(next);by=first)))
+        elseif r.output ∉ visited
+            push!(visited,r.output)
+            push!(pending,r.output)
+        end
+    end
+end
+
 function search_step!(knowledge,snapshot,e::SearchBinding)
     e.origin==snapshot.prefix && e.kind==(isnothing(e.added) ? :observed_use : :available_change) ||
         throw(ArgumentError("Crossed capability invocation"))
@@ -155,10 +219,7 @@ function search_step!(knowledge,snapshot,e::SearchBinding)
         if isnothing(e.added)
             push!(queue,())
         elseif e.added in roles
-            for c in get(index.users,e.added,())
-                capability_available(e.catalog,c) && capability_matches(c,meanings) || continue
-                push!(queue,(c.output=>capability_id(c),))
-            end
+            seed_search_change!(queue,e,index,goal,roles,meanings)
         end
         seen=Set{Tuple}()
         for pins in queue
@@ -172,7 +233,11 @@ function search_step!(knowledge,snapshot,e::SearchBinding)
                 end
                 continue
             end
-            all(p->any(c->c.output==first(p) && capability_id(c)==last(p),plan.steps),pins) || continue
+            missing=findfirst(p->!any(c->c.output==first(p) && capability_id(c)==last(p),plan.steps),pins)
+            if !isnothing(missing)
+                isnothing(e.added) || reconnect_search_change!(queue,plan,pins,first(pins[missing]),unmet)
+                continue
+            end
             require_capability_delivery(e.catalog,plan.steps)
             e.plan_only && return (;status=:ready,plan,unmet,rejected)
             try
