@@ -102,12 +102,12 @@ def common_result(slot, control, actual, data, step):
         if terminal and not observed["goal"]:
             missed = missed or dict(frame=index+1, reason="goal")
     continuing = actual["continuation"]
+    require(type(continuing) is bool and not (terminal and continuing), "plan continued beyond its length")
     if missed is not None:
         return "failed", missed, actual["relation"]
     if unread:
         return "pending", None, "unobserved_successor"
     if terminal:
-        require(not continuing, "plan continued beyond its length")
         return "completed", None, None
     return ("continued", None, None) if continuing else ("aborted", None, actual["relation"])
 
@@ -170,7 +170,7 @@ class Plans:
                     first=step["step"], length=len(path), index=1, deadline=step["step"]+remaining-1,
                     prefix=0, legal_prefix=0, level=step["level"], segment=step["segment"], unresolved=False)
 
-    def _result(self, cursor, status, *, issued, error=None, reason=None, evidence=None):
+    def _result(self, cursor, status, *, issued, error=None, reason=None, evidence=None, continue_failed=False):
         lane = cursor["lane"]
         first = cursor["index"] == 1
         row = {k: v for k, v in cursor.items() if k != "path"}
@@ -179,14 +179,19 @@ class Plans:
                    error=error, reason=reason, evidence=evidence)
         if first:
             row["path"] = cursor["path"]
+        if continue_failed:
+            require(lane == "common" and issued and status == "failed" and error
+                    and cursor["index"] < cursor["length"] and evidence, "unbound continuation after failure")
+            row["continue_failed"] = True
+            cursor.setdefault("first_failure",cursor["index"])
         if issued:
             cursor["legal_prefix"] += 1
-            if status in ("continued", "completed") and not cursor["unresolved"]:
+            if status in ("continued", "completed") and not cursor["unresolved"] and "first_failure" not in cursor:
                 cursor["prefix"] += 1
         if cursor["unresolved"] and status == "completed":
             row.update(status="pending", reason="prior_unobserved_successor")
         row.update(prefix=cursor["prefix"], legal_prefix=cursor["legal_prefix"])
-        if status == "continued" or (status == "pending" and reason == "uncommitted_intermediate_frames"
+        if continue_failed or status == "continued" or (status == "pending" and reason == "uncommitted_intermediate_frames"
                                     and cursor["index"] < cursor["length"]):
             cursor["index"] += 1
             cursor["unresolved"] |= status == "pending"
@@ -241,7 +246,8 @@ class Plans:
                 require(ctrl["current"]["length"] == cursor["length"], "shortened common obligation")
                 status, error, reason = common_result(cursor["path"][cursor["index"]-1], ctrl, actual, data, step)
                 rows.append(self._result(cursor, status, issued=True, error=error, reason=reason,
-                                         evidence=identity(actual["windows"])))
+                                         evidence=identity(actual["windows"]),
+                                         continue_failed=status == "failed" and actual["continuation"]))
         if plan:
             checked_control_components(decision, check, event, prior, data)
             if decision.get("control_components_version"):

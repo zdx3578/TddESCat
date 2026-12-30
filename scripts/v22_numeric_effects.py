@@ -82,7 +82,7 @@ def _plans(row, step, counts, paths):
                 in ("conflict", "pending", "conditional"), "invalid conditional plan")
         lane = "conditional_common"
     if index == 1:
-        require(key not in paths and identity(row["path"]) == row["version"] and
+        require(key not in paths and "first_failure" not in row and identity(row["path"]) == row["version"] and
                 len(row["path"]) == row["length"] and row["first"] == step["step"], "replayed plan origin")
         paths[key] = (row, row["path"])
         counts[lane+"_fragments"] += 1
@@ -90,8 +90,12 @@ def _plans(row, step, counts, paths):
         prefix = legal = 0
     else:
         previous, path = paths[key]
+        after_error = previous.get("continue_failed", False)
+        first = previous.get("first_failure",previous["index"] if after_error else None)
         require(previous["index"] + 1 == index and previous["step"] + 1 == step["step"] and
-                (previous["status"] == "continued" or previous.get("reason") == "uncommitted_intermediate_frames")
+                row.get("first_failure") == first and ("first_failure" in row) == (first is not None) and
+                (after_error or previous["status"] == "continued"
+                 or previous.get("reason") == "uncommitted_intermediate_frames")
                 and all(previous[k] == row[k] for k in ("problem", "version", "length", "first", "deadline", "segment")),
                 "detached deterministic cursor")
         prefix, legal = previous["prefix"], previous["legal_prefix"]
@@ -99,6 +103,10 @@ def _plans(row, step, counts, paths):
     require(row.get("condition") == path[0].get("condition"), "changed common guarantee")
     slot = path[index-1]
     status, issued = row["status"], row["issued"]
+    if "continue_failed" in row:
+        require(row["continue_failed"] is True and row["lane"] == "common" and issued and status == "failed"
+                and index < row["length"] and row["evidence"], "unpaid suffix after a failed comparison")
+    after_failure = "first_failure" in row
     require(row["proof"] == slot["proof"] and row["expected"] == slot["command"] and
             status in ("continued", "completed", "failed", "pending", "aborted", "unissued") and
             (not issued or row["expected"] == step["action"] and step["segment"] == row["segment"]
@@ -107,16 +115,18 @@ def _plans(row, step, counts, paths):
             (status != "continued" or index < row["length"]) and
             (status == "failed") == (row["error"] is not None) and
             row["legal_prefix"] == legal + int(issued) and row["prefix"] == prefix + int(
-                issued and status in ("completed", "continued") and not row["unresolved"]),
+                issued and status in ("completed", "continued") and not row["unresolved"] and not after_failure),
             "inconsistent deterministic settlement")
     paths[key] = row, path
     counts[lane+"_cursors"] += 1
     counts[lane+"_issued"] += int(issued)
+    if after_failure:
+        counts[lane+"_after_failure"] += 1
     if status in ("continued", "completed", "failed"):
         require(issued, "unsigned deterministic outcome")
         counts[lane+"_compared"] += 1
         counts[lane+"_valid"] += int(status != "failed")
-        if status != "continued":
+        if status != "continued" and not after_failure:
             counts[lane+"_due"] += 1
             counts[lane+"_completed"] += int(status == "completed")
         if conditional:
@@ -250,7 +260,7 @@ def summarize(task, rows, steps, resets, width):
         counts.update(used_guards=len(used), distinct_conditions=len({r["problem"] for r in rows if r["kind"]=="guard"}))
     if task == "48":
         for last, _ in paths.values():
-            if last["status"] == "continued":
+            if last["status"] == "continued" or last.get("continue_failed"):
                 reasons["truncated"] += 1
                 lane = "conditional_common" if "condition" in last else last["lane"]
                 counts[lane+"_truncated"] += 1

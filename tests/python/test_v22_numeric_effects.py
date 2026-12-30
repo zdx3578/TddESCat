@@ -491,6 +491,36 @@ class CommonPlanTests(unittest.TestCase):
         row.update(step=1, event="e")
         return row, summarize("48", [row], [step], [], 5)
 
+    def test_real_continuation_after_screen_error_does_not_repair_the_prefix(self):
+        from scripts.v22_numeric_plans import Plans
+        from scripts.v22_health import identity
+        controller = Plans(None)
+        steps = [dict(step=i, event=f"e{i}", action=[1,-1,-1], group=f"e{i}", segment=1, level=0)
+                 for i in range(1,5)]
+        path = [dict(command=s["action"],proof=identity([i,s["event"]])) for i,s in enumerate(steps)]
+        cursor = controller._open("common","r","q",steps[0],path,4)
+        rows = []
+        for i, outcome in enumerate(["failed","failed","continued","completed"]):
+            if i:
+                cursor = controller.active.pop("common")
+            err = dict(frame=1,reason="screen",pixels=1) if outcome=="failed" else None
+            item = controller._result(cursor,outcome,issued=True,error=err,evidence="receipt",
+                                      continue_failed=bool(err))
+            rows.append(dict(item,step=i+1,event=steps[i]["event"]))
+        table = summarize("48", rows, steps, [], 5)
+        self.assertEqual((rows[-1]["legal_prefix"],rows[-1]["prefix"]), (4,0))
+        self.assertEqual(table["first_error"]["step"],1)
+        counts = table["counts"]
+        self.assertEqual((counts["common_compared"],counts["common_due"],counts["common_completed"]), (4,1,0))
+        self.assertEqual(counts["common_after_failure"],3)
+        for i, change in [(0,dict(continue_failed=False)),(1,dict(first_failure=None)),(3,dict(prefix=1))]:
+            altered = [dict(r) for r in rows]
+            altered[i].update(change)
+            with self.assertRaises(ValueError):
+                summarize("48", altered, steps, [], 5)
+        with self.assertRaises(ValueError):
+            controller._result(cursor,"failed",issued=True,error=err,continue_failed=True)
+
     def test_conditional_failure_keeps_original_counterexample(self):
         source = self.example()
         row, table = self.run_plan(*source)
