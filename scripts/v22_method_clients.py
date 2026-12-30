@@ -22,8 +22,10 @@ def clients(decision, before, command, frame, *, bounded=False):
     route = decision.get("generated_route")
     if route:
         require(route["before"] == before and route["selected"] == command, "foreign guard")
-        if route["served"] and route["offer"]["kind"] == "prepare":
-            for x, y, value in route["offer"]["plan"]["holds"]:
+        if route["served"] and route["offer"]["kind"] in ("prepare", "continue"):
+            plan = route["offer"]["plan"]
+            protected = plan["holds"] if route["offer"]["kind"] == "prepare" else plan.get("protected", ())
+            for x, y, value in protected:
                 require(0 <= x < w and 0 <= y < len(frame), "unbound held site")
                 requests["protection", value].add(y*w+x+1)
     profile = None

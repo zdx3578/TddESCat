@@ -57,8 +57,9 @@ def contract_at(commit,source=None):
 def contract_for_launch(launch):
     version = contract_at(launch["commit"],launch.get("launch_build",{}).get("source_sha256"))
     v = launch.get("fibre_invention_version")
-    from scripts.v22_step_contract import declaration
+    from scripts.v22_step_contract import declaration, experiment_declaration
     declaration(launch["commit"], launch)
+    experiment_declaration(launch["commit"], launch)
     require((type(v) is int and v==1) if version==8 else "fibre_invention_version" not in launch,
             "changed method launch declaration")
     return version
@@ -75,15 +76,16 @@ def session_protocol(version,session):
 
 def public_protocol(public,*,pin=None,commit=None,ledger=None):
     from scripts.v14_public_prefix import read_public_file
-    from scripts.v22_step_contract import configure, declaration
+    from scripts.v22_step_contract import configure, declaration, experiment_declaration
     producer = _producer(supervision(public) if pin is None else pin, commit)
     version = contract_at(*producer)
     session = json.loads(read_public_file(public,"learning/session.json")[0])
     protocol = session_protocol(version,session)
     declaration(producer[0], session, session["frozen"])
+    experiment_declaration(producer[0], session, session["frozen"])
     if ledger is not None:
         ledger.method_protocol = protocol
-        configure(ledger, producer[0])
+        configure(ledger, producer[0], session=session, build=producer[1])
     return protocol
 
 

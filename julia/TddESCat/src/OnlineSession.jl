@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("step_review", "generated_objects", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("step_review", "generated_objects", "search_experiment", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -553,7 +553,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         !frozen || error("Frozen step settlement")
         StepReview.checked_order(ticket,event["before_ref"],event["action"],obs,event["sequence"])
     else
-        StepReview.require_keys(decision_record,("step_review_version","step_review","generated_objects"),false)
+        StepReview.require_keys(decision_record,("step_review_version","step_review","generated_objects",
+            "search_experiment_version","search_experiment"),false)
     end
     component_version=get(decision_record,"control_components_version",0)
     previous_goal=hasproperty(goal_pending,:link) ? goal_pending.link : nothing
@@ -1434,11 +1435,19 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     regulation_test=get(decision_record,"regulation_experiment_version",0)==1 ?
         read_regulation_test(contracts,operator_verdict,event,confirmations.seen) : nothing
     event["action"]["id"]==7 && !frozen && hasproperty(state,:generated_routes) && GeneratedRoutes.clear!(state.generated_routes)
+    if haskey(decision_record,"isolated_probe") && haskey(decision_record,"search_experiment_version")
+        # The menu-only probe owns no continuation and pays no route. Its
+        # confirmed public images remain in the ordinary occurrence history.
+        GeneratedRoutes.clear!(state.generated_routes)
+        state.generated_routes.last=event["event_id"]
+    end
     generated=haskey(decision_record,"generated_route") ?
         GeneratedRoutes.settle!(state.generated_routes,decision_record["generated_route"],entry,resulting) : nothing
+    search_experiment=haskey(decision_record,"search_experiment") ?
+        ExperimentSearch.measure(decision_record["search_experiment"],entry,resulting,confirmations.seen) : nothing
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;generated,operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
+        observations=(;generated,search_experiment,operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
             observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
@@ -1689,6 +1698,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             generated_route=get(check_record,"generated_route",nothing))
     end
     reviewing && StepReview.settle!(state,ticket,check_record,entry,resulting,confirmations.seen)
+    if haskey(decision_record,"search_experiment_version")
+        check_record["search_experiment_version"]=decision_record["search_experiment_version"]
+    end
+    if !isnothing(search_experiment)
+        check_record["search_experiment"]=ExperimentSearch.pay!(knowledge,state.generated_routes,
+            decision_record["search_experiment"],entry,resulting,confirmations.seen,search_experiment)
+    end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
@@ -2088,6 +2104,7 @@ function register_dispatch!(record,session,frozen;unfinished=nothing)
         frozen && error("Frozen release cannot acquire step review rights")
         record["step_review_version"]=1
     end
+    ExperimentSearch.session(session,frozen) && (record["search_experiment_version"]=1)
     for key in (DISPATCH_SELECTORS...,LEARNING_SELECTORS...)
         version=frozen && key in LEARNING_SELECTORS ? 0 : get(session,key,0)
         version isa Int && version>=0 || error("Invalid dispatch selector: $key")
@@ -2283,8 +2300,14 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         if context.step_review
             supplied=haskey(record,"capability") && !isnothing(obs) && hasproperty(context,:knowledge)
             StepReview.authorize(index,ticket,obs,before,action,context.sequence,supplied ? history : nothing)
+            if haskey(record,"search_experiment")
+                supplied || error("Experimental vote has no source history")
+                ExperimentSearch.authorize(context.knowledge,context.state.generated_routes,history,
+                    context.state.confirmations.seen,ticket,obs,before,action)
+            end
         else
-            StepReview.require_keys(record,("step_review_version","step_review","generated_objects"),false)
+            StepReview.require_keys(record,("step_review_version","step_review","generated_objects",
+                "search_experiment_version","search_experiment"),false)
         end
     end
     check_exact_permissions(index,obs,before,action,record)
@@ -2322,7 +2345,7 @@ function authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery
             error("An isolated action would interrupt a continuation")
     end
     change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,
-        context=(;state.knowledge,entry,discovery,step_review=hasproperty(state,:step_followup),sequence=rec.next_sequence),
+        context=(;state,state.knowledge,entry,discovery,step_review=hasproperty(state,:step_followup),sequence=rec.next_sequence),
         obs=entry.observation,known=keys(state.knowledge.role_language),
         withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
     isnothing(change) || return archive_unissued!(rec,entry,ticket,change)

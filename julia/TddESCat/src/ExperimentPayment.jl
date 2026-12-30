@@ -1,0 +1,169 @@
+# Replay one new binding before admission. All other suppliers, including
+# the original generated route, remain in the ballot. "changed" can be
+# indirect and is never used as a label for the unissued counterfactual.
+function freeze(plan,ar,contracts)
+    selected=T.action_key(ar.choice.action)
+    first(selected)==7 && return nothing
+    probes=findall(c->hasproperty(c,:search_probe),ar.candidates)
+    paid=[c for c in contracts if hasproperty(c,:search_probe)]
+    replay=get(ar,:source_replay,nothing)
+    trials=isnothing(replay) ? () : filter(r->r.source===:search_experiment,replay.contrasts)
+    question=without=nothing
+    changed=ranked=served=changed_question=false
+    if isempty(plan.offers)
+        isempty(probes) && isempty(paid) && isempty(trials) || error("Unexpected experimental vote")
+    else
+        expected=only(plan.offers)
+        probe=expected.search_probe
+        index=only(probes)
+        candidate=ar.candidates[index]
+        trial=only(trials)
+        question=probe.question
+        ranked=question in ar.ranking_ready
+        served=question in ar.served
+        without=T.action_key(trial.replay.choice.action)
+        changed=selected!=without
+        changed_question=ar.choice.question!=trial.replay.choice.question
+        candidate.search_probe==probe && !candidate.control && candidate.ready &&
+            candidate.question==question && candidate.action==expected.action &&
+            trial.removed==[index] && trial.changed_command==changed &&
+            trial.changed_question==changed_question && length(paid)==Int(served) &&
+            (!served || (ranked && selected==probe.command && only(paid).search_probe==probe)) ||
+            error("Detached experimental comparison")
+    end
+    body=(;Base.structdiff(plan,(;offers=nothing))...,selected,question,ranked,served,without,
+          changed,changed_question,authority=false)
+    (;body...,seal=T.semantic_hash(body))
+end
+
+function checked(order)
+    order.version===VERSION && order.authority===false &&
+        order.seal==T.semantic_hash(Base.structdiff(order,(;seal=nothing))) ||
+        error("Changed experimental commitment")
+end
+
+# Recompute the winning typed relation, its actual sources and the response
+# program at the final effect-free edge, including the restored-ticket path.
+function authorize(knowledge,book,history,groups,ticket,obs,before,action)
+    record=ticket.decision_record
+    order=record["search_experiment"]
+    checked(order)
+    control=ticket.dispatch_scope
+    order.before==before && order.selected==T.action_key(action) &&
+        order.reads==D.source_ids(history) && isdisjoint(order.reads,knowledge.dependencies.invalid) &&
+        order.mode==string(T.search_mode()) && control.remaining==order.protection.remaining ||
+        error("Stale experimental authority")
+    commands=Command[T.action_key(r.action) for r in ticket.decision.ranked]
+    limited=representatives(history,commands,obs)
+    forecasts=D.forecasts(history,obs,before,limited)
+    route=record["generated_route"]
+    if !isnothing(route.offer) && route.offer.kind=="prepare"
+        p=route.offer
+        row=only(r for r in route.predictions if r.command==p.command)
+        plan=p.plan
+        points=only(G.support_index([row]).by_point)
+        witness=G.witnesses(points,plan.wanted,plan.holds)
+        profile=G.source_coverage(G.originals(history.samples),(p.command,),history.frame,plan,witness)
+        !witness.damage && !profile.damage && (p.command in plan.covered)==profile.covered &&
+            plan.protected==filter(q->q[1:2] ∉ p.effect.members,plan.holds) ||
+            error("Search invalidated original handoff coverage")
+    end
+    plan=prepare(knowledge,history,book,obs,commands,forecasts,route,
+        control.remaining,groups,order.build)
+    Base.structdiff(order,(;selected=nothing,question=nothing,ranked=nothing,served=nothing,
+        without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
+        Base.structdiff(plan,(;offers=nothing)) || error("Experimental binding changed before issue")
+    paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
+    question=isempty(plan.offers) ? nothing : only(plan.offers).search_probe.question
+    question==order.question && order.served==(question in ticket.arbitration.served) &&
+        length(paid)==Int(order.served) &&
+        (!order.served || (only(paid).search_probe==only(plan.offers).search_probe &&
+            order.selected==order.choice.command && order.ranked)) ||
+        error("Changed experimental service")
+    true
+end
+
+# The group and its sources are checked independently of the forecast.
+# A missing origin is unknown. A confirmation of a training occurrence can
+# be informative to a caller but cannot certify out-of-sample improvement.
+function measure(order,entry,resulting,groups)
+    checked(order)
+    receipt=resulting.event
+    after=resulting.observation
+    event=receipt["event_id"]
+    event!=order.before && order.before==entry.event["event_id"]==receipt["before_ref"] &&
+        receipt["completion"]=="confirmed" && receipt["action"]==after.action &&
+        order.selected==T.action_key(after.action) &&
+        order.protection.image==G.route_image(entry.observation) ||
+        error("Unbound experimental receipt")
+    boundary=string(T.receipt_query_boundary(entry.observation,after).history)
+    actual=Int[]
+    errors=Int[]
+    reference=net=feedback=separation=withdrawn=retained=nothing
+    status=order.served ? "unknown" : "not_issued"
+    if order.served
+        use=order.choice
+        order.status=="proposal" && order.question==offer(order.before,use).search_probe.question &&
+            order.ranked && order.selected==use.command && G.admissible(use.command,entry.observation) &&
+            issubset(use.sources,order.reads) && event ∉ order.reads &&
+            order.origins==[T.confirmation_group(groups,s) for s in use.sources] ||
+            error("Experimental role no longer matches its sources")
+        if boundary=="continuous"
+            basis=T.assess_source_independence(groups,event,use.sources)
+            related=!isnothing(basis.group) && any(r->T.confirmation_group(groups,r)==basis.group,order.reads)
+            separation=related ? "overlap" : string(basis.status)
+            actual=Int[D.ink(last(after.frames),k) for k in use.sites]
+            errors=Int[count(!=(v),actual) for v in use.values]
+            reference=count(!=(use.reference),actual)
+            if separation=="separate"
+                net=reference-first(errors)
+                isnothing(use.fallback) || (feedback=count(!=(use.fallback),actual)-first(errors))
+                status=iszero(first(errors)) ? "supported" : "refuted"
+                status=="refuted" && (withdrawn=use.binding)
+                winner=findfirst(iszero,errors)
+                isnothing(winner) || (retained=use.ports[winner])
+            end
+        end
+    end
+    (;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
+      status,boundary,separation,actual,errors,reference,net,feedback,withdrawn,retained)
+end
+
+function pay!(knowledge,book,order,entry,resulting,groups,measured)
+    origin=resulting.event["event_id"]
+    snap=(;prefix=origin,order.anchor,phase=:after,order.menu,order.protection,
+        generation=T.semantic_hash(order.reads),permissions=(;control=false,order.mode),
+        order.build,order.catalog)
+    data=(;book,order,entry,resulting,groups,measured)
+    T.advance_search!(knowledge,snap,ExperimentEvent(:receipt,origin,data))
+end
+
+function receipt!(knowledge,snapshot,event)
+    (;book,order,entry,resulting,groups,measured)=event.data
+    snapshot.phase===:after && event.origin==snapshot.prefix==book.last==measured.event &&
+        snapshot.anchor==order.anchor && snapshot.catalog==order.catalog==catalog() &&
+        snapshot.build==order.build && snapshot.menu==order.menu &&
+        snapshot.permissions==(;control=false,order.mode) && snapshot.protection==order.protection &&
+        snapshot.generation==T.semantic_hash(order.reads) &&
+        measured==measure(order,entry,resulting,groups) || error("Detached experimental settlement")
+    previous=get(book.stats,HEAD,nothing)
+    if !isnothing(previous) && previous.event==event.origin
+        previous.result==measured || error("Conflicting experimental payment")
+        return previous.result
+    end
+    if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
+        book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
+            error("Discontinuous experimental payment")
+        if measured.status in ("supported","refuted") &&
+                isdisjoint(order.reads,knowledge.dependencies.invalid)
+            p=order.choice
+            key=ROLE*p.problem
+            get(book.stats,key,nothing)==p.previous || error("Expired experimental feedback")
+            valid=!isnothing(measured.retained)
+            book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
+                status=valid ? "retained" : "restricted",retired=measured.withdrawn)
+        end
+        book.stats[HEAD]=(;event=event.origin,result=measured)
+    end
+    measured
+end

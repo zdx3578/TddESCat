@@ -2117,7 +2117,8 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
-            for key in ("step_review_version","step_review","generated_objects")
+            for key in ("step_review_version","step_review","generated_objects",
+                        "search_experiment_version","search_experiment")
                 haskey(record,key)==haskey(ticket.decision_record,key) &&
                     (!haskey(record,key) || compute_digest(record[key])==
                         response_digest(ticket.decision_record[key])) ||
@@ -2371,6 +2372,11 @@ function cognitive_run_protocol(session,frozen)
             get(session,"scoped_use_version",0)===6) || error("Incomplete step protocol")
         fields=merge(fields,(step_review_version=step,))
     end
+    if haskey(session,"search_experiment_version")
+        ExperimentSearch.session(session,frozen;expected=get(session,"unified_search_mode",nothing))
+        fields=merge(fields,(;search_experiment_version=session["search_experiment_version"],
+            search_experiment_mode=session["search_experiment_mode"]))
+    end
     if haskey(session,"fibre_invention_version")
         v=session["fibre_invention_version"]
         v===(frozen ? 0 : 1) && (frozen || get(session,"common_action_version",0)===COMMON_ACTION_VERSION) ||
@@ -2482,6 +2488,10 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:step_review_version,nothing)===get(expected,:step_review_version,nothing) ||
         error("Changed step review protocol")
     reviewing=get(expected,:step_review_version,0)===1
+    get(run,:search_experiment_version,nothing)===get(expected,:search_experiment_version,nothing) &&
+        get(run,:search_experiment_mode,nothing)==get(expected,:search_experiment_mode,nothing) ||
+        error("Changed search experiment protocol")
+    probing=get(expected,:search_experiment_version,0)===1
     hasproperty(run.state,:step_followup)==reviewing || error("Missing or unsolicited step history")
     reviewing && StepFollowup.verify(run.state.step_followup)
     ticket=get(run,:ticket,nothing)
@@ -2489,6 +2499,10 @@ function checked_recovery_protocol(session,run,frozen)
         order=ticket.decision_record
         haskey(order,"step_review")==reviewing && haskey(order,"step_review_version")==reviewing &&
             (!reviewing || order["step_review_version"]===1) || error("Wrong restored step owner")
+        get(order,"search_experiment_version",nothing)===(probing ? 1 : nothing) &&
+            haskey(order,"search_experiment")==(probing && order["step_review"].scope.route) ||
+            error("Wrong restored search experiment")
+        haskey(order,"search_experiment") && ExperimentSearch.checked(order["search_experiment"])
     end
     get(run,:fibre_invention_version,nothing)===get(expected,:fibre_invention_version,nothing) ||
         error("Changed method generator on recovery")

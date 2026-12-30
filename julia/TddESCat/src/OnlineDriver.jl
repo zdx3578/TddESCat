@@ -400,6 +400,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     position_cache=Ref{Any}(nothing)
     generated_enabled=!isnothing(discovery)
     step_review=get(session_contract,"step_review_version",0)===1
+    search_enabled=TddESCat.ExperimentSearch.session(session_contract,frozen)
     step_fields=if step_review
         generated_enabled || error("Missing discovery on active step review")
         (;step_followup=isnothing(restored) ? TddESCat.StepFollowup.book() : restored.state.step_followup)
@@ -1114,6 +1115,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             ()
         end
         arbitration_phase!("constructions")
+        search_boundary=search_enabled ? TddESCat.ExperimentSearch.boundary(
+            knowledge.dependencies,obs,rec.before_ref,remaining,build.build) : nothing
         construction_offers=action_comparison ? construction_observation_offers(knowledge,obs,rec.before_ref,decision.ranked) : ()
         if relation_tasks && !isempty(goal_offers)
             before_outputs=get(knowledge.access.output_events,rec.before_ref,())
@@ -1160,9 +1163,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
             needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()
             GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;
-                invalid=knowledge.dependencies.invalid,observations=discovery.samples,assess_value=step_review)
+                invalid=knowledge.dependencies.invalid,observations=discovery.samples,assess_value=step_review,
+                review_sources=search_enabled)
         end
         generated_offers=isnothing(generated) ? () : generated.offers
+        search_plan=search_enabled ? TddESCat.ExperimentSearch.prepare(knowledge,discovery,generated_routes,
+            obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary) : nothing
+        search_questions=isnothing(search_plan) || isempty(search_plan.offers) ? open_questions :
+            (open_questions...,search_plan.offers...)
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
                 admitted_only=get(session_contract,"phase_branch_version",0) in (1,2),
@@ -1175,7 +1183,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             information_routing,information_order=information_routing ? information_order[] : nothing,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
-            program=false,program_offers,goal_offers,continuing_contact,open_questions,repair_offers,
+            program=false,program_offers,goal_offers,continuing_contact,open_questions=search_questions,repair_offers,
             conditional=!isnothing(goal_cursor) || !isnothing(base.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
@@ -2310,6 +2318,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             isnothing(prediction) || union!(prediction.payload["event_reads"],methods.reads)
         end
         if step_review
+            if search_enabled && !isnothing(generated_record)
+                decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts)
+            end
             route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
                 generated,generated_record,arbitration,contracts,obs,remaining;
                 reads=GeneratedReads.source_ids(discovery),book=generated_routes,needs,

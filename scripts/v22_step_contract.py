@@ -18,6 +18,36 @@ COMPONENTS = {SRC+"StepReview.jl": b'function authorize(',
               SRC+"GeneratedObjects.jl": b'function permissions(',
               "scripts/v22_generated_objects.py": b'class GeneratedObjectAudit:',
               "scripts/v22_reader_semantics.py": b'class ReaderSemantics:'}
+EXPERIMENTS = {RUN: b'"search_experiment_version"=>(frozen ? 0 : 1)',
+               SRC+"ExperimentSearch.jl": b'function before_use(',
+               SRC+"ExperimentPayment.jl": b'function receipt!(',
+               SRC+"OnlineDriver.jl": b'ExperimentSearch.prepare(',
+               SRC+"OnlineSession.jl": b'ExperimentSearch.pay!(',
+               SRC+"StepReview.jl": b'experiment=signature(record,"search_experiment")',
+               "scripts/v22_search_experiments.py": b'class ExperimentReview:'}
+
+
+@lru_cache(maxsize=32)
+def experiments_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    files = snapshot(commit, EXPERIMENTS)
+    present = [term in files.get(k, b"") for k, term in EXPERIMENTS.items()]
+    require(not any(present) or all(present), "incomplete experimental producer")
+    return all(present)
+
+
+def experiment_declaration(commit, record, frozen=False):
+    from scripts.v22_search_experiments import MODES
+    if not experiments_supplied(commit):
+        require("search_experiment_version" not in record and "search_experiment_mode" not in record,
+                "unsolicited search experiment")
+        return None
+    mode = record.get("search_experiment_mode")
+    version = record.get("search_experiment_version")
+    require(type(version) is int and version == int(not frozen)
+            and (mode == "disabled" if frozen else mode in MODES)
+            and (frozen or mode == record.get("unified_search_mode", mode)), "changed experimental search permission")
+    return None if frozen else mode
 
 
 def from_files(files):
@@ -42,7 +72,7 @@ def declaration(commit, record, frozen=False):
         require("step_review_version" not in record, "unsolicited step protocol")
 
 
-def configure(ledger, commit):
+def configure(ledger, commit, *, session=None, build=None):
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
         from scripts.v22_generated_objects import GeneratedObjectAudit
@@ -50,12 +80,22 @@ def configure(ledger, commit):
         require(ledger.method_protocol == 8, "wrong method protocol for reviewed step")
         ledger.generated_reads.semantics = ReaderSemantics()
         ledger.objects = GeneratedObjectAudit()
+    if session is not None:
+        mode = experiment_declaration(commit, session, session["frozen"])
+        if mode is not None:
+            from scripts.v22_search_experiments import ExperimentReview
+            require(ledger.step_review and build, "experiment without reviewed build")
+            ledger.route_review.experiments = ExperimentReview(mode, build)
 
 
-def verify(enabled, event, decision, check, prior, ordinal, previous):
+def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):
     if enabled is None:
         return None
     for section in (decision, check):
+        require(("search_experiment_version" in section) == experiments and
+                (not experiments or enabled and type(section["search_experiment_version"]) is int and
+                 section["search_experiment_version"] == 1), "missing or unsolicited experimental protocol")
+        require(experiments or "search_experiment" not in section, "unauthorized experiment")
         require(("step_review" in section) == enabled and ("step_review_version" in section) == enabled,
                 "missing or unsolicited step review")
         if enabled:
@@ -71,6 +111,10 @@ def verify(enabled, event, decision, check, prior, ordinal, previous):
     command = list(action(event["action"]))
     isolated = "isolated_probe" in decision
     read = not isolated and 1 <= command[0] <= 6
+    require(("experiment" in order) == experiments and
+            ("search_experiment" in decision) == ("search_experiment" in check) == (experiments and read) and
+            (not experiments or order["experiment"] == (decision["search_experiment"]["seal"] if read else None)),
+            "incomplete or unbound experimental record")
     scope = dict(before=event["before_ref"], sequence=event["sequence"], command=command,
                  isolated=isolated, methods=not isolated, read=read, route=read, extent=list(frame.shape),
                  image=sha256(frame.tobytes(order="F")).hexdigest())

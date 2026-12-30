@@ -165,9 +165,10 @@ class ValueReview:
 
         def record(start, sites, hits, net):
             diff = exposure(frame, frames, sites)
+            violations = start["violations"] + (len(receipt["damage"]) if start["kind"] == "prepare" else 0)
             result = {key: start[key] for key in ("kind", "command", "scope", "context", "before", "opened", "members")}
-            result.update(event=event, complete=hits == len(sites), hits=hits, net=net,
-                          progress=receipt["progress"]+start["progress"], violations=start["violations"],
+            result.update(event=event, complete=hits == len(sites) and violations == 0, hits=hits, net=net,
+                          progress=receipt["progress"]+start["progress"], violations=violations,
                           actions=1+int(start["kind"] == "prepare"), delay=self.ordinal-start["ordinal"],
                           displaced=start["displaced"]+int(start["kind"] == "prepare" and issue["changed"]),
                           **{k: start[k]+v for k, v in diff.items()})

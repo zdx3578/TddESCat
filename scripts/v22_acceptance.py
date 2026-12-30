@@ -153,6 +153,8 @@ class Context:
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             launch["fibre_invention_version"] = 1
             launch["step_review_version"] = 1
+            launch["search_experiment_version"] = 1
+            launch["search_experiment_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
             launch["phase_region_version"] = 1
             launch["phase_projection_version"] = 1
             launch["phase_availability_version"] = 1

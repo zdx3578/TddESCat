@@ -145,6 +145,7 @@ function resume_session(config,public_dir)
         !haskey(session,"step_review_version") ||
             session["step_review_version"]===(session["frozen"] ? 0 : 1) ||
             error("Changed step review protocol")
+        TddESCat.ExperimentSearch.session(session,session["frozen"];expected=TddESCat.configured_search_mode())
         !haskey(session,"fibre_invention_version") ||
             session["fibre_invention_version"]===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different method generator")
@@ -303,6 +304,8 @@ function capture_ready(config,public_dir,collect_only,native)
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
                 "fibre_invention_version"=>(frozen ? 0 : 1),
                 "step_review_version"=>(frozen ? 0 : 1),
+                "search_experiment_version"=>(frozen ? 0 : 1),
+                "search_experiment_mode"=>(frozen ? "disabled" : string(TddESCat.configured_search_mode())),
                 "controller_tasks_version"=>(frozen ? 0 : 2),
                 "window_carry_version"=>(frozen ? 0 : 3),
                 "self_forecast_version"=>(frozen ? 0 : TddESCat.SELF_FORECAST_VERSION),

@@ -12,6 +12,11 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 def supplier(p):
     if p.get("source") == "operational":
         return "operational"
+    if "search_probe" in p:
+        require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_search_experiment"
+                and p.get("control") is False and "generated_probe" not in p,
+                "relabelled an experimental binding")
+        return "search_experiment"
     if "generated_probe" in p:
         require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_generated_route"
                 and p.get("control") is False, "relabelled a generated route")
@@ -178,7 +183,8 @@ def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     candidates = arb["candidates"]
     offers = [p for p in candidates if p["ready"]]
     require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
-    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (("phase_relation",) if phase else ()) + ("operational", "generated_route")
+    sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (
+        ("phase_relation",) if phase else ()) + ("operational", "generated_route", "search_experiment")
     exposed = {supplier(p) for p in offers}
     names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")

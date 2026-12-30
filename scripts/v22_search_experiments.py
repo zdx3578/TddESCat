@@ -1,0 +1,344 @@
+"""Reconstruct prospective typed relations from issued commands and public frames."""
+from collections import Counter, defaultdict
+from hashlib import sha256
+
+import numpy as np
+
+from scripts.v22_generated_reads import Prefix, points
+from scripts.v22_operational import action, digest, legal, require
+
+MODES = ("full", "shadow", "no_discovery", "no_retention", "no_opportunity", "no_failure")
+
+
+def representatives(samples, frame, commands):
+    known = {tuple(s.command) for s in samples}
+    groups = {}
+    for c in map(tuple, commands):
+        a, x, y = c
+        if a not in range(1, 7):
+            continue
+        require(legal(c, frame, [a]), "incomplete search command")
+        key = c if c in known else (a, -2, int(frame[y, x]) if a == 6 else -1)
+        groups.setdefault(key, c)
+    return list(groups.values())
+
+
+def discover(samples, frame, commands, history, mode, remaining, offer, *, projections=None, available=True):
+    """A forward interpreter. The learning process uses the reverse input index instead."""
+    from scripts.v22_generated_routes import frozen_effects
+
+    require(mode in MODES and type(remaining) is int and remaining > 0, "invalid search permission")
+    active = representatives(samples, frame, commands)
+    prefix = Prefix(samples, frame, None)
+    blocks = list(prefix.groups())
+    width = frame.shape[1]
+    counters = dict(commands=len(active), blocks=len(blocks), attempted=0, matched=0,
+                    failures=0, opportunities=0, masked=0, aliases=0, waiting=0)
+    waiting = winner = best = None
+    known = {tuple(s.command) for s in samples}
+    supplied, evidence = {}, defaultdict(list)
+    projections = {} if projections is None else projections
+    for i, s in enumerate(samples):
+        evidence[s.command[0]].append(i)
+    by_button = defaultdict(list)
+    for c in active:
+        by_button[c[0]].append(c)
+    fixed = np.asarray([sites[0]-1 for sites, _ in blocks], dtype=np.int64)
+    matches = {}
+
+    def reference(c, k, default):
+        key = c if c in known else None
+        if key not in supplied:
+            if c not in projections:
+                projections[c] = frozen_effects(samples, frame, list(c), prefix=prefix)
+            supplied[key] = {e["members"][0][1] * width + e["members"][0][0] + 1: e["value"]
+                             for e in projections[c].values() if e["phase"] == 0}
+        return supplied[key].get(k, default)
+
+    def value(image, c, port):
+        return int(image[port-1 if port else c[2] * width + c[1]])
+
+    for sites, _ in blocks:
+        if remaining <= 1 or not available:
+            break
+        k = sites[0]
+        prior = int(prefix.current[k-1])
+        require(all(prefix.current[j-1] == prior for j in sites), "split observable role")
+        for button, options in by_button.items():
+            rows = [samples[i] for i in evidence[button] if samples[i].prior[k-1] == prior]
+            if not any(k in s.edits for s in rows):
+                continue
+            sources = [s.event for s in rows]
+            answers = [int(s.windows[-1][k-1]) for s in rows]
+            other = next((s for s, v in zip(sources, answers) if v != answers[0]), None)
+            conflict = [sources[0], other] if other else []
+            problem = digest([samples[0].before, button, sites, prior, 0])
+            counters["attempted"] += 1
+            # Evaluate the fixed and projected addresses on the original
+            # input at each step. Never use the response as an address.
+            ports = None
+            for s, answer in zip(rows, answers):
+                key = s.event, answer
+                if key not in matches:
+                    alternatives = set((1+fixed[s.prior[fixed] == answer]).tolist())
+                    if button == 6 and value(s.prior, s.command, 0) == answer:
+                        alternatives.add(0)
+                    matches[key] = alternatives
+                ports = matches[key].copy() if ports is None else ports.intersection(matches[key])
+                if not ports:
+                    break
+            if not ports:
+                counters["waiting"] += 1
+                if conflict:
+                    counters["failures"] += 1
+                    if waiting is None:
+                        waiting = dict(problem=problem, conflict=conflict, reason="no_matching_input",
+                                       wake="new_projection_or_role_split")
+                continue
+            counters["matched"] += 1
+            ports = sorted(ports)
+            fallback = ports[0]
+            old = None if mode == "no_retention" else history.get(problem)
+            accepted = bool(old and old["status"] == "retained" and old["port"] in ports and old["event"] in sources)
+            if accepted:
+                ports.remove(old["port"])
+                ports.insert(0, old["port"])
+            for c in options:
+                readings = {}
+                for p in ports:
+                    readings.setdefault(value(prefix.current, c, p), p)
+                baseline = reference(c, k, prior)
+                if list(readings) == [baseline]:
+                    continue
+                trigger = "failure" if conflict else "opportunity"
+                counters["failures" if conflict else "opportunities"] += 1
+                if mode in ("no_discovery", "no_"+trigger):
+                    counters["masked"] += 1
+                    continue
+                if (offer and offer["kind"] == "experiment" and offer["command"] == list(c)
+                        and offer["effect"]["phase"] == 0 and offer["effect"]["members"] == points(width, sites)
+                        and set(readings).issubset(offer["trial"]["answers"])):
+                    counters["aliases"] += 1
+                    continue
+                rank = (bool(old), bool(conflict), len(sites), len(readings))
+                if best is not None and rank <= best:
+                    continue
+                best = rank
+                winner = dict(problem=problem, trigger=trigger, conflict=conflict,
+                              command=list(c), prior=prior, sites=sites, phase=0, sources=sources,
+                              answers=answers, ports=list(readings.values()), values=list(readings), reference=baseline,
+                              path="reuse" if accepted else "reproof" if old else "new", previous=old,
+                              fallback=value(prefix.current, c, fallback) if old else None)
+    if winner:
+        n = len(winner["ports"])
+        # Historical input coordinates can coincide even when their new
+        # readings differ. The learner shares the corresponding operation
+        # on the training prefix and expands both paths at the live call.
+        used = set(winner["sources"])
+        clicks = [s.command[1]+s.command[2]*width+1 for s in samples if s.event in used]
+        nodes = len({tuple(clicks if p == 0 else [p]*len(clicks)) for p in winner["ports"]})
+        verified = dict(nodes=nodes, executions=len(winner["sources"])*(1+n+nodes),
+                        distinct=len(set(winner["values"] + [winner["reference"]])), weighted=False,
+                        complete=True, operations=["at"], projection="click" if 0 in winner["ports"] else None)
+        winner = dict(winner, verification=verified, binding=digest([samples[-1].event, winner, verified]))
+    status = ("deadline" if remaining <= 1 else "withdrawn" if not available else
+              ("shadow" if mode == "shadow" else "proposal") if winner else "waiting" if waiting else "no_opportunity")
+    return dict(status=status, counts=counters, unresolved=waiting, choice=winner)
+
+
+# The observer knows the admitted interpreter signatures. A change requires
+# an updated independent interpreter, never an optimistic fallback.
+CATALOG = digest([1, [["at", ["image", "site"], "colour", "inside", False],
+                       ["click", ["command"], "site", "parameterized", False]]])
+
+
+def probe_for(before, choice):
+    identity = ["search_experiment", choice["problem"], choice["command"]]
+    return dict(before=before, question=digest(["effect_discrimination", identity]),
+                command=choice["command"], problem=choice["problem"], binding=choice["binding"])
+
+
+def verify_service(decision, contract, event, check):
+    order, response = decision["search_experiment"], check["search_experiment"]
+    probe = probe_for(event["before_ref"], order["choice"])
+    require(order["status"] == "proposal" and order["served"] is True and order["ranked"] is True
+            and order["authority"] is False and response["served"] is True
+            and contract["source"] == "effect_discrimination" and contract["reason"] == "test_search_experiment"
+            and contract["subject"] == [probe["problem"]] and contract["queries"] == []
+            and contract["before_ref"] == order["before"] == response["before"] == event["before_ref"]
+            and contract["question"] == response["question"] == order["question"] == probe["question"]
+            and contract["search_probe"] == probe and order["seal"] == response["seal"]
+            and contract["action"] == decision["action"] == event["action"]
+            and list(action(event["action"])) == order["selected"] == response["selected"] == probe["command"]
+            and response["event"] == event["event_id"], "unbound search service")
+    return (("resolved", "search_measured") if response["status"] in ("supported", "refuted")
+            else ("pending", "search_unread"))
+
+
+def admission(arb, plan, selected):
+    offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
+    trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
+    require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
+    question = without = None
+    ranked = served = changed = changed_question = False
+    if offers:
+        probe = probe_for(plan["before"], plan["choice"])
+        question = probe["question"]
+        i, proposal = offers[0]
+        trial = trials[0]
+        other = trial["replay"]["choice"]
+        without = list(action(other["action"]))
+        changed = selected != without
+        changed_question = arb["choice"]["question"] != other["question"]
+        ranked = question in arb["ranking_ready"]
+        served = question in arb["served"]
+        require(trial["removed"] == [i] and trial["changed_command"] is changed
+                and trial["changed_question"] is changed_question
+                and proposal["source"] == "effect_discrimination" and proposal["reason"] == "test_search_experiment"
+                and proposal["subject"] == [probe["problem"]] and proposal["control"] is False
+                and proposal["ready"] is True and proposal["question"] == question and proposal["search_probe"] == probe
+                and list(action(proposal["action"])) == probe["command"]
+                and (not served or ranked and selected == probe["command"]), "altered binding removal")
+    body = dict(plan, selected=selected, question=question, ranked=ranked, served=served, without=without,
+                changed=changed, changed_question=changed_question, authority=False)
+    return dict(body, seal=digest(body))
+
+
+def measure(order, event, boundary, data, groups):
+    status = "unknown" if order["served"] else "not_issued"
+    actual, errors = [], []
+    reference = net = feedback = separation = withdrawn = retained = None
+    if order["served"] and boundary == "continuous":
+        choice = order["choice"]
+        group = groups.get(event)
+        missing = group is None or None in order["origins"]
+        overlap = group is not None and any(groups.get(r) == group for r in order["reads"])
+        separation = "overlap" if overlap else "unknown" if missing else "separate"
+        image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel()
+        actual = [int(image[k-1]) for k in choice["sites"]]
+        errors = [sum(c != v for c in actual) for v in choice["values"]]
+        reference = sum(c != choice["reference"] for c in actual)
+        if separation == "separate":
+            net = reference-errors[0]
+            if choice["fallback"] is not None:
+                feedback = sum(c != choice["fallback"] for c in actual)-errors[0]
+            status = "refuted" if errors[0] else "supported"
+            if errors[0]:
+                withdrawn = choice["binding"]
+            retained = next((p for p, e in zip(choice["ports"], errors) if not e), None)
+    return dict(version=1, event=event, before=order["before"], seal=order["seal"], served=order["served"],
+                selected=order["selected"], question=order["question"], status=status, boundary=boundary,
+                separation=separation, actual=actual, errors=errors, reference=reference, net=net,
+                feedback=feedback, withdrawn=withdrawn, retained=retained)
+
+
+class ExperimentReview:
+    """Keep only independently measured prior events across consecutive decision points."""
+
+    def __init__(self, mode, build):
+        self.mode, self.build = mode, build
+        self.groups = {}
+        self.reset()
+
+    def reset(self):
+        self.last = None
+        self.history = {}
+
+    def observe(self, event, decision, prior, data):
+        from tests.bench.check_effect_confirmation import changed
+
+        received = event["event_id"]
+        require(received not in self.groups, "duplicate experimental occurrence")
+        repeat = decision.get("repeat_confirmation")
+        controlled = (decision.get("effect_comparison") or {}).get("stage") == "one_condition"
+        eligible = event["action"]["id"] not in (0, 7) and (
+            changed(prior, data) or data.get("full_reset") or controlled)
+        self.groups[received] = repeat["group"] if repeat else received if eligible else None
+
+    def verify(self, event, decision, check, prior, data, boundary, samples, projections):
+        before, received = event["before_ref"], event["event_id"]
+        require(self.last in (None, before) and received not in self.groups and received != before
+                and event["completion"] == "confirmed" and event["action"] == decision["action"],
+                "discontinuous experimental event")
+        frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
+        menu = sorted(set(prior["available_actions"]))
+        arb = decision["task_arbitration"]
+        commands = [action(c["action"]) for c in decision["candidates"] if c["action"]["id"] in menu]
+        selected = list(action(event["action"]))
+        remaining = decision["step_review"]["route"]["remaining"]
+        require(remaining == arb.get("remaining_actions", remaining), "changed experiment budget")
+        route = decision["generated_route"]
+        explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
+                            projections=projections, available=route["rebind"] != {"status": "withdrawn"})
+        choice = explored["choice"]
+        anchor = samples[0].before if samples else before
+        reads = [anchor] + [s.event for s in samples]
+        origins = [self.groups.get(s) for s in choice["sources"]] if choice else []
+        protection = dict(remaining=remaining, image=digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()]))
+        plan = dict(version=1, before=before, anchor=anchor, build=self.build, catalog=CATALOG, mode=self.mode, menu=menu,
+                    protection=protection, reads=reads, origins=origins, **explored)
+        order = admission(arb, plan, selected)
+        require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
+                and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
+        # The response enters only after the complete contract has been reproduced.
+        self.observe(event, decision, prior, data)
+        result = measure(order, received, boundary, data, self.groups)
+        require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
+        self.last = received
+        assessed = result["status"] in ("supported", "refuted")
+        if assessed and self.mode != "no_retention":
+            self.history[choice["problem"]] = dict(event=received, binding=choice["binding"], port=result["retained"],
+                                                    status="retained" if result["retained"] is not None else "restricted",
+                                                    retired=result["withdrawn"])
+        return dict(event=received, before=before, mode=self.mode, status=plan["status"],
+                    counts=plan["counts"], trigger=choice and choice["trigger"], path=choice and choice["path"],
+                    problem=choice and choice["problem"], binding=choice and choice["binding"],
+                    previous=choice and choice["previous"], implementations=0 if not choice else len(choice["ports"]),
+                    executed=0 if not choice else choice["verification"]["executions"], selected=selected,
+                    offered=choice and choice["command"], without=order["without"], changed=order["changed"],
+                    changed_question=order["changed_question"], ranked=order["ranked"], served=order["served"],
+                    result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
+                    boundary=boundary, withdrawn=result["withdrawn"], retained=result["retained"])
+
+
+def summary(rows):
+    """Occurrences and comparisons have different denominators. Keep negative deltas."""
+    counts = Counter()
+    for row in rows:
+        trial = row.get("search_experiment")
+        if trial is None:
+            counts["out_of_scope"] += 1
+            continue
+        counts["reviewed"] += 1
+        counts["state_"+trial["status"]] += 1
+        counts["program_executions"] += trial["executed"]
+        counts["implementations"] += trial["implementations"]
+        counts["roles"] += trial["counts"]["attempted"]
+        counts["missing"] += trial["counts"]["waiting"]
+        for field in ("failures", "opportunities", "aliases", "masked"):
+            counts[field] += trial["counts"][field]
+        if not trial["binding"]:
+            continue
+        for use in ("all", trial["trigger"]):
+            prefix = use+"_"
+            counts[prefix+"verified"] += 1
+            for key in ("ranked", "served", "changed", "changed_question"):
+                counts[prefix+key] += int(trial[key])
+            counts[prefix+"proposed"] += int(trial["status"] == "proposal")
+            counts[prefix+trial["result"]] += 1
+            counts[prefix+"withdrawn"] += int(trial["withdrawn"] is not None)
+            counts[prefix+"applied_"+trial["path"]] += int(trial["served"])
+            if trial["net"] is not None:
+                counts[prefix+"independent"] += 1
+                counts[prefix+"net_member_hits"] += trial["net"]
+            if trial["feedback"] is not None:
+                counts[prefix+"feedback_compared"] += 1
+                counts[prefix+"feedback_member_hits"] += trial["feedback"]
+    return dict(counts)
+
+
+def totals(rows):
+    counts = Counter()
+    for row in rows:
+        counts.update(row)
+    return dict(counts)

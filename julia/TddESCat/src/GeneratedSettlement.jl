@@ -151,6 +151,12 @@ function settle!(book,order,before,resulting)
                 end
             else
                 union!(target,p.effect.members)
+                if p.kind=="continue"
+                    for (i,f) in pairs(frames),(x,y,v) in get(p.plan,:protected,())
+                        actual_value=at(f,x,y)
+                        v==actual_value || push!(damage,(i,x,y,v,actual_value))
+                    end
+                end
             end
             outside=count(edit->edit[1:2] ∉ target,A.edits(source,last_frame))
         end
@@ -178,7 +184,8 @@ function settle!(book,order,before,resulting)
             end
         elseif p.kind=="continue"
             opened==p.opened==order.before || error("Continuation outlived its antecedent")
-            status=boundary ? "boundary" : any(c->c.id==p.effect.id && c.matched===true,checks) ?
+            status=boundary ? "boundary" : !isempty(damage) ? "violated" :
+                any(c->c.id==p.effect.id && c.matched===true,checks) ?
                 "executed" : "refuted"
             if status=="executed"
                 finish!(book,live,order,checks,event)
