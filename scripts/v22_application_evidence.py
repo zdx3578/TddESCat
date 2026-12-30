@@ -4,6 +4,7 @@ from collections import Counter
 import numpy as np
 
 from scripts.v22_operational import digest, require
+from scripts import v22_experiment_challenges as experiments
 from scripts.v22_step_readings import endpoint
 
 PEERS = ("original", "unchanged", "latest", "domain_last", "final")
@@ -45,6 +46,51 @@ def compare(result, label, current, base):
     result[prefix+"improved"] += int(current == 0 and base > 0)
     result[prefix+"regressed"] += int(current > 0 and base == 0)
     result[prefix+"positions"] += base-current
+
+
+def challenge_counts(counts, row, paid, mode):
+    trial = row["challenge"]
+    observation = paid["challenge"]
+    labels, separation = paid["actual"], paid["application"]["separation"]
+    expected = experiments.measure(trial, labels, separation, mode)
+    if paid["application"].get("status") == "withdrawn" and expected:
+        expected.update(verdict="withdrawn", survivor=None, broken=None)
+    require(observation == expected, "changed comparison receipt")
+    if paid["application"].get("status") not in ("withdrawn", "refuted") and mode not in (
+            "no_retention", "no_discovery", "shadow"):
+        counts["application_precautionary_restrictions"] += sum(
+            u["state"] == "usable" and any(y != u["value"] for y in labels)
+            for u in row["application"].get("probes", ()))
+    if not trial:
+        return
+    counts["application_challenge_"+trial["status"]] += 1
+    if trial["status"] == "incomplete":
+        return
+    current = trial["cases"][0]
+    values = current["values"]
+    pairs = len(values)*(len(values)-1)//2
+    require(trial["control"] is False and values == sorted(set(values)) and pairs == trial["pairs"] and
+            not current["rows"] and not current["hidden"] and
+            len(trial["programs"]) == len(current["routes"]) == len(values), "changed experimental scope")
+    for y, entry, path in zip(values, trial["programs"], current["routes"], strict=True):
+        program, support = entry["program"], entry["support"]
+        require(program["body"]["values"] == [y] and program["body"]["restricted"] is True
+                and path["row"] in support and program["input"] == path["inputs"] and
+                len(path["deletions"]) == len(path["inputs"]), "unbound competing program")
+    counts["application_challenge_pairs"] += pairs
+    counts["application_challenge_cases"] += len(trial["cases"])
+    counts["application_challenge_new_values"] += len(trial["addition"])
+    counts["application_challenge_verdict_"+observation["verdict"]] += 1
+    if observation["broken"] is not None:
+        counts["application_challenge_broken"] += observation["broken"]
+        if observation["survivor"] and values[observation["survivor"]-1] in trial["addition"]:
+            counts["application_challenge_new_survived"] += 1
+    use = row["application"]["use"]
+    if use:
+        counts["application_challenge_other_answers"] += int(len(values) > 1)
+        for test in trial["tests"]:
+            if use["value"] not in trial["cases"][test["case"]-1]["values"]:
+                counts["application_challenge_lost_"+test["kind"]] += 1
 
 
 def application_counts(trial):
@@ -94,6 +140,8 @@ def application_counts(trial):
             outcome["application_program_"+kind] += 1
             outcome["application_used_members"] += len(sites)
             outcome["application_explicit"] += int(p["explicit"])
+        if "challenge" in p:
+            challenge_counts(outcome, p, r, trial["mode"])
         if not labels:
             require(b["misses"] is None and b["cold"] is None and r["errors"] is None, "outcome across reset")
             continue

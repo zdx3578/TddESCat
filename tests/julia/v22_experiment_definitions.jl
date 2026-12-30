@@ -8,7 +8,7 @@ const G=T.GeneratedRoutes
 const a=(1,-1,-1)
 const b=(2,-1,-1)
 
-function given(columns,answers,current;arm=a,product=false)
+function given(columns,answers,current;arm=a,product=false,challenge=false)
     d=D.begin!(D.History(),"r0",fill(UInt8(8),1,length(columns)+1))
     function observe(frame,c)
         id="r"*string(length(d.samples)+1)
@@ -26,12 +26,59 @@ function given(columns,answers,current;arm=a,product=false)
     ports=collect(eachindex(columns))
     cache=Dict{Vector{Int},NamedTuple}()
     result=X.discover_definitions(d,arm,ports,[q],cache)
+    if challenge
+        roots=Dict(s.event=>s.event for s in d.samples)
+        p=(;prior=0,reference=1,latest=3,index=1,final=[0],sources=["r2","r4"])
+        app=(;values=[3,4],use=nothing,revisit="r4")
+        function run(scenario=p,a=app,groups=roots,budget=65536)
+            X.competing_images!((;d,groups),ports,q,scenario,a,result,Ref(budget))
+        end
+        return run
+    end
     product || return only(result.definitions)
     request=merge(q,(;cold=(;status="no_match",)))
     only(X.product_definitions!(result,[request],[(;witness=nothing,operands=nothing)]))
 end
 
 function replay()
+    @testset "固定原查询同时撤销同源许可，恢复所有可竞争解释" begin
+        run=given([[1,2],[2,1]],[4,3],[1,1];challenge=true)
+        trial=run()
+        @test trial.origins && !trial.control && trial.raw=="incomparable"
+        @test trial.addition==[3] && trial.pairs==1
+        @test trial.tests[2].kind=="before"
+        @test trial.cases[trial.tests[2].case].values==[4]
+        @test first(trial.cases).values==[3,4]
+        @test [u.program.input for u in trial.programs]==[[2],[1]]
+        @test [u.support for u in trial.programs]==[[2],[1]]
+        @test all(x->x.program.body.restricted,trial.programs)
+        measure(values,separation="separate",mode="full")=
+            X.measure_challenge((;challenge=trial),values,separation,mode)
+        @test measure([4]).survivor==2 && measure([4]).broken==1
+        @test measure([2]).verdict=="neither" && measure([4,3]).verdict=="mixed"
+        @test measure([3],"overlap").verdict=="unknown"
+        @test isnothing(measure([4],"separate","shadow").survivor)
+        @test isnothing(measure(Int[],nothing).broken)
+        p=(;prior=0,reference=1,latest=3,index=1,final=[0],sources=["r2","r4"])
+        app=(;values=[3,4],use=nothing,revisit="r4")
+        @test run(p,app,Dict(),0).status=="incomplete"
+        @test isnothing(run(merge(p,(;final=nothing))))
+        @test isnothing(run(merge(p,(;final=[4]))))
+        borrow=Dict("r$i"=>"r$i" for i in 1:5)
+        borrow["r4"]="r2"
+        registered=run(p,app,borrow)
+        joint=only(t for t in registered.tests if t.kind=="joint")
+        @test registered.cases[joint.case].rows==[1,2]
+        @test isempty(registered.cases[joint.case].values)
+        @test !run(p,app,Dict()).origins
+        @test isempty(run(p,merge(app,(;revisit=nothing))).addition)
+        # A hidden predecessor cannot silently become a bottom marker.
+        data=[(;column=[-1,-1,2,3],current=2,sites=[-2])]
+        query(denied)=X.local_images(data,[2,3,2,4],[3],BitSet(denied),BitSet())
+        @test query(Int[]).values==[2]
+        @test isempty(query([2]).values) && query([2]).rejected==[(3,4)]
+        @test query([2,4]).values==[2] && isempty(only(query([2,4]).routes).inputs)
+    end
     @testset "同令像上联合分解与反例" begin
         old=[2,3,3,4]
         cols=[[0,0,1,1],[0,1,0,1],[0,0,1,1]]

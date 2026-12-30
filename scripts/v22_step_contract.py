@@ -191,6 +191,19 @@ def products_supplied(commit):
     return all(matches)
 
 
+@lru_cache(maxsize=32)
+def challenges_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentComposition.jl": b"challenge=competing_images!(",
+            SRC+"ExperimentChallenges.jl": b"function intervention_plans(",
+            "scripts/v22_experiment_challenges.py": b"def interventions(",
+            "scripts/v22_experiment_composition.py": b"challenge.solve("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial contrastive image contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -250,7 +263,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                extensions=extensions_supplied(commit),
                                                                definitions=definitions_supplied(commit),
                                                                applications=applications_supplied(commit),
-                                                               products=products_supplied(commit))
+                                                               products=products_supplied(commit),
+                                                               challenges=challenges_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

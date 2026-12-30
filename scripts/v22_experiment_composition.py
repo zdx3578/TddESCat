@@ -4,7 +4,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
 from scripts.v22_read_requirements import evaluate, solve
-from scripts import v22_experiment_products as product
+from scripts import v22_experiment_products as product, v22_experiment_challenges as challenge
 
 READ_BUDGET = 65536
 COMMAND_BUDGET = 8 * READ_BUDGET
@@ -46,7 +46,8 @@ def bind(ports, data, old, cold, sources, answers):
     return dict(path="new" if old is None else "reproof", program=cold["program"], value=result[-1])
 
 
-def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None, products=False):
+def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None,
+              products=False, challenges=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -106,6 +107,8 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
                             latest=latest, final=final, previous=old, trial=trial))
     applications, generated = [], []
     available = product.COMMAND_BUDGET
+    contrast_budget = COMMAND_BUDGET
+    require(not challenges or products, "missing intervention input")
     require(not products or (definitions and application_history is not None), "missing product input")
     if definitions:
         for request in requests:
@@ -147,14 +150,20 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
                 body["application"] = consumer.forecast(ports, application_history, pool.mode, command, data,
                                                         request, applications[index-1], body, products=products,
                                                         joint=generated[index-1] if products else None)
+        if challenges:
+            probe = challenge.solve(pool, ports, data, request, applications[index-1], body, contrast_budget)
+            if probe:
+                contrast_budget -= probe["spent"]
+            body["challenge"] = probe
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
                 **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}))
 
 
-def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None, products=False):
+def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None,
+              products=False, challenges=False):
     data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
-                      application_history=application_history, products=products)
+                      application_history=application_history, products=products, challenges=challenges)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")
@@ -204,6 +213,8 @@ def measure(order, event, boundary, image, groups):
                             actual=actual, errors=errors, withdrawn=withdrawn))
         if "application" in p:
             results[-1]["application"] = consumer.measure(p, actual, ancestry, order["mode"])
+        if "challenge" in p:
+            results[-1]["challenge"] = challenge.measure(p["challenge"], actual, ancestry, order["mode"])
     return results
 
 

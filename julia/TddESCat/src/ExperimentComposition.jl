@@ -195,6 +195,7 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         (;witness,operands)
     end
     products=product_definitions!(components,requests,canonical)
+    challenge_budget=Ref(COMMAND_BUDGET)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
     masks=NamedTuple[]
     rows=NamedTuple[]
@@ -217,7 +218,8 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         independent=canonical[p.index]
         application=forecast_definition(pool,c,ports,q,p,components.definitions[p.index],
             independent.witness,independent.operands,components.inputs[q.indices].data,plan.mode,products[p.index])
-        body=(;p...,tests,operand_image,application)
+        challenge=competing_images!(pool,ports,q,p,application,components,challenge_budget)
+        body=(;p...,tests,operand_image,application,challenge)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
@@ -285,7 +287,8 @@ function observed_recipes(order,groups,ref,after,boundary)
             end
         end
         application=measured_application(p,actual,ancestry,order.mode)
-        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application))
+        challenge=measure_challenge(p,actual,ancestry,order.mode)
+        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application,challenge))
     end
     payments
 end
@@ -300,7 +303,9 @@ function permitted_recipes(order,measured,live,invalid,book)
             (isnothing(old) || live_application(old,invalid))
         row=allowed ? r : merge(r,(;status="withdrawn",withdrawn=nothing))
         application=eligible ? r.application : merge(r.application,(;status="withdrawn",withdrawn=nothing))
-        push!(uses,merge(row,(;application)))
+        challenge=isnothing(r.challenge) || eligible ? r.challenge :
+            merge(r.challenge,(;verdict="withdrawn",survivor=nothing,broken=nothing))
+        push!(uses,merge(row,(;application,challenge)))
     end
     uses
 end

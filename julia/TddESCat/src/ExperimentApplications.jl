@@ -217,8 +217,11 @@ function update_applications!(updates,book,order,paid,event)
         application_stamp(old)==a.previous || error("Expired finite receipt")
         m.status=="withdrawn" && continue
         confirmed=m.status in ("supported","refuted")
+        # A concrete contradiction is enough to suspend a program. Even
+        # an overlapping receipt can falsify its table, but it can never
+        # validate a substitute or count as an independent correction.
         retired=String[t.binding for t in a.probes if t.state=="conflict" ||
-                       (t.state=="usable" && m.status=="refuted")]
+                       (t.state=="usable" && any(!=(t.value),r.actual))]
         grants=NamedTuple[]
         if !isnothing(old)
             for g in old.grants

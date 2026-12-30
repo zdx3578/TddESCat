@@ -61,6 +61,74 @@ class SearchExperiments(TestCase):
             self.assertEqual(reach.observe_extensions(order, groups, "e3", after)[0]["verdict"], "split")
         self.assertEqual(reach.observe_extensions(order, groups, "e3", None)[0]["verdict"], "unobserved")
 
+    def test_licence_masks_reopen_competition_and_never_reorder_rows(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        from scripts import v22_experiment_challenges as mask
+        from scripts.v22_application_evidence import challenge_counts
+        answers = [4, 3]
+        port = np.uint8([[1, 2], [2, 1], [1, 1]])
+        samples = [SimpleNamespace(event=f"r{i}", edits={1: 1, 2: 1} if i % 2 else {}) for i in range(1, 6)]
+        pool = SimpleNamespace(samples=samples, groups={s.event: s.event for s in samples})
+        app = dict(values=[3, 4], use=None, revisit="r4")
+        row = dict(prior=0, reference=1, latest=3, final=[0], sources=["r2", "r4"], application=app)
+
+        def solve(budget=65536):
+            return mask.solve(pool, [1, 2], port, dict(indices=[2, 4], answers=answers),
+                              dict(exact=[1, 2]), row, budget)
+
+        test = solve()
+        self.assertEqual(test["addition"], [3])
+        self.assertEqual(test["pairs"], 1)
+        self.assertEqual([r["inputs"] for r in test["cases"][0]["routes"]], [[2], [1]])
+        self.assertEqual(test["cases"][1]["values"], [4])
+        self.assertEqual(solve(test["spent"]-1), dict(status="incomplete", spent=0))
+        self.assertEqual(solve(test["spent"]), test)
+        self.assertIsNone(mask.measure(solve(0), [3], "separate", "full"))
+        issued = dict(row, challenge=test)
+        paid = dict(challenge=mask.measure(test, [3], "separate", "full"), actual=[3],
+                    application=dict(separation="separate"))
+        totals = Counter()
+        challenge_counts(totals, issued, paid, "full")
+        self.assertEqual(totals["application_challenge_broken"], 1)
+        self.assertEqual(totals["application_challenge_new_survived"], 1)
+        rejected = dict(paid, application=dict(separation="separate", status="withdrawn"))
+        with self.assertRaises(ValueError):
+            challenge_counts(totals, issued, rejected, "full")
+        rejected["challenge"] = dict(paid["challenge"], verdict="withdrawn", survivor=None, broken=None)
+        challenge_counts(totals, issued, rejected, "full")
+        self.assertEqual(totals["application_challenge_broken"], 1)
+        paid["challenge"]["survivor"] = 2
+        with self.assertRaises(ValueError):
+            challenge_counts(totals, issued, paid, "full")
+        for mode, visibility in (("shadow", "separate"), ("full", "overlap"), ("full", "unknown")):
+            receipt = mask.measure(test, [4], visibility, mode)
+            self.assertEqual((receipt["survivor"], receipt["broken"], receipt["verdict"]), (None, None, "unknown"))
+        self.assertEqual(mask.measure(test, [5], "separate", "full")["verdict"], "neither")
+        self.assertEqual(mask.measure(test, [3, 4], "separate", "full")["verdict"], "mixed")
+        pool.groups["r4"] = "r2"
+        rolled = solve()
+        case, = [t for t in rolled["tests"] if t["kind"] == "joint"]
+        self.assertEqual(rolled["cases"][case["case"]-1]["values"], [])
+        # The withdrawn root also supplied inputs. A different live
+        # registration can re-establish a port, but not its old output.
+        pool.groups["r4"] = "r1"
+        pool.groups["r3"] = "r1"
+        rolled = solve()
+        world, = [t for t in rolled["tests"] if t["kind"] == "joint"]
+        self.assertFalse(rolled["cases"][world["case"]-1]["hidden"])
+        pool.groups["r5"] = "r1"
+        rolled = solve()
+        world, = [t for t in rolled["tests"] if t["kind"] == "joint"]
+        self.assertEqual(rolled["cases"][world["case"]-1]["hidden"], [1, 2])
+        pool.groups.clear()
+        self.assertFalse(solve()["origins"])
+        self.assertIsNone(mask.measure(solve(), [3], "separate", "full")["survivor"])
+        fields = {-2: [-1, -1, 2, 3, 2]}
+        for denied, expected in (([], [2]), ([2], []), ([2, 4], [2])):
+            result = mask.images(fields, [2, 3, 2, 4], [3], denied, [], True)
+            self.assertEqual(result["values"], expected)
+
     def test_joint_alternatives_against_complete_subsets(self):
         from itertools import product
         from scripts.v22_experiment_products import problem, READ_BUDGET
@@ -135,7 +203,7 @@ class SearchExperiments(TestCase):
             choice = plan["choice"]
             pred = dict(rows=pool.predictions(choice))
             issued = dict(command=list(a), edits=[[1, 1, 0, 0, 1]], expects_empty=i != 1)
-            config = dict(definitions=True, application_history=usage, products=products)
+            config = dict(definitions=True, application_history=usage, products=products, challenges=products)
             body = comp.reproduce(pool, history, choice, pred, issued, **config)
             data = dict(**body, version=1, control=False, cost=dict(elapsed_ns=3, allocated=8, compile_ns=1))
             self.assertEqual(comp.commitment(pool, history, choice, pred, issued, data, **config), data)
@@ -177,6 +245,13 @@ class SearchExperiments(TestCase):
                     self.assertEqual(alt[0]["application"]["status"], "unknown")
             if i == 4:
                 self.assertEqual(paid[0]["application"]["withdrawn"], record["binding"])
+                if products:
+                    restricted = deepcopy(usage)
+                    apps.retain(restricted, order, overlap, event)
+                    last, = restricted.values()
+                    self.assertEqual(overlap[0]["application"]["status"], "unknown")
+                    self.assertEqual((last["status"], last["grants"]), ("restricted", []))
+                    self.assertEqual(last["retired"], app["ancestors"][-1:])
             grid = account.grid(data, issued, initial[None, :], dict(frame=[[actual.tolist()]]), "continuous")
             evidence = dict(issue=data, payments=paid, grid=grid)
             trial = dict(mode="full", selected=list(a), event=event, before=refs[-1], confirmation=event, candidates=[],

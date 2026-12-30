@@ -660,6 +660,12 @@ function finite_consumers()
         @test s.application.status=="supported" && s.application.misses==0
         key=X.application_key(p.problem,arm)
         @test only(x.book.stats[key].grants).binding==p.binding
+        linked=(;d=deepcopy(d),roots=copy(x.roots),book=restore(book),k=T.OnlineKnowledge())
+        linked.roots["e8"]="e4"
+        veto=only(turn(linked,0,3).paid.recursive).application
+        @test veto.status=="unknown" && veto.separation=="overlap" && veto.misses==1
+        @test isempty(linked.book.stats[key].grants)
+        @test linked.book.stats[key].status=="restricted" && linked.book.stats[key].retired==[p.binding]
         normal=merge(x,(;book=restore(book)))
         repeated=turn(normal,0,8)
         current=only(repeated.order.recursive.rows).application

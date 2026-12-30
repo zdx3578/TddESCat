@@ -166,7 +166,8 @@ def retain(history, order, paid, event):
             continue
         confirmed = m["status"] in ("supported", "refuted")
         retired = [u["binding"] for u in a["probes"] if u["state"] == "conflict" or
-                   (u["state"] == "usable" and m["status"] == "refuted")]
+                   (u["state"] == "usable" and (any(y != u["value"] for y in r["actual"])
+                   if "challenge" in p else m["status"] == "refuted"))]
         grants = [g for g in old["grants"] if g["binding"] not in retired and
                   (m["status"] != "supported" or g["binding"] not in a["ancestors"])] if old else []
         if m["status"] == "supported":
