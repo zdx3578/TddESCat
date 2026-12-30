@@ -820,6 +820,7 @@ function exact_relation_join(evaluation,left,right,layout;reads=(),attribute_col
     end
     shared, output, distinct = (layout[key] for key in ("shared","output","distinct"))
     header = joined_columns(left.columns,right.columns,shared,output,distinct)
+    isnothing(INGESTION_JOIN_REUSE[]) || restore_before_layout_change!(evaluation,layout)
     # Direct and nested calls can hold unfiltered inputs from an earlier read.
     # Rebind before estimating work or admitting a cached pair.
     if !isempty(evaluation.withdrawn)
@@ -943,6 +944,8 @@ function materialize_three_join(evaluation,tables,rows,layout,triples,header)
     return RelationTable(header,evaluation.scope,emit_relation_rows(evaluation,results),true,true,true,complete,
         relation_result_role(tables))
 end
+
+include("GuardJoinSettlement.jl")
 
 function prepare_three_join(ledger,evaluation,tables,layout)
     all(t->t.enumerated && t.domain_complete && t.witnesses_complete && !isnothing(t.completion_ref) &&
@@ -2801,6 +2804,15 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
 end
 
 relation_expression_id(e,slots,purpose)=semantic_hash([relation_slot_identity(e),slots,String(purpose),e.cutoff])
+relation_expression_owner(scope,key)=semantic_hash(["relation-expression",scope,key])
+
+function stage_relation_expression!(evaluation,key,table,reads,inputs)
+    scope=scope_identity(evaluation.scope)
+    owner=relation_expression_owner(scope,key)
+    staged = @timed (;table=copy_relation_table(table),reads,receipt=relation_cache_receipt(evaluation,reads,owner))
+    register_relation_consumer!(evaluation,owner,(;kind=:relation_expression,key,scope),table,reads;inputs)
+    return merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+end
 
 function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing,consumer=nothing,count_reads=nothing)
     (;signature,slots,registry,definitions,wire,sort)=compiled
@@ -2832,6 +2844,8 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             return apply(node,parent)
         end
         key = (identity,wire_text(node))
+        screen=GUARD_OPERAND_SCREEN[]
+        isnothing(screen) || requested_guard_intermediate!(screen,evaluation,key)
         previous = get(memo,key,nothing)
         # A materialized value with no matching proof of the requested
         # count inputs must be evaluated again before it can be frozen.
@@ -2887,12 +2901,8 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             isnothing(parent) || merge!(parent,reads)
             return table
         end
-        scope=scope_identity(evaluation.scope)
-        owner=semantic_hash(["relation-expression",scope,key])
-        staged = @timed (;table=copy_relation_table(table),reads,receipt=relation_cache_receipt(evaluation,reads,owner))
-        register_relation_consumer!(evaluation,owner,(;kind=:relation_expression,key,scope),table,reads;inputs)
-        isnothing(parents) || push!(parents,owner)
-        cached=merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+        cached=stage_relation_expression!(evaluation,key,table,reads,inputs)
+        isnothing(parents) || push!(parents,cached.receipt.owner)
         if !isnothing(receipts)
             cached=merge(cached,(count_request=(current_request().ref,count_capture_key()),
                 count_reads=Tuple(unique(receipts[start+1:end]))))
@@ -2907,7 +2917,7 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
                 support=pending.shape.lossy ?
                     count_projection_support(selected.table,pending.shape.project_layout["columns"]) : nothing
                 evaluation.count_workspace[:count_projection]=(;key,tracked.token,parent_method=tracked.method,
-                    count=count.table,selected=selected.table,projected=staged.value.table,
+                    count=count.table,selected=selected.table,projected=cached.table,
                     plan=pending.plan[],applied=pending.applied[],support)
             end
         end
@@ -2979,6 +2989,11 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
         end
         return (;ledger,shape)
     end
+    function realize_guard_join(screen,sparse,reads,inputs,header)
+        shape=sparse.shape
+        tables=map(t->evaluate(t,reads;parents=inputs),(shape.a,shape.b,shape.c))
+        return screen_guard_join!(screen,sparse,tables,header,inputs)
+    end
     function realize_three_join(plan,node,reads,receipts,delivery,parents)
         (;ledger,shape)=plan
         layout=(inner=shape.inner,outer=shape.outer)
@@ -3033,6 +3048,14 @@ function evaluate_prepared_relation(compiled,evaluation,purpose;read_set=nothing
             delivery=operation=="Join" && purpose==:observation && !isnothing(receipts) ?
                 Ref{Union{Nothing,String}}(nothing) : nothing
             if operation=="Join" && read_counts && isnothing(range)
+                screen=GUARD_OPERAND_SCREEN[]
+                if !isnothing(screen) && purpose===:observation && isnothing(receipts) &&
+                        isnothing(consumer) && isnothing(read_set)
+                    sparse=Base.inferencebarrier(guard_operand_plan)(screen,evaluation,compiled,node,identity)
+                    if !isnothing(sparse)
+                        return Base.inferencebarrier(realize_guard_join)(screen,sparse,reads,inputs,header)
+                    end
+                end
                 # Binary joins never need to compile the three-table execution
                 # path. Establish shape and evidence before entering it.
                 plan=eligible_three_join(node)

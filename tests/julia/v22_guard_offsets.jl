@@ -1,6 +1,7 @@
 using TddESCat, Test
 include("v22_guard_clauses.jl")
 include("v21_live_guard_inputs.jl")
+include("v22_guard_join_settlement.jl")
 
 @testset "关系观测跳过联想排序的标签和坐标，保留全部角色、接触和成员" begin
     T=TddESCat

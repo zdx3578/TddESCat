@@ -2624,7 +2624,8 @@ function guard_repair_transfer(wire,signature,library,connectivity,contexts,exam
     return guard_condition_transfer(root,columns,negative,origin)
 end
 
-function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;method_clauses=(),generation=nothing)
+function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port;
+        method_clauses=(),generation=nothing,deferred_joins=nothing)
     positive = findall(e->e.verdict==proven,examples)
     negative = findall(e->e.verdict==disproven,examples)
     domain = first(examples).binding isa CountRelationBinding ? first(examples).binding.instance : nothing
@@ -2637,8 +2638,13 @@ function compose_guard_conditions!(candidates,generated_by,signature,operands,co
         for operand in operands
             operand.domain==domain && operand.connectivity==connectivity || continue
             query = (;term=Call(operand.ref,Slot(0)),operand.sort)
-            answers = [relation_truth(render_term(query.term),operand.signature,ctx,connectivity;
-                library=operand.entries,caller=:operand_screen).verdict for ctx in contexts]
+            program=render_term(query.term)
+            answers=map(contexts) do ctx
+                with_guard_operand(deferred_joins,ctx.context) do
+                    relation_truth(program,operand.signature,ctx,connectivity;
+                        library=operand.entries,caller=:operand_screen).verdict
+                end
+            end
             useful(answers) || continue
             push!(clauses,(;query,answers,operand))
         end
@@ -2893,17 +2899,26 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
     method_clauses=NamedTuple[]
     library=guard_method_terms!(candidates,method_clauses,generated_by,signature,Dict{String,Any}[],methods,contexts,recalled,port,
         method_groups,generation;index,joint_work)
+    # An existing candidate already requires all offered witnesses. In that
+    # case do the ordinary work once, with no speculative reconstruction.
+    deferred_joins=isempty(operands) || !isempty(candidates) ? nothing : DeferredGuardJoin[]
     if !isempty(operands) || !isempty(method_clauses)
-        combined=compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;method_clauses,generation)
+        combined=with_guard_operand(deferred_joins,nothing) do
+            compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port;
+                method_clauses,generation,deferred_joins)
+        end
         library=unique(e->e["stable_id"],[library;combined])
     end
     if directional && !count_subject && !published_only && isempty(candidates)
-        discover_entry_guards!(test_candidate,contexts,recalled)
+        with_guard_operand(deferred_joins,nothing) do
+            discover_entry_guards!(test_candidate,contexts,recalled)
+        end
     end
     if isempty(candidates)
         record_unpublished_guard!(generation,recalled)
         return nothing
     end
+    isnothing(deferred_joins) || restore_guard_joins!(deferred_joins)
     certificate = Dict("kind"=>"constructed-query",
         "closed_intensions"=>closures,"incidence_views"=>factorizations,
         "recalled_events"=>unique([event.sample.event_id for event in recalled]),
