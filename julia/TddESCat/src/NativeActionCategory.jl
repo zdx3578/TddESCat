@@ -81,6 +81,7 @@ mutable struct Worker
     ledger::Ledger
     counts::Vector{Int}
     elapsed_ns::UInt64
+    inventory::Union{Nothing,NamedTuple}
     scalar_templates::Dict{BigInt,ScalarTemplate}
     role_spans::Dict{Vector{Vector{Vector{Int}}},Vector{Int}}
     generalizations::Dict{Tuple{Int,Int,Vector{Vector{Int}}},Vector{Int}}
@@ -114,7 +115,7 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     end
     started=time_ns()
     return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
-        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,Dict(),Dict(),Dict(),Dict(),Dict())
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,nothing,Dict(),Dict(),Dict(),Dict(),Dict())
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],

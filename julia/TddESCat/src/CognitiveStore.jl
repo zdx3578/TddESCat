@@ -1390,8 +1390,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             elseif T===RelationConstructionBank && length(fields)==12
                 # The generator branch appended method_tasks directly after effect_failures.
                 RelationConstructionBank((unpack(v) for v in fields[1:11])...,
-                    (Dict() for _ in 1:4)...,unpack(fields[12]))
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15)
+                    (Dict() for _ in 1:4)...,unpack(fields[12]),Dict(),Dict())
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7,8,10,11,15,16)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===VisualContinuation && length(fields)==fieldcount(T)-1
                 VisualContinuation((unpack(v) for v in fields)...)
@@ -2117,7 +2117,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
-            for key in ("step_review_version","step_review","generated_objects")
+            for key in ("step_review_version","step_review","generated_objects","unified_search")
                 haskey(record,key)==haskey(ticket.decision_record,key) &&
                     (!haskey(record,key) || compute_digest(record[key])==
                         response_digest(ticket.decision_record[key])) ||
@@ -2365,6 +2365,14 @@ function cognitive_run_protocol(session,frozen)
     factor===0 || (fields=merge(fields,(read_factor_version=factor,)))
     opportunity=read_opportunity_contract(session)
     opportunity===0 || (fields=merge(fields,(read_opportunity_version=opportunity,)))
+    if haskey(session,"unified_search_version") || haskey(session,"unified_search_mode")
+        mode=checked_search_mode(session["unified_search_mode"])
+        session["unified_search_version"]===(frozen ? 0 : UNIFIED_SEARCH_VERSION) &&
+            get(session,"step_review_version",nothing)===(frozen ? 0 : 1) ||
+            error("Incomplete search protocol")
+        fields=merge(fields,(;unified_search_version=session["unified_search_version"],unified_search_mode=String(mode),
+            unified_search_build=session["unified_search_build"]))
+    end
     if haskey(session,"step_review_version")
         step=session["step_review_version"]
         step===(frozen ? 0 : 1) && (frozen || get(session,"fibre_invention_version",0)===1 &&
@@ -2481,6 +2489,9 @@ function checked_recovery_protocol(session,run,frozen)
     expected=cognitive_run_protocol(session,frozen)
     get(run,:step_review_version,nothing)===get(expected,:step_review_version,nothing) ||
         error("Changed step review protocol")
+    for key in (:unified_search_version,:unified_search_mode,:unified_search_build)
+        get(run,key,nothing)==get(expected,key,nothing) || error("Changed search protocol")
+    end
     reviewing=get(expected,:step_review_version,0)===1
     hasproperty(run.state,:step_followup)==reviewing || error("Missing or unsolicited step history")
     reviewing && StepFollowup.verify(run.state.step_followup)

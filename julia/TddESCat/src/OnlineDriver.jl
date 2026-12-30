@@ -397,6 +397,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     adjacent_memory=AdjacentEffects.Memory(;solve=NativeActionCategory.solve)
     discovery=!frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION ?
         GeneratedReads.History() : nothing
+    if !isnothing(TddESCat.SEARCH_HISTORY[])
+        isnothing(discovery) && error("Search without a live consumer")
+        discovery=TddESCat.SEARCH_HISTORY[]
+    end
     position_cache=Ref{Any}(nothing)
     generated_enabled=!isnothing(discovery)
     step_review=get(session_contract,"step_review_version",0)===1
@@ -1749,6 +1753,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !isnothing(reader)
                 decision_record["generated_read_version"]=reader.version
                 decision_record["generated_reads"]=reader
+                if !isnothing(TddESCat.SEARCH_HISTORY[])
+                    decision_record[TddESCat.SEARCH_TICKET]=TddESCat.freeze_search(knowledge,obs,reader,rec.next_sequence)
+                end
                 if step_review
                     decision_record["generated_objects"]=TddESCat.GeneratedObjects.freeze(
                         discovery,knowledge.dependencies,obs,rec.before_ref,reader)

@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("step_review", "generated_objects", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("unified_search", "step_review", "generated_objects", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -1689,6 +1689,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             generated_route=get(check_record,"generated_route",nothing))
     end
     reviewing && StepReview.settle!(state,ticket,check_record,entry,resulting,confirmations.seen)
+    if haskey(decision_record,SEARCH_TICKET)
+        check_record[SEARCH_TICKET]=settle_search!(knowledge,decision_record[SEARCH_TICKET],
+            decision_record["generated_reads"],resulting.observation,event,check_record["generated_reads"].status,paid)
+    end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
@@ -2283,6 +2287,9 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
         if context.step_review
             supplied=haskey(record,"capability") && !isnothing(obs) && hasproperty(context,:knowledge)
             StepReview.authorize(index,ticket,obs,before,action,context.sequence,supplied ? history : nothing)
+            if hasproperty(context,:knowledge)
+                verify_search(context.knowledge,obs,record,context.sequence)
+            end
         else
             StepReview.require_keys(record,("step_review_version","step_review","generated_objects"),false)
         end
@@ -2400,7 +2407,9 @@ function with_session_learning(f,session_contract,frozen;capture=nothing)
         error("Unsupported count producer protocol")
     definition_memo=EffectDefinitionMemo(;plan_version,compare_definitions=pair_version===COUNT_PAIR_VERSION)
     role_memo=!frozen && get(session_contract,"recursive_discovery_version",0)>=6 ? RoleCoverMemory() : nothing
-    return Base.ScopedValues.with(f,OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
+    search=search_protocol(session_contract,frozen)
+    return Base.ScopedValues.with(f,SEARCH_MODE=>search.mode,SEARCH_HISTORY=>search.history,SEARCH_BUILD=>search.build,
+                                  OPERATION_RECEIPTS=>capture,REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head,
                                   JOIN_PAIR_PROTOCOL=>join_pair_protocol(session_contract),
                                   COMPONENT_KEY_PROOFS=>component_key_protocol(session_contract,frozen),
                                   NUMERIC_GUARD_COVER=>(numeric_guard_version==1),

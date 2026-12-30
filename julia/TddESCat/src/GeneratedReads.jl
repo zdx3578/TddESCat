@@ -153,7 +153,7 @@ function refine(blocks,answer)
     sort!(result;by=b->first(b.sites))
 end
 
-function advance!(d,delta::A.ActionFrameDiff)
+function advance!(d,delta::A.ActionFrameDiff;observe=nothing)
     delta.before==d.before && delta.initial==d.frame && !isempty(delta.windows) &&
         delta.boundary==:continuous && !isnothing(delta.endpoint) &&
         delta.event!=d.anchor && all(s->s.event!=delta.event,d.samples) &&
@@ -173,7 +173,7 @@ function advance!(d,delta::A.ActionFrameDiff)
     empty!(d.port_groups)
     empty!(d.gains)
     d.groups=refine(d.groups,writes)
-    d.paths=refine(d.paths,word_ids)
+    d.paths=isnothing(observe) ? refine(d.paths,word_ids) : observe(d,delta,d.groups,words,word_ids)
     push!(d.samples,Sample(delta.before,delta.event,delta.command,d.frame,writes,word_ids,length(delta.windows)))
     d.frame=observed
     d.before=delta.event

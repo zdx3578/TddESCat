@@ -411,6 +411,9 @@ mutable struct RelationConstructionBank
     capability_history::Dict{String,NamedTuple}
     # Proven generators and their pending applications have no enumeration cursor.
     method_tasks::Dict{String,NamedTuple}
+    # Never mix an open use or a continuation with the enumerator queue.
+    search_events::Dict{String,NamedTuple}
+    search_frontiers::Dict{String,NamedTuple}
 end
 RelationConstructionBank()=RelationConstructionBank(ntuple(
     i->fieldtype(RelationConstructionBank,i)(),Val(fieldcount(RelationConstructionBank)))...)
@@ -474,6 +477,11 @@ function construction_release(bank)
             derived=length(f.terms),tested=length(f.tested),accepted=sort!(collect(task.accepted)))
     end
     release=(;cursors,role_problems=sort!(collect(keys(bank.role_problems))))
+    if !isempty(bank.search_events) || !isempty(bank.search_frontiers)
+        search=(;version=UNIFIED_SEARCH_VERSION,observed=length(bank.search_events),
+            pending=sort!([(id,row.seal) for (id,row) in bank.search_frontiers]))
+        release=merge(release,(;search,))
+    end
     if !isempty(bank.effect_images) || !isempty(bank.effect_seeds)
         effects=sort!([(;id=r.image.definition,r.admission) for r in values(bank.effect_images)];by=r->r.id)
         queued=sort!([r.definition for r in values(bank.effect_seeds)])

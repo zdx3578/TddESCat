@@ -59,6 +59,8 @@ def contract_for_launch(launch):
     v = launch.get("fibre_invention_version")
     from scripts.v22_step_contract import declaration
     declaration(launch["commit"], launch)
+    from scripts.v22_unified_search import declaration as search_declaration
+    search_declaration(launch["commit"], launch, launch.get("launch_build", {}).get("source_sha256"))
     require((type(v) is int and v==1) if version==8 else "fibre_invention_version" not in launch,
             "changed method launch declaration")
     return version
@@ -81,9 +83,12 @@ def public_protocol(public,*,pin=None,commit=None,ledger=None):
     session = json.loads(read_public_file(public,"learning/session.json")[0])
     protocol = session_protocol(version,session)
     declaration(producer[0], session, session["frozen"])
+    from scripts import v22_unified_search
+    v22_unified_search.declaration(producer[0], session, producer[1], frozen=session["frozen"])
     if ledger is not None:
         ledger.method_protocol = protocol
         configure(ledger, producer[0])
+        v22_unified_search.configure(ledger, *producer, session)
     return protocol
 
 

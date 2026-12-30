@@ -64,10 +64,10 @@ OriginDerivations(catalog;pricing=nothing)=OriginDerivations(catalog,nothing,not
 # Most receipts have no consumer. Register no catalogue and do no
 # reachability work until a demand actually arrives. Only an overlapping
 # request can depend on a second plan. Its construction is part of selection.
-function origin_program!(service,reuse;passive=false)
+function origin_program!(service,reuse;passive=false,event="source-reader")
     if isnothing(service.base)
         book=isnothing(service.catalog) ? compute_capabilities(;retained=true) : service.catalog
-        base=resolve_capability(book,:source_independence,(:groups,:event,:sources);requirements=ORIGIN_REQUIREMENTS)
+        base=source_search_plan(book,false,event)
         base.ready || error("Source assessment unavailable: $(base.missing)")
         service.catalog=book
         service.base=origin_definition(base)
@@ -75,9 +75,7 @@ function origin_program!(service,reuse;passive=false)
     reuse || return service.base
     if isnothing(service.reuse)
         base=service.base
-        expanded=resolve_capability(base.catalog,base.goal,(base.inputs...,:retained);requirements=ORIGIN_REQUIREMENTS)
-        chosen=rebind_capability(expanded,:origins,:reuse_verified_origins,1)
-        isnothing(chosen) && error("Unproved origin reuse path")
+        chosen=source_search_plan(base.catalog,true,event)
         chosen=origin_definition(chosen)
         # An observational branch may report the precise programme it
         # ran. It must not warm the next real lookup or supply the cache.
@@ -169,7 +167,7 @@ function origin_route_plan(service,retained,event,sources;allow=true,reason_over
             route ? count(iszero,prefix) : length(refs))
     end
     isnothing(reason_override) || (reason=reason_override)
-    plan=origin_program!(service,enabled;passive)
+    plan=origin_program!(service,enabled;passive,event)
     supply=origin_supply(service,plan,event,sources,refs,prefix,enabled)
     return (;refs,prefix,plan,supply,frozen=(;reason,path=enabled ? :reuse : :base,
         raw,verification=1+length(sources)))

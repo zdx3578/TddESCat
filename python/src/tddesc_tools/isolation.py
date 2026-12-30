@@ -94,6 +94,11 @@ def role_environment(runtime, role):
            "XDG_RUNTIME_DIR": f"/run/user/{account['uid']}"}
     if role == "solver":
         env["JULIA_LOAD_PATH"] = "@:@stdlib"
+        if "TDDESCAT_SEARCH_MODE" in os.environ:
+            mode = os.environ["TDDESCAT_SEARCH_MODE"]
+            if mode not in ("full", "shadow", "no_failure", "no_opportunity", "no_discovery", "no_retention"):
+                raise ValueError("Unknown public search comparison group")
+            env["TDDESCAT_SEARCH_MODE"] = mode
         # The default host process uses the same writable cache as prepare_online.jl.
         writable = None if policy.get("mode") == "current_user" else Path(account["home"]) / ".julia"
         env["JULIA_DEPOT_PATH"] = julia_depot_path(runtime, writable)

@@ -1,6 +1,6 @@
 # Do not checkpoint mutable projections. Reconstruct them from the live,
 # contiguous suffix of the original trial vector and rebind every source.
-function refresh!(d,knowledge,obs,before)
+function refresh!(d,knowledge,obs,before;observe=nothing)
     index=knowledge.dependencies
     trials=knowledge.trials
     upper=findlast(t->t.sample.event_id==before,trials)
@@ -33,7 +33,7 @@ function refresh!(d,knowledge,obs,before)
         change=adjacent_from_receipt(t.effects.pattern,action_key(t.action),s.before,s.after)
         delta=A.ActionFrameDiff(change.event,change.before,change.command,:continuous,s.before,
             A.ImageDelta[change.windows...],change.endpoint,collect(t.effects.pattern.public_before.available_actions),(-1,-1))
-        advance!(d,delta)
+        advance!(d,delta;observe=i==stop ? observe : nothing)
     end
     verify_prefix(d,obs,before)
     empty!(d.retired)

@@ -142,6 +142,9 @@ function resume_session(config,public_dir)
             error("Cannot resume a different response operator protocol")
         get(session,"common_action_version",nothing)===(session["frozen"] ? 0 : TddESCat.COMMON_ACTION_VERSION) ||
             error("Cannot resume a different common action protocol")
+        get(session,"unified_search_version",nothing)===(session["frozen"] ? 0 : TddESCat.UNIFIED_SEARCH_VERSION) &&
+            get(session,"unified_search_mode",nothing)==String(TddESCat.configured_search_mode()) ||
+            error("Changed unified search protocol")
         !haskey(session,"step_review_version") ||
             session["step_review_version"]===(session["frozen"] ? 0 : 1) ||
             error("Changed step review protocol")
@@ -241,6 +244,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
     disabled = isnothing(config.learning) || collect_only || get(config.execution,"frozen_evaluation",false)
     native = TddESCat.NativeActionCategory.contract(disabled)
     return TddESCat.NativeActionCategory.with_backend(native;frozen=disabled) do
+        disabled || TddESCat.active_search_inventory()
         capture_ready(config,public_dir,collect_only,native)
     end
 end
@@ -303,6 +307,9 @@ function capture_ready(config,public_dir,collect_only,native)
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
                 "fibre_invention_version"=>(frozen ? 0 : 1),
                 "step_review_version"=>(frozen ? 0 : 1),
+                "unified_search_version"=>(frozen ? 0 : TddESCat.UNIFIED_SEARCH_VERSION),
+                "unified_search_mode"=>String(TddESCat.configured_search_mode()),
+                "unified_search_build"=>TddESCat.read_json(joinpath(public_dir,"supervision.json"))["learning_build"]["source_sha256"],
                 "controller_tasks_version"=>(frozen ? 0 : 2),
                 "window_carry_version"=>(frozen ? 0 : 3),
                 "self_forecast_version"=>(frozen ? 0 : TddESCat.SELF_FORECAST_VERSION),

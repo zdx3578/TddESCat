@@ -53,7 +53,9 @@ class AuthorityAudit:
         self.public = Path(public)
         session = self.read("learning", "session")
         contract = session.get("native_action_category") or {}
-        require(contract.get("protocol") == ACTION_PROTOCOL and contract.get("operations") == ACTION_OPERATIONS and
+        previous = "unified_search_version" not in session and contract.get("protocol") == 23
+        version, operations = (23, ACTION_OPERATIONS[:76]) if previous else (ACTION_PROTOCOL, ACTION_OPERATIONS)
+        require(contract.get("protocol") == version and contract.get("operations") == operations and
                 "authority" in ACTION_OPERATIONS and session.get("frozen") is False,
                 "undeclared native command authority")
         self.previous = None

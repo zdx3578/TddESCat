@@ -12,6 +12,7 @@ from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
 from scripts import v22_step_contract
+from scripts.v22_unified_search import count_chains
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_finite_capabilities import FiniteAudit, finite_window
@@ -344,6 +345,7 @@ class Receipts:
                                                    strict_availability=strict_availability)
         self.finite = FiniteAudit()
         self.route_review = RouteReview()
+        self.unified_search = None
         self.previous = None
         self.generated_methods = MethodReview()
         self.method_protocol = None
@@ -428,6 +430,11 @@ class Receipts:
         discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
         if discovery is not None:
             row["generated_reads"] = discovery
+        if self.unified_search:
+            row["unified_search"] = self.unified_search.verify(event, decision, check, prior,
+                                                                self.generated_reads.samples)
+        elif self.unified_search is False:
+            require(all("unified_search" not in entry for entry in (decision, check)), "unlicensed search")
         capability = self.finite.verify(event, decision, check, prior, data, boundary, self.generated_reads.predictions)
         if capability is not None:
             row["capability"] = capability
@@ -553,7 +560,8 @@ class Receipts:
             discoveries = Counter()
             for r in part:
                 discoveries.update(r.get("generated_reads", {}).get("counts", {}))
-            windows.append(dict(capability=finite_window(part), generated_reads=discoveries, generated_route=route_summary(part),
+            windows.append(dict(**({"unified_search": count_chains(part)} if self.unified_search else {}),
+                                capability=finite_window(part), generated_reads=discoveries, generated_route=route_summary(part),
                                 generated_by_action=route_actions(part), first=first+1, last=first+len(part), tail=len(part)<5,
                                 checked=len(part), statuses=Counter(r["boundary"] for r in part),
                                 reranked=len(forecasts)-len(projections), forecasts=Counter(p["status"] for p in forecasts), projection=measured,
@@ -562,6 +570,7 @@ class Receipts:
                                 biggest_stage=max(phases, key=phases.get) if phases else None,
                                 progress=[part[0]["progress"][0], part[-1]["progress"][1]]))
         return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
+                    **({"unified_search": count_chains(self.rows)} if self.unified_search else {}),
                     generated_methods=sum((Counter(r.get("generated_methods", {})) for r in self.rows), Counter()),
                     last_prefix=self.prefix, protocol=audited["version"], commitments=audited["commitment_sha256"],
                     by_action={k: dict(counts=d, rates=ratios(d), opportunity="available" if d["menus"] else "none")
@@ -607,6 +616,10 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
                       strict_availability=strict_availability)
     ledger.method_protocol = method_protocol
     v22_step_contract.configure(ledger, producer["implementation_commit"])
+    from scripts import v22_unified_search
+    from scripts.v14_public_prefix import read_public_file
+    session = json.loads(read_public_file(public, "learning/session.json")[0])
+    v22_unified_search.configure(ledger, producer["implementation_commit"], producer["solver_source_sha256"], session)
 
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
