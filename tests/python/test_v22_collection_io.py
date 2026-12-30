@@ -259,6 +259,8 @@ class CollectionTests(unittest.TestCase):
         report = read_health(self.root, row, self.seal)
         seal = self.seal
         public = self.captures/game/game/"public"
+        (public/"learning").mkdir(parents=True)
+        (public/"learning/session.json").write_text(json.dumps(dict(frozen=False)))
         summary = dict(row["receipts"], protocol=57)
         module = "scripts.v22_acceptance."
         save_large(self.checks/game/"reflection.json", {})

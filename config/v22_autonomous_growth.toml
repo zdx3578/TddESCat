@@ -1,0 +1,28 @@
+# 研究编排只固定判定与对照边界。求解器不读取本文件。
+schema = 1
+plan = "3d6170258e43ea0b2562cdbd39d9f5aa8814cab0"
+baseline = "6db2f2d96bff9cedf02d610b4d3a06eaead11925"
+profile = "config/v22_public25.toml"
+control_stage = "public50"
+controls = ["no_failure", "no_opportunity", "no_discovery", "no_retention"]
+seed = 220526
+bootstrap_replicates = 10000
+stages = ["regression", "replay", "readers", "derived", "constructions", "refine", "methods", "public50", "intervention", "public300", "transfer"]
+preregister = ["protocol", "standard_chain", "sealed_review", "independent_controls"]
+allowed = ["pinned_native_protocol", "registered_pure_programs", "public_history"]
+external_advice = false
+control_authority = false
+stable_gain_without_repeat = false
+pair_until = "first_command_or_receipt_difference"
+unit = "game"
+primary = "independently_confirmed_local_chains"
+secondary = ["whole_group_correct", "losses_and_abstentions", "measured_cost", "charged_actions"]
+comparators = ["unchanged", "latest_complete_same_command", "original_consumer", "without_new_support"]
+window = 5
+output = ["registration.json", "status.json", "review", "controls"]
+
+[parents]
+constructions = "derived"
+refine = "derived"
+intervention = "public50"
+transfer = "public300"

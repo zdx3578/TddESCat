@@ -63,6 +63,10 @@ def check_case(job, status):
             and file_digest(job["agent"]) == sealed["agent"], "target profile changed while running")
     original = original_case(primary, game, sealed)
     require_original(original, game, sealed["budget"], status)
+    from scripts.v22_unified_search import verify_launch
+    for attempt in original["attempts"]:
+        prefix = "" if attempt["attempt"] == "initial" else attempt["attempt"]
+        verify_launch(primary/game/prefix/"public", sealed)
     public = primary/game/("transport-retry" if original["selected"] == "transport-retry" else "")/"public"
     require(Path(status["public"]).resolve() == public.resolve(), "target attempt substituted")
     return public

@@ -56,6 +56,21 @@ def declaration(commit, record, source, frozen=False):
     return None if frozen else mode
 
 
+def verify_launch(public, seal):
+    """Check the selected session and every earlier charged attempt against the same opening."""
+    from scripts.v14_public_prefix import read_public_file
+    session = json.loads(read_public_file(public, "learning/session.json")[0])
+    keys = ("unified_search_mode", "unified_search_version", "unified_search_build",
+            "search_experiment_mode", "search_experiment_version")
+    for key in keys:
+        require((key in seal) == (key in session) and type(seal.get(key)) is type(session.get(key))
+                and seal.get(key) == session.get(key), "search launch/session mismatch in " + key)
+    if "unified_search_version" in seal:
+        mode = seal.get("unified_search_mode")
+        require(session.get("frozen") is False and mode in MODES and
+                seal.get("search_experiment_mode", mode) == mode, "invalid live search session")
+
+
 @lru_cache(maxsize=4)
 def inventory():
     from scripts.v21_capture_identity import ROOT, action_category_identity

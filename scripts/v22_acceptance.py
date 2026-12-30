@@ -191,8 +191,10 @@ def admission_limit(policy, available, jobs):
     return min(jobs, max(1, (room - (peak - ordinary)) // ordinary))
 
 
-def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
+def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None, collector=None):
     """Recheck RAM before refilling the pool. A slow audit keeps its worker and its original budget."""
+    require(reviewer is None or collector is None, "Ambiguous public worker")
+    worker = reviewer or collector or run_game
     results, pending = [None] * len(work), {}
     index, previous = 0, None
     log = dict(version=1, jobs=jobs, policy=policy, decisions=[], completed=[])
@@ -209,7 +211,7 @@ def dispatch_public(pool, work, jobs, policy, journal, *, reviewer=None):
                     save(journal, log)
                 previous = state
             for i in range(index, index+count):
-                pending[pool.submit(run_game if reviewer is None else reviewer, work[i])] = i
+                pending[pool.submit(worker, work[i])] = i
             index += count
         if not pending:
             # No worker can signal memory returning from another batch.
@@ -238,6 +240,8 @@ def run_game(work):
     reference = None
     if row.get("public"):
         try:
+            from scripts.v22_unified_search import verify_launch
+            verify_launch(Path(row["public"]), seal)
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
             times = v22_review_timing.ReviewTimes()
             detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
@@ -308,9 +312,7 @@ def collection_order(games, responses):
     return [by_game[game] for game in games]
 
 
-def public(context, seal, dispatch_history=None):
-    from scripts.v22_collection_io import CollectionPublication, publish_rows, read_health, referenced
-
+def open_collection(context, seal):
     directory = context.output/"captures"
     report = context.output/"checks"
     directory.mkdir()
@@ -318,13 +320,25 @@ def public(context, seal, dispatch_history=None):
     save(report/"manifest.json", dict(seal, workers=context.jobs))
     save(directory/"collection-start.json", seal)
 
-    work = [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
+    return [(game, directory, report, context.bundle, seal, context.config["solver_protocol"])
             for game in context.games]
+
+
+def public(context, seal, dispatch_history=None):
+    work = open_collection(context, seal)
+    report = context.output/"checks"
     ordered, schedule = launch_schedule(work, dispatch_history)
     if schedule is not None:
         save(report/"schedule.json", schedule)
     with collectors(context.jobs) as pool:
         completed = dispatch_public(pool, ordered, context.jobs, context.config["resources"], report/"dispatch.json")
+    return finish_collection(context, seal, completed)
+
+
+def finish_collection(context, seal, completed):
+    from scripts.v22_collection_io import CollectionPublication, publish_rows, read_health, referenced
+
+    directory, report = context.output/"captures", context.output/"checks"
     rows = collection_order(context.games, completed)
     publish_rows(context.output, rows)
     closing = context.identity()["launch"]
@@ -383,6 +397,8 @@ def public(context, seal, dispatch_history=None):
 
 
 def run(args):
+    require(os.environ.get("TDDESCAT_SEARCH_MODE", "full") == "full",
+            "Keep research controls out of the standard stages")
     context = Context(args)
     output = context.output
     receipt = dict(schema=22, stage=args.stage, started_ns=time_ns(), workers=context.jobs, start=context.start)

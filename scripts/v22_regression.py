@@ -79,6 +79,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_step_recheck.", "test_v22_waiting_prices.",
           "test_v22_fibre_policy.", "test_v22_ranking_attempts.", "test_v22_generated_value.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_search_arms.", "test_v22_search_methods.",
+          "test_v22_autonomous_growth.",
           "test_v22_failed_cases.", "test_v22_waiting_check.", "test_v22_waiting_trials.",
           "test_v22_conditional_prices.", "test_v22_circuit_grouping.",
           "test_v22_conditional_live.", "test_v22_conditional_opening.", "test_v22_conditional_plan.",

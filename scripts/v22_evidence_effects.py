@@ -961,6 +961,8 @@ def verify_attempt(root, row, launch, *, report=None):
                 and access["solver"]["identity"]["uids"][0] == supervisor["solver_uid"]
                 and read(public, "learning/session.json")["native_action_category"] == launch["native_action_category"],
                 "75 supervisor, official source or native session mismatch")
+        from scripts.v22_unified_search import verify_launch
+        verify_launch(public, launch)
         pin = attempt_identity(public, supervisor, game)
         proof = None
         if record["selected"]:

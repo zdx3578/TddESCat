@@ -28,6 +28,8 @@ class ExperimentOrder(TestCase):
             if name in (*review.PUBLIC, "transfer"):
                 fixed = {k: record[k] for k in ("games", "verifier", "agent", "profile", "suite", "build_root")}
                 record["launch"] = dict(**fixed, commit=self.build, launch_build=dict(source_sha256="sha"),
+                                        unified_search_mode="full", unified_search_version=2, unified_search_build="sha",
+                                        search_experiment_mode="full", search_experiment_version=1,
                                         native_action_category=record["backend"], official=self.official,
                                         budget=record["config"]["stages"][name],
                                         budget_source=review.SETTINGS["profile"]+"#stages."+name)
@@ -39,6 +41,16 @@ class ExperimentOrder(TestCase):
         body = json.dumps(record).encode()
         (root/"manifest.json").write_bytes(body)
         (root/"status.json").write_text(json.dumps(dict(status, manifest=sha256(body).hexdigest())))
+
+    def test_resealed_research_group_must_not_be_accepted(self):
+        folder = self.base/"public50"
+        record = json.loads((folder/"manifest.json").read_text())
+        status = json.loads((folder/"status.json").read_text())
+        for case in [dict(record, research={}), dict(record, launch=dict(record["launch"],
+                     unified_search_mode="no_failure", search_experiment_mode="no_failure"))]:
+            self.save(folder, case, status)
+            with self.assertRaisesRegex(ValueError, "research"):
+                review.sequence(self.build, self.parts[:8])
 
     def test_missing_middle_duplicate_and_displaced_time(self):
         self.assertEqual([e["stage"] for e in review.sequence(self.build, self.parts[::-1])], list(review.ORDER))

@@ -64,10 +64,16 @@ def verify_manifest(manifest, build, kind, required, pinned):
             manifest["verifier"]["dirty"] is False and tuple(manifest["backend"]["versions"]) == VERSIONS
             and all(capabilities.digest(manifest[k]) == capabilities.digest(v) for k, v in required.items()),
             "changed build, stage, suite or locked profile")
+    require("research" not in manifest, "research manifest in standard chain")
     collecting = kind in (*PUBLIC, "transfer")
     require(("launch" in manifest) == collecting, "wrong collection protocol")
     if collecting:
         launch = manifest["launch"]
+        from scripts.v22_unified_search import declaration
+        from scripts.v22_step_contract import experiment_declaration
+        require(declaration(build, launch, manifest["source_sha256"]) in (None, "full")
+                and experiment_declaration(build, launch) in (None, "full"),
+                "research comparison in a standard stage")
         require(launch["commit"] == build and launch["launch_build"]["source_sha256"] == manifest["source_sha256"]
                 and all(launch[k] == manifest[k] for k in
                         ("games", "suite", "profile", "verifier", "agent", "build_root")) and
