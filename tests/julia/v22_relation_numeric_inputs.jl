@@ -1,4 +1,41 @@
-using TddESCat, Test
+using TddESCat, Test, Random
+
+@testset "先排除交付结果相同的数值，再逐项核对其余状态、缺测与撤证" begin
+    T=TddESCat
+    f=T.ScalarFrontier()
+    function record(id,x,y,state)
+        haskey(f.rows,id) || push!(f.order,id)
+        f.rows[id]=(;before=x,after=y,state)
+        @test T.numeric_obligations(f)==T.canonical_numeric_obligations(f)
+    end
+    state=(;slots=Dict("a"=>1,"b"=>2),features=Dict("command"=>3))
+    reordered=(;slots=Dict("b"=>2,"a"=>1),features=Dict("command"=>3))
+    record("missing-2",nothing,0,state)
+    record("before",4,9,state)
+    record("missing-1",4,nothing,state)
+    record("after",4,5,reordered)
+    record("duplicate",4,5,state)
+    record("slot",4,6,(;slots=Dict("b"=>1,"a"=>2),state.features))
+    record("command",4,6,(;state.slots,features=Dict("command"=>4)))
+    record("value",5,9,state)
+    @test T.numeric_obligations(f)==(;indistinguishable=[["after","before","duplicate"]],
+        missing=["missing-2","missing-1"])
+    record("before",4,5,state)
+    @test isempty(T.numeric_obligations(f).indistinguishable)
+    record("legacy",4,8,(;state.features,state.slots))
+    @test only(T.numeric_obligations(f).indistinguishable)==["after","before","duplicate","legacy"]
+    record("legacy",4,5,state)
+    state.features["command"]=9
+    @test T.numeric_obligations(f)==T.canonical_numeric_obligations(f)
+    rng=MersenneTwister(417)
+    for i in 1:96
+        x=rand(rng,(nothing,0,1,2,3))
+        y=rand(rng,(nothing,0,1,2,3))
+        record(string(rand(rng,1:40)),x,y,(;slots=Dict("量"=>rand(rng,0:1)),features=Dict("类"=>rand(rng,0:1))))
+    end
+    f.rows["before"]=(;before=4,after=1,state=(;unsupported=0.5))
+    @test_throws ErrorException T.numeric_obligations(f)
+end
 
 @testset "关系提议复用同幅观测的物理读数，行动和历史逐次计算" begin
     T=TddESCat
