@@ -1712,7 +1712,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     if !isnothing(search_experiment)
         check_record["search_experiment"]=ExperimentSearch.pay!(knowledge,state.generated_routes,
-            decision_record["search_experiment"],entry,resulting,confirmations.seen,search_experiment)
+            decision_record["search_experiment"],entry,resulting,confirmations.seen,search_experiment;
+            route=decision_record["generated_route"],generated)
     end
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources

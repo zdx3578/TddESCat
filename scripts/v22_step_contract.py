@@ -142,10 +142,18 @@ def discrimination_supplied(commit):
             SRC+"ExperimentReach.jl": b"verdict=extension_decision(",
             "scripts/v22_experiment_discrimination.py": b"def dominated_by(",
             "scripts/v22_search_experiments.py": b"stamp = contrasts.discriminate("}
-    files = snapshot(commit, tags)
+    revisits = {SRC+"ExperimentPreparations.jl": b"function revisit_preparation(",
+                SRC+"ExperimentSearch.jl": b"selection=revisit_preparation(",
+                SRC+"ExperimentPayment.jl": b"preparation=preparation_failure(",
+                SRC+"OnlineSession.jl": b'route=decision_record["generated_route"],generated)',
+                "scripts/v22_experiment_discrimination.py": b"def revisit_preparation(",
+                "scripts/v22_search_experiments.py": b"stamp = contrasts.revisit_preparation("}
+    files = snapshot(commit, tags.keys() | revisits.keys())
     matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    newer = [tag in files.get(path, b"") for path, tag in revisits.items()]
     require(all(matches) or not any(matches), "partial experiment discrimination contract")
-    return all(matches)
+    require(not any(newer) or all(matches) and all(newer), "partial preparation revisit contract")
+    return 2 if all(newer) else all(matches)
 
 
 def extensions_supplied(commit):

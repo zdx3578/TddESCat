@@ -216,12 +216,12 @@ function measure(order,entry,resulting,groups)
     payment
 end
 
-function pay!(knowledge,book,order,entry,resulting,groups,measured)
+function pay!(knowledge,book,order,entry,resulting,groups,measured;route=nothing,generated=nothing)
     origin=resulting.event["event_id"]
     snap=(;prefix=origin,order.anchor,phase=:after,order.menu,order.protection,
         generation=T.semantic_hash(order.reads),permissions=(;control=false,order.mode),
         order.build,order.catalog)
-    data=(;book,order,entry,resulting,groups,measured)
+    data=(;book,order,entry,resulting,groups,measured,route,generated)
     T.advance_search!(knowledge,snap,ExperimentEvent(:receipt,origin,data))
 end
 
@@ -260,7 +260,9 @@ function receipt!(knowledge,snapshot,event)
     # authority. Preserve what was seen, but confer no price or permission.
     live=event.origin ∉ knowledge.dependencies.invalid && isdisjoint(order.reads,knowledge.dependencies.invalid)
     assessed=measured.status in ("supported","refuted")
-    paid=if assessed && !live
+    # Losing one old consumer cannot cancel independent readers of this command.
+    permitted=live && (!assessed || revisit_live(order,book,knowledge.dependencies.invalid))
+    paid=if assessed && !permitted
         merge(measured,(;status="withdrawn",net=nothing,feedback=nothing,withdrawn=nothing,retained=nothing))
     else
         measured
@@ -280,7 +282,7 @@ function receipt!(knowledge,snapshot,event)
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
-        if live && assessed
+        if permitted && assessed
             p=order.choice
             key=ROLE*p.problem
             get(book.stats,key,nothing)==p.previous || error("Expired experimental feedback")
@@ -307,14 +309,20 @@ function receipt!(knowledge,snapshot,event)
         for (id,item) in updates
             book.stats[id]=item
         end
-        if live && assessed
+        if permitted && assessed
             valid=!isnothing(measured.retained)
             book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
                 status=valid ? "retained" : "restricted",retired=measured.withdrawn)
         end
         if live && !isempty(order.frontier.eligible)
-            book.stats[REACH*event.origin]=(;order.before,event=event.origin,slot=length(order.reads),
-                                           order.seal,order.frontier.eligible)
+            eligibility=(;order.before,event=event.origin,slot=length(order.reads),order.seal,order.frontier.eligible)
+            if order.ranked || order.served
+                eligibility=merge(eligibility,(;reserved=order.question))
+            end
+            preparation=preparation_failure(book,order,get(event.data,:route,nothing),get(event.data,:generated,nothing),
+                groups,last(entry.observation.frames),last(resulting.observation.frames),event.origin,invalid)
+            isnothing(preparation) || (eligibility=merge(eligibility,(;preparation)))
+            book.stats[REACH*event.origin]=eligibility
         end
         cursor=(;event=event.origin,result=paid)
         book.stats[HEAD]=paid==observation ? cursor : merge(cursor,(;observed=observation))

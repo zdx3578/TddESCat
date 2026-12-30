@@ -168,3 +168,99 @@ def discriminate(active, candidates, extensions, groups, permissions):
     return dict(version=1, conditional="separate_complete", missing=0, companions=companions,
                 basis=basis, scores=scores, defeated=defeated, rows=rows,
                 winner=min(tied)[1] if tied else None, blocked=blocked)
+
+
+def preparation_failure(order, route, paid, groups, frame, result, event):
+    """Keep an actual, separately refuted caller input. Never give the observer a vote."""
+    if (order["mode"] in ("no_failure", "no_retention", "shadow", "no_discovery")
+            or not route or not paid or not route["served"] or not paid["served"]
+            or paid["handoff"]["status"] != "refuted" or paid["event"] != event
+            or route["before"] != order["before"] or paid["before"] != order["before"]
+            or route["selected"] != order["selected"] or route["selected"] != paid["selected"]
+            or route["question"] != paid["question"]):
+        return None
+    proposal = route["offer"]
+    if (not proposal or proposal["kind"] != "prepare" or proposal["proof"] != paid["withdrawn"]
+            or proposal["command"] != order["selected"]):
+        return None
+    task, effect = proposal["plan"], proposal["effect"]
+    goal = effect["prior"]
+    requested = sorted([x, y, goal] for x, y in effect["members"])
+    if (task["holds"] or not requested or requested != sorted(task["wanted"]) or effect["phase"] != 0
+            or not task["sources"] or not set(task["sources"]) <= set(order["reads"])):
+        return None
+    # A prior consumer is allowed to share evidence with this new test.
+    # Its failure itself must have an independent public receipt.
+    root = groups.get(event)
+    if (not root or root in {groups.get(e) for e in order["reads"]}
+            or not all(groups.get(e) for e in task["sources"])):
+        return None
+    sites = sorted(1+x+y*frame.shape[1] for x, y, _ in requested)
+    inputs = {int(frame[y, x]) for x, y, _ in requested}
+    outputs = {int(result[y][x]) for x, y, _ in requested}
+    if (len(set(sites)) != len(sites) or len(inputs) != 1 or len(outputs) != 1
+            or goal in inputs or goal in outputs):
+        return None
+    c = proposal["command"]
+    problem = digest([order["anchor"], c[0], sites, min(inputs), 0])
+    stamp = order["frontier"]["discrimination"]
+    if not any(r["command"] == code(c) and stamp["basis"][r["basis"]-1]["problem"] == problem
+               and stamp["scores"][r["score"]-1]["guaranteed"] > 0 for r in stamp["rows"]):
+        return None
+    return dict(problem=problem, scope=proposal["scope"], proof=proposal["proof"], caller=task["caller"],
+                goal=goal, observed=min(outputs), group=root)
+
+
+def revisit_preparation(stamp, candidates, scope, samples, active, offer, width, retained):
+    """Recover the consumer of one *identical* computation from an earlier paid preparation."""
+    original = stamp["winner"]
+    if original is None:
+        return stamp
+    old, inputs, work = candidates[original-1]
+    cmd = tuple(old["command"])
+    if (old["trigger"] != "failure" or old["path"] != "new" or work is None
+            or old["test"] or len(old["values"]) < 2):
+        return stamp
+    last = next((i for i in reversed(range(len(samples))) if tuple(samples[i].command) == cmd), None)
+    if last is None:
+        return stamp
+    cursor = next((p for p in reversed(scope.cursors) if p["slot"] == last+1), None)
+    witness = cursor and cursor.get("preparation")
+    if (not witness or code(cmd) not in cursor["eligible"] or cursor["event"] != samples[last].event
+            or scope.groups.get(cursor["event"]) != witness["group"] or tuple(witness["caller"]) not in active
+            or witness["goal"] not in old["values"] or witness["goal"] not in old["guard"]["observed"]
+            or witness["observed"] != old["reference"] or old["reference"] not in old["guard"]["observed"]):
+        return stamp
+    reserved = {p["reserved"] for p in scope.cursors if "reserved" in p}
+    occupied = {1+y*width+x for x, y in ((offer or {}).get("effect") or {}).get("members", ())}
+    def available(row):
+        q = digest(["effect_discrimination", ["search_experiment", row["problem"], row["command"]]])
+        return q not in reserved and occupied.isdisjoint(row["sites"])
+
+    reader = retained.get((old["problem"], cmd))
+    if (not reader or not available(old) or reader["event"] != cursor["event"]
+            or reader["status"] != "supported" or reader["retired"] is not None or reader["program"] is None
+            or reader["port"] != old["ports"][0] or cursor["event"] not in old["sources"]):
+        return stamp
+    n = old["sources"].index(cursor["event"])
+    if (reader["checked"] != n or reader["support"] != digest([old["sources"][:n], old["answers"][:n]])
+            or (witness["problem"], cmd) in retained):
+        return stamp
+    base = stamp["rows"][original-1]
+    if not stamp["scores"][base["score"]-1]["guaranteed"]:
+        return stamp
+    for idx, (new, ports, cost) in enumerate(candidates, 1):
+        if idx == original or new["problem"] != witness["problem"] or tuple(new["command"]) != cmd:
+            continue
+        fields = ("prior", "sources", "answers", "phase", "ports", "values", "reference",
+                  "path", "trigger", "guard", "test")
+        if (any(new[k] != old[k] for k in fields) or list(inputs) != list(ports) or work != cost
+                or stamp["rows"][idx-1]["score"] != base["score"] or not available(new)
+                or cursor["event"] not in new["sources"]
+                or new["answers"][new["sources"].index(cursor["event"])] != witness["observed"]
+                or new["problem"] != digest([samples[0].before, cmd[0], new["sites"], new["prior"], 0])):
+            return stamp
+        link = dict(original=original, before=cursor["before"], event=cursor["event"],
+                    seal=cursor["seal"], reader=reader["binding"], **witness)
+        return dict(stamp, winner=idx, revisit=link)
+    return stamp

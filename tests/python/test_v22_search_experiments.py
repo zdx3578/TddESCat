@@ -1682,11 +1682,20 @@ class DiscriminationTests(TestCase):
             return {k: (root/k).read_bytes() for k in tags if k != missing}
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=source):
-            self.assertTrue(discrimination_supplied("working"))
-            for missing in ("julia/TddESCat/src/ExperimentDiscrimination.jl",
+            self.assertEqual(discrimination_supplied("working"), 2)
+            for missing in ("julia/TddESCat/src/ExperimentPreparations.jl", "julia/TddESCat/src/OnlineSession.jl",
+                            "julia/TddESCat/src/ExperimentDiscrimination.jl",
                             "scripts/v22_experiment_discrimination.py", "scripts/v22_search_experiments.py"):
                 with self.assertRaises(ValueError):
                     discrimination_supplied(missing)
+        def version_one(_, paths):
+            return {k: (root/k).read_bytes().replace(b"revisit_preparation", b"removed")
+                    .replace(b"preparation=preparation_failure", b"removed")
+                    .replace(b'route=decision_record["generated_route"],generated)', b"removed")
+                    for k in paths if not k.endswith("/ExperimentPreparations.jl")}
+
+        with patch("scripts.v22_capabilities.snapshot", side_effect=version_one):
+            self.assertIs(discrimination_supplied("prior_frontier"), True)
         with patch("scripts.v22_capabilities.snapshot", return_value={}):
             self.assertFalse(discrimination_supplied("older"))
 
@@ -1707,3 +1716,82 @@ class DiscriminationTests(TestCase):
         self.assertEqual(stamp["basis"][0]["inputs"], [2, 3, 4])
         self.assertIsNone(plan(remaining=1)["frontier"]["discrimination"]["winner"])
         self.assertIsNone(plan(mode="no_discovery")["frontier"]["discrimination"]["winner"])
+        # A new interpreter must not change a previously issued ticket.
+        with patch("scripts.v22_experiment_discrimination.revisit_preparation",
+                   side_effect=AssertionError("unbound revisit")):
+            self.assertEqual(plan(enabled=discrimination_supplied("prior_frontier"))["frontier"]["discrimination"], stamp)
+            for mode in ("shadow", "no_failure", "no_discovery", "no_retention"):
+                self.assertEqual(plan(enabled=2, mode=mode), plan(enabled=True, mode=mode))
+            with self.assertRaisesRegex(AssertionError, "unbound"):
+                plan(enabled=2)
+
+
+class PreparationReview(TestCase):
+    def test_paid_failure_opens_only_the_same_joint_requirement(self):
+        from scripts import v22_experiment_discrimination as check
+        from scripts.v22_operational import digest
+        from scripts.v22_search_reach import code, Scope
+        from types import SimpleNamespace
+
+        c, caller = [1, -1, -1], [2, -1, -1]
+        purpose = digest(["e0", 1, [2, 3], 2, 0])
+        rows = [dict(phase=0, command=c, problem=digest(["e0", 1, sites, 2, 0]), sites=sites,
+                     sources=["e1", "e2", "e3"], prior=2, answers=[2, 4, 2], ports=[1, 4], values=[2, 4],
+                     path="new", guard=dict(observed=[2, 4]), trigger="failure", reference=2, test=None)
+                for sites in ([1], [2, 3])]
+        active = dict(basis=[dict(problem=purpose)], scores=[dict(guaranteed=1)],
+                      rows=[dict(basis=1, command=code(c), score=1)])
+        order = dict(selected=c, before="e2", mode="full", anchor="e0",
+                     reads=["e0", "e1", "e2"], frontier=dict(discrimination=active))
+        request = dict(caller=caller, wanted=[[1, 0, 4], [2, 0, 4]], holds=[], sources=["e1", "e2"])
+        claim = dict(kind="prepare", scope="scope", proof="proof", command=c, plan=request,
+                     effect=dict(prior=4, members=[[1, 0], [2, 0]], phase=0))
+        route = dict(before="e2", selected=c, served=True, question="q", offer=claim)
+        receipt = dict(before="e2", selected=c, served=True, question="q", event="e3",
+                       handoff=dict(status="refuted"), withdrawn="proof")
+        groups = {"e1": "a", "e2": "b", "e3": "c"}
+
+        def failed(*, signed=order, previous=route, actual=receipt, roots=groups):
+            return check.preparation_failure(signed, previous, actual, roots,
+                                             np.uint8([[2, 2, 2, 1]]), [[2, 2, 2, 3]], "e3")
+
+        proof = failed()
+        self.assertEqual(proof["problem"], purpose)
+        for mode in ("shadow", "no_retention", "no_discovery", "no_failure"):
+            self.assertIsNone(failed(signed=dict(order, mode=mode)))
+        self.assertIsNone(failed(actual=dict(receipt, withdrawn="other")))
+        self.assertIsNone(failed(roots=dict(groups, e3="a")))
+        self.assertIsNone(failed(roots=dict(groups, e2=None)))
+        self.assertIsNone(failed(previous=dict(route, served=False)))
+        for edit in (dict(holds=[[0, 0, 2]]), dict(wanted=[[1, 0, 4]]), dict(wanted=[[1, 0, 4], [2, 0, 9]])):
+            self.assertIsNone(failed(previous=dict(route, offer=dict(claim, plan=dict(request, **edit)))))
+        cursor = dict(slot=3, event="e3", before="e2", seal="old", eligible=[code(c)], preparation=proof)
+        prefix = [SimpleNamespace(event=f"e{i}", before=f"e{i-1}", command=c) for i in range(1, 4)]
+        prior = dict(event="e3", status="supported", retired=None, program=dict(operation="at"), port=1,
+                     checked=2, support=digest([["e1", "e2"], [2, 4]]), binding="reader")
+        active = (rows[0]["problem"], tuple(c))
+
+        def solve(*, opening=cursor, roots=groups, selection=(tuple(c), tuple(caller)), change=None,
+                  offer=None, aliases=(1, 4), work=2, retained=None):
+            candidates = [(dict(rows[0]), [1, 4], dict(reads=2, clicks=0)),
+                          (dict(rows[1], **(change or {})), list(aliases), dict(reads=work, clicks=0))]
+            plan = check.discriminate(selection, candidates, [], roots, {})
+            return check.revisit_preparation(plan, candidates, Scope([opening], roots, {}), prefix, selection,
+                                             offer, 4, {active: prior} if retained is None else retained)
+        self.assertEqual(solve(retained={})["winner"], 1)
+        for altered in (dict(event="e2"), dict(port=4), dict(retired="old"), dict(support="different")):
+            self.assertEqual(solve(retained={active: dict(prior, **altered)})["winner"], 1)
+        self.assertEqual(solve()["winner"], 2)
+        self.assertEqual(solve()["revisit"]["original"], 1)
+        self.assertEqual(solve(selection=(tuple(c),))["winner"], 1)
+        self.assertEqual(solve(offer=claim)["winner"], 1)
+        self.assertEqual(solve(aliases=(1, 4, 5))["winner"], 1)
+        self.assertEqual(solve(work=3)["winner"], 1)
+        self.assertEqual(solve(roots=dict(groups, e3="z"))["winner"], 1)
+        self.assertEqual(solve(retained={active: prior, (purpose, tuple(c)): prior})["winner"], 1)
+        for r in rows:
+            q = digest(["effect_discrimination", ["search_experiment", r["problem"], c]])
+            self.assertEqual(solve(opening=dict(cursor, reserved=q))["winner"], 1)
+        for change in (dict(sites=[2]), dict(values=[2, 3]), dict(reference=1), dict(answers=[2, 4, 3]),
+                       dict(ports=[1, 3]), dict(path="reuse"), dict(guard=dict(observed=[2, 3, 4]))):
+            self.assertEqual(solve(change=change)["winner"], 1)

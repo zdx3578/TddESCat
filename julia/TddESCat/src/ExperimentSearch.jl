@@ -228,6 +228,7 @@ include("ArrivalSuccessors.jl")
 include("PlacementImages.jl")
 include("ExperimentPlacements.jl")
 include("ExperimentDiscrimination.jl")
+include("ExperimentPreparations.jl")
 
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)
@@ -356,6 +357,9 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
     blocked=[(;command=D.code(c),reason=permissions[c]) for c in active if get(permissions,c,"clear")!="clear"]
     isempty(blocked) || filter!(r->permissions[r.vote.command]=="clear",candidates)
     selection=discriminate(active,candidates,frontier.extensions,groups)
+    if !isnothing(readers)
+        selection=revisit_preparation(selection,candidates,reach,active,route.offer,invalid)
+    end
     frontier=merge(frontier,(;discrimination=(;selection...,blocked)))
     winner=isnothing(selection.winner) ? nothing : candidates[selection.winner].vote
     counts=(;commands=length(active),blocks=length(blocks),attempted,matched,failures,opportunities,

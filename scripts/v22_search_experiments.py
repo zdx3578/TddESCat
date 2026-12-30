@@ -71,7 +71,7 @@ def resumed_input(samples, problem, previous, port, sources, activated):
 
 def discover(samples, frame, commands, history, mode, remaining, offer, *,
              projections=None, available=True, audit=None, pending=None, readers=None, scope=None,
-             discrimination=False):
+             discrimination=False, prior_predictions=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -282,6 +282,9 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
     if discrimination:
         candidates = [row for row in candidates if permissions[tuple(row[0]["command"])] == "clear"]
         stamp = contrasts.discriminate(active, candidates, frontier["extensions"], scope.groups, permissions)
+        if discrimination == 2 and mode not in ("shadow", "no_failure", "no_retention", "no_discovery"):
+            stamp = contrasts.revisit_preparation(stamp, candidates, scope, samples, active,
+                                                   offer, width, prior_predictions or {})
         frontier["discrimination"] = stamp
         if stamp["winner"] is not None:
             winner = candidates[stamp["winner"]-1][0]
@@ -508,7 +511,7 @@ class ExperimentReview:
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
                             audit=candidates, pending=self.pending, readers=pool,
-                            discrimination=self.discrimination,
+                            discrimination=self.discrimination, prior_predictions=self.predictions,
                             scope=reach.Scope(self.cursors, self.groups, self.tests) if self.reachability else None)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)
@@ -573,8 +576,16 @@ class ExperimentReview:
                     if not test["masked"]:
                         for item in test["experiments"]:
                             self.tests.setdefault(item["key"], dict(event=received, before=before, seal=order["seal"]))
-                self.cursors.append(dict(before=before, event=received, slot=len(reads), seal=order["seal"],
-                                         eligible=plan["frontier"]["eligible"]))
+                cursor = dict(before=before, event=received, slot=len(reads), seal=order["seal"],
+                              eligible=plan["frontier"]["eligible"])
+                if self.discrimination == 2:
+                    if order["ranked"] or order["served"]:
+                        cursor["reserved"] = order["question"]
+                    opening = contrasts.preparation_failure(order, route, check.get("generated_route"), self.groups,
+                                                           frame, data["frame"][-1], received)
+                    if opening is not None:
+                        cursor["preparation"] = opening
+                self.cursors.append(cursor)
         if boundary != "continuous":
             self.predictions.clear()
             self.recipes.clear()

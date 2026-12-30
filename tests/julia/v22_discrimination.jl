@@ -97,4 +97,107 @@ end
     @test X.protection(d,C,(;kind="prepare",command=C,plan),[])=="damage"
 end
 
+const T=TddESCat
+const G=T.GeneratedRoutes
+
+@testset "旧准备失败只在完整同令、同程序的并列项中重开" begin
+    source=UInt8[2 2 2 1]
+    after=UInt8[2 2 2 3]
+    roots=Dict("e1"=>"a","e2"=>"b","e3"=>"c")
+    purpose=T.semantic_hash(("e0",1,[2,3],2,0))
+    observed=Dict("proof"=>"e3")
+    book=G.Memory()
+    merge!(book.failed,observed)
+    item=(;caller=OTHER,wanted=[(1,0,4),(2,0,4)],holds=Tuple[],sources=["e1","e2"])
+    p=(;kind="prepare",scope="scope",proof="proof",command=C,plan=item,
+        effect=(;prior=4,members=[(1,0),(2,0)],phase=0))
+    route=(;before="e2",selected=C,served=true,question="q",offer=p)
+    result=(;before="e2",selected=C,served=true,question="q",event="e3",withdrawn="proof",
+             handoff=(;status="refuted"))
+    active=(;basis=[(;problem=purpose)],scores=[(;guaranteed=1)],
+        rows=[(;basis=1,command=D.code(C),score=1)])
+    order=(;before="e2",selected=C,reads=["e0","e1","e2"],mode="full",anchor="e0",
+            frontier=(;discrimination=active))
+    function capture(;o=order,gen=result,obs=roots,decision=route,invalid=Set{String}(),screen=after)
+        X.preparation_failure(book,o,decision,gen,obs,source,screen,"e3",invalid)
+    end
+    failed=capture()
+    @test !isnothing(failed) && failed.problem==purpose && failed.goal==4 && failed.observed==2
+    @test isnothing(capture(obs=merge(roots,Dict("e3"=>"a"))))
+    @test isnothing(capture(obs=Dict("e1"=>"a","e3"=>"c")))
+    @test isnothing(capture(decision=merge(route,(;served=false))))
+    @test isnothing(capture(gen=merge(result,(;withdrawn="other"))))
+    @test isnothing(capture(screen=UInt8[2 2 4 3]))
+    @test isnothing(capture(invalid=Set(["proof"])))
+    for change in ((;holds=[(0,0,2)]),(;wanted=[(1,0,4)]),(;wanted=[(1,0,4),(2,0,3)]))
+        updated=merge(route,(;offer=merge(p,(;plan=merge(item,change)))))
+        @test isnothing(capture(decision=updated))
+    end
+    for mode in ("no_retention","no_discovery","no_failure","shadow")
+        @test isnothing(capture(o=merge(order,(;mode))))
+    end
+    base=T.semantic_hash(("e0",1,[1],2,0))
+    function proposal(id,sites)
+        vote=(;problem=id,sites,command=C,prior=2,sources=["e1","e2","e3"],answers=[2,4,2],
+                phase=0,reference=2,ports=[1,4],values=[2,4],trigger="failure",path="new",
+                guard=(;observed=[2,4]),test=nothing)
+        (;vote,inputs=BitSet([1,4]),indices=[1,2,3],work=(;reads=2,clicks=0))
+    end
+    a=proposal(base,[1])
+    b=proposal(purpose,[2,3])
+    samples=[(;command=C,event="e$i") for i in 1:3]
+    d=(;anchor="e0",samples,frame=after,before="e3")
+    cursor=(;event="e3",before="e2",slot=3,seal="old",preparation=failed)
+    input=(;d,book,groups=roots,previous=Dict(D.code(C)=>[cursor]))
+    function solve(;left=a,right=b,index=input,active=[C,OTHER],offer=nothing,invalid=Set{String}())
+        pairs=[left,right]
+        stamp=X.discriminate([C],pairs,[],roots)
+        X.revisit_preparation(stamp,pairs,index,active,offer,invalid)
+    end
+    @test solve().winner==1
+    prior=(;event="e3",status="supported",retired=nothing,program=(;operation="at"),port=1,
+           checked=2,support=T.semantic_hash((["e1","e2"],[2,4])),binding="reader")
+    key=X.prediction_key(base,C)
+    book.stats[key]=prior
+    best=solve()
+    @test solve(invalid=Set(["reader"])).winner==1
+    for change in ((;retired="x"),(;port=4),(;checked=1),(;event="e1"),(;support="y"))
+        book.stats[key]=merge(prior,change)
+        @test solve().winner==1
+    end
+    book.stats[key]=prior
+    book.stats[X.prediction_key(purpose,C)]=prior
+    @test solve().winner==1
+    delete!(book.stats,X.prediction_key(purpose,C))
+    @test best.winner==2 && best.revisit.original==1 && best.revisit.event=="e3"
+    @test best.scores==X.discriminate([C],[a,b],[],roots).scores
+    @test solve(active=[C]).winner==1
+    @test solve(offer=p).winner==1
+    @test solve(invalid=Set(["proof"])).winner==1
+    @test solve(invalid=Set(["e3"])).winner==1
+    @test solve(index=merge(input,(;previous=Dict()))).winner==1
+    @test solve(index=merge(input,(;groups=merge(roots,Dict("e3"=>"z"))))).winner==1
+    for change in ((;sites=[2]),(;ports=[1,3]),(;reference=1),(;path="reuse"),(;answers=[2,4,3]),
+                   (;values=[2,3]),(;guard=(;observed=[2,3,4])))
+        @test solve(right=merge(b,(;vote=merge(b.vote,change)))).winner==1
+    end
+    @test solve(right=merge(b,(;inputs=BitSet([1,4,5])))).winner==1
+    @test solve(right=merge(b,(;work=(;reads=3,clicks=0)))).winner==1
+    @test solve(right=merge(b,(;work=nothing))).winner==1
+    for vote in (a.vote,b.vote)
+        claimed=merge(cursor,(;reserved=X.offer("e2",merge(vote,(;binding="b"))).search_probe.question))
+        @test solve(index=merge(input,(;previous=Dict(D.code(C)=>[claimed])))).winner==1
+    end
+    book.stats[X.REACH*"e3"]=cursor
+    issued=(;frontier=(;discrimination=best),selected=C)
+    @test X.revisit_live(issued,book,Set{String}())
+    for revoked in ("proof","scope","old","reader")
+        @test !X.revisit_live(issued,book,Set([revoked]))
+    end
+    delete!(book.failed,"proof")
+    @test !X.revisit_live(issued,book,Set{String}())
+    @test solve().winner==1
+end
+
+
 end
