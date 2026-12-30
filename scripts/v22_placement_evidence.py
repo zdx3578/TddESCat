@@ -63,17 +63,31 @@ def conditional_counts(issue, j, p, r, law, out):
     if successor:
         hits = ctx["hits"]
         gate = law["program"]["condition"]
-        require(issue["version"] in (3, 4) and hits and ctx["period"] > 0 and
+        require(issue["version"] in (3, 4, 5) and hits and ctx["period"] > 0 and
                 hits == list(range(hits[0], len(issue["origins"])+1, ctx["period"])) and
                 len(issue["origins"])+1-hits[-1] == ctx["period"] and gate["eligible"] and
                 gate["value"] == 1 and gate["deletions"][0], "unproved arrival schedule")
         out["placement_successor_"+p["path"]+"_"+r["status"]] += 1
+    timing = ctx.get("timing")
+    if timing is not None:
+        hits, period, age = (timing[k] for k in ("hits", "period", "age"))
+        gate = law["program"]["alternative"]
+        count = len(issue["origins"])
+        require(issue["version"] == 5 and state == "consistent" and not p["use"] and
+                len(hits) > 1 and period > 0 and hits == list(range(hits[0], count+1, period)) and
+                0 < age == count+1-hits[-1] < period and set(hits[1:]).intersection(ctx["hits"]) and
+                all(g is not None for g in issue["origins"][hits[0]-1:]) and
+                gate["value"] == 0 and gate["support"] and gate["deletions"][0] and
+                gate["body"]["values"][gate["body"]["domain"].index([age])] == 0,
+                "unverified timing alternative")
+    else:
+        require("alternative" not in law["program"], "detached timing test")
     repaired = state == "repaired"
     require(sorted(required-current) == ctx["missing"] and
             repaired == bool(ctx["misses"]) and (repaired or successor) == bool(law["program"]["condition"])
             and state in ("consistent", "distinguish", "repaired", "successor")
             and (state == "distinguish") == bool(ctx["missing"]) and
-            p["use"] is (p["path"] == "reuse" and not ctx["missing"]), "altered incident condition")
+            p["use"] is (p["path"] == "reuse" and not ctx["missing"] and timing is None), "altered incident condition")
     out["placement_context_"+state] += 1
     if issue["complete"]:
         out["placement_context_lost_permission"] += sum(not m["admitted"][j] for m in issue["masks"])
@@ -82,11 +96,12 @@ def conditional_counts(issue, j, p, r, law, out):
         out["placement_revision_questions"] += 1
     if r["status"] not in ("supported", "refuted"):
         return
-    if state == "distinguish":
+    if state == "distinguish" or timing is not None:
         require(type(r["alternative"]) is bool and not (r["alternative"] and r["equal"]),
                 "invalid distinction trial")
         choice = "plain" if r["equal"] else "guarded" if r["alternative"] else "neither"
-        out["placement_distinguish_"+choice] += 1
+        prefix = "placement_timing_" if timing is not None else "placement_distinguish_"
+        out[prefix+choice] += 1
     else:
         require(r["alternative"] is None, "no simultaneous alternative")
     errors = r["errors"]
@@ -116,7 +131,7 @@ def counts(q):
             out["placement_forecast_"+projection["state"]] += 1
             out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4) and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4, 5) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
     for label, value in issue["cost"].items():
@@ -137,7 +152,18 @@ def counts(q):
                 used.update(row["sites"])
     delta = Counter()
     scored = set()
+    slots = [i for i, law in enumerate(issue["programs"], 1) if "timing" in law.get("context", {})]
+    if slots:
+        out["placement_timing_programs"] += len(slots)
     for m in issue["masks"]:
+        contrasts = m.get("contrast", [])
+        require([c["slot"] for c in contrasts] == slots and
+                all(c["retained"] is None or type(c["retained"]) is bool for c in contrasts),
+                "missing or extra timing mask")
+        if issue["complete"]:
+            for c in contrasts:
+                key = {None: "changed", True: "retained", False: "removed"}[c["retained"]]
+                out["placement_timing_mask_"+key] += 1
         require(len(m["answers"]) == len(bill), "incomplete withdrawal")
     if bill and issue["complete"]:
         require([m["origin"] for m in issue["masks"]] ==

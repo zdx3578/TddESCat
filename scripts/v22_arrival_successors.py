@@ -8,10 +8,11 @@ def shape(points, width):
     return [[(k-1) % width - x0, (k-1)//width - y0] for k in points]
 
 
-def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None):
+def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None, repair=True, timing=False):
     # Independently compare every occurrence to the first translated image.
     needed = {(r["prior"], r["value"]): {} for r in fits
-              if r["status"] in ("missing", "ambiguous", "conflict", "conditional_ambiguity")}
+              if repair and r["status"] in ("missing", "ambiguous", "conflict", "conditional_ambiguity")
+              or timing and r["targets"] and r["context"]["state"] == "consistent"}
     if not needed:
         return True
     width, n = prefix.width, len(prefix.samples)
@@ -36,7 +37,9 @@ def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None):
         hits = sorted(rows)
         gap = hits[1]-hits[0] if len(hits) > 1 else None
         trace = dict(parent=fit["status"], state="need_successor", hits=hits, period=gap)
-        fit["continuation"] = trace
+        competing = bool(fit["targets"])
+        if not competing:
+            fit["continuation"] = trace
         if gap is None:
             continue
         seed = hits[0]
@@ -71,6 +74,10 @@ def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None):
                     trace["state"] = "missed"
                 elif commands.isdisjoint(rows):
                     trace["state"] = "no_command_hit"
+                elif competing:
+                    age = n+1-hits[-1]
+                    if age < gap and [dx, dy] == fit["offset"] and predicted == fit["targets"]:
+                        fit["context"]["timing"] = dict(hits=hits, period=gap, age=age, shape=shape(start, width))
                 elif not commands.difference(rows):
                     trace["state"] = "no_command_contrast"
                 elif n+1 < hits[-1]+gap:
@@ -83,6 +90,18 @@ def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None):
                                shape=shape(start, width), misses=[], missing=[])
                     fit.update(context=ctx, status="defined", targets=predicted, offset=[dx, dy])
     return True
+
+
+def timing_test(prefix, exact, ctx):
+    hits, period, age = ctx["hits"], ctx["period"], ctx["age"]
+    domain = range(hits[0]+1, len(prefix.samples)+1)
+    intervals = [((i-hits[0]-1) % period+1,) for i in domain]
+    labels = [int(i in hits) for i in domain]
+    command = [j+1-hits[0] for j in exact if j+1 > hits[0]]
+    gate = fibre(intervals, labels, (age,), command)
+    require(age == len(prefix.samples)+1-hits[-1] < period and gate["support"]
+            and gate["value"] == 0 and gate["deletions"][0], "missing disagreement support")
+    return gate
 
 
 def compile_program(prefix, solution, fit):

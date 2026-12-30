@@ -86,7 +86,7 @@ function placement_use(pool,plan,c,fit,program,problem,graph)
         end
         (old.event in invalid || old.binding in invalid) && (path="withdrawn")
     end
-    use=path=="reuse" && isempty(fit.context.missing)
+    use=path=="reuse" && placement_supported(fit.context)
     (;path,previous=application_stamp(old),ancestor,execution,use,revision)
 end
 
@@ -141,6 +141,9 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         isempty(parts) && continue
         budget[]-=f.context.state=="successor" ? 2*(length(d.samples)-first(f.context.hits)) :
             length(exact)*length(graph.active)
+        if hasproperty(f.context,:timing)
+            budget[]-=length(d.samples)-first(f.context.timing.hits)
+        end
         budget[]<0 && return empty("incomplete")
         program=position_program(d,graph,f)
         problem=placement_problem(d,c,f)
@@ -167,7 +170,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows;repair,ordered=true,basis=graph)
+        placement_masks(d,c,origins,rows;repair,ordered=true,basis=graph,programs)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
         mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
@@ -184,13 +187,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=4,control=false,charge.value...,cost)
+    (;version=5,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===4 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===5 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"
@@ -229,7 +232,7 @@ function observed_placements(order,groups,event,prior,after,boundary)
             "unknown" : equal ? "supported" : "refuted"
         # The alternative effect is empty. Neither hypothesis is
         # credited when the actual effect matches neither entire set.
-        alternative=continuous && q.context.state=="distinguish" ?
+        alternative=continuous && (q.context.state=="distinguish" || hasproperty(q.context,:timing)) ?
             !haskey(effects,(q.prior,q.value)) : nothing
         (;p.binding,group,actual,errors,separation,equal,status,alternative)
     end

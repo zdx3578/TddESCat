@@ -692,6 +692,51 @@ function projected_competitors()
     end
 end
 
+function timed_disagreement()
+    @testset "同令旧作用完全成立，首次可分时只检验两种整项预期" begin
+        image(n)=UInt8[i<=n ? 7 : 4 for row in 1:2, i in 1:7]
+        function ready()
+            d=D.begin!(D.History(),"e0",image(0))
+            for (i,n) in enumerate((1,1,2,2))
+                advance!(d,image(n),i==3 ? arm : other)
+            end
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            x=(;d,book,roots=Dict("e$i"=>"e$i" for i in 1:15),k=T.OnlineKnowledge())
+            trial=extra_paid!(x,arm,image(3))
+            @test only(trial.paid.placements).status=="supported"
+            @test !hasproperty(only(trial.order.placements.programs).context,:timing)
+            x
+        end
+        y=ready()
+        prior=extra_issue(y,arm).placements
+        @test prior.complete && isnothing(prior.consumer)
+        law=only(prior.programs)
+        p=only(prior.rows)
+        @test p.path=="reuse" && !p.use && p.execution.value==7
+        @test law.targets==[4,11] && law.context.state=="consistent"
+        @test law.context.timing.hits==[1,3,5] && law.context.timing.age==1
+        @test law.program.alternative.value==0 && isempty(law.program.alternative.eligible)
+        @test !isnothing(first(law.program.alternative.deletions))
+        @test all(m->only(m.contrast).slot==1,prior.masks)
+        @test any(m->only(m.contrast).retained===false && only(m.admitted),prior.masks)
+        @test !only(extra_issue(y,arm;mode=:no_failure).placements.rows).use
+        @test !hasproperty(extra_issue(y,arm;mode=:no_opportunity),:placements)
+        incomplete=X.position_solve(y.d,arm,1:5,Ref(65536);
+            ordered=true,origins=["a","b","c",nothing,"e"])
+        @test !hasproperty(only(incomplete.fits).context,:timing)
+        stayed=only(extra_paid!(y,arm,image(3)).paid.placements)
+        @test stayed.alternative===true && stayed.status=="refuted"
+        @test !y.book.stats[X.placement_key(p.problem)].authorized
+        early=only(extra_paid!(ready(),arm,image(4)).paid.placements)
+        @test early.equal && early.alternative===false && early.status=="supported"
+        mixed=image(3)
+        mixed[1,4]=7
+        partial=only(extra_paid!(ready(),arm,mixed).paid.placements)
+        @test !partial.equal && partial.alternative===false && partial.status=="refuted"
+    end
+end
+
 function successor_consumers()
     @testset "由未解到达的次序重建两端作用，删证不缝合时间" begin
         image(n)=UInt8[i<=n ? 7 : 4 for row in 1:2, i in 1:7]
@@ -715,7 +760,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
         first=extra_issue(x,arm).placements
-        @test first.version==4
+        @test first.version==5
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -952,6 +997,7 @@ function finite_consumers()
     placement_consumers()
     conditional_placements()
     projected_competitors()
+    timed_disagreement()
     successor_consumers()
     transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin

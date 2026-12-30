@@ -195,7 +195,7 @@ end
 
 function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing,
                         focus=nothing,basis=nothing)
-    graph=position_constraints(d,c,kept,budget;focus,basis,ordered=ordered && repair)
+    graph=position_constraints(d,c,kept,budget;focus,basis,ordered)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
     for pair in sort!(collect(keys(graph.arrivals)))
@@ -203,8 +203,8 @@ function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothin
         isnothing(r) && return nothing
         push!(fits,r)
     end
-    if ordered && repair
-        complete_arrivals!(d,graph,kept,origins,fits,budget) || return nothing
+    if ordered
+        complete_arrivals!(d,graph,kept,origins,fits,budget;repair) || return nothing
     end
     (;graph,fits)
 end
@@ -248,7 +248,24 @@ function position_program(d,graph,fit)
     proof=proved_factor([q],Native.structure_factors!(Native.CHANNEL[],[q]),1,collect(eachindex(input)))
     proof.status=="defined" && proof.value==value+1 || error("No supported translation")
     condition=position_condition_proof(fit.context)
-    (;sources,counts,proof,condition)
+    base=(;sources,counts,proof,condition)
+    hasproperty(fit.context,:timing) || return base
+    merge(base,(;alternative=timing_test(d,graph,fit.context.timing)))
+end
+
+placement_supported(ctx)=isempty(ctx.missing) && !hasproperty(ctx,:timing)
+
+# Compare the same pair of whole images after re-solving. If the nonempty
+# alternative has itself changed, the old question is no longer available.
+function timing_masks(fits,programs)
+    comparisons=NamedTuple[]
+    for (slot,p) in pairs(programs)
+        hasproperty(p.context,:timing) || continue
+        k=findfirst(f->f.prior==p.prior && f.value==p.value && f.targets==p.targets,fits)
+        retained=isnothing(k) ? nothing : hasproperty(fits[k].context,:timing)
+        push!(comparisons,(;slot,retained))
+    end
+    comparisons
 end
 
 function position_answers(fits,targets)
@@ -259,7 +276,7 @@ function position_answers(fits,targets)
     [get(answers,k,-1) for k in targets]
 end
 
-function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothing)
+function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothing,programs=())
     masks=NamedTuple[]
     budget=Ref(COMMAND_BUDGET)
     # A competing answer at k must start at its current colour. Rebuild
@@ -280,12 +297,14 @@ function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothin
         end
         # Reopen every competitor after deletion. A repaired application
         # must survive on a common domain, not just as a possible trial.
-        live=[f for f in result.fits if !isempty(f.targets) && isempty(f.context.missing)]
+        live=[f for f in result.fits if !isempty(f.targets) && placement_supported(f.context)]
         qualified=Dict(zip(sites,position_answers(live,sites)))
         admitted=map(rows) do p
             all(k->qualified[k]==p.value && table[k]==p.value,p.sites)
         end
-        push!(masks,(;origin,answers,admitted))
+        contrast=timing_masks(result.fits,programs)
+        entry=(;origin,answers,admitted)
+        push!(masks,isempty(contrast) ? entry : merge(entry,(;contrast)))
     end
     (;masks,spent=COMMAND_BUDGET-max(budget[],0),complete=budget[]>=0)
 end

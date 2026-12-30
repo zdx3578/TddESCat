@@ -14,7 +14,10 @@ function continue_arrivals(d,g,f,images,kept,origins,budget)
     # silently shorten a path or count as evidence for an empty image.
     gap=length(hits)>1 ? hits[2]-hits[1] : nothing
     trace(state)=(;parent=f.status,state,hits,period=gap)
-    stop(state)=merge(f,(;continuation=trace(state)))
+    # The same construction can separate two explanations that have
+    # agreed on every previously comparable command.
+    competing=!isempty(f.targets)
+    stop(state)=competing ? f : merge(f,(;continuation=trace(state)))
     isnothing(gap) && return stop("need_successor")
     n=length(d.samples)
     seed=first(hits)
@@ -42,6 +45,14 @@ function continue_arrivals(d,g,f,images,kept,origins,budget)
     # sides of the question after this relation came into existence.
     observed=BitSet(hits)
     any(i->i>seed && i in observed,g.exact) || return stop("no_command_hit")
+    if competing
+        # The timing projection concerns this exact moving image only.
+        # A silent step predicts no such event, not a colour at any site.
+        age<gap && delta==f.offset || return f
+        [move_site(k,delta,height,width) for k in source]==f.targets || return f
+        timing=(;hits,period=gap,age,shape=relative_shape(source,width))
+        return merge(f,(;context=merge(f.context,(;timing))))
+    end
     any(i->i>seed && i ∉ observed,g.exact) || return stop("no_command_contrast")
     age<gap && return stop("waiting")
     targets=[move_site(k,delta,height,width) for k in source]
@@ -51,8 +62,9 @@ function continue_arrivals(d,g,f,images,kept,origins,budget)
     merge(f,(;context,offset=delta,targets,status="defined",continuation=trace("defined")))
 end
 
-function complete_arrivals!(d,g,kept,origins,fits,budget)
-    wanted=Dict((f.prior,f.value)=>Dict{Int,Vector{Int}}() for f in fits if arrival_gap(f))
+function complete_arrivals!(d,g,kept,origins,fits,budget;repair=true)
+    eligible(f)=(repair && arrival_gap(f)) || (!isempty(f.targets) && f.context.state=="consistent")
+    wanted=Dict((f.prior,f.value)=>Dict{Int,Vector{Int}}() for f in fits if eligible(f))
     isempty(wanted) && return true
     retained=BitSet(kept)
     if isnothing(g.history)
@@ -72,7 +84,7 @@ function complete_arrivals!(d,g,kept,origins,fits,budget)
         end
     end
     for (slot,f) in pairs(fits)
-        arrival_gap(f) || continue
+        eligible(f) || continue
         images=wanted[(f.prior,f.value)]
         foreach(sort!,values(images))
         solution=continue_arrivals(d,g,f,images,retained,origins,budget)
@@ -82,8 +94,7 @@ function complete_arrivals!(d,g,kept,origins,fits,budget)
     true
 end
 
-function successor_program(d,graph,f)
-    (;hits,period)=f.context
+function arrival_table(d,graph,hits)
     seed=first(hits)
     observed=BitSet(hits)
     exact=Int[i-seed for i in graph.exact if i>seed]
@@ -96,8 +107,25 @@ function successor_program(d,graph,f)
         i in observed && (previous=i)
     end
     age=length(d.samples)+1-previous
+    (;exact,age,active,probe=(;columns=[ages],answers=active,query=[age]))
+end
+
+function timing_test(d,graph,timing)
+    (;exact,age,probe)=arrival_table(d,graph,timing.hits)
+    gate=proved_factor([probe],Native.structure_factors!(Native.CHANNEL[],[probe]),1,exact)
+    gate.status=="defined" && gate.value==0 && !isempty(gate.support) &&
+        age==timing.age<timing.period && !isnothing(first(gate.deletions)) ||
+        error("Unobserved timing disagreement")
+    # A missing same-command witness never earns a positive permission.
+    # Both alternatives will be judged on the next complete effect.
+    gate
+end
+
+function successor_program(d,graph,f)
+    (;hits,period)=f.context
+    (;exact,age,active,probe)=arrival_table(d,graph,hits)
     labels=active.*(f.value+1)
-    requests=[(;columns=[ages],answers=active,query=[age]),
+    requests=[probe,
               (;columns=[active],answers=labels,query=[1])]
     native=Native.structure_factors!(Native.CHANNEL[],requests)
     condition=proved_factor(requests,native,1,exact)
@@ -105,7 +133,7 @@ function successor_program(d,graph,f)
     age==period && condition.status==proof.status=="defined" &&
         condition.value==1 && proof.value==f.value+1 && !isempty(condition.eligible) &&
         !isnothing(first(condition.deletions)) || error("Unsupported successor term")
-    s=d.samples[previous]
+    s=d.samples[last(hits)]
     sources=sort!([k for (k,w) in s.writes if D.ends(w)==(f.prior,f.value)])
     (;sources,condition,proof)
 end

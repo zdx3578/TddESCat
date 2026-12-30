@@ -55,7 +55,7 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
             path, ancestor = "reuse", old["binding"]
     data = dict(path=path, previous=digest(old) if old else None, ancestor=ancestor, execution=execution)
     if ctx:
-        data.update(use=path == "reuse" and not ctx["missing"], revision=revision)
+        data.update(use=path == "reuse" and not ctx["missing"] and "timing" not in ctx, revision=revision)
     return data
 
 
@@ -92,8 +92,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3, 4), "unknown incidence version")
-    flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3, groups=origins)
+    require(version in (1, 2, 3, 4, 5), "unknown incidence version")
+    flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3,
+                 groups=origins, timing=version >= 5)
     solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
         return stop("incomplete")
@@ -126,6 +127,8 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             continue
         successor = version >= 3 and fit["context"]["state"] == "successor"
         left[0] -= 2*(len(h)-fit["context"]["hits"][0]) if successor else len(exact)*len(solution["active"])
+        if "timing" in fit.get("context", {}):
+            left[0] -= len(h)-fit["context"]["timing"]["hits"][0]
         if left[0] < 0:
             return stop("incomplete")
         program = images.program(prefix, solution, fit)
@@ -155,7 +158,7 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
     result = dict(state="checked", origins=origins, spent=images.LIMIT-left[0], rows=rows,
                   programs=programs, obstacles=obstacles,
                   **images.remove_origins(prefix, command, origins, rows, focused=version >= 4,
-                                          basis=solution.get("basis"), **flags))
+                                          basis=solution.get("basis"), programs=programs, **flags))
     if version >= 2:
         result["consumer"] = images.conditions.forecast_edits(sources[-1], command, signed, rows)
     return result
@@ -190,7 +193,8 @@ def measure(order, event, boundary, prior, actual, groups):
             require(prior is not None and actual.shape == prior.shape, "different placement extent")
             targets = (np.flatnonzero((prior == p["prior"]) & (actual == p["value"])) + 1).tolist()
             equals.append(targets == p["targets"])
-            alternatives.append(not targets if p.get("context", {}).get("state") == "distinguish" else None)
+            ctx = p.get("context", {})
+            alternatives.append(not targets if ctx.get("state") == "distinguish" or "timing" in ctx else None)
         else:
             equals.append(None)
             alternatives.append(None)

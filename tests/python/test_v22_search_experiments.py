@@ -152,6 +152,68 @@ class SearchExperiments(TestCase):
         add(5, arm)
         self.assertFalse(issue()["placements"]["rows"])
 
+    def test_spatial_reuse_is_held_for_newly_separable_arrival_images(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_readers as ext, v22_placement_evidence as audit
+        from scripts import v22_experiment_placements as model
+
+        arm, other = (2, -1, -1), (1, -1, -1)
+        samples, groups, history = [], {}, {}
+        forecast = dict(expects_empty=True, edits=[], command=arm)
+
+        def image(n):
+            return np.tile(np.uint8([7 if i < n else 4 for i in range(7)]), 2)
+
+        def add(n, cmd):
+            ref, event = "e"+str(len(samples)), "e"+str(len(samples)+1)
+            before = samples[-1].windows[-1] if samples else image(0)
+            samples.append(original(dict(before_ref=ref, event_id=event), cmd, before, [image(n)]))
+            groups[event] = event
+
+        def issue(version, *, corrupt=False):
+            reads = ["e0"]+[s.event for s in samples]
+            pool = ext.Readers(samples, arm, {}, groups, None, "full")
+            args = (pool, history, samples[-1].windows[-1].reshape(2, 7), dict(choice=None, status="waiting"),
+                    None, None, forecast)
+            signed = dict(version=version, control=False, cost=dict(elapsed_ns=0, allocated=0, compile_ns=0),
+                          **model.discover(*args, version=version))
+            if corrupt:
+                signed["masks"][-1].pop("contrast")
+            return dict(mode="full", placements=model.commitment(*args, signed, version=version),
+                        reads=reads, before=reads[-1], selected=list(arm))
+
+        for n, cmd in ((1, other), (1, other), (2, arm), (2, other)):
+            add(n, cmd)
+        first = issue(5)
+        add(3, arm)
+        paid = model.measure(first, "e5", "continuous", image(2), image(3), groups)
+        model.retain(history, first, paid, "e5")
+        self.assertTrue(issue(4)["placements"]["rows"][0]["use"])
+        with self.assertRaises(ValueError):
+            issue(5, corrupt=True)
+        now = issue(5)
+        item = now["placements"]
+        self.assertIsNone(item["consumer"])
+        self.assertEqual(item["rows"][0]["path"], "reuse")
+        self.assertFalse(item["rows"][0]["use"])
+        law, = item["programs"]
+        self.assertEqual(law["context"]["timing"]["hits"], [1, 3, 5])
+        self.assertEqual(law["program"]["alternative"]["eligible"], [])
+        self.assertTrue(any(m["admitted"][0] and m["contrast"][0]["retained"] is False for m in item["masks"]))
+        groups["e6"] = "e6"
+        for outcome, branch in ((image(4), "plain"), (image(3), "guarded"), (image(5), "neither")):
+            bill = model.measure(now, "e6", "continuous", image(3), outcome, groups)
+            grid = audit.grid(item, forecast, image(3).reshape(2, 7),
+                              dict(frame=[outcome.reshape(2, 7)]), "continuous")
+            entry = dict(issue=item, reads=now["reads"], payments=bill, grid=grid)
+            record = dict(**now, event="e6", boundary="continuous", confirmation="e6")
+            record["placements"] = entry
+            self.assertEqual(audit.counts(record)["placement_timing_"+branch], 1)
+            forged = deepcopy(record)
+            forged["placements"]["issue"]["masks"][0]["contrast"] = []
+            with self.assertRaises(ValueError):
+                audit.counts(forged)
+
     def test_relative_conditions_discriminate_before_repairing(self):
         from collections import Counter
         from copy import deepcopy

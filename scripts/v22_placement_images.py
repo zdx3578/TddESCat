@@ -15,10 +15,10 @@ def shift(k, dx, dy, width, size):
 
 
 def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None,
-          focus=None, basis=None, publish=False):
+          focus=None, basis=None, publish=False, timing=False):
     selected, active = [], set()
     pairs = defaultdict(list)
-    history = defaultdict(lambda: defaultdict(list)) if ordered and repair and focus is not None else None
+    history = defaultdict(lambda: defaultdict(list)) if ordered and (repair or timing) and focus is not None else None
     for i in kept:
         s = prefix.samples[i]
         budget[0] -= 1 + len(s.edits)
@@ -190,7 +190,8 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
         if contextual:
             row["context"] = ctx
         fits.append(row)
-    if ordered and repair and not successor.extend(prefix, fits, selected, kept, groups, budget, shift, history=history):
+    if ordered and (repair or timing) and not successor.extend(
+            prefix, fits, selected, kept, groups, budget, shift, history=history, repair=repair, timing=timing):
         return None
     result = dict(fits=fits, active=active, exact=selected)
     if publish:
@@ -226,7 +227,10 @@ def program(prefix, result, fit):
     sources = [earlier(k) for k in fit["targets"]]
     require(proof["value"] == b+1 and all(j in active and prefix.current[j-1] == b for j in sources),
             "placement outside observed support")
+    exact = result["exact"]
     result = dict(sources=sources, counts=counts, proof=proof)
+    if "timing" in fit.get("context", {}):
+        result["alternative"] = successor.timing_test(prefix, exact, fit["context"]["timing"])
     if "context" in fit:
         result["condition"] = conditions.proof(fit["context"])
     return result
@@ -240,7 +244,7 @@ def alternatives(fits):
     return {k: next(iter(y)) for k, y in labels.items() if len(y) == 1}
 
 
-def remove_origins(prefix, command, origins, rows, *, focused=False, **flags):
+def remove_origins(prefix, command, origins, rows, *, focused=False, programs=(), **flags):
     masks, left = [], [LIMIT]
     if rows:
         if focused:
@@ -262,7 +266,17 @@ def remove_origins(prefix, command, origins, rows, *, focused=False, **flags):
                 replies.append(next(iter(found)) if len(found) == 1 else None)
             entry = dict(origin=group, answers=replies)
             if flags.get("contextual"):
-                common = alternatives([r for r in solution["fits"] if r["targets"] and not r["context"]["missing"]])
+                common = alternatives([r for r in solution["fits"] if r["targets"]
+                                       and not r["context"]["missing"] and "timing" not in r["context"]])
                 entry["admitted"] = [all(other.get(k) == p["value"] == common.get(k) for k in p["sites"]) for p in rows]
+            contrasts = []
+            for slot, law in enumerate(programs, 1):
+                if "timing" not in law.get("context", {}):
+                    continue
+                same = next((fit for fit in solution["fits"] if all(fit[k] == law[k]
+                             for k in ("prior", "value", "targets"))), None)
+                contrasts.append(dict(slot=slot, retained=None if same is None else "timing" in same["context"]))
+            if contrasts:
+                entry["contrast"] = contrasts
             masks.append(entry)
     return dict(masks=masks, mask_cost=LIMIT-max(left[0], 0), complete=left[0] >= 0)
