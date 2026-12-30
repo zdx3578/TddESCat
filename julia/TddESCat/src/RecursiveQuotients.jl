@@ -16,6 +16,7 @@ struct QuotientRule
 end
 
 include("QuotientBlocks.jl")
+include("QuotientProducts.jl")
 include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
 include("RoleBindings.jl")
@@ -181,7 +182,7 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
     end
     request=IOBuffer()
     println(request,length(answers))
-    println(request,fit ? -2 : -1)
+    println(request,fit ? -3 : -1)
     println(request,length(columns)," ",length(roots)," ",length(search.solutions))
     println(request,join(answers,' '))
     for col in columns
@@ -208,49 +209,12 @@ function quotient_products!(emit,learning,axes,alternatives,answers,search,activ
     # Only decode here. Check the returned membership against the source
     # family and its original rows before applying a CAP action diagram.
     cursor,attach=fit ? quotient_paths!(learning,roots,columns,ids,data) : (7,identity)
-    steps=QuotientSteps()
     minima=Set(Tuple(ids[axes[first(alias)].column] for alias in seed.aliases) for seed in search.solutions)
-    images=Set{Tuple{Tuple,Tuple}}()
-    ranks=Dict{Tuple{Int,Int},Int}()
-    for _ in 1:blocks
-        width=data[cursor]
-        cursor+=1
-        0<=width<=length(axes) || error("Invalid quotient width")
-        product=Vector{QuotientOption}[]
-        base=Int[]
-        targets=Int[]
-        for _ in 1:width
-            count=data[cursor]
-            cursor+=1
-            1<=count<=(length(data)+1-cursor)÷3 || error("Invalid quotient alternatives")
-            options=NTuple{3,Int}[]
-            origin=target=0
-            for _ in 1:count
-                i,j,rank=data[cursor],data[cursor+1],data[cursor+2]
-                cursor+=3
-                1<=i<=length(roots) && 1<=j<=length(roots[i]) && 1<=rank<=length(roots[i]) ||
-                    error("Unknown quotient program")
-                get!(ranks,(i,rank),j)==j || error("Ambiguous quotient rank")
-                a,b=first(roots[i]).column,roots[i][j].column
-                if isempty(options)
-                    origin,target=ids[a],ids[b]
-                end
-                ids[a]==origin && ids[b]==target || error("Unequal quotient alternatives")
-                j==1 || fit || quotient_step!(steps,a,b).strict || error("Nonquotient replacement")
-                push!(options,(i,j,rank))
-            end
-            allunique(options) || error("Repeated quotient program")
-            push!(base,origin)
-            push!(targets,target)
-            push!(product,QuotientOption[(i,rank,roots[i][j]) for (i,j,rank) in options])
-        end
-        Tuple(base) in minima || error("Unknown quotient ancestor")
-        # The native walk visits (minimum, image) once. With an injective
-        # rank per root, separate blocks cannot yield the same recipe.
-        in!((Tuple(base),Tuple(targets)),images) && error("Repeated quotient block")
+    vectors,options=decode_quotient_products!(roots,ids,minima,data,cursor,blocks,fit) do product
         emit(product,attach)
     end
-    cursor==length(data)+1 || error("Broken quotient frontier")
+    count_quotient!(learning,:decoded_vectors,vectors)
+    count_quotient!(learning,:decoded_options,options)
     nothing
 end
 
@@ -260,6 +224,7 @@ end
 # evidence and trial identities distinct.
 function quotient_blocks!(emit,learning,axes,alternatives,answers,search,active;fit)
     proofs=Dict{Vector{Int},QuotientProof}()
+    attached=Base.IdSet{Vector{QuotientOption}}()
     quotient_products!(learning,axes,alternatives,answers,search,active;fit) do product,attach
         if fit
             n=length(answers)
@@ -280,7 +245,7 @@ function quotient_blocks!(emit,learning,axes,alternatives,answers,search,active;
             # Do not construct authority or projections for unsupported products.
             if attach!==identity
                 for options in product
-                    map!(attach,options,options)
+                    in!(options,attached) || map!(attach,options,options)
                 end
             end
         end
@@ -380,13 +345,13 @@ function fit_quotient!(learning,samples,reference,rules)
     dependencies=sort!(unique!(vcat([sample.before for sample in samples],[sample.event for sample in samples])))
     kinds=[input.command[1] for input in inputs]
     if rules isa QuotientCatalog
+        index=QuotientBlockIndex()
         quotient_blocks!(learning,axes,alternatives,answers,search,active;fit=true) do choices,proof
-            keep_quotient_block!(rules,reference,choices,proof,representatives,unresolved,dependencies,kinds)
-            logical=product_count(choices)
+            logical,invented=keep_quotient_block!(rules,reference,choices,proof,representatives,
+                unresolved,dependencies,kinds,index)
             count_quotient!(learning,:retained_blocks)
             count_quotient!(learning,:retained_options,sum(length,choices;init=0))
             count_quotient!(learning,:operator_fits,logical)
-            invented=count_including(choices,is_invented_read)
             invented>0 && count_quotient!(learning,:invented_fits,invented)
             length(primary)-length(choices)>=2 && count_quotient!(learning,:recursive_fits,logical)
         end

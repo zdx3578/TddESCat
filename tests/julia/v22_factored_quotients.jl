@@ -118,3 +118,40 @@ end
     @test isempty(scan.reads)
     @test_throws ArgumentError E.bound_quotients(bank,scan,:wrong)
 end
+
+@testset "共享商坐标只在当笔原族、顺序与祖先一致时复用" begin
+    E=Effects
+    a,b,c=[1,1,2,2],[1,2,1,2],[1,1,2,3]
+    ids=Dict(a=>1,b=>2,c=>3)
+    axis(x,i)=E.QuotientAxis((:public_cell,:at,i),Any[x...],x)
+    roots=[[axis(a,1)],[axis(b,2)],[axis(a,3)],[axis(c,4),axis(a,5)]]
+    function decode(data;compact=true,n=2,seeds=Set([(1,2),(2,3)]))
+        out=E.QuotientChoices[]
+        totals=E.decode_quotient_products!(product->push!(out,product),roots,ids,seeds,data,1,n,compact)
+        out,totals
+    end
+    x=[2,1,1,1,3,1,1]
+    y=[1,2,1,1]
+    z=[1,4,2,1]
+    # The middle vector occurs twice. Programs in x and z have the same
+    # observed partition but separate construction and licensing scopes.
+    detailed=[2;x;y;2;y;z]
+    table=[3;x;y;z]
+    plain,work=decode(detailed;compact=false)
+    shared,reduced=decode([table;2;1;2;2;2;3])
+    @test shared==plain
+    @test shared[1][2]===shared[2][1]
+    @test shared[1][1]!==shared[2][2]
+    @test work==(4,5) && reduced==(3,4)
+    @test decode([0];n=0)==(E.QuotientChoices[],(0,0))
+    @test length(first(decode([0,0];n=1,seeds=Set([()]))))==1
+    for broken in (Int[],[-1],[typemax(Int)],[table;2;1;2;2;2],[table;2;1;2;2;2;3;0],
+                   [table;2;2;1;2;2;3],[table;2;1;2;2;2;4],[table;2;1;2;2;1;2],
+                   [table;2;1;2;2;2;0],[3;x;y;x;2;1;2;2;2;3],[table;-2;1;2;2;2;3],
+                   [table;2;1;2;2;2;1],[4;x;y;z;1;3;1;1;2;1;2;2;2;3],
+                   [1;0],[1;1;5;1;1],[1;1;1;1;2],[1;1;1;2;1],
+                   [1;2;1;1;1;1;1;1],[1;2;1;1;1;2;1;1],[1;2;3;1;1;1;1;1],
+                   [1;2;4;1;2;4;2;1],[2;z;1;4;1;1;1;1;1;2])
+        @test_throws ErrorException decode(broken)
+    end
+end

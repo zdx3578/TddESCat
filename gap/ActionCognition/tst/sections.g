@@ -124,6 +124,82 @@ end;
 
 ACTestQuotientOrder();
 
+# Decode the dictionary independently and compare every integer, including
+# the edge order, alias positions and ranks, with the expanded audit.
+ACTestQuotientVectors := function()
+    local restore,compare,cols,y,pattern,families,orders,size,count;
+    restore:=function(wire)
+        local p,k,vectors,i,n,out,seen,width,j,id;
+        p:=8+3*wire[7];
+        out:=wire{[1..p-1]};
+        k:=wire[p]; p:=p+1;
+        if k<0 then Error("negative quotient vector count"); fi;
+        vectors:=[];
+        for i in [1..k] do
+            n:=wire[p];
+            if n<1 then Error("empty quotient vector"); fi;
+            Add(vectors,wire{[p..p+3*n]});
+            p:=p+3*n+1;
+        od;
+        if Length(Set(vectors))<>k then Error("repeated quotient vector"); fi;
+        seen:=0;
+        for i in [1..wire[6]] do
+            width:=wire[p]; p:=p+1;
+            Add(out,width);
+            for j in [1..width] do
+                id:=wire[p]; p:=p+1;
+                if id<1 or id>seen+1 or id>k then Error("wrong quotient vector order"); fi;
+                seen:=Maximum(seen,id);
+                Append(out,vectors[id]);
+            od;
+        od;
+        if seen<>k or p<>Length(wire)+1 then Error("unconsumed quotient vector"); fi;
+        return out;
+    end;
+    count:=0;
+    compare:=function(columns,answers,groups,seeds)
+        local expanded,compact;
+        expanded:=ACQuotientFrontier(columns,answers,groups,seeds,2);
+        compact:=ACQuotientFrontier(columns,answers,groups,seeds,3);
+        if restore(compact)<>expanded then Error("different audited quotient path"); fi;
+        count:=count+1;
+        return [Length(expanded),Length(compact),compact[8+3*compact[7]]];
+    end;
+    # Different families for the same image, ordered aliases, shared covers
+    # and non-terminal subproducts which must not populate the dictionary.
+    cols:=[[1..6],[1,1,2,2,3,4],[1,2,1,2,3,3],[1,1,1,1,2,2]];
+    for pattern in Tuples([2,3,4],3) do
+        families:=[Concatenation([1],pattern),[1,2,3,4,2],[1,4],[1]];
+        compare(cols,cols[4],families,[[1]]);
+    od;
+    # Equal images and ranks reached from different roots are not aliases
+    # of the same family. Number the later family first if it is used first.
+    size:=compare(cols,cols[4],[[2,4],[3,4],[4]],[[4],[3],[2]]);
+    if size[3]<>3 then Error("unrelated quotient origins merged"); fi;
+    compare(cols,cols[4],[[1]],[]);
+    compare(cols,[1,1,1,1,1,1],[],[[]]);
+    # Even with the same root and terminal image the other coordinate
+    # can make different families eligible for a strict coarsening.
+    cols:=[[1,1,2,2,3,3,4,4],[1,1,1,1,2,2,2,2],[1,1,2,2,1,1,2,2],
+           [1,2,1,2,1,2,1,2],[1,2,2,1,2,1,1,2]];
+    y:=[1,2,1,2,2,1,2,1];
+    size:=compare(cols,y,[[1],[1,2],[1,3],[4],[5]],[[1,4],[1,5]]);
+    if size[3]<>6 then Error("changed conditional quotient family"); fi;
+    cols:=[[1,2,1,2,3,4,3,4],[1,2,3,4,1,2,3,4],
+           [1,1,1,1,2,2,2,2],[1,1,2,2,1,1,2,2],[1,2,1,2,1,2,1,2]];
+    y:=[1,1,2,2,2,2,1,1];
+    compare(cols,y,[[1,3,3,5],[2,4,4,5],[1,5],[2,5]],[[1,2],[2,1]]);
+    # All permutations have the same six option vectors, even though
+    # aliases name different families and all 720 blocks must survive.
+    cols:=List([0..5],i->List([0..63],j->1+QuoInt(j,2^i) mod 2));
+    families:=Concatenation(List([1..6],i->List([1..12],j->[i])));
+    orders:=PermutationsList([1..6]);
+    size:=compare(cols,[1..64],families,orders);
+    if size<>[160567,5270,6] then Error("unshared or missing alias vectors ",size); fi;
+    Print("ordered quotient vector dictionaries checked ",count," including 720 blocks\n");
+end;
+ACTestQuotientVectors();
+
 ACTestPublicDomain:=function()
     local input, shape, raw, ring;
     if ACPublicDomain([5,2,1,7],[1,4,1,0,0,0,0],[],[],[],[])<>[-5,-2,-1,-7] then

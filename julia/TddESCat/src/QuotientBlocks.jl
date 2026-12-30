@@ -26,24 +26,23 @@ const QuotientBank=Union{Vector{QuotientRule},QuotientCatalog}
 function product_count(choices)
     foldl(Base.checked_mul,(length(a) for a in choices);init=1)
 end
-function count_including(choices,predicate)
-    product_count(choices)-foldl(Base.checked_mul,
-        (count(a->!predicate(a[3]),options) for options in choices);init=1)
+# Fit-local indexes. A vector is fully decoded and has its paths attached
+# before insertion. No cache survives a change of samples or reference.
+struct QuotientBlockIndex
+    sources::IdDict{Vector{QuotientOption},Tuple{Vector{Int},Int}}
+    supports::IdDict{Vector{Int},Vector{Tuple{Int,BitSet}}}
+end
+QuotientBlockIndex()=QuotientBlockIndex(IdDict(),IdDict())
+
+function quotient_sources(options)
+    isempty(options) && error("Empty quotient coordinate")
+    column=first(options)[3].column
+    allunique((i,rank) for (i,rank,_) in options) || error("Repeated quotient program")
+    all(q->q[3].column==column,options) || error("Unequal quotient alternatives")
+    (unique!(Int[q[1] for q in options]),count(q->!is_invented_read(q[3]),options))
 end
 
-function keep_quotient_block!(book,reference,choices,proof,answers,unresolved,dependencies,kinds)
-    # The kernel assigns each root to a single coordinate. Alternatives on
-    # that root may differ by rank, but no tuple may select the same root twice.
-    owners=Dict{Int,Int}()
-    for (slot,options) in pairs(choices)
-        isempty(options) && error("Empty quotient coordinate")
-        column=first(options)[3].column
-        allunique((i,rank) for (i,rank,_) in options) || error("Repeated quotient program")
-        for (i,_,axis) in options
-            get!(owners,i,slot)==slot || error("Reused quotient root")
-            axis.column==column || error("Unequal quotient alternatives")
-        end
-    end
+function quotient_support(proof,unresolved,kinds)
     reps=Tuple{Int,BitSet}[]
     counts=zeros(Int,length(proof.table))
     owners_by_row=Dict{Int,BitSet}()
@@ -55,9 +54,30 @@ function keep_quotient_block!(book,reference,choices,proof,answers,unresolved,de
         counts[g]>=2 && i ∉ unresolved && push!(reps,(i,owners_by_row[g]))
         counts[g]=0
     end
-    book.logical=Base.checked_add(book.logical,product_count(choices))
+    reps
+end
+
+function keep_quotient_block!(book,reference,choices,proof,answers,unresolved,dependencies,kinds,
+                              index=QuotientBlockIndex())
+    # A root cannot occur in two distinct coordinates of the same product.
+    seen=Set{Int}()
+    plain=logical=1
+    for options in choices
+        roots,simple=get!(index.sources,options) do
+            quotient_sources(options)
+        end
+        for i in roots
+            in!(i,seen) && error("Reused quotient root")
+        end
+        plain=Base.checked_mul(plain,simple)
+        logical=Base.checked_mul(logical,length(options))
+    end
+    reps=get!(index.supports,proof.classes) do
+        quotient_support(proof,unresolved,kinds)
+    end
+    book.logical=Base.checked_add(book.logical,logical)
     push!(book.blocks,QuotientBlock(reference,choices,proof,answers,unresolved,dependencies,kinds,reps))
-    nothing
+    logical,logical-plain
 end
 
 # Use exactly the historical ordering, including interleaved axis origins

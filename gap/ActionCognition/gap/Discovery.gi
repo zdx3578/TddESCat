@@ -177,8 +177,10 @@ end;
 ACQuotientFrontier := function(columns,answers,families,minima,options...)
     local n,graph,checked,split,steps,proper,admitted,branching,
           origins,rank,r,root,row,k,ordered,visit,by_image,allowed,tries,
-          sufficient,blocks,solve,seed,result,piece,choices,tests,links,linked,trace,audit;
-    audit:=options=[2];
+          sufficient,blocks,solve,seed,result,piece,choices,tests,links,linked,trace,audit,
+          compact,vectors,index,intern,fixed,fixedIds;
+    compact:=options=[3];
+    audit:=options=[2] or compact;
     if not IsEmpty(options) and not audit then Error("unknown quotient protocol"); fi;
     n:=Length(answers);
     if n<1 or IsEmpty(columns) or not ForAll(columns,c->Length(c)=n and
@@ -241,6 +243,29 @@ ACQuotientFrontier := function(columns,answers,families,minima,options...)
         return tries[id];
     end;
     blocks:=[];
+    if compact then
+        # Within this request the image and ordered contributing families
+        # determine the entire list of (family, alias, rank) triples. The
+        # converse holds for nonempty axes: each triple identifies its
+        # image via families[family][alias]. Expand only distinct vectors.
+        vectors:=[];
+        index:=NewDictionary([1,[1]],true);
+        fixed:=List(origins,groups->ForAll(groups,g->IsEmpty(allowed[g])));
+        fixedIds:=[];
+        intern:=function(source,image,groups)
+            local signature,id;
+            if IsBound(fixedIds[source]) then return fixedIds[source]; fi;
+            signature:=[image,groups];
+            id:=LookupDictionary(index,signature);
+            if id=fail then
+                Add(vectors,signature);
+                id:=Length(vectors);
+                AddDictionary(index,signature,id);
+            fi;
+            if fixed[source] then fixedIds[source]:=id; fi;
+            return id;
+        end;
+    fi;
     # At each state the possible program origins form a product. Whether
     # one CAN descend depends on its own family, not on its aliases.
     # A reachable image can also be reached directly from its root, by
@@ -254,6 +279,12 @@ ACQuotientFrontier := function(columns,answers,families,minima,options...)
             AddSet(seen,key);
             terminal:=[];
             for i in [1..Length(key)] do
+                # With no strict coarsening in any of its families, this
+                # coordinate always has exactly the original ordered list.
+                if compact and fixed[base[i]] then
+                    Add(terminal,origins[base[i]]);
+                    continue;
+                fi;
                 p:=key[i]; axis:=[]; permitted:=[];
                 for group in origins[base[i]] do
                     if not IsBound(by_image[group][p]) then continue; fi;
@@ -268,12 +299,21 @@ ACQuotientFrontier := function(columns,answers,families,minima,options...)
                         if permitted[q] then expand:=true; fi;
                     od;
                     if not expand then
-                        for j in by_image[group][p] do Add(axis,[group,j,rank[group][j]]); od;
+                        if compact then Add(axis,group);
+                        else
+                            for j in by_image[group][p] do Add(axis,[group,j,rank[group][j]]); od;
+                        fi;
                     fi;
                 od;
                 Add(terminal,axis);
             od;
-            if ForAll(terminal,a->not IsEmpty(a)) then Add(blocks,terminal); fi;
+            if ForAll(terminal,a->not IsEmpty(a)) then
+                # Only a complete, emitted block may allocate a vector id.
+                if compact then
+                    terminal:=List([1..Length(key)],j->intern(base[j],key[j],terminal[j]));
+                fi;
+                Add(blocks,terminal);
+            fi;
         end;
         if Length(Set(base))<>Length(base) or
            not ForAll(base,j->IsBound(origins[j]) and not IsEmpty(origins[j])) or
@@ -306,13 +346,33 @@ ACQuotientFrontier := function(columns,answers,families,minima,options...)
                 fi;
             od;
         end;
-        for piece in blocks do
-            for choices in piece do
-                for row in choices do trace(row[1],families[row[1]][row[2]]); od;
+        if compact then
+            # trace visits each (family,image) once, in first-use order.
+            for piece in vectors do
+                for r in piece[2] do trace(r,piece[1]); od;
             od;
-        od;
+        else
+            for piece in blocks do
+                for choices in piece do
+                    for row in choices do trace(row[1],families[row[1]][row[2]]); od;
+                od;
+            od;
+        fi;
         Add(result,Length(links));
         for row in links do Append(result,row); od;
+    fi;
+    if compact then
+        Add(result,Length(vectors));
+        for piece in vectors do
+            Add(result,Sum(piece[2],g->Length(by_image[g][piece[1]])));
+            for r in piece[2] do
+                for k in by_image[r][piece[1]] do
+                    Add(result,r); Add(result,k); Add(result,rank[r][k]);
+                od;
+            od;
+        od;
+        for piece in blocks do Add(result,Length(piece)); Append(result,piece); od;
+        return result;
     fi;
     for piece in blocks do
         Add(result,Length(piece));
