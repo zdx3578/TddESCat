@@ -223,6 +223,7 @@ include("GeneratedPurposes.jl")
 include("GeneratedConditional.jl")
 include("GeneratedWaiting.jl")
 include("GeneratedSettlement.jl")
+include("GeneratedRouteAudit.jl")
 end
 
 const GeneratedRouteJournal=GeneratedRoutes.GeneratedRouteJournal
