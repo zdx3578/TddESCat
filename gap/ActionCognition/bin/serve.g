@@ -219,25 +219,6 @@ ACSearchInventory := function()
     return wire;
 end;
 
-# Disjoint from positive finite-term sizes. One actual support length
-# and arity per request. The current reading is the last entry of each
-# column, never an extra answer.
-ACReadStructureFactors:=function(stream,n)
-    local wire,j,width,rows,columns,answers,query;
-    wire:=[];
-    for j in [1..n] do
-        width:=ACRead(stream,2);
-        if Minimum(width)<0 then Error("negative structure shape"); fi;
-        answers:=[];
-        if width[1]>0 then answers:=ACRead(stream,width[1]); fi;
-        rows:=List([1..width[2]],i->ACRead(stream,width[1]+1));
-        columns:=List(rows,r->r{[1..width[1]]});
-        query:=List(rows,Last);
-        Append(wire,ACStructureReply(ACStructureFactor(columns,answers,query)));
-    od;
-    return wire;
-end;
-
 ACRequest := function(stream,op,n,state,initial)
     local a,m,legs,answers,rows,revision,parameters,width,i;
     if op="search_inventory" then
@@ -319,7 +300,22 @@ ACRequest := function(stream,op,n,state,initial)
         return ACRebind(parameters[1],parameters[2],a,legs,List([1..n],i->ACReadGroup(stream,2)));
     elif op="finite_terms" then
         parameters:=ACRead(stream,initial);
-        if parameters=[-1,0,0,0,0,0] then return ACReadStructureFactors(stream,n); fi;
+        # Disjoint from positive finite-term sizes. The last entry of
+        # each column is a query, never an extra answer. Keep this reader
+        # local to finite_terms, outside the shared protocol parser.
+        if parameters=[-1,0,0,0,0,0] then
+            a:=[];
+            for i in [1..n] do
+                width:=ACRead(stream,2);
+                if Minimum(width)<0 then Error("negative structure shape"); fi;
+                answers:=[];
+                if width[1]>0 then answers:=ACRead(stream,width[1]); fi;
+                rows:=List([1..width[2]],j->ACRead(stream,width[1]+1));
+                legs:=List(rows,r->r{[1..width[1]]});
+                Append(a,ACStructureReply(ACStructureFactor(legs,answers,List(rows,Last))));
+            od;
+            return a;
+        fi;
         if Minimum(parameters{[1,2,3,6]})<1 or Minimum(parameters{[4,5]})<0 then
             Error("empty typed synthesis task");
         fi;

@@ -7,6 +7,25 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_order_fibres_never_extend_an_unobserved_key(self):
+        from scripts.v22_experiment_definitions import temporal, fibre
+        labels = [5, 5, 11, 11, 5, 11, 5, 11, 5, 11, 5, 11]
+        relation = temporal(labels, list(range(1, 13)))
+        self.assertEqual(relation["first_local"], 3)
+        self.assertEqual(relation["history"][1]["conflict"], [4, 7])
+        proof = relation["trace"][-1]["proof"]
+        self.assertEqual((proof["value"], proof["support"]), (5, [7, 9, 11]))
+        self.assertTrue(all(proof["deletions"]))
+        self.assertEqual(proof["deletions"][-1], [4, 7])
+        inside = fibre([(10,), (0,), (10,)], [0, 8, 0], (0,), [1, 3])
+        self.assertEqual((inside["value"], inside["support"], inside["eligible"]), (8, [2], []))
+        unseen = fibre([(10,), (0,), (10,)], [0, 8, 0], (1,), [1, 3])
+        self.assertEqual((unseen["value"], unseen["local_value"], unseen["status"]), (None, None, "outside"))
+        self.assertEqual(unseen["body"], inside["body"])
+        mixed = fibre([(0,), (0,), (2,)], [0, 1, 1], (2,), [2, 3])
+        self.assertEqual((mixed["value"], mixed["local_value"], mixed["conflict"]), (None, 1, [1, 2]))
+        self.assertEqual(mixed["body"], dict(domain=[[2]], values=[1], restricted=True))
+
     def test_extension_is_a_distinguishing_experiment_without_authority(self):
         from scripts import v22_experiment_readers as ext, v22_search_reach as reach
         a, b = (1, -1, -1), (2, -1, -1)
@@ -72,6 +91,12 @@ class SearchExperiments(TestCase):
             predictions = dict(rows=pool.predictions(choice))
             final = dict(command=list(a), edits=[[0, 5, 0, 0, target]])
             data = comp.reproduce(pool, history, choice, predictions, final)
+            defined = comp.reproduce(pool, history, choice, predictions, final, definitions=True)
+            self.assertEqual(len(defined["definitions"]), 1)
+            self.assertEqual(defined["rows"][0]["operand_image"], defined["rows"][1]["operand_image"])
+            self.assertEqual(defined["definitions"][0]["conflict"], [1, 2])
+            with self.assertRaises(ValueError):
+                comp.commitment(pool, history, choice, predictions, final, None, definitions=True)
             rows = data["rows"]
             self.assertEqual(len(rows), 2)
             self.assertEqual(len(data["requests"]), 1)

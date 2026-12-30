@@ -294,6 +294,7 @@ class Checks:
             ("v22_dependency_impact",), ("v22_control_risk_admission",),
             ("v22_fibre_policy",), ("v22_generated_value",), ("v22_ranking_attempts",),
             ("v22_step_review",), ("v22_unified_search",), ("v22_search_experiments",), ("v22_read_requirements",),
+            ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_phase_availability",),
             ("v22_phase_regions",), ("v22_phase_stream",), ("v22_projection_receipts",),
             ("v19_count_demand",), ("v19_count_sources",),

@@ -29,6 +29,8 @@ function finite_signature(sizes,inputs,outputs,operations;available=zeros(Int,le
         operations=Vector{Int}[collect(Int,op) for op in operations],available=collect(Int,available),phase)
 end
 
+include("ImageDefinitions.jl")
+
 function finite_arguments(sig,arguments,sorts)
     length(arguments)==length(sorts) && all(i->arguments[i] isa Int &&
         0<=arguments[i]<sig.sizes[sorts[i]],eachindex(sorts)) || throw(ArgumentError("Ill-typed finite input"))
@@ -486,7 +488,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     if result.status in (:conflict,:unexpressed)
         witness=result.status==:conflict ? references[collect(result.witness)] : String[]
         bank.demands[request.question]=merge(request,(;result.status,pending=nothing,witness))
-        return (;result...,sources=witness,removed=invalidated)
+        return (;result...,sources=witness,removed=invalidated,obstacle=finite_obstacle(result.status))
     end
     program=result.program
     definition=program_digest((request.question,program))

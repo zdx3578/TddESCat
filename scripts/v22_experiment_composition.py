@@ -2,6 +2,7 @@
 import numpy as np
 
 from scripts.v22_operational import digest, require
+from scripts import v22_experiment_definitions as factors
 from scripts.v22_read_requirements import evaluate, solve
 
 READ_BUDGET = 65536
@@ -44,7 +45,7 @@ def bind(ports, data, old, cold, sources, answers):
     return dict(path="new" if old is None else "reproof", program=cold["program"], value=result[-1])
 
 
-def reproduce(pool, history, choice, predictions, forecast):
+def reproduce(pool, history, choice, predictions, forecast, *, definitions=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -98,6 +99,13 @@ def reproduce(pool, history, choice, predictions, forecast):
         body = {k: v for k, v in g.items() if k != "answers"}
         pending.append(dict(**body, index=index, origins=[pool.groups.get(s) for s in sources],
                             latest=latest, final=final, previous=old, trial=trial))
+    applications = []
+    if definitions:
+        for request in requests:
+            key = tuple(request["indices"])
+            if key not in matrices:
+                matrices[key] = operands(samples, prefix.current, command, width, ports, key)
+            applications.append(factors.rebuild(samples, command, ports, matrices[key], request))
     masks, rows, by_mask = [], [], {}
     for p in pending:
         tests = []
@@ -113,12 +121,18 @@ def reproduce(pool, history, choice, predictions, forecast):
                     by_mask[key] = len(masks)
                 tests.append(by_mask[key])
         body = dict(**p, tests=tests)
+        if definitions:
+            data = matrices[tuple(request["indices"])]
+            body["operand_image"] = factors.operand_image(ports, data, p["trial"], applications[index-1]["exact"],
+                                                         request["answers"])
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
-    return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining)
+    return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
+                **({"definitions": applications} if definitions else {}))
 
 
-def commitment(pool, history, choice, predictions, forecast, signed):
-    data = reproduce(pool, history, choice, predictions, forecast) if pool and pool.gaps else None
+def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False):
+    data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions)
+            if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")
         return None

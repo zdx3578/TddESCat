@@ -183,6 +183,7 @@ function recursive_rows(plan,c,pool,predictions,forecast)
     isempty(pending) && return nothing
     # Each used leaf and the whole support are withdrawn in separate
     # worlds. Reconstruct all alternatives there, including aliases.
+    components=discover_definitions(d,c,ports,requests,cache)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
     masks=NamedTuple[]
     rows=NamedTuple[]
@@ -200,12 +201,13 @@ function recursive_rows(plan,c,pool,predictions,forecast)
                 push!(tests,id)
             end
         end
-        body=(;p...,tests)
+        operand_image=supported_recipes(d,c,requests[p.index],ports,p.trial,components.inputs)
+        body=(;p...,tests,operand_image)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
     isempty(rows) && return nothing
-    (;ports,requests,masks,rows,remaining=remaining[])
+    (;ports,requests,masks,rows,remaining=remaining[],components.definitions)
 end
 
 function solve_gap_event(knowledge,snapshot,event)

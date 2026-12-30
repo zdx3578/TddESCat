@@ -145,6 +145,20 @@ def extensions_supplied(commit):
     return all(matches)
 
 
+def definitions_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentComposition.jl": b"components=discover_definitions(",
+            SRC+"ExperimentDefinitions.jl": b"function proof_rows(",
+            SRC+"FiniteCapabilities.jl": b'include("ImageDefinitions.jl")',
+            SRC+"ImageDefinitions.jl": b"function guarded_definition(",
+            "scripts/v22_experiment_composition.py": b"factors.rebuild(",
+            "scripts/v22_experiment_definitions.py": b"def temporal("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial finite definitions contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -201,7 +215,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                readers=search_readers(commit),
                                                                reachability=reachability_supplied(commit),
                                                                composition=composition_supplied(commit),
-                                                               extensions=extensions_supplied(commit))
+                                                               extensions=extensions_supplied(commit),
+                                                               definitions=definitions_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

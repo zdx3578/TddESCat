@@ -216,6 +216,7 @@ end
 include("ExperimentReach.jl")
 include("ExperimentReaders.jl")
 include("ExperimentComposition.jl")
+include("ExperimentDefinitions.jl")
 
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)

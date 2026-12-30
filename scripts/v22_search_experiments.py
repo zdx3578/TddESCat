@@ -393,7 +393,7 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False, reachability=False, composition=False, extensions=False):
+                 readers=False, reachability=False, composition=False, extensions=False, definitions=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -401,6 +401,7 @@ class ExperimentReview:
         self.readers = readers
         self.reachability = reachability
         self.composition = composition
+        self.definitions = definitions
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -473,7 +474,7 @@ class ExperimentReview:
         recursive = None
         if self.composition:
             recursive = comp.commitment(pool, self.recipes, choice, predictions, decision["adjacent_effect"]["forecast"],
-                                        decision["search_experiment"].get("recursive"))
+                                        decision["search_experiment"].get("recursive"), definitions=self.definitions)
         order = admission(arb, plan, selected, companions=self.companions,
                           predictions=predictions, recursive=recursive)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
