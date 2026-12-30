@@ -284,7 +284,7 @@ class Checks:
             ("v22_lineage",), ("v22_history_paths",), ("v22_history_feedback",), ("v19_history",), ("v19_conditional_history",),
             ("v22_role_review",), ("v22_role_service",),
             ("v22_transfer_scope",), ("v22_partial_roles",), ("v22_generated_control",), ("v22_generated_routes", out/"generated_routes.json"), ("v22_generated_methods",), ("v22_branch_search",), ("v22_branch_complete",), ("v22_domain_reads",), ("v22_rebind_trials",),
-            ("v22_fibre_invention",), ("v22_fibre_authority",), ("v22_fibre_protocol",),
+            ("v22_fibre_invention",), ("v22_fibre_authority",), ("v22_fibre_protocol",), ("v22_method_obligations",),
             ("v22_information_orders",), ("v22_information_routes", out/"information.json"),
             ("v21_native_projection",), ("v21_service_projection",), ("v21_recursive_quotient", self.gap),
             ("v22_gain_selection", self.gap), ("v22_frame_repair", self.gap),
