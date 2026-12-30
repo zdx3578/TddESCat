@@ -1,4 +1,4 @@
-"""只带区别规则的留族复算。只使用公开短档，两个独立原生进程均保留实际本地搜索。
+"""只带区别规则的留族复算。使用固定的公开短档或第 46 篇长档，两个独立原生进程均保留实际本地搜索。
 
 第一遍不读任何外来规则。经公开原件独立重建资格后，每个连续段只导出
 其他游戏族有证据的抽象端口差异。第二遍每次发令前重建本地程序，实收
@@ -181,7 +181,8 @@ def same_local(cold, warm):
     require(digest(cold)==digest(warm),"altered target or original local search")
 
 
-def verify(folder):
+def verify(folder, *, history=50):
+    require(history in (50,300),"unknown historical population")
     sources,retired = release(folder)
     manifest = assignment(folder,sources)
     require(digest(json.loads((folder/"sources.json").read_bytes()))==
@@ -242,7 +243,7 @@ def verify(folder):
                                  local=r["tested"],local_witness=r["root"]["origin"]["conflict"],
                                  proposal=offer,judgment=grading,consumer=r["image"]))
     require(next(library,None) is None and next(frames,None) is None and
-            counts["receipts"]==1235 and len(by_game)==25, "incomplete leave-family-out population")
+            counts["receipts"]=={50:1235,300:6954}[history] and len(by_game)==25, "incomplete leave-family-out population")
     methods = {k:tally(x) for k,x in by_method.items()}
     require(sum(v["used"] for v in methods.values())==counts["used"],"aliased method use")
     return dict(counts=counts,by_game=by_game,by_method=methods,
@@ -250,16 +251,24 @@ def verify(folder):
                 improved_over_direct=0,causal_control=None,formal_acceptance=False)
 
 
-def run(output):
+def run(output, *, history=50):
+    require(history in (50,300),"unknown historical population")
     verifier = verifier_identity()
     require(not verifier["dirty"] and not output.exists() and not output.resolve().is_relative_to(ROOT),
             "use a clean tree and a new external directory")
     runtime = local.runtime_paths(ROOT)
     output = output.resolve()
     output.mkdir(parents=True)
-    source = local.material(output)
+    if history==300:
+        from tests.bench import v22_observed_long as history_reader
+        modes = local.GROUPS
+    else:
+        history_reader = local
+        modes = ("full",)
+    source = history_reader.material(output)
     pinned = {p.name:file_digest(p) for p in output.iterdir()}
     build = dict(verifier=verifier,source=source,inputs=dict(pinned),unit="game_family",
+                 history=history,groups=list(modes),live_actions=0,
                  authorization="only_after_prior_independent_gain",direct_guard=True,formal_acceptance=False)
     seal = write(output,"registration.json",build)
     costs = {}
@@ -272,16 +281,26 @@ def run(output):
                            stdout=stream,stderr=stream)
         costs[name] = perf_counter_ns()-start
 
-    native("cold",Path(local.__file__).with_suffix(".jl"),output/"frames.jsonl",output,"full")
+    native("cold",Path(local.__file__).with_suffix(".jl"),output/"frames.jsonl",output,*modes)
     start = perf_counter_ns()
-    counts = local.audit(output,"full")
-    require(counts["observed"]==source["comparable"],"missing cold opportunity")
+    groups = {}
+    for name in modes:
+        stats = local.audit(output,name)
+        require(stats["observed"]==source["comparable"],"missing cold opportunity")
+        if name in ("shadow","no_discovery","no_retention"):
+            require(stats["applied"]==0,"unlicensed control usage")
+        if name=="full":
+            counts = stats
+        if history==300:
+            groups[name] = history_reader.windows(output,name,stats)
     rules = pack(output)
     costs["release"] = perf_counter_ns()-start
     pinned.update({p.name:file_digest(p) for p in output.iterdir() if p.name not in pinned})
     native("transfer",Path(__file__).with_suffix(".jl"),output)
     start = perf_counter_ns()
-    result = verify(output)
+    result = verify(output,history=history)
+    if groups:
+        result.update(groups=groups)
     costs["examination"] = perf_counter_ns()-start
     files = {p.name:file_digest(p) for p in output.iterdir()}
     require(files["registration.json"]==seal and files["rules.jsonl"]==rules
@@ -294,4 +313,6 @@ def run(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output",type=Path)
-    run(parser.parse_args().output)
+    parser.add_argument("--history",type=int,choices=(50,300),default=50)
+    args = parser.parse_args()
+    run(args.output,history=args.history)
