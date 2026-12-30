@@ -696,7 +696,7 @@ end
 # and reference in storage order, then visit the old edges individually.
 const CheckedWireDictionary = Union{Dict{String,Any},Dict{String,NamedTuple},Dict{String,String}}
 const CheckedWireContainer = Union{CheckedWireDictionary,Dict{String,Int},Vector{Any},Vector{Dict{String,Any}},
-                                   Vector{NamedTuple},Set{String},RelationConstructionFrontier}
+                                   Vector{NamedTuple},Vector{Tuple},Set{String},RelationConstructionFrontier}
 
 # Only the immutable wire values are shared. Each mutable dictionary still
 # has its own graph slot, owner and dirty bit. This index lasts one traversal,
@@ -784,6 +784,31 @@ function same_wire_pairs(x,rows,edges,owners)
     end
     k==length(edges)
 end
+# Work rows may repeat or contain equal programs with different owners.
+# Retain the packed pairs only when each live operand still has the exact
+# published slot, in both the wire and the traversal order.  The common
+# revisit path must still inspect all reachable descendants.
+function same_wire_container(x::Vector{Tuple},entry,edges,owners)
+    length(entry)==2 && entry[1]=="scalar_work" && entry[2] isa Vector{ScalarWirePair} || return false
+    same_work_rows(x,entry[2],edges,owners)
+end
+
+# Select the concrete input layout once per row. Extracting both fields
+# through the abstract Tuple vector would box them on every comparison.
+same_work_operands(row::T,program,guard) where {T<:ScalarClaimKey} = row[1]===program && row[2]===guard
+same_work_operands(row,program,guard) = false
+
+function same_work_rows(x::Vector{Tuple},rows::Vector{ScalarWirePair},edges,owners)
+    length(rows)==length(x)>=32 && length(edges)==2length(x) || return false
+    for i in eachindex(x)
+        a,b=rows[i]
+        p,q=a.slot,b.slot
+        p==edges[2i-1] && q==edges[2i] && isassigned(owners,p) && isassigned(owners,q) &&
+            same_work_operands(x[i],owners[p],owners[q]) || return false
+    end
+    true
+end
+
 function same_wire_container(x::Vector,entry,edges,owners)
     entry[1]=="array" && same_wire_items(x,entry[4],edges,owners)
 end
