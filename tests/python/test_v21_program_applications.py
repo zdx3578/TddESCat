@@ -13,6 +13,87 @@ from scripts.v21_program_applications import ProgramApplications, live_jobs
 from scripts.v21_scoped_claims import digest
 
 
+class ReboundMechanism(unittest.TestCase):
+    def test_selected_claims_do_not_restore_an_omitted_spatial_forecast(self):
+        from scripts.v14_public_prefix import expand_effect_claims
+
+        command = {"id": 2}
+        reads = ["source", "current"]
+        task = dict(intent="test_rebound_omission", reads=reads, action=command,
+                    obligation=dict(before="current", reads=reads.copy()))
+        event = dict(event_id="response", before_ref="current", action=command)
+        query = dict(holds=True, value=[1, 0], channel="translation-2-3", guard="proven",
+                     semantics="sufficient", context="context", definition_version="model", semantic_digest="body",
+                     qualification="scope", port=1, before_ref="current", window="final", phase=-1,
+                     numeric_scope=None, expression=None, definition_reads=["lib"], action=command,
+                     query_ref="one")
+        decision = dict(action=command, before_ref="current", mechanism_version="model", definition_refs=["lib"],
+                        effect_declarations=[query], public_relation_task=task)
+        prediction = dict(model_version=None, guard_truth="unknown", enumeration_complete=False,
+                          binding=[], assumptions=[task["intent"]], action=command, query_scope=["claim-one"],
+                          event_reads=reads.copy(), predicted_values={}, effect_claim_view={})
+        expand_effect_claims(prediction, [query])
+        check = dict(event_ref="response", expected={"translation-2-3": [1, 0]}, definition_refs=["lib"])
+        case = ProgramApplications(None)
+        case.observe(event, decision, prediction, check, {}, {})
+        report = case.report()
+        self.assertEqual([item["event"] for item in report["withheld"]], ["response"])
+        self.assertEqual((report["matched"], report["predictions"]), (0, []))
+        for edit in (
+            lambda d, p, c: d.pop("public_relation_task"),
+            lambda d, p, c: d.update(mechanism_version="other"),
+            lambda d, p, c: d["public_relation_task"]["obligation"].update(before="elsewhere"),
+            lambda d, p, c: p.update(guard_truth=True),
+            lambda d, p, c: p.update(enumeration_complete=True),
+            lambda d, p, c: p.update(model_version="model"),
+            lambda d, p, c: p.update(model_version="other"),
+            lambda d, p, c: p.update(event_reads=["current"]),
+            lambda d, p, c: p["predicted_values"]["claim-one"].update(value=[0, 1]),
+            lambda d, p, c: p["predicted_values"].update(c["expected"]),
+            lambda d, p, c: c.update(definition_refs=[]),
+        ):
+            d, p, c = deepcopy((decision, prediction, check))
+            edit(d, p, c)
+            p["query_scope"] = sorted(p["predicted_values"])
+            with self.assertRaises(ValueError):
+                case.observe(event, d, p, c, {}, {})
+
+    def test_completed_choice_reopens_only_its_original_fit(self):
+        from scripts import v14_public_validation as review
+
+        event = dict(event_id="later", before_ref="before", sequence=3, response_blob="pixels", command_ref="issued")
+        work = dict(before="before", response="pixels", sequence=3, stage="event_fit",
+                    dispatch="ticket", decision="digest")
+        fit = dict(event="later", sequence=3, build="old", changes=dict(phase="event_fit"),
+                   response="pixels", cognitive_progress=dict(open={"later": work}))
+        dispatch = dict(event="before", changes=dict(phase="dispatch"), sequence=2, build="old")
+        closed = dict(event="later", sequence=3, build="old", changes=dict(phase="settled"),
+                      cognitive_progress=dict(open={}), parent="middle")
+        middle = dict(event="later", sequence=3, changes=dict(phase="review"), parent="fit")
+        data = dict(fit=fit, ticket=dispatch, done=closed, middle=middle)
+
+        def read(rows, start):
+            with (patch.object(review, "public_blob", side_effect=lambda _, k: json.dumps(rows[k])),
+                  patch.object(review, "read_public_file", return_value=("digest", None))):
+                return review.effect_choice_dispatch(None, event, dict(manifest=start))
+
+        self.assertEqual(read(data, "fit"), dispatch)
+        self.assertEqual(read(data, "done"), dispatch)
+        for edit in (
+            lambda db: db["fit"]["cognitive_progress"]["open"].clear(),
+            lambda db: db["fit"].update(event="unrelated", parent="ticket"),
+            lambda db: db["ticket"].update(build="other"),
+            lambda db: db["ticket"].update(sequence=4),
+            lambda db: db["ticket"].update(event="later"),
+            lambda db: db["fit"]["cognitive_progress"]["open"]["later"].update(decision="unbound"),
+            lambda db: db["fit"]["cognitive_progress"]["open"]["later"].update(response="unbound"),
+        ):
+            altered = deepcopy(data)
+            edit(altered)
+            with self.assertRaises(ValueError):
+                read(altered, "done")
+
+
 class EffectSites(unittest.TestCase):
     def test_nullary_library_call_expands_inside_each_bound_relation(self):
         from tests.bench.v14_numeric_process import term_text, unpack_term

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from scripts.v14_public_prefix import public_blob
+from scripts.v14_public_prefix import expand_effect_claims, public_blob
 from scripts.v21_effect_rewrites import check_release, raw, read_effect_release
 from scripts.v21_open_programs import require
 from scripts.v21_scoped_claims import digest
@@ -110,6 +110,38 @@ def paid_ports(rule, matches, decision, prediction, check, event, verified):
     return ports if len(ports) == len(expected) and {r["channel"] for r in ports} == expected.keys() else None
 
 
+def withheld_prediction(event, decision, prediction, check, version):
+    # RelationTasks.relation_prediction deliberately withdraws the direct
+    # spatial answers during a rebound test. The individual claim ports
+    # remain testable, but none is a selected model prediction.
+    task = decision.get("public_relation_task") or {}
+    intent = "test_rebound_omission"
+    if task.get("intent") != intent or not task.get("reads"):
+        return False
+    before = event["before_ref"]
+    obligation = task.get("obligation") or {}
+    require(prediction["model_version"] is None and prediction["guard_truth"] == "unknown"
+            and prediction["enumeration_complete"] is False and prediction["binding"] == []
+            and prediction["assumptions"] == [intent]
+            and event["action"] == decision["action"] == task["action"] == prediction["action"]
+            and decision["before_ref"] == obligation.get("before") == before
+            and before in task["reads"] and task["reads"] == obligation.get("reads")
+            and set(task["reads"]) <= set(prediction["event_reads"])
+            and check["event_ref"] == event["event_id"],
+            "Changed rebound omission or mechanism prediction")
+    values = prediction["predicted_values"]
+    claims = decision.get("effect_declarations", ())
+    expected = dict(query_scope=prediction["query_scope"], predicted_values={}, effect_claim_view=None)
+    expand_effect_claims(expected, claims)
+    selected = [q for q in claims if q["definition_version"] == version]
+    require(selected and prediction["query_scope"] == sorted(values) and not check["expected"].keys() & values.keys()
+            and all(digest(values.get(k)) == digest(v) for k, v in expected["predicted_values"].items())
+            and all(q["channel"] not in values and q["before_ref"] == before and q["action"] == event["action"]
+                    for q in selected),
+            "Rebound test mixed a spatial answer with its retained claims")
+    return True
+
+
 class ProgramApplications:
     """Resolve bulk definitions to selected calls before reading the later verdict."""
 
@@ -118,6 +150,7 @@ class ProgramApplications:
         self.releases = []
         self.rules = defaultdict(list)
         self.selected = []
+        self.withheld = []
         self.status = Counter()
         self.seen = set()
 
@@ -155,8 +188,12 @@ class ProgramApplications:
         refs = decision.get("definition_refs", [])
         if not version or not refs:
             return
-        require(prediction["model_version"] == version and check["definition_refs"] == refs,
-                "Prediction version or declared program consumption changed")
+        require(check["definition_refs"] == refs, "Prediction version or declared program consumption changed")
+        if withheld_prediction(event, decision, prediction, check, version):
+            self.withheld.append(dict(event=event["event_id"], version=version, references=refs,
+                                      reason="test_rebound_omission"))
+            return
+        require(prediction["model_version"] == version, "Prediction version or declared program consumption changed")
         claims = [(q, v) for q, v in zip(decision.get("effect_declarations", ()), check["effect_query_checks"], strict=True)
                   if q["definition_version"] == version and q["predicate"] == EMPTY_GUARD
                   and q["guard"] == "proven" and q["holds"] is True and q["window"] == "final"
@@ -190,6 +227,7 @@ class ProgramApplications:
         ports = [p for row in applications for p in row["application"]["ports"]]
         checked = [p for p in ports if all(q["checked"] and q["status"] == p["result"] for q in p["answers"])]
         return dict(jobs=dict(self.status), releases=self.releases, predictions=self.selected,
+                    **(dict(withheld=self.withheld) if self.withheld else {}),
                     matched=len(applications), ambiguous=sum(r["matches"] > 1 for r in self.selected),
                     unresolved=sum(r["matches"] == 0 for r in self.selected), ports=len(ports),
                     checked=len(checked), results=dict(Counter(p["result"] for p in checked)))

@@ -12030,6 +12030,34 @@ def checked_window_request_feedback(check, proof):
         raise ValueError("Window request feedback proof differs from the original check")
 
 
+def effect_choice_dispatch(public, event, epoch):
+    """Find this event's opening, including after its verdict closed it."""
+    ref = event["event_id"]
+    current = json.loads(public_blob(public, epoch["manifest"]))
+    fit = current
+    while fit["sequence"] >= event["sequence"]:
+        if fit["event"] == ref and fit["changes"]["phase"] == "event_fit":
+            break
+        if not fit.get("parent"):
+            raise ValueError("Missing effect choice fit")
+        fit = json.loads(public_blob(public, fit["parent"]))
+    if (fit["event"] != ref or fit["sequence"] != event["sequence"] or fit["build"] != current["build"]
+            or fit["response"] != event["response_blob"]):
+        raise ValueError("Effect choice reached another event")
+    work = fit["cognitive_progress"]["open"].get(ref)
+    if (not work or work["stage"] != "event_fit"
+            or work["before"] != event["before_ref"] or work["sequence"] != event["sequence"]
+            or work["response"] != event["response_blob"]):
+        raise ValueError("Effect choice lost its original fit")
+    command = Path("decisions") / (event["command_ref"] + ".json")
+    dispatch = json.loads(public_blob(public, work["dispatch"]))
+    if (work["decision"] != read_public_file(public, command, digest=True)[0]
+            or dispatch["event"] != event["before_ref"] or dispatch["changes"]["phase"] != "dispatch"
+            or dispatch["build"] != current["build"] or dispatch["sequence"] >= event["sequence"]):
+        raise ValueError("Effect choice changed its dispatch or decision")
+    return dispatch
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
@@ -14850,9 +14878,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             if effect_choices>=3 and effect_impact_audit is not None and (
                     effect_impact_audit.awaiting_choices or
                     any(k in decision for k in ("effect_choice_context", "effect_choice_rechecks"))):
-                fit_epoch = json.loads(public_blob(public,epoch["manifest"]))
-                work = fit_epoch["cognitive_progress"]["open"][ref]
-                dispatch = json.loads(public_blob(public,work["dispatch"]))
+                dispatch = effect_choice_dispatch(public, event, epoch)
                 progress_at_dispatch = dispatch["cognitive_progress"]
                 independent_effect_dispatch = (progress_at_dispatch["completed"] != dispatch["event"] and
                                                progress_at_dispatch.get("independent") is not None)
