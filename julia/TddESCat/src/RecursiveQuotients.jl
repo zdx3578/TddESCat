@@ -17,6 +17,9 @@ end
 
 include("QuotientBlocks.jl")
 include("QuotientProducts.jl")
+include("QuotientTrials.jl")
+include("PortTrialProducts.jl")
+include("PortWitnesses.jl")
 include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
 include("RoleBindings.jl")
@@ -28,13 +31,13 @@ mutable struct QuotientLearning
     worker::ActionKernel
     samples::Dict{QuotientScope,Vector{QuotientSample}}
     rules::Dict{QuotientScope,QuotientBank}
-    trials::Dict{Any,Tuple{Int,Int}}
+    trials::QuotientTrials
     predictions::Dict{Command,NamedTuple}
     counts::Dict{Symbol,Int}
     members::MemberQuotients
     responses::ResponseIndex
 end
-QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),Dict(),Dict(),Dict(),MemberQuotients(),ResponseIndex())
+QuotientLearning(worker)=QuotientLearning(worker,Dict(),Dict(),QuotientTrials(),Dict(),Dict(),MemberQuotients(),ResponseIndex())
 function count_quotient!(learning,name,amount=1)
     learning.counts[name]=Base.checked_add(get(learning.counts,name,0),amount)
 end

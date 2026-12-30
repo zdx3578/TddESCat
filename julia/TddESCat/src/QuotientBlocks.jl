@@ -166,7 +166,7 @@ confirmed_point_rules(rules::Vector{QuotientRule},scope,trials)=rules
 function confirmed_point_rules(book::QuotientCatalog,scope,trials)
     names=Dict{Int,Vector{Tuple}}()
     seen=Set{Tuple}()
-    for (key,(yes,no)) in trials
+    for (key,(yes,no)) in point_trials(trials)
         yes>0 && no==0 && length(key)==3 && first(key)==scope || continue
         programs=key[3][3]
         in!(programs,seen) && continue

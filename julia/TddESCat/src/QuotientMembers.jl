@@ -28,20 +28,28 @@ function member_value(sites,observed,edits)
     all(site->get(edits,site,observed)==result,sites) ? result : -1
 end
 
+function settle_individual_members!(learning,candidates,value)
+    for candidate in candidates
+        valid=candidate.value==value
+        if candidate.invented
+            count_quotient!(learning,:invented_member_attempts)
+            count_quotient!(learning,:invented_member_correct,Int(valid))
+        end
+        successes,failures=get(learning.trials,candidate.identity,(0,0))
+        learning.trials[candidate.identity]=(successes+Int(valid),failures+Int(!valid))
+        count_quotient!(learning,valid ? :member_confirmations : :member_refutations)
+    end
+end
+
 function learn_members!(learning,input,change,report)
     changed=Dict{Address,Int}((column,row)=>value for (column,row,_,value) in change.endpoint)
     for projected in report.members
         scope,sites=projected.scope,projected.sites
         value=member_value(sites,projected.observed,changed)
-        for candidate in projected.candidates
-            valid=candidate.value==value
-            if candidate.invented
-                count_quotient!(learning,:invented_member_attempts)
-                count_quotient!(learning,:invented_member_correct,Int(valid))
-            end
-            successes,failures=get(learning.trials,candidate.identity,(0,0))
-            learning.trials[candidate.identity]=(successes+Int(valid),failures+Int(!valid))
-            count_quotient!(learning,valid ? :member_confirmations : :member_refutations)
+        if projected.candidates isa PortBindings
+            settle_port_trials!(learning,projected.candidates,value)
+        else
+            settle_individual_members!(learning,projected.candidates,value)
         end
         # A mixed class is a counterexample to *every* uniform write. It
         # stays in the denominator and is never published as an answer.
@@ -119,6 +127,10 @@ function member_predictions(learning,input,reads)
             relative=member_binding(scope,sites,input.command)
             read_quotient_sources!(reads,rules)
             isnothing(scan) && (scan=QuotientBindingScan(input))
+            if scope[2]===:port && rules isa QuotientCatalog && learning.trials isa QuotientTrials
+                push!(projections,predict_port(learning.trials,rules,scan,scope,sites,observed,relative))
+                continue
+            end
             for rule in bound_quotients(rules,scan,:member)
                 binding=bind_quotient(rule,scan)
                 isnothing(binding) && continue

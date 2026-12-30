@@ -396,7 +396,7 @@ function paid_quotient_bindings(memory,forecast;diagrams=false)
         m.value>=0 || error("Conflicting member use")
         samples=diagrams ? memory.quotient.members.samples[m.scope] : nothing
         items=((x.reading,x.sources,diagrams ? x.rule : nothing)
-               for x in m.candidates if x.verified)
+               for x in member_witnesses(m.candidates))
         targets=Edit[(site...,m.observed,m.value) for site in m.sites]
         push!(groups,paid_quotient_group("member",m.scope,targets,items,samples))
     end
