@@ -8,7 +8,7 @@ const A=T.AdjacentEffects
 
 frame(x)=permutedims(reshape(hex2bytes(x),64,64))
 
-function replay(input,out)
+function replay(input,out; comparison=nothing)
     k=T.OnlineKnowledge()
     d=G.History()
     reference=G.History()
@@ -26,6 +26,7 @@ function replay(input,out)
         menu=collect(Int,v["menu"])
         reader=(;before=d.before,command,reads=G.source_ids(d),anchor=d.anchor,extent=size(prior))
         issue=T.freeze_search(k,(;available_actions=menu),reader,i)
+        bound=isnothing(comparison) ? nothing : comparison.issue(issue,v["reset"])
         result=JSON.parse(readline(input))
         result["i"]==i || error("Shifted receipt")
         frames=frame.(result["windows"])
@@ -37,7 +38,7 @@ function replay(input,out)
             use=T.ObservedRefinement(:receipt,ref,issue,h.paths,shared,streams,actual)
             delivery=T.advance_search!(k,snap,use)
             report[]=delivery.record
-            delivery.groups
+            isnothing(comparison) ? delivery.groups : comparison.receive(bound,use,delivery)
         end
         G.advance!(d,delta;observe)
         G.advance!(reference,delta)
@@ -51,15 +52,21 @@ function replay(input,out)
     end
 end
 
-N.with_backend(N.contract()) do
+function observed_main(args)
     T.active_search_inventory()
-    for mode in ARGS[3:end]
+    for mode in args[3:end]
         Base.ScopedValues.with(T.SEARCH_MODE=>T.checked_search_mode(mode)) do
-            open(joinpath(ARGS[2],mode*".jsonl"),"w") do out
-                open(ARGS[1]) do input
+            open(joinpath(args[2],mode*".jsonl"),"w") do out
+                open(args[1]) do input
                     @time replay(input,out)
                 end
             end
         end
+    end
+end
+
+if abspath(PROGRAM_FILE)==@__FILE__
+    N.with_backend(N.contract()) do
+        observed_main(ARGS)
     end
 end
