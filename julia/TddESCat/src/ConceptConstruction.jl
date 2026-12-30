@@ -1363,7 +1363,7 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
         binding.grouping.event==event && binding.grouping.phase=="before" ||
             throw(ArgumentError("Member interpretation escaped its before-frame"))
     end
-    views = [(connectivity,support_features(frame,binding;connectivity)) for connectivity in (4,8)]
+    views = [(connectivity,support_features(frame,binding;connectivity,orders=false)) for connectivity in (4,8)]
     view = (binding isa CountRelationBinding ? "count-domain-" : "color-support-") *
         semantic_hash(relation_binding_identity(binding))
     scope = RelationScope(episode,event,"components-exact",view,"before")

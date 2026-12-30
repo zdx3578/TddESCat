@@ -2,6 +2,32 @@ using TddESCat, Test
 include("v22_guard_clauses.jl")
 include("v21_live_guard_inputs.jl")
 
+@testset "关系观测跳过联想排序的标签和坐标，保留全部角色、接触和成员" begin
+    T=TddESCat
+    frame=zeros(UInt8,9,11)
+    frame[2,2:4].=3
+    frame[3,5:7].=3
+    frame[6,2:6].=4
+    members=filter(g->first(g)[3]==3,T.public_components(frame))
+    whole=sort!(reduce(vcat,members))
+    focus(shape)=T.MotionBinding(shape,T.anchor(shape))
+    sample=first(members)
+    subjects=Any[focus(sample),focus(sample[1:2]),focus(whole),
+        T.member_binding(frame,[sample[1:2],sample[2:end]],"observation"),
+        T.CountRelationBinding("stable",members,whole),
+        T.CountRelationBinding("duplicate",[sample,sample],sort([sample;sample])),
+        T.CountRelationBinding("empty",T.MotionShape[],T.ColorCell[])]
+    retained(x)=Base.structdiff(x,(;x.hints,x.locations))
+    for binding in subjects, connectivity in (4,8)
+        prior=T.support_features(frame,binding;connectivity)
+        direct=T.support_features(frame,binding;connectivity,orders=false)
+        @test isnothing(direct.hints) && isnothing(direct.locations)
+        @test retained(prior)==retained(direct)
+        @test T.support_features(frame,binding;connectivity)==prior
+        @test prior.locations isa Dict && !isempty(prior.locations)
+    end
+end
+
 @testset "组件颜色守卫逐项比较原顺序和偏移，不把未知误当反例" begin
     T=TddESCat
     frame=zeros(UInt8,12,13)

@@ -631,10 +631,10 @@ function full_region_members(frame,subject,groups,owner)
     return members
 end
 
-support_features(frame,binding::MotionBinding;connectivity=4) =
-    support_features(frame,binding.support;connectivity,grouping=binding.grouping)
-support_features(frame,binding::CountRelationBinding;connectivity=4) =
-    support_features(frame,binding.support;connectivity,domain=binding.instance,members=binding.members)
+support_features(frame,binding::MotionBinding;connectivity=4,orders=true) =
+    support_features(frame,binding.support;connectivity,orders,grouping=binding.grouping)
+support_features(frame,binding::CountRelationBinding;connectivity=4,orders=true) =
+    support_features(frame,binding.support;connectivity,orders,domain=binding.instance,members=binding.members)
 
 function member_incidence(frame,subject,pieces,cells,directions)
     membership=Tuple{String,String}[]
@@ -657,7 +657,7 @@ function member_incidence(frame,subject,pieces,cells,directions)
     return (;membership,member_colors=pigments,member_contacts=sort!(collect(contacts)))
 end
 
-function support_features(frame, subject; connectivity=4,domain=nothing,members=(),grouping=nothing)
+function support_features(frame, subject; connectivity=4,domain=nothing,members=(),grouping=nothing,orders=true)
     components = color_components(frame,isnothing(domain) ? connectivity : 4)
     groups, owner = components.groups, components.owner
     role(i) = "role-" * string(i)
@@ -689,26 +689,39 @@ function support_features(frame, subject; connectivity=4,domain=nothing,members=
         first != second && push!(pairs,(first,second))
     end
     adjacency = sort!(collect(pairs))
-    labels = [semantic_hash(["support",connectivity,shape_template(shape)]) for shape in groups]
-    previous = labels
-    for _ in 1:2
-        links = [String[] for _ in groups]
-        for (source,target) in adjacency
-            push!(links[source],previous[target])
+    # Relative coordinates and the two rounds of neighbourhood hashes
+    # belong to association ranking. A relation query consumes only the
+    # witnessed tables. Signal an omitted index separately from an empty one.
+    hints = if !orders
+        count_work!("guard_order_labels_skipped",3length(groups))
+        nothing
+    elseif isnothing(subject_index)
+        String[]
+    else
+        labels = [semantic_hash(["support",connectivity,shape_template(shape)]) for shape in groups]
+        previous = labels
+        for _ in 1:2
+            links = [String[] for _ in groups]
+            for (source,target) in adjacency
+                push!(links[source],previous[target])
+            end
+            previous = [semantic_hash([current,sort!(links[index])]) for (index,current) in enumerate(previous)]
         end
-        previous = [semantic_hash([current,sort!(links[index])]) for (index,current) in enumerate(previous)]
+        [labels[subject_index],previous[subject_index]]
     end
-    hints = isnothing(subject_index) ? String[] : [labels[subject_index],previous[subject_index]]
     composite = !isnothing(subject_index) && subject_index > length(region_roles)
     colors = Tuple{String,Int}[]
-    for i in sort!(unique(region_roles))
+    roles = sort!(unique(region_roles))
+    for i in roles
         pigments = i > length(region_roles) ? sort!(unique(last.(groups[i]))) : (groups[i][1][3],)
         append!(colors,((role(i),Int(color)) for color in pigments))
     end
-    x0,y0 = isempty(subject) ? (0,0) : anchor(subject)
-    locations = Dict(role(i)=>let cell = minimum(groups[i])
-        (cell[1]-x0,cell[2]-y0)
-    end for i in sort!(unique(region_roles)))
+    locations = if orders
+        x0,y0 = isempty(subject) ? (0,0) : anchor(subject)
+        Dict(role(i)=>let cell = minimum(groups[i])
+            (cell[1]-x0,cell[2]-y0)
+        end for i in roles)
+    end
     neighbors = [(role(a),role(b)) for (a,b) in adjacency]
     if separate_members
         members_by_role = [findfirst(==(member),groups) for member in members]
@@ -727,10 +740,10 @@ function support_features(frame, subject; connectivity=4,domain=nothing,members=
     if !isnothing(grouping)
         verified=member_binding(frame,grouping.members,grouping.event;phase=grouping.phase)
         if isnothing(verified) || verified.support!=sort(subject)
-            return (;subject=nothing,composite=false,hints=String[],locations,neighbor=neighbors,colors)
+            return (;subject=nothing,composite=false,hints=(orders ? String[] : nothing),locations,neighbor=neighbors,colors)
         end
         name="group-"*semantic_hash(grouping)
-        locations[name]=(0,0)
+        orders && (locations[name]=(0,0))
         append!(colors,[(name,Int(c)) for c in unique(last.(subject))])
         cells=effect_points(subject)
         boundary=Set{Tuple{String,String}}()

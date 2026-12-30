@@ -54,16 +54,28 @@ mutable struct TrialFrameReader
     support_requests::Int
     support_builds::Int
     scenes::IdDict{Matrix{UInt8},RelationNumericInputs}
+    role_postings::IdDict{Matrix{UInt8},RolePostings}
+    role_requests::Int
 end
 
 function trial_component_reader(seed_frame=nothing,seed_regions=nothing)
-    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0,IdDict(),0,0,IdDict())
+    reader=TrialFrameReader(IdDict(),IdDict(),GuardKeys(),0,IdDict(),0,IdDict(),0,0,IdDict(),IdDict(),0)
     if !isnothing(seed_regions)
         reader.parts[seed_frame]=(;seed_regions.groups,seed_regions.owner)
     end
     return reader
 end
 (reader::TrialFrameReader)(frame)=get!(() -> color_components(frame),reader.parts,frame)
+
+# Each view indexes the same ordered physical groups (or their enclosed
+# targets) throughout this frozen frame. Only the postings can be shared.
+# An invocation still binds the current template, position and competitors.
+function trial_role_index(reader,frame)
+    reader isa TrialFrameReader || return nothing
+    reader.role_requests+=1
+    postings=get!(RolePostings,reader.role_postings,frame)
+    EffectRoleIndex(IdDict(),postings,nothing,NamedTuple[])
+end
 
 # Scope tests need only the visible support and point in this frozen
 # batch. No click verdict, association or prediction is shared across rules.
@@ -133,6 +145,11 @@ function trial_measurements(frame,reader)
 end
 
 function report_trial_work!(reader)
+    if reader.role_requests>0
+        count_work!("trial_role_index_requests",reader.role_requests)
+        count_work!("trial_role_index_frames",length(reader.role_postings))
+        count_work!("trial_role_index_views",sum(length,values(reader.role_postings);init=0))
+    end
     if reader.click_requests>0
         computed=sum(length,values(reader.clicks);init=0)
         count_work!("historical_click_profiles",computed)
@@ -218,6 +235,12 @@ function initialize_trial_evidence!(knowledge,prior)
     return knowledge
 end
 
+function discard_trial_memo!(trial,rule)
+    delete!(trial.assessments,rule)
+    delete!(trial.role_trials,rule)
+    delete!(trial.cache_inputs,rule)
+end
+
 # A fitted rule contains its numeric search frontier. IdDict keys in a
 # trial are strong references, including keys whose answer was nothing.
 # Use the just-committed object graph, which excludes generated trial
@@ -232,9 +255,7 @@ function retire_trial_memos!(trials,owners)
             haskey(owners,rule) || push!(expired,rule)
         end
         for rule in expired
-            delete!(trial.assessments,rule)
-            delete!(trial.role_trials,rule)
-            delete!(trial.cache_inputs,rule)
+            discard_trial_memo!(trial,rule)
         end
         retired+=length(expired)
     end
@@ -276,19 +297,24 @@ end
 
 function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache=nothing,joint_compiler=nothing)
     trial.action["id"] == rule.action_id || return nothing
+    # A direct joint label remains authoritative even for an unbound click.
+    !haskey(trial.cache_inputs,rule) && haskey(trial.assessments,rule) && return trial.assessments[rule]
+    row=trial.sample
+    # Geometry alone can rule out a derived assessment. Do that before
+    # hashing the rule, both partitions, the response and its entire history.
+    # A geometry mismatch never consumes or creates a reusable verdict.
+    observed_click,trained_click=trial_click_inputs(frame_components,rule,nothing,trial.action;frame=row.before)
+    if !isnothing(observed_click) &&
+            (isnothing(observed_click.support) || !same_click_geometry(observed_click,trained_click))
+        haskey(trial.cache_inputs,rule) && discard_trial_memo!(trial,rule)
+        count_work!("trial_click_outside")
+        return nothing
+    end
     refresh_trial_inputs!(trial,rule,frame_components)
     return get!(trial.assessments,rule) do
-        row = trial.sample
-        # An explicit joint label was already accepted by the memo path.
-        # A geometry or click mismatch always returns click_role_unproved,
-        # before any meter, relative transfer or effect binding can apply.
-        observed_click,trained_click=trial_click_inputs(frame_components,rule,nothing,trial.action;frame=row.before)
-        if !isnothing(observed_click) &&
-                (isnothing(observed_click.support) || !same_click_geometry(observed_click,trained_click))
-            count_work!("trial_click_outside")
-            return nothing
-        end
         (;groups,enclosure)=trial_measurements(row.before,frame_components)
+        moving=any(m->m.family==:translation,rule.effects)
+        role_index=moving ? trial_role_index(frame_components,row.before) : nothing
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         # An assessment retains the verdict and bound roles. Ordinary
         # forecasts separately materialize the explanatory alternatives.
@@ -298,7 +324,7 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
             numeric_cache
         end
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure,trial.action;
-            meters,observed_click,trained_click,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
+            meters,observed_click,trained_click,role_index,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,
             before_ref=row.before_id,trial_consensus_only=true,numeric_cache=inputs,joint_compiler)
         if evaluation.reason in ("competing_measurement_successors","entry_colors_out_of_scope") &&
                 any(m->m.family==:measurement,rule.effects)
@@ -313,7 +339,8 @@ function evaluate_joint_trial(rule, trial;frame_components=nothing,numeric_cache
         assessable_binding(evaluation) || outside || return nothing
         after=trial_measurements(row.after,frame_components)
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;
-            effects=trial.effects,groups=after.groups,enclosure=after.enclosure)
+            effects=trial.effects,groups=after.groups,enclosure=after.enclosure,
+            role_index=moving ? trial_role_index(frame_components,row.after) : nothing)
         verdict = joint_query_truth(assessed.assessments)
         outside && verdict!=disproven && return nothing
         labels=port_verdicts(evaluation.fragments,assessed.assessments)

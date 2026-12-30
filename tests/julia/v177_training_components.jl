@@ -44,6 +44,32 @@ const TC = TddESCat
     limits = (context_radii=(1,2),allow_full_frame=false,history_lengths=(1,))
 
     fresh(trial) = TC.PublicTrial(trial.sample,copy(trial.action),trial.effects)
+    @testset "只共享本帧的有序候选，不共享可变规则模板或判定" begin
+        r=TC.trial_component_reader()
+        trial=seed.trial
+        frame=trial.sample.before
+        a=TC.evaluate_joint_trial(rule,fresh(trial);frame_components=r)
+        b=TC.evaluate_joint_trial(deepcopy(rule),fresh(trial);frame_components=r)
+        @test a.verdict==b.verdict==TC.proven
+        @test length(r.role_postings)==2 && r.role_requests==4
+        x=TC.trial_role_index(r,frame)
+        y=TC.trial_role_index(r,frame)
+        @test x.signatures===y.signatures && x.grids!==y.grids
+        @test x.signatures!==TC.trial_role_index(r,copy(frame)).signatures
+        @test x.signatures!==TC.trial_role_index(r,trial.sample.after).signatures
+        @test isempty(TC.trial_component_reader().role_postings)
+        @test isnothing(TC.trial_role_index(nothing,frame))
+        parts=TC.trial_measurements(frame,r)
+        for group in parts.groups
+            key=TC.support_signature(group,:grid,nothing)
+            @test TC.matching_supports(x,parts.groups,:grid,key)==
+                TC.matching_supports(nothing,parts.groups,:grid,key)
+        end
+        altered=deepcopy(rule)
+        pop!(first(altered.effects).template)
+        @test isnothing(TC.evaluate_joint_trial(altered,fresh(trial);frame_components=r))==
+            isnothing(TC.evaluate_joint_trial(altered,fresh(trial)))
+    end
     function guard_snapshot(model)
         condition = model.condition
         role = TC.role_boundary_condition(condition)
@@ -237,6 +263,7 @@ end
         for (x,y) in ((7,7),(-1,1),(14,2),(1,12),(0,0))
             trial=observation("different",x,y)
             @test isnothing(T.evaluate_joint_trial(rule,trial;frame_components=reader))
+            @test isempty(trial.cache_inputs) && isempty(trial.assessments)
             @test isnothing(T.evaluate_joint_trial(rule,observation("different",x,y)))
         end
         @test trace.counters["trial_click_outside"]==5
@@ -245,5 +272,17 @@ end
         T.record_trial_assessment!(pending,rule,label)
         @test T.evaluate_joint_trial(rule,pending;frame_components=reader)===label
         @test trace.counters["trial_click_outside"]==5
+        # A previous derived reading cannot veto a later rejection. Restore
+        # the original click and verify the rule is eligible for a fresh fit.
+        change=observation("changing",1,1)
+        T.evaluate_joint_trial(rule,change;frame_components=reader)
+        @test haskey(change.cache_inputs,rule)
+        change.action["x"]=-1
+        @test isnothing(T.evaluate_joint_trial(rule,change;frame_components=reader))
+        @test isempty(change.cache_inputs) && isempty(change.assessments)
+        change.action["x"]=1
+        T.evaluate_joint_trial(rule,change;frame_components=reader)
+        @test haskey(change.cache_inputs,rule)
+        @test trace.counters["trial_click_outside"]==6
     end
 end
