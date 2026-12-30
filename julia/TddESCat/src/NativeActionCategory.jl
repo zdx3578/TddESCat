@@ -85,6 +85,7 @@ mutable struct Worker
     scalar_templates::Dict{BigInt,ScalarTemplate}
     role_spans::Dict{Vector{Vector{Vector{Int}}},Vector{Int}}
     generalizations::Dict{Tuple{Int,Int,Vector{Vector{Int}}},Vector{Int}}
+    ordered_lengths::Set{Int}
     finite_leases::Dict{Int,String}
     wire_schedules::Dict{Tuple{Int,Vector{NTuple{4,Int}},Vector{NTuple{4,Int}},Vector{Int}},Vector{Int}}
 end
@@ -92,6 +93,7 @@ end
 include("NativeSections.jl")
 import ..AdjacentEffects: goal_block, goal_fiber
 include("NativeProjection.jl")
+include("NativeStructure.jl")
 
 function exchange(w,request,tag,::Type{T}=Int) where T<:Integer
     start=time_ns()
@@ -115,7 +117,7 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     end
     started=time_ns()
     return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
-        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,nothing,Dict(),Dict(),Dict(),Dict(),Dict())
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,nothing,Dict(),Dict(),Dict(),Set{Int}(),Dict(),Dict())
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],

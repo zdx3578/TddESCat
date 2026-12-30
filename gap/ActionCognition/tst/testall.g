@@ -49,4 +49,5 @@ Print("finite startup requirements checked ",Length(ACFiniteRequirements),"\n");
 ReadPackage("ActionCognition","tst/sections.g");
 ReadPackage("ActionCognition","tst/generators.g");
 ReadPackage("ActionCognition","tst/finite_terms.g");
+ReadPackage("ActionCognition","tst/structure_factors.g");
 QUIT_GAP(0);
