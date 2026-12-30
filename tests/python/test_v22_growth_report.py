@@ -11,7 +11,7 @@ from tests.python.test_v22_growth_evidence import trial, row
 
 
 def example():
-    first = trial(1)
+    first = trial(1,fallback=None,feedback=None)
     second = trial(6,1,values=[3,4],ports=[2,1],errors=[0,1],feedback=1,fallback=4)
     rows = [first,*[row(i) for i in range(2,6)],second]
     for i,r in enumerate(rows,1):
@@ -85,16 +85,71 @@ class GrowthReport(TestCase):
         self.assertEqual(x["single"]["original"]["net"],1)
         self.assertEqual(x["first_port"]["original"]["net"],2)
         self.assertTrue(x["by_issued_action"][-1]["tail"])
-        self.assertEqual(x["served"]["counts"]["without_retention_improved"],1)
+        self.assertEqual(x["served"]["counts"]["same_problem_improved"],1)
         totals = reader.pool([x])
         self.assertEqual(totals["counts"]["local_chains"],1)
         self.assertEqual(totals["directions"],{"failure":1})
+        self.assertEqual(totals["service"]["counts"]["same_problem_compared"],1)
+        self.assertEqual(totals["service"]["by_previous_trigger"]["failure"]["first_value_changed"],1)
+        self.assertEqual(totals["service"]["by_issued_action"]["2"]["actions"],6)
         self.assertEqual(reader.decisions(totals)["missing_directions"],["opportunity"])
         self.assertIsNone(totals["closure_rate"])
         with self.assertRaises(ValueError):
             reader.pool([x,x])
         with self.assertRaises(ValueError):
             reader.compare([x],[dict(x,game="b")])
+
+    def test_bound_shadow_is_neither_proposal_nor_unserved_experiment(self):
+        rows = example()[:1]
+        q = rows[0]["search_experiment"]
+        q.update(status="shadow", served=False, ranked=False, result="not_issued", net=None, feedback=None,
+                 separation=None, retained=None, withdrawn=None, actual=[], errors=[])
+        report = reader.analyze(rows,"g","public")
+        counts = report["served"]["counts"]
+        self.assertEqual((counts["bound"], counts["shadow"]), (1, 1))
+        for name in ("proposals", "served", "independent", "not_served"):
+            self.assertEqual(counts.get(name,0),0)
+        for field in ("ranked","changed","changed_question","served"):
+            altered = deepcopy(rows)
+            altered[0]["search_experiment"][field] = True
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError,"shadow"):
+                reader.action_windows(altered)
+
+    def test_initial_success_cannot_claim_a_retention_delta(self):
+        rows = example()
+        windows = reader.action_windows(rows)
+        first, last = [r["counts"] for r in windows]
+        self.assertEqual(first["same_problem_unavailable"],1)
+        self.assertEqual(first["same_problem_compared"],0)
+        self.assertEqual(first["without_retention_added_correct"],0)
+        self.assertEqual(last["same_problem_compared"],1)
+        self.assertEqual(last["first_value_changed"],1)
+        self.assertEqual(last["same_problem_improved"],1)
+        self.assertEqual(windows[1]["by_previous_trigger"]["failure"]["same_problem_improved"],1)
+        q = rows[-1]["search_experiment"]
+        q.update(fallback=3, feedback=0)
+        again = reader.action_windows(rows)[-1]["counts"]
+        self.assertEqual((again["same_problem_both_right"],again["first_value_changed"]), (1,0))
+        for change in (dict(previous=None),dict(fallback=None,feedback=None)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                reader.action_windows(rows[:-1]+[dict(rows[-1],search_experiment=dict(q, **change))])
+
+    def test_origin_of_a_paid_recovery_survives_window_and_trigger_change(self):
+        rows = example()
+        first, last = (r["search_experiment"] for r in (rows[0],rows[-1]))
+        first.update(trigger="opportunity", values=[4,3], ports=[1,2], errors=[1,0],
+                     result="refuted",withdrawn="b1",retained=2,net=0)
+        first["candidates"][0]["trigger"]="opportunity"
+        last["previous"].update(status="retained",retired="b1",port=2)
+        a, b = reader.action_windows(rows)
+        self.assertEqual(a["by_trigger"]["opportunity"]["withdrawn"],1)
+        self.assertEqual(b["by_trigger"]["failure"]["after_withdrawal_correct"],1)
+        self.assertEqual(b["by_previous_trigger"]["opportunity"]["after_withdrawal_correct"],1)
+        self.assertEqual(b["by_previous_trigger"]["opportunity"]["reused_retained_port"],1)
+        self.assertEqual(b["counts"]["reproved"],0)
+        last["sources"]=[]
+        with self.assertRaisesRegex(ValueError,"reuse"):
+            reader.action_windows(rows)
 
     def test_missing_or_swapped_answer_cannot_pay(self):
         for changes in (dict(errors=[0,0]),dict(actual=[]),dict(reference=3),dict(feedback=0),
@@ -150,6 +205,14 @@ class GrowthReport(TestCase):
                 load(dict(record,**changed),manifest)
         with self.assertRaises(ValueError):
             load(record,dict(manifest,launch=dict(manifest["launch"],budget=49)))
+
+    def test_reader_identity_records_both_sources_and_rejects_mutation(self):
+        actual = reader.reader_identity(False)
+        self.assertEqual(actual["verifier_root"], str(reader.cap.ROOT))
+        self.assertEqual(actual["reader_build"], actual["verifier_build"])
+        with patch.object(reader,"file_digest",return_value="0"*64):
+            with self.assertRaisesRegex(ValueError,"uncommitted growth reader"):
+                reader.reader_identity(True)
 
     def test_diagnostic_cannot_modify_source_or_claim_comparison(self):
         with TemporaryDirectory() as root:

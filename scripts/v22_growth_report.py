@@ -12,8 +12,19 @@ from time import time_ns
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-if __name__ == "__main__" and (ROOT/"scripts/v22_capabilities.py").exists():
-    sys.path[:0] = [str(ROOT/"python/src"),str(ROOT),str(ROOT/"scripts")]
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--run",type=Path)
+    source.add_argument("--diagnostic",type=Path)
+    parser.add_argument("--measured-tree",type=Path,default=ROOT,
+                        help="Clean original checkout containing the receipt verifiers")
+    parser.add_argument("--stage",choices=("public50","public300"))
+    parser.add_argument("--controls",action="store_true")
+    parser.add_argument("--output",required=True,type=Path)
+    options = parser.parse_args()
+    measured = options.measured_tree.resolve(strict=True)
+    sys.path[:0] = [str(measured/"python/src"),str(measured),str(measured/"scripts")]
 
 from scripts import v22_capabilities as cap, v22_chain_review as chain
 from scripts import v22_growth_controls as controls, v22_growth_evidence as evidence
@@ -81,10 +92,10 @@ def align(left, right):
 
 def action_windows(rows):
     """Use only the frozen first endpoint and group all members of its obligation."""
-    windows, paid = [], set()
+    windows, paid, settled = [], set(), {}
     for offset in range(0,len(rows),5):
         counts = Counter()
-        by_action, by_trigger = {}, {}
+        by_action, by_trigger, by_previous = {}, {}, {}
         part = rows[offset:offset+5]
         for row in part:
             arm = str(row["action"][0])
@@ -95,8 +106,16 @@ def action_windows(rows):
                 units["no_bound_proposal"] += 1
                 continue
             direction = by_trigger.setdefault(q["trigger"],Counter())
+            if q["status"] == "shadow":
+                require(not any(q[k] for k in ("ranked", "served", "changed", "changed_question"))
+                        and q["result"] == "not_issued", "shadow candidate reached the arbiter")
+                for totals in (counts, direction, units):
+                    totals.update(bound=1, shadow=1)
+                continue
+            require(q["status"] == "proposal", "binding without a proposal or shadow")
+            origin = None
             serving = bool(q["served"])
-            local = Counter(proposals=1, ranked=int(q["ranked"]),served=int(serving),
+            local = Counter(bound=1, proposals=1, ranked=int(q["ranked"]),served=int(serving),
                             changed=int(q["changed"]),changed_question=int(q["changed_question"]))
             if not serving:
                 local["not_served"] = 1
@@ -125,13 +144,48 @@ def action_windows(rows):
                     local.update(independent=1,correct=int(error==0),members=len(sites),wrong_members=error,
                                  single=int(len(q["values"])==1),multi_site=int(len(sites)>1),
                                  unchanged_group=int(q["peers"]["unchanged"]==0))
-                    local["without_retention_"+evidence.comparison(error,None if fallback is None
-                                                                  else q["feedback"]+error)] = 1
+                    previous = q["previous"]
+                    require((fallback is None) == (previous is None) == (q["path"] == "new"),
+                            "unbound same-problem comparison")
+                    local["withdrawn"] = int(q["withdrawn"] is not None)
+                    local["retained"] = int(q["retained"] is not None)
+                    if fallback is None:
+                        local["same_problem_unavailable"] = 1
+                    else:
+                        # This changes the selected problem's first port only.
+                        # Removing retention from the whole arbiter can change
+                        # the problem or command too. That needs its own run.
+                        local["same_problem_compared"] = 1
+                        local["first_value_changed"] = int(q["values"][0] != fallback)
+                        local["same_problem_"+evidence.comparison(error, q["feedback"]+error)] = 1
+                        local["same_problem_net_members"] = q["feedback"]
+                        prior = settled.get((q["problem"], previous["event"]))
+                        if prior is None:
+                            local["previous_unpriced"] = 1
+                        else:
+                            require(prior["binding"] == previous["binding"]
+                                    and prior["confirmation"] != q["confirmation"]
+                                    and q["binding"] != prior["binding"], "foreign previous grant")
+                            origin = by_previous.setdefault(prior["trigger"],Counter())
+                            linked = previous["event"] in q["sources"]
+                            if q["path"] == "reuse":
+                                require(linked and prior["retained"] == q["ports"][0], "unproved reuse")
+                                local["reused_retained_port"] = 1
+                            else:
+                                require(q["path"] == "reproof", "unknown reproof path")
+                                local["reproof_attempt"] = 1
+                                local["reproved"] = int(linked and not error)
+                            if prior["withdrawn"] is not None:
+                                local["after_withdrawal"] = 1
+                                local["after_withdrawal_correct"] = int(linked and not error)
+                    settled[q["problem"],row["event"]] = q
+            if origin is not None:
+                origin.update(local)
             counts.update(local)
             direction.update(local)
             units.update(local)
         windows.append(dict(first=offset+1,last=offset+len(part),tail=len(part)<5,counts=counts,
-                            by_trigger=by_trigger,by_issued_action=by_action))
+                            by_trigger=by_trigger,by_previous_trigger=by_previous,by_issued_action=by_action))
     return windows
 
 
@@ -140,6 +194,10 @@ def usage(windows):
     for window in windows:
         measures.update(window["counts"])
     n = measures["independent"]
+    require(measures["bound"] == measures["proposals"]+measures["shadow"]
+            and measures["proposals"] == measures["served"]+measures["not_served"]
+            and n == measures["same_problem_unavailable"]+measures["same_problem_compared"],
+            "missing proposal, shadow or fallback comparison")
     require(n+measures["truth_unavailable"]+measures["duplicate_confirmation"] == measures["served"],
             "lost served opportunities")
     return dict(counts=dict(measures),paid_accuracy=measures["correct"]/n if n else None,
@@ -192,12 +250,16 @@ def analyze(rows, game, public, earlier=0):
     accounting = usage(issued)
     require(accounting["counts"].get("independent",0) == growth["counts"].get("independent",0),
             "different first-port and service denominators")
+    activity = experiments(rows)
+    require(all(accounting["counts"].get(k,0) == activity.get("all_"+v,0) for k,v in
+                (("proposals","proposed"),("bound","verified"),("ranked","ranked"),("served","served"))),
+            "different proposal and arbiter denominators")
     costs = count_chains(rows)
     peers = {k:score(growth["counts"],k) for k in evidence.PEERS}
     primary = {k:score(growth["counts"],k,first=True) for k in evidence.PEERS}
     return dict(game=game,public=str(public),selected=len(rows),earlier=earlier,
                 charged=earlier+len(rows),windows=periods,growth=growth,search=costs,
-                experiments=experiments(rows),single=peers,first_port=primary,
+                experiments=activity,single=peers,first_port=primary,
                 demands=requests_for_review(rows,account.states.values()),recoveries=list(account.recoveries.values()),
                 by_issued_action=issued,served=accounting,
                 local=list(account.chains.values()),prefixes=[step_of(r) for r in rows])
@@ -206,6 +268,8 @@ def analyze(rows, game, public, earlier=0):
 def pool(reports):
     counts, search, trials, directions, recovered = (Counter() for _ in range(5))
     games = {}
+    issues = {key:{} for key in ("by_trigger","by_previous_trigger","by_issued_action")}
+    paid = Counter()
     for r in reports:
         g = r["game"]
         require(g not in games,"repeated game in a comparison group")
@@ -220,12 +284,18 @@ def pool(reports):
         recovered.update(growth["recovery"])
         search.update(r["search"])
         trials.update(r["experiments"])
+        paid.update(r["served"]["counts"])
+        for window in r["by_issued_action"]:
+            for key, table in issues.items():
+                for label, counters in window[key].items():
+                    table.setdefault(label, Counter()).update(counters)
     peer = {}
     for track in ("single","first_port"):
         peer[track] = {name:dict(pooled=score(counts,name,first=track=="first_port"),
                     by_game=interval({g:report[track][name]["difference"] for g,report in games.items()}))
                        for name in evidence.PEERS}
     return dict(games=games,counts=dict(counts),directions=dict(directions),recoveries=dict(recovered),
+                service=dict(counts=dict(paid),**issues),
                 distribution=interval({g:game["growth"]["local_chains"] for g,game in games.items()}),
                 search=dict(search),experiments=dict(trials),charged=sum(x["charged"] for x in games.values()),
                 comparisons=peer,closure_rate=None,control_gain=None,stable_gain=None,
@@ -465,21 +535,36 @@ def diagnostic(public, out):
                 result=review,commitments=receipt["commitments"],control_gain=None)
 
 
+def reader_identity(strict):
+    """Pin the external reader independently from the measured package and its verifiers."""
+    build = cap.git("-C",str(ROOT),"rev-parse","HEAD").decode().strip()
+    digest = file_digest(Path(__file__).resolve())
+    modified = digest != sha256(cap.git("-C",str(ROOT),"show",build+":scripts/v22_growth_report.py")).hexdigest()
+    if strict:
+        require(not modified, "uncommitted growth reader")
+    return dict(reader_build=build,reader=digest,reader_modified=modified,
+                verifier_build=cap.git("rev-parse","HEAD").decode().strip(),verifier_root=str(cap.ROOT))
+
+
 def run(args):
     source = (args.run or args.diagnostic).resolve(strict=True)
     destination = args.output.resolve()
-    reject = [cap.ROOT,source]
+    require(getattr(args,"measured_tree",cap.ROOT).resolve(strict=True) == cap.ROOT,
+            "wrong verifier tree, invoke the reader by its file path")
+    reject = [ROOT,cap.ROOT,source]
     if args.run:
         _, plan = chain.read(source,"registration.json")
         reject.extend([Path(plan["bundle"]),Path(plan["commands"]["review"][8])])
     else:
         require(not args.controls and not args.stage, "diagnostic cannot be a public batch")
     require(all(not destination.is_relative_to(root) for root in reject), "use a separate review directory")
+    reader_seal = reader_identity(bool(args.run))
     start = time_ns()
     destination.mkdir(parents=True,exist_ok=False)
     report = (examine(source,args.stage or "public50",args.controls,destination)
               if args.run else diagnostic(source,destination))
-    report.update(schema=1,reader=file_digest(Path(__file__).resolve()),reader_build=cap.git("rev-parse","HEAD").decode().strip(),
+    require(reader_identity(bool(args.run)) == reader_seal, "reader or verifier changed during review")
+    report.update(schema=2,**reader_seal,
                   started_ns=start,ended_ns=time_ns(),formal_acceptance=False)
     digest = chain.write(destination,"growth.json",report)
     print(destination/"growth.json",digest)
@@ -487,11 +572,4 @@ def run(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--run",type=Path)
-    source.add_argument("--diagnostic",type=Path)
-    parser.add_argument("--stage",choices=("public50","public300"))
-    parser.add_argument("--controls",action="store_true")
-    parser.add_argument("--output",required=True,type=Path)
-    run(parser.parse_args())
+    run(options)
