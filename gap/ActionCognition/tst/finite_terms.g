@@ -15,6 +15,13 @@ ACTestFiniteTerms := function()
     if first[2]=0 then Error("lost generation continuation"); fi;
     rest:=ACFiniteTerms(state,[2,16],[2,2,2],[1,1,1],signature,rows,first[2],100);
     if rest<>all then Error("resumed a different closure"); fi;
+    # Keep no more than the native hot set, even for abandoned pages.
+    for t in [1..64] do
+        first:=ACFiniteTerms(state,[2,16],[2,2,2],[1,1,1],signature,rows,0,1);
+    od;
+    if Length(state.finiteTerms)<>16 then Error("unbounded finite frontier cache"); fi;
+    rest:=ACFiniteTerms(state,[2,16],[2,2,2],[1,1,1],signature,rows,first[2],100);
+    if rest<>all then Error("reused a wrong native page"); fi;
     for t in [1..5] do
         missing:=ACFiniteTerms(state,[2,16],[2,2,2],[1,1,1],signature,rows{Difference([1..5],[t])},0,100);
         heads:=missing{[Length(missing)-11..Length(missing)]};

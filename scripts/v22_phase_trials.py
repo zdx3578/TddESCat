@@ -86,10 +86,10 @@ class Log:
 
 
 @contextmanager
-def native(out):
+def native(out, *, program="v22_phase_stream.jl"):
     from tddesc_tools.run import julia_command, julia_environment, runtime_paths
     runtime = runtime_paths(ROOT)
-    argv = julia_command(ROOT, runtime, "-O0", str(ROOT/"tests/bench/v22_phase_stream.jl"))
+    argv = julia_command(ROOT, runtime, "-O0", str(ROOT/"tests/bench"/program))
     with (out/"native.log").open("x") as err, subprocess.Popen(
             argv, cwd=ROOT, env=julia_environment(runtime), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=err, text=True) as worker:

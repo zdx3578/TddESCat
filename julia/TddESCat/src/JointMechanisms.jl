@@ -494,14 +494,18 @@ end
 
 # Only an absent event with a readable trial is certain to add a new row.
 # A re-observation can be identical and a guard backfill need not run at all.
+function appending_numeric_row(f,trial,backfill)
+    event=trial.sample.event_id
+    !isnothing(trial.effects) && !(event in backfill) && !haskey(f.rows,event)
+end
+
 # Duplicates make the boundary arrive earlier, which remains conservative.
 function frozen_numeric_refit(f,pending,backfill)
     length(pending)>1 || return nothing
     run=RefitSingletons(f)
     for trial in Iterators.reverse(pending)
-        event=trial.sample.event_id
-        (isnothing(trial.effects) || event in backfill || haskey(f.rows,event)) && continue
-        run.boundary=event
+        appending_numeric_row(f,trial,backfill) || continue
+        run.boundary=trial.sample.event_id
         break
     end
     run
@@ -542,7 +546,8 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing,frame_comp
             return true
         end
         isempty(pending) && return model
-        f=refit_numeric_frontier(model.numeric)
+        withdraw=appending_numeric_row(model.numeric,first(pending),backfill)
+        f=refit_numeric_frontier(model.numeric;withdraw)
         expanded && merge!(f.role_language,extension)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
@@ -852,10 +857,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
                     channel=effect_channel(model.family,operand.instance),operand.capacity)
             end
             spellings=numeric_cache isa RelationNumericInputs ? numeric_cache.spellings : nothing
-            images = numeric_images(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance,spellings)
+            blocks,images = numeric_image_batch(model.numeric,state,n;upper=operand.capacity,scalar_binding,instance=guard_instance,spellings)
             definition=model.family==:count ? COUNT_DIMENSION : METER_DIMENSION
             reading=evaluate_dimension(definition,images)
-            reads = sort!(unique!([r for image in images for r in image.reads]))
+            reads = numeric_image_reads(blocks)
             return (;images,reading.expected,reads,numeric_obligations=obligations)
         end
         result = if isnothing(numeric_cache)

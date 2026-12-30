@@ -65,10 +65,9 @@ function effect_dimension_evidence(port,model,part;library=nothing)
         projection.unknown_guard && push!(gaps,"unknown_guard")
         projection.missing_value && push!(gaps,"missing_value")
         projection.conflict && push!(gaps,"value_conflict")
-        for image in part.images
-            branch=scalar_branch_material(image,part)
+        branches=query_scalar_branches!(library,part)
+        for branch in branches
             branch.status=="read" || push!(gaps,branch.status)
-            push!(branches,branch)
         end
         obligations=part.numeric_obligations
         # The scope of an empty search is also a dependency. A newly admitted

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "registered": "2026-12-30T06:54:47+08:00",
+  "source": "29-phase-holdout-intent.json",
+  "source_sha256": "5fa317bcac1f7bca27037ac494571179e6837ae425d843e267a43d0e79e13a9e",
+  "cohort": "legacy",
+  "all_archived_games": 25,
+  "original_steps": 7500,
+  "new_sdk": false,
+  "nature": "retrospective ordered replay, fixed before scoring this repair; not an unseen game or a new campaign",
+  "known_before": {
+    "source": "29-guard-signals.json and eligibility-only traversal of enrolled original prefixes",
+    "traversal_sha256": "9b0ad90a3bbe2a513906bd270275933df2d24d70b41a5f2352637f95246271a3",
+    "counts_sha256": "3f05b04391f5fa0d350a300ebbc3c6b33484b7694f9127bbf98a0b3d3448419e",
+    "eligible_upper_estimate": {"unseen": 31, "inapplicable": 144, "member_uses": 1504},
+    "disclosure": "All old observations have been used for earlier studies. New rule scores against the same-time receipt are unknown. Prefix counts are not acceptance targets."
+  },
+  "eligibility": [
+    "only the original caller's complete terminal group",
+    "old status unseen or inapplicable, with no projected edit and no withdrawn inputs",
+    "same complete issued command and current pre-colour for every original member",
+    "two or more distinct paid responses in one unbroken prefix",
+    "no prediction of unchanged colour and no late parameter adjustment"
+  ],
+  "strict": "All matching occurrences agree on every terminal output. A contrary occurrence disqualifies this arm.",
+  "diagnostic_only": "On conflicting matches, retain all inclusion-maximal sets of original guards satisfied. No missing measurements. Every maximal set must have at least two responses and all these sets must agree on one changed output. Do not count these answers as strict.",
+  "arms": ["original projection or hold", "latest same complete command", "strict substitutions only", "strict plus separate diagnostic changes"],
+  "measurement": [
+    "every game and event in order, current answer signed before current receipt",
+    "denials by reason including unseen, single, held colour, contradictory, already projected, withdrawn and boundary",
+    "old right lost, new right gained, both wrong, whole group, member uses, distinct sites and full frames",
+    "disjoint strict and diagnostic rows, with and without strongest contributing game",
+    "retract sources, member swaps, changed caller issue, false answer, independent reconstruction",
+    "native workload, additional evidence inspections, cost of issuing and closing, serialized bytes and peak RSS"
+  ],
+  "authority": "candidate only, no control or online substitution, no R11 access"
+}

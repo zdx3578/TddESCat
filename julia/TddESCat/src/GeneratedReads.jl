@@ -402,6 +402,8 @@ include("GeneratedReadRegions.jl")
 include("GeneratedPhaseRegions.jl")
 include("GeneratedPhaseProjection.jl")
 include("GeneratedReadSettlement.jl")
+include("GeneratedDomainReads.jl")
+include("GeneratedRebindings.jl")
 
 end
 

@@ -195,7 +195,10 @@ ACFiniteTermResults := function(f,handle)
 end;
 
 ACFiniteTerms := function(state,sizes,ins,outs,ops,rows,token,work)
-    local f,k,scope,handle,op,required,old;
+    local f,k,scope,handle,op,required,old,slots,slot;
+    # A bounded working set of consumable handles. The caller can always
+    # replay an older exact prefix. Slot reuse never revives the old token.
+    slots:=16;
     if work<1 or token<0 then Error("invalid finite frontier"); fi;
     scope:=[sizes,ins,outs,ops,rows];
     if token=0 then
@@ -217,10 +220,12 @@ ACFiniteTerms := function(state,sizes,ins,outs,ops,rows,token,work)
         f.cursor:=1; f.attempts:=0;
         f.bytype:=List(sizes,x->[]);
     else
-        if not IsBound(state.finiteTerms) or not IsBound(state.finiteTerms[token]) then Error("expired finite cursor"); fi;
-        f:=state.finiteTerms[token];
+        slot:=1+(token-1) mod slots;
+        if not IsBound(state.finiteTerms) or not IsBound(state.finiteTerms[slot]) or
+           state.finiteTerms[slot].token<>token then Error("expired finite cursor"); fi;
+        f:=state.finiteTerms[slot].frontier;
         if scope<>f.problem then Error("changed finite task"); fi;
-        Unbind(state.finiteTerms[token]);
+        Unbind(state.finiteTerms[slot]);
     fi;
     if f.next<>fail then
         work:=ACFiniteDomain(f,work);
@@ -237,7 +242,8 @@ ACFiniteTerms := function(state,sizes,ins,outs,ops,rows,token,work)
     if f.next<>fail or f.cursor<=Length(f.nodes) then
         if not IsBound(state.finiteTerms) then state.finiteTerms:=[]; state.nextFinite:=0; fi;
         state.nextFinite:=state.nextFinite+1; handle:=state.nextFinite;
-        state.finiteTerms[handle]:=f;
+        slot:=1+(handle-1) mod slots;
+        state.finiteTerms[slot]:=rec(token:=handle,frontier:=f);
     fi;
     return ACFiniteTermResults(f,handle);
 end;

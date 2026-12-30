@@ -652,7 +652,101 @@ def resolve_effect_question_lists(record, read):
     return expanded
 
 
+QUERY_BRANCH_CODEC = "public-query-branches/zlib-hex-v1"
+
+
+def _branch_bytes(key, data):
+    if (not isinstance(data, dict) or data.keys() != {"bytes", "payload"}
+            or type(data["bytes"]) is not int or type(data["payload"]) is not str
+            or not 0 < len(data["payload"]) < data["bytes"] or len(data["payload"]) % 2
+            or not re.fullmatch(r"[0-9a-f]+", data["payload"])):
+        raise ValueError("Invalid query branch encoding")
+    decoder = zlib.decompressobj()
+    try:
+        raw = decoder.decompress(bytes.fromhex(data["payload"]), data["bytes"] + 1)
+    except (zlib.error, OverflowError) as exc:
+        raise ValueError("Invalid compressed query branches") from exc
+    if (not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
+            or len(raw) != data["bytes"] or hashlib.sha256(raw).hexdigest() != key):
+        raise ValueError("Changed query branches")
+    return raw
+
+
+def expand_query_branches(record):
+    """Restore the semantic version of every binding without editing the signed tree."""
+    entries = {}
+    if "query_branch_storage" in record:
+        storage = record["query_branch_storage"]
+        if (not isinstance(storage, dict) or len(storage) != 2 or storage.get("codec") != QUERY_BRANCH_CODEC
+                or not isinstance(storage.get("entries"), dict) or not storage["entries"]):
+            raise ValueError("Invalid query branch inventory")
+        entries = storage["entries"]
+    targets = defaultdict(list)
+
+    def effect(port):
+        rows = port.get("branches", [])
+        if isinstance(rows, list):
+            return port
+        key = rows.get("query_branch_list") if isinstance(rows, dict) and len(rows) == 1 else None
+        if type(key) is not str or key not in entries:
+            raise ValueError("Invalid query branch reference")
+        changed = dict(port)
+        targets[key].append(changed)
+        return changed
+
+    def update(row, field, transform):
+        modified = None
+        for i, child in enumerate(row.get(field, ())):
+            value = transform(child)
+            if value is not child:
+                if modified is None:
+                    modified = list(row[field])
+                modified[i] = value
+        return row if modified is None else {**row, field: modified}
+
+    def rejection(row):
+        previous = row.get("evidence")
+        if not previous:
+            return row
+        value = update(previous, "effects", effect)
+        return row if value is previous else dict(row, evidence=value)
+
+    def binding(row):
+        return update(row, "rejections", rejection)
+
+    def attempt(row):
+        return update(row, "bindings", binding)
+
+    batch = update(record.get("query_batch") or {}, "attempts", attempt)
+    if targets.keys() != entries.keys():
+        raise ValueError("Unreferenced query branches")
+    for key, calls in targets.items():
+        raw = _branch_bytes(key, entries[key])
+        values = json.loads(raw)
+        if not isinstance(values, list) or not values:
+            raise ValueError("Invalid query branches")
+        calls[0]["branches"] = values
+        # Reuse the JSON decoder's field-name table over bounded groups of
+        # repeated calls. Each gets a distinct tree, including mutable leaves.
+        width = max(1, (4 << 20) // (len(raw) + 1))
+        for start in range(1, len(calls), width):
+            group = calls[start:start+width]
+            copies = (json.loads(b"[" + b",".join([raw]*len(group)) + b"]")
+                      if len(group) > 1 else [json.loads(raw)])
+            for call, rows in zip(group, copies, strict=True):
+                call["branches"] = rows
+    if not entries:
+        return record
+    expanded = dict(record, query_batch=batch)
+    del expanded["query_branch_storage"]
+    return expanded
+
+
 def expand_effect_question_lists(public, record):
+    return _expand_question_lists(public, expand_query_branches(record))
+
+
+def _expand_question_lists(public, record):
     decoded = {}
 
     def read(_reference, digest, count):
@@ -697,9 +791,12 @@ def decode_public_decision(public, contents):
 
 def public_decision_matches(public, contents, decision):
     record = json.loads(contents)
-    if "effect_question_storage" in decision:
-        return record == decision
-    record = expand_effect_question_lists(public, record)
+    # Readers can have restored either list family independently. Compare
+    # each at the same representation without opening unrelated blobs.
+    if "query_branch_storage" not in decision:
+        record = expand_query_branches(record)
+    if "effect_question_storage" not in decision:
+        record = _expand_question_lists(public, record)
     storage = effect_declarations_storage(record)
     if storage is None or "effect_declarations_storage" in decision:
         return record == decision
