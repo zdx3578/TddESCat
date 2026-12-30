@@ -268,8 +268,9 @@ def inspect(source, native, output):
         commands = menu(view, prior)
 
         def fit(memory, mode, *, audit=None):
+            from scripts.v22_search_reach import Scope
             return discover(samples, image, commands, memory, mode, view["remaining"], view["route"]["offer"],
-                            audit=audit, pending={})
+                            audit=audit, pending={}, scope=Scope((), {}))
 
         current = fit({}, "full")
         choice = current["choice"]

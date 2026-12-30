@@ -219,6 +219,27 @@ class SearchExperiments(TestCase):
         self.assertEqual(after["choice"]["ports"],[2])
         self.assertEqual(after["choice"]["values"],[3])
         self.assertIsNone(after["choice"]["previous"])
+        from scripts.v22_search_reach import Scope, code
+        def evaluate(mode="full", origins=None):
+            cursors = [] if mode=="no_retention" else [dict(ref, eligible=[code((1,-1,-1))])]
+            return plan(4, mode=mode, pending=opened, scope=Scope(cursors, origins or {"e1":"x", "e3":"y"}))
+        current = evaluate()
+        witness = current["choice"]["reach"]
+        self.assertEqual(witness, dict(kind="new_domain", before=[], current=[3], without_inputs=[],
+                         without_all=[], added=[3], replaceable=0, previous=ref, opened=[2],
+                         alternatives=[dict(port=2, value=3, appeared="e4", other=None)],
+                         without_rows=[3], support=["e3"], previous_rows=1, paths=1))
+        self.assertEqual(evaluate(origins={"e1":"x","e3":"x"})["choice"]["reach"]["support"], [])
+        self.assertEqual(evaluate(origins={"e1":"x"})["choice"]["reach"]["support"], [])
+        self.assertIsNone(evaluate("no_opportunity")["choice"])
+        self.assertEqual(evaluate("no_failure")["choice"]["trigger"], "opportunity")
+        unknown = plan(4, mode="no_opportunity", pending={}, scope=Scope([], {}))
+        self.assertEqual(unknown["choice"]["trigger"], "exploration")
+        self.assertEqual(unknown["choice"]["legacy_trigger"], "opportunity")
+        self.assertEqual(unknown["choice"]["reach"], {"kind":"unknown"})
+        self.assertEqual((unknown["counts"]["opportunities"], unknown["counts"]["explorations"]), (0,1))
+        self.assertEqual(evaluate("no_retention")["choice"]["trigger"], "exploration")
+        self.assertNotIn("reach", after["choice"])
         for opts in (dict(mode="shadow"),dict(mode="no_retention"),dict(mode="no_discovery"),
                      dict(remaining=1),dict(available=False)):
             self.assertEqual(plan(4, pending=opened,**opts)["frontier"]["resumed"], [])
@@ -245,6 +266,28 @@ class SearchExperiments(TestCase):
         growth.experiment(dict(step=2),dict(problem=None,candidates=seen))
         self.assertEqual(growth.states["experiment",problem]["status"],"input_ready")
         self.assertEqual((growth.counts["experiment_bound"],growth.counts["independent"]),(0,0))
+
+    def test_old_aliases_and_current_agreement_are_distinct(self):
+        from scripts.v22_search_reach import Scope, code
+        arm, peer = [1,-1,-1], [2,-1,-1]
+
+        def proof(last, scope=None):
+            frames = [np.array(x, np.uint8) for x in ([1,2,2,2],[2,3,3,4],[1,3,3,4],last)]
+            samples = [original(dict(before_ref=f"e{i}",event_id=f"e{i+1}"), c, frames[i], [frames[i+1]])
+                       for i,c in enumerate((arm,peer,peer))]
+            earlier = dict(before="e2",event="e3",slot=3,seal="sealed",eligible=[code(scope or arm)])
+            current = discover(samples, frames[3].reshape(1,4), [arm], {}, "full", 5, None, pending={},
+                               scope=Scope([earlier], {}))
+            return current["choice"]["reach"]
+        # Opening another spelling of 3 changes neither availability nor decision.
+        same = proof([1,3,3,4])
+        self.assertEqual((same["kind"],same["current"],same["opened"]), ("equivalent",[3,4],[]))
+        # Splitting an old equal column does not invent a fresh pixel reader.
+        split = proof([1,3,5,4])
+        self.assertEqual(split["before"], [3,4])
+        self.assertEqual(split["without_all"], [3,4,5])
+        self.assertEqual((split["kind"],split["added"]), ("equivalent",[]))
+        self.assertEqual(proof([1,3,5,4], peer), dict(kind="unknown"))
 
     def test_waiting_protocol_comes_only_from_the_producer(self):
         from pathlib import Path

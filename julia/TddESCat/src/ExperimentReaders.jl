@@ -8,13 +8,12 @@ function reader_pool(d,book,offer,groups,invalid)
     (;d,book,offer,groups,invalid,by_button=Dict{Int,Vector{NamedTuple}}(),tables=Dict{Command,Any}())
 end
 
-function record_readers!(pool,problem,indices,ports,answers,sources,sites,prior,conflict,mode)
+function record_readers!(pool,problem,indices,ports,answers,sources,sites,prior,conflict,mode,basis)
     isnothing(pool) && return
     mode==:no_discovery && return
-    (isempty(conflict) ? mode==:no_opportunity : mode==:no_failure) && return
     button=first(pool.d.samples[first(indices)].command)
     push!(get!(Vector{NamedTuple},pool.by_button,button),
-          (;problem,indices,ports,answers,sources,sites,prior,conflict))
+          (;problem,indices,ports,answers,sources,sites,prior,conflict,basis))
 end
 
 # Use the actual typed operation of an independently confirmed program.
@@ -99,7 +98,9 @@ function reader_rows(plan,c,pool)
         if isnothing(old)
             length(candidate.values)==1 && only(candidate.values)!=reference || continue
         end
-        trigger=isempty(conflict) ? "opportunity" : "failure"
+        mode=Symbol(plan.mode)
+        cause=motivation(d,c,match.basis,match.ports,conflict,mode)
+        masked_trigger(mode,cause.trigger) && continue
         path=isnothing(old) ? "new" : !isnothing(old.retired) || isnothing(preferred) ? "reproof" : "reuse"
         choice=(;sites,prior,command=c,sources,answers,candidate.ports,candidate.values,reference)
         verified=if path=="reuse" && length(choice.ports)==1
@@ -113,7 +114,7 @@ function reader_rows(plan,c,pool)
         origins=[T.confirmation_group(groups,s) for s in sources]
         # Equal outputs are one prediction. Preserve the emitting addresses
         # in the binding so later disagreement can test every surviving path.
-        body=(;choice...,problem,trigger,conflict,explicit=haskey(table,k),latest,
+        body=(;choice...,problem,cause...,conflict,explicit=haskey(table,k),latest,
               latest_event=isnothing(recent) ? nothing : d.samples[recent].event,
               fallback,aliases=collect(match.ports),origins,previous=old,path,verified)
         binding=T.semantic_hash((plan.before,body))

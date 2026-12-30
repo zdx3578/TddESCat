@@ -213,9 +213,10 @@ function resume_input!(resumed,activated,d,book,problem,ports,sources)
                     source=first(sources),support=length(sources)))
 end
 
+include("ExperimentReach.jl")
 include("ExperimentReaders.jl")
 
-function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing)
+function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)
     supplied=Dict(t.command=>t.effects for t in forecasts)
     isnothing(readers) || merge!(readers.tables,supplied)
@@ -231,11 +232,12 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
         get(values,site,prior)
     end
     winner=best=unresolved=nothing
-    frontier=(;pending=NamedTuple[],resumed=NamedTuple[])
+    reach=reach_index(d,book,blocks,matches,mode,groups)
     activated=Dict{Int,Int}()
     selected=Int[]
-    failures=opportunities=attempted=matched=masked=aliases=waiting=0
+    failures=opportunities=explorations=joint=attempted=matched=masked=aliases=waiting=0
     ready=remaining>1 && isempty(intersect(Set(D.source_ids(d)),invalid))
+    frontier=(;pending=NamedTuple[],resumed=NamedTuple[],transitions=NamedTuple[],eligible=ready ? sort!(D.code.(active)) : Int[])
     bybutton=Dict{Int,Vector{Int}}()
     for (i,s) in pairs(d.samples)
         push!(get!(Vector{Int},bybutton,first(s.command)),i)
@@ -265,14 +267,14 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                     failures+=1
                     isnothing(unresolved) && (unresolved=(;problem,conflict,reason="no_matching_input",
                         wake="new_projection_or_role_split"))
-                else
-                    push!(frontier.pending,(;problem,button,site=k,members=length(b.sites),prior,
-                                             source=first(sources),support=length(sources)))
                 end
+                push!(frontier.pending,(;problem,button,site=k,members=length(b.sites),prior,
+                                         source=first(sources),support=length(sources)))
                 continue
             end
             matched+=1
-            record_readers!(readers,problem,indices,ports,answers,sources,b.sites,prior,conflict,mode)
+            basis=(;index=reach,b.sites,prior,indices,answers,ports,by_slot=Dict{Int,NamedTuple}())
+            record_readers!(readers,problem,indices,ports,answers,sources,b.sites,prior,conflict,mode,basis)
             mode in (:shadow,:no_discovery,:no_retention) ||
                 resume_input!(frontier.resumed,activated,d,book,problem,ports,sources)
             old=mode==:no_retention ? nothing : get(book.stats,ROLE*problem,nothing)
@@ -282,15 +284,17 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                 first(c)==button || continue
                 candidate=ready_input(d,ports,c,accepted)
                 baseline=reference(c,k,prior)
-                length(candidate.values)==1 && only(candidate.values)==baseline && continue
-                trigger=isnothing(diff) ? "opportunity" : "failure"
-                if isnothing(diff)
-                    opportunities+=1
-                else
-                    failures+=1
+                cause=motivation(d,c,basis,ports,conflict,mode)
+                distinct=length(candidate.values)!=1 || only(candidate.values)!=baseline
+                if cause.reach.kind in ("new_domain","new_result","decidable")
+                    push!(frontier.transitions,(;problem,command=c,failed=!isempty(conflict),distinct,cause.reach))
                 end
-                if mode==:no_discovery || mode==:no_failure && !isnothing(diff) ||
-                        mode==:no_opportunity && isnothing(diff)
+                distinct || continue
+                failures+=cause.trigger=="failure"
+                opportunities+=cause.trigger=="opportunity"
+                explorations+=cause.trigger=="exploration"
+                joint+=!isempty(conflict) && cause.reach.kind in ("new_domain","new_result","decidable")
+                if masked_trigger(mode,cause.trigger)
                     masked+=1
                     continue
                 end
@@ -316,13 +320,13 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;rea
                 else
                     "new"
                 end
-                winner=(;problem,trigger,conflict,command=c,prior,sites=b.sites,phase=0,sources,answers,
+                winner=(;problem,cause...,conflict,command=c,prior,sites=b.sites,phase=0,sources,answers,
                     candidate.ports,candidate.values,reference=baseline,path,previous,fallback)
             end
         end
     end
     counts=(;commands=length(active),blocks=length(blocks),attempted,matched,failures,opportunities,
-        masked,aliases,waiting)
+        explorations,joint,masked,aliases,waiting)
     if isnothing(unresolved) && !isempty(frontier.pending)
         unresolved=(;problem=first(frontier.pending).problem,conflict=String[],
                     reason="missing_input",wake="new_visible_input")
@@ -366,7 +370,7 @@ function before_use(knowledge,snapshot,event)
     reads=D.source_ids(d)
     capture=get(event.data,:readers,nothing)
     readers=isnothing(capture) ? nothing : reader_pool(d,book,route.offer,groups,index.invalid)
-    result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid;readers)
+    result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid;readers,groups)
     isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()
     origins=isnothing(result.choice) ? Union{Nothing,String}[] :

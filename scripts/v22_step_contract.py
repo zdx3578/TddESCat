@@ -104,6 +104,20 @@ def search_readers(commit):
     return all(present)
 
 
+@lru_cache(maxsize=32)
+def reachability_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentReach.jl": b"function reach_proof(",
+            SRC+"ExperimentSearch.jl": b"cause=motivation(",
+            SRC+"ExperimentReaders.jl": b"cause=motivation(",
+            "scripts/v22_search_reach.py": b"class Basis:",
+            "scripts/v22_search_experiments.py": b"scope=reach.Scope("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial search reachability contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -157,7 +171,8 @@ def configure(ledger, commit, *, session=None, build=None):
             ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit),
                                                                waiting_protocol=waiting_supplied(commit),
                                                                companions=search_companions(commit),
-                                                               readers=search_readers(commit))
+                                                               readers=search_readers(commit),
+                                                               reachability=reachability_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

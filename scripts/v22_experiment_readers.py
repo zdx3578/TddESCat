@@ -6,6 +6,7 @@ on the public prefix, including the cold comparison and all equal addresses.
 from collections import Counter
 
 from scripts.v22_operational import digest, require
+from scripts import v22_search_reach as reach
 
 
 def signature(samples, row, width):
@@ -42,10 +43,12 @@ class Readers:
         self.mode = mode
         self.pending = []
 
-    def collect(self, prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit):
-        if self.mode in ("no_discovery", "no_failure" if conflict else "no_opportunity"):
+    def collect(self, prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit, basis=None):
+        cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None
+                 else reach.motivation(basis, self.command, conflict, self.mode))
+        if self.mode in ("no_discovery", "no_"+cause["trigger"]):
             return
-        self.pending.append((prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit))
+        self.pending.append((prefix, problem, sites, prior, sources, answers, conflict, ports, baseline, explicit, cause))
 
     def predictions(self, choice):
         if not self.pending:
@@ -57,7 +60,7 @@ class Readers:
             seen.update(1+y*width+x for x, y in self.offer["effect"]["members"])
         recent = next((s for s in reversed(self.samples) if list(s.command) == command), None)
         result = []
-        for prefix, problem, sites, prior, sources, answers, conflict, ports, reference, explicit in self.pending:
+        for prefix, problem, sites, prior, sources, answers, conflict, ports, reference, explicit, cause in self.pending:
             if seen.intersection(sites):
                 continue
             old = None if self.mode == "no_retention" else self.history.get((problem, tuple(command)))
@@ -76,7 +79,7 @@ class Readers:
             path = "new" if old is None else "reuse" if accepted and old["retired"] is None else "reproof"
             row = dict(sites=sites, prior=prior, command=command, sources=sources, answers=answers,
                        ports=list(readings.values()), values=list(readings), reference=reference, problem=problem,
-                       trigger="failure" if conflict else "opportunity", conflict=conflict, explicit=explicit,
+                       **cause, conflict=conflict, explicit=explicit,
                        latest=latest, latest_event=None if recent is None else recent.event, fallback=fallback,
                        aliases=ports, origins=[self.groups.get(s) for s in sources], previous=old, path=path)
             row["verified"] = signature(self.samples, row, width)
@@ -190,6 +193,9 @@ class PredictionHistory:
                 "duplicated or unbound prediction argument")
         disagreement = next((s for s, a in zip(samples, answers) if a != answers[0]), None)
         cause = "failure" if disagreement else "opportunity"
+        if "reach" in p:
+            require(p["legacy_trigger"] == cause, "lost legacy trigger")
+            cause = reach.trigger(bool(disagreement), p["reach"], trial["mode"])
         require(trial["mode"] not in ("no_discovery", "no_"+cause) and p["trigger"] == cause
                 and p["conflict"] == ([samples[0], disagreement] if disagreement else []),
                 "unobserved prediction trigger")

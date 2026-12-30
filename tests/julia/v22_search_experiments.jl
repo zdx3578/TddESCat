@@ -74,17 +74,39 @@ function prepare(x;mode=:full,commands=[arm],remaining=8)
     (;obs,route,plan)
 end
 
+@testset "同一输入和使用义务的三次求解" begin
+    # Revoking aliases individually preserves the image. Revoking their
+    # shared prerequisite removes it. A new spelling cannot add a value.
+    w=X.reach_outcomes([2,4],[4,5,5],Int[4],Int[2,4],[5,5])
+    @test w.kind=="new_result" && w.added==[5] && w.replaceable==2
+    @test w.before==[2,4] && w.current==[4,5] && w.without_all==[2,4]
+    @test X.reach_outcomes([5],[5,5],[5],[5],[5]).kind=="equivalent"
+    @test X.reach_outcomes([2],[5],[5],[2,5],Int[]).kind=="equivalent"
+    @test X.reach_outcomes([3,5],[5],[5],[3,5],Int[]).kind=="decidable"
+    @test X.reach_outcomes(Int[],[3,3],Int[],Int[],[3,3]).kind=="new_domain"
+    @test X.reach_outcomes(Int[],[3],Int[],[3],[3]).kind=="equivalent"
+    @test X.trigger_for(true,true,:full)=="failure"
+    @test X.trigger_for(true,true,:no_failure)=="opportunity"
+    @test X.trigger_for(true,true,:no_opportunity)=="failure"
+    @test X.trigger_for(false,false,:no_opportunity)=="exploration"
+    @test X.trigger_for(false,true,:no_opportunity)=="opportunity"
+    @test X.masked_trigger(:no_opportunity,"opportunity")
+    @test !X.masked_trigger(:no_opportunity,"exploration")
+end
+
 @testset "由已付后继生成竞争程序，保留整令、实收和学习边界" begin
     x=setup()
     trial(;kw...)=prepare(x;kw...).plan
     req=trial()
-    @test req.choice.trigger=="opportunity" && req.choice.command==arm
+    @test req.choice.trigger=="exploration" && req.choice.command==arm
+    @test req.choice.reach.kind=="unknown" && req.choice.legacy_trigger=="opportunity"
+    @test req.counts.opportunities==0 && req.counts.explorations>0
     @test req.choice.sites==[1] && req.choice.sources==["e1"]
     @test req.choice.values==[3,4] && length(req.offers)==1
     @test req==trial() && isempty(x.book.stats)
     @test isempty(trial(mode=:shadow).offers)
     @test trial(mode=:shadow).choice.problem==req.choice.problem
-    @test isempty(trial(mode=:no_opportunity).offers)
+    @test !isempty(trial(mode=:no_opportunity).offers)
     @test !isempty(trial(mode=:no_failure).offers)
     @test isempty(trial(mode=:no_discovery).offers)
     @test isempty(trial(remaining=1).offers)
@@ -166,7 +188,14 @@ function prerequisites()
         trial=scenario(x;frames=[UInt8[3 3]])
         q=trial.order.choice
         @test q.problem==problem && q.ports==[2] && q.values==[3] && q.sources==["e1","e3"]
-        @test q.path=="new" && isnothing(q.previous) && q==prepare(x;mode=:no_retention).plan.choice
+        @test q.path=="new" && isnothing(q.previous) && q.ports==prepare(x;mode=:no_retention).plan.choice.ports
+        @test q.trigger=="opportunity" && q.reach.kind=="new_domain"
+        @test only(trial.order.frontier.transitions).reach==q.reach
+        @test q.reach.alternatives==[(;port=2,value=3,appeared="e4",other=nothing)]
+        @test q.reach.previous.before=="e2" && isempty(q.reach.before) && isempty(q.reach.without_all)
+        @test q.reach.current==[3] && q.reach.opened==[2] && q.reach.replaceable==0
+        @test isnothing(prepare(x;mode=:no_opportunity).plan.choice)
+        @test prepare(x;mode=:no_retention).plan.choice.trigger=="exploration"
         @test isempty(prepare(x;mode=:no_retention).plan.frontier.resumed)
         r=only(trial.order.frontier.resumed)
         @test r.previous==(;before="e2",event="e3",slot=3,seal=first.seal)
@@ -210,7 +239,7 @@ function prerequisites()
         end
         mixed=prepare(x).plan
         @test mixed.status=="waiting" && mixed.counts.waiting==2 && mixed.counts.failures==1
-        @test only(mixed.frontier.pending).site==1 && mixed.unresolved.conflict==["e1","e3"]
+        @test [p.site for p in mixed.frontier.pending]==[1,2] && mixed.unresolved.conflict==["e1","e3"]
         D.begin!(d,"e0",UInt8[1 2 2 2 0])
         advance!(d,UInt8[2 3 4 3 5],arm)
         advance!(d,UInt8[1 3 4 3 0],other)
@@ -503,11 +532,10 @@ function secondary_readers()
         @test issue.choice.sites==[1,2]
         first=only(issue.predictions.rows)
         @test first.sites==[3] && first.ports==[6] && first.values==[7] && first.aliases==[6,7]
-        @test first.trigger=="opportunity" && first.reference==3 && first.latest==3
+        @test first.trigger=="exploration" && first.reach.kind=="unknown" && first.reference==3 && first.latest==3
         @test !issue.predictions.control && isnothing(first.previous)
-        for mode in (:no_discovery,:no_opportunity)
-            @test !hasproperty(extra_issue(x,arm;mode),:predictions)
-        end
+        @test !hasproperty(extra_issue(x,arm;mode=:no_discovery),:predictions)
+        @test hasproperty(extra_issue(x,arm;mode=:no_opportunity),:predictions)
         @test !hasproperty(extra_issue(x,arm;remaining=1),:predictions)
         @test isempty(x.book.stats)
         p=extra_paid!(x,arm,UInt8[6 6 7 4 5 4 5])

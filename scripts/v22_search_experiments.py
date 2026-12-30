@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import numpy as np
 
-from scripts import v22_experiment_readers as ext
+from scripts import v22_experiment_readers as ext, v22_search_reach as reach
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
 
@@ -66,7 +66,7 @@ def resumed_input(samples, problem, previous, port, sources, activated):
 
 
 def discover(samples, frame, commands, history, mode, remaining, offer, *,
-             projections=None, available=True, audit=None, pending=None, readers=None):
+             projections=None, available=True, audit=None, pending=None, readers=None, scope=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -81,6 +81,11 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
     # None selects the original producer. A new producer starts with an
     # empty map, filled only after independently verified, continuous receipts.
     frontier = None if pending is None else dict(pending=[], resumed=[])
+    if scope is not None:
+        require(frontier is not None, "missing question history for reachability")
+        frontier["transitions"] = []
+        frontier["eligible"] = sorted(map(reach.code, active)) if available and remaining > 1 else []
+        counters.update(explorations=0, joint=0)
     activated = {}
     known = {tuple(s.command) for s in samples}
     supplied, evidence = {}, defaultdict(list)
@@ -145,7 +150,7 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                     if waiting is None:
                         waiting = dict(problem=problem, conflict=conflict, reason="no_matching_input",
                                        wake="new_projection_or_role_split")
-                elif frontier is not None:
+                if frontier is not None and (not conflict or scope is not None):
                     frontier["pending"].append(dict(problem=problem, button=button, site=k, members=len(sites),
                                                      prior=prior, source=sources[0], support=len(sources)))
                     if audit is not None:
@@ -153,11 +158,12 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                 continue
             counters["matched"] += 1
             ports = sorted(ports)
+            basis = None if scope is None else reach.Basis(scope, prefix, fixed, sites, prior, rows, answers, ports)
             if readers is not None and readers.command[0] == button:
                 selected = tuple(readers.command)
                 original = reference(selected, k, prior)
                 explicit = k in supplied[selected if selected in known else None]
-                readers.collect(prefix, problem, sites, prior, sources, answers, conflict, ports.copy(), original, explicit)
+                readers.collect(prefix, problem, sites, prior, sources, answers, conflict, ports.copy(), original, explicit, basis)
             fallback = ports[0]
             resumed = None
             if pending and problem in pending and mode not in ("shadow", "no_discovery", "no_retention"):
@@ -174,10 +180,17 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                 for p in ports:
                     readings.setdefault(value(prefix.current, c, p), p)
                 baseline = reference(c, k, prior)
+                cause = (dict(trigger="failure" if conflict else "opportunity") if basis is None
+                         else reach.motivation(basis, c, conflict, mode))
+                if basis is not None and cause["reach"]["kind"] in reach.NEW:
+                    frontier["transitions"].append(dict(problem=problem, command=list(c), failed=bool(conflict),
+                                                         distinct=list(readings) != [baseline], reach=cause["reach"]))
                 if list(readings) == [baseline]:
                     continue
-                trigger = "failure" if conflict else "opportunity"
-                counters["failures" if conflict else "opportunities"] += 1
+                trigger = cause["trigger"]
+                counters[{"failure":"failures", "opportunity":"opportunities", "exploration":"explorations"}[trigger]] += 1
+                if basis is not None and conflict and cause["reach"]["kind"] in reach.NEW:
+                    counters["joint"] += 1
                 if audit is not None:
                     if query is None:
                         query = dict(problem=problem, trigger=trigger, command_class=button, prior=prior, site=k,
@@ -185,6 +198,11 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                                      status="matched")
                         audit.append(query)
                     query["options"] += 1
+                    if basis is not None:
+                        causes = query.setdefault("triggers", {})
+                        causes[trigger] = causes.get(trigger, 0)+1
+                        if len(causes)>1:
+                            query["trigger"] = "mixed"
                 if mode in ("no_discovery", "no_"+trigger):
                     counters["masked"] += 1
                     if query:
@@ -201,7 +219,7 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                 if best is not None and rank <= best:
                     continue
                 best = rank
-                winner = dict(problem=problem, trigger=trigger, conflict=conflict,
+                winner = dict(problem=problem, **cause, conflict=conflict,
                               command=list(c), prior=prior, sites=sites, phase=0, sources=sources,
                               answers=answers, ports=list(readings.values()), values=list(readings), reference=baseline,
                               path="reuse" if accepted else "reproof" if old else "new", previous=old,
@@ -357,17 +375,19 @@ class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
-                 readers=False):
+                 readers=False, reachability=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
         self.companions = companions
         self.readers = readers
+        self.reachability = reachability
         self.groups = {}
         self.reset()
 
     def reset(self):
         self.last = None
+        self.cursors = []
         self.history = {}
         self.predictions = {}
         self.pending = {} if self.waiting_protocol else None
@@ -405,13 +425,16 @@ class ExperimentReview:
             pool = ext.Readers(samples, selected, self.predictions, self.groups, route["offer"], self.mode)
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
-                            audit=candidates, pending=self.pending, readers=pool)
+                            audit=candidates, pending=self.pending, readers=pool,
+                            scope=reach.Scope(self.cursors, self.groups) if self.reachability else None)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)
                 and sum(q["status"] == "missing_input" for q in candidates) == counts["waiting"]
                 and all(sum(q[k] for q in candidates) == counts[k] for k in ("aliases", "masked"))
-                and all(sum(max(q["options"], 1) for q in candidates if q["trigger"] == t) == counts[name]
-                        for t, name in (("failure", "failures"), ("opportunity", "opportunities"))),
+                and all(sum(q.get("triggers", {q["trigger"]:max(q["options"], 1)}).get(t, 0)
+                            for q in candidates) == counts.get(name, 0)
+                        for t, name in (("failure", "failures"), ("opportunity", "opportunities"),
+                                        ("exploration", "explorations"))),
                 "unobserved or duplicated candidate relation")
         choice = explored["choice"]
         anchor = samples[0].before if samples else before
@@ -436,6 +459,12 @@ class ExperimentReview:
         result = measure(order, received, boundary, data, self.groups)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         self.last = received
+        if self.reachability:
+            if boundary != "continuous":
+                self.cursors.clear()
+            elif self.mode not in ("shadow", "no_discovery", "no_retention") and plan["frontier"]["eligible"]:
+                self.cursors.append(dict(before=before, event=received, slot=len(reads), seal=order["seal"],
+                                         eligible=plan["frontier"]["eligible"]))
         if boundary != "continuous":
             self.predictions.clear()
         elif predictions is not None:
@@ -467,6 +496,7 @@ class ExperimentReview:
                     origins=origins, errors=result["errors"], actual=result["actual"], peers=reference,
                     **({k: choice[k] for k in ("sites", "values", "prior", "reference", "conflict", "ports",
                                                "sources", "fallback", "verification")} if choice else {}),
+                    **({k:choice[k] for k in ("legacy_trigger", "reach")} if choice and self.reachability else {}),
                     counts=plan["counts"], trigger=choice and choice["trigger"], path=choice and choice["path"],
                     problem=choice and choice["problem"], binding=choice and choice["binding"],
                     previous=choice and choice["previous"], implementations=0 if not choice else len(choice["ports"]),
@@ -495,8 +525,15 @@ def summary(rows):
         counts["roles"] += trial["counts"]["attempted"]
         counts["missing"] += trial["counts"]["waiting"]
         if "frontier" in trial:
-            for key, entries in trial["frontier"].items():
-                counts["prerequisite_"+key] += len(entries)
+            for key in ("pending", "resumed"):
+                counts["prerequisite_"+key] += len(trial["frontier"][key])
+            if "transitions" in trial["frontier"]:
+                for changed in trial["frontier"]["transitions"]:
+                    counts["new_"+changed["reach"]["kind"]] += 1
+                    counts["new_with_failure"] += int(changed["failed"])
+                    counts["new_same_reference"] += int(not changed["distinct"])
+                counts["explorations"] += trial["counts"]["explorations"]
+                counts["joint_triggers"] += trial["counts"]["joint"]
         for field in ("failures", "opportunities", "aliases", "masked"):
             counts[field] += trial["counts"][field]
         if "predictions" in trial:

@@ -273,6 +273,10 @@ function receipt!(knowledge,snapshot,event)
             book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
                 status=valid ? "retained" : "restricted",retired=measured.withdrawn)
         end
+        if live && !isempty(order.frontier.eligible)
+            book.stats[REACH*event.origin]=(;order.before,event=event.origin,slot=length(order.reads),
+                                           order.seal,order.frontier.eligible)
+        end
         cursor=(;event=event.origin,result=paid)
         book.stats[HEAD]=paid==observation ? cursor : merge(cursor,(;observed=observation))
     end
