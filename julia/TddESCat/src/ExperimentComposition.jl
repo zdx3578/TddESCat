@@ -195,6 +195,8 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         (;witness,operands)
     end
     products=product_definitions!(components,requests,canonical)
+    basis=scope_basis(d,groups)
+    scope_budget=Ref(COMMAND_BUDGET)
     challenge_budget=Ref(COMMAND_BUDGET)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
     masks=NamedTuple[]
@@ -219,12 +221,13 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         application=forecast_definition(pool,c,ports,q,p,components.definitions[p.index],
             independent.witness,independent.operands,components.inputs[q.indices].data,plan.mode,products[p.index])
         challenge=competing_images!(pool,ports,q,p,application,components,challenge_budget)
-        body=(;p...,tests,operand_image,application,challenge)
+        scope=scoped_trial!(basis,pool,c,ports,q,p,components,challenge,plan.mode,scope_budget)
+        body=(;p...,tests,operand_image,application,challenge,scope)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
     isempty(rows) && return nothing
-    (;ports,requests,masks,rows,remaining=remaining[],components.definitions,products)
+    (;ports,requests,masks,rows,remaining=remaining[],components.definitions,products,basis)
 end
 
 function solve_gap_event(knowledge,snapshot,event)
@@ -262,6 +265,7 @@ function observed_recipes(order,groups,ref,after,boundary)
     ancestry=if boundary=="continuous"
         related ? "overlap" : string(T.assess_source_independence(groups,ref,order.reads[2:end]).status)
     end
+    scoped=scope_separation(sealed.basis,order,groups,ref,boundary,related)
     payments=NamedTuple[]
     for p in sealed.rows
         request=sealed.requests[p.index]
@@ -288,7 +292,8 @@ function observed_recipes(order,groups,ref,after,boundary)
         end
         application=measured_application(p,actual,ancestry,order.mode)
         challenge=measure_challenge(p,actual,ancestry,order.mode)
-        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application,challenge))
+        scope=observe_scope(p.scope,actual,scoped,order.mode)
+        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application,challenge,scope))
     end
     payments
 end
@@ -305,7 +310,8 @@ function permitted_recipes(order,measured,live,invalid,book)
         application=eligible ? r.application : merge(r.application,(;status="withdrawn",withdrawn=nothing))
         challenge=isnothing(r.challenge) || eligible ? r.challenge :
             merge(r.challenge,(;verdict="withdrawn",survivor=nothing,broken=nothing))
-        push!(uses,merge(row,(;application,challenge)))
+        scope=isnothing(r.scope) || eligible ? r.scope : merge(r.scope,(;verdict="withdrawn",survivor=nothing))
+        push!(uses,merge(row,(;application,challenge,scope)))
     end
     uses
 end

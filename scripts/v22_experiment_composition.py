@@ -2,6 +2,7 @@
 import numpy as np
 
 from scripts.v22_operational import digest, require
+from scripts import v22_experiment_scope as scoped
 from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
 from scripts.v22_read_requirements import evaluate, solve
 from scripts import v22_experiment_products as product, v22_experiment_challenges as challenge
@@ -47,7 +48,7 @@ def bind(ports, data, old, cold, sources, answers):
 
 
 def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None,
-              products=False, challenges=False):
+              products=False, challenges=False, scopes=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -108,6 +109,9 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
     applications, generated = [], []
     available = product.COMMAND_BUDGET
     contrast_budget = COMMAND_BUDGET
+    scope_budget = COMMAND_BUDGET
+    require(not scopes or challenges, "missing scope input")
+    diagram = scoped.basis(pool) if scopes else None
     require(not challenges or products, "missing intervention input")
     require(not products or (definitions and application_history is not None), "missing product input")
     if definitions:
@@ -155,15 +159,21 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             if probe:
                 contrast_budget -= probe["spent"]
             body["challenge"] = probe
+        if scopes:
+            test = scoped.restrict(diagram, pool, ports, data, request, applications[index-1], body, scope_budget)
+            if test:
+                scope_budget -= test["spent"]
+            body["scope"] = test
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
-                **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}))
+                **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}),
+                **({"basis": diagram} if scopes else {}))
 
 
 def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None,
-              products=False, challenges=False):
+              products=False, challenges=False, scopes=False):
     data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
-                      application_history=application_history, products=products, challenges=challenges)
+                      application_history=application_history, products=products, challenges=challenges, scopes=scopes)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")
@@ -186,6 +196,7 @@ def measure(order, event, boundary, image, groups):
         missing_prefix = group is None or len(order["reads"]) < 2 or any(
             groups.get(r) is None for r in order["reads"][1:])
         ancestry = "overlap" if overlap else "unknown" if missing_prefix else "separate"
+    restricted = scoped.separation(claim.get("basis"), order["reads"], event, boundary, groups)
     results = []
     for p in claim["rows"]:
         trial = p["trial"]
@@ -215,6 +226,8 @@ def measure(order, event, boundary, image, groups):
             results[-1]["application"] = consumer.measure(p, actual, ancestry, order["mode"])
         if "challenge" in p:
             results[-1]["challenge"] = challenge.measure(p["challenge"], actual, ancestry, order["mode"])
+        if "scope" in p:
+            results[-1]["scope"] = scoped.measure(p["scope"], actual, restricted, order["mode"])
     return results
 
 

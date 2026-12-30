@@ -41,6 +41,32 @@ function given(columns,answers,current;arm=a,product=false,challenge=false)
 end
 
 function replay()
+    @testset "收窄命令重建后，常值与像外复制仅用于区分" begin
+        d=D.begin!(D.History(),"r0",UInt8[8 11 0])
+        click=(6,0,0)
+        for (c,img) in ((click,UInt8[8 11 11]),(b,UInt8[8 9 0]),((6,1,0),UInt8[8 9 0]))
+            id="r"*string(length(d.samples)+1)
+            D.advance!(d,T.AdjacentEffects.action_frame_diff(id,d.before,c,d.frame,[img]))
+        end
+        p=(;sites=[3],prior=0,index=1,origins=["r1",nothing])
+        ports=[0,2,3]
+        q=(;indices=[1,3],answers=[11,0])
+        groups=Dict("r1"=>"r1","r2"=>"r2")
+        basis=X.scope_basis(d,groups)
+        run(mode="full",budget=65536)=X.scoped_trial!(basis,(;d),click,ports,q,p,
+            (;definitions=[(;exact=[1])]),nothing,mode,Ref(budget))
+        t=run()
+        @test t.status=="outside" && !t.control
+        @test t.values==[9,11] && t.copies==[(2,9)] && t.constant==11
+        @test run("no_opportunity").status=="changed"
+        @test run("full",0).status=="incomplete"
+        r=X.observe_scope(t,[9],"separate","full")
+        @test r.verdict=="distinguished" && !r.credit
+        @test X.observe_scope(t,[2],"separate","full").verdict=="neither"
+        @test X.observe_scope(t,[9,2],"separate","full").verdict=="mixed"
+        @test X.observe_scope(t,[9],"overlap","full").verdict=="unknown"
+        @test X.observe_scope(t,[9],"separate","shadow").verdict=="unknown"
+    end
     @testset "固定原查询同时撤销同源许可，恢复所有可竞争解释" begin
         run=given([[1,2],[2,1]],[4,3],[1,1];challenge=true)
         trial=run()

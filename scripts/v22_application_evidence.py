@@ -6,6 +6,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_challenges as experiments
 from scripts.v22_step_readings import endpoint
+from scripts import v22_experiment_scope as scoped
 
 PEERS = ("original", "unchanged", "latest", "domain_last", "final")
 
@@ -93,6 +94,37 @@ def challenge_counts(counts, row, paid, mode):
                 counts["application_challenge_lost_"+test["kind"]] += 1
 
 
+def scope_counts(counts, diagram, row, paid, mode):
+    claim = row["scope"]
+    result = paid["scope"]
+    if not claim:
+        require(result is None, "unsealed scope result")
+        return
+    require(diagram and diagram["status"] == "reconstructed" and paid["application"]["separation"] != "separate",
+            "scope is not a distinct terminal request")
+    counts["application_scope_"+claim["status"]] += 1
+    if claim["status"] not in ("tested", "outside"):
+        require(result is None, "paid a blocked subproblem")
+        return
+    require(result and not claim["control"] and not result["credit"] and
+            result == scoped.measure(claim, paid["actual"], result["separation"], mode),
+            "altered scoped test or duplicated credit")
+    if result["separation"] == "separate":
+        require(paid["group"] and paid["group"] not in diagram["origins"] and
+                paid["application"]["separation"] == "unknown" and all(
+                    row["origins"][i-1] for i in claim["exact"]), "dependent projection")
+    counts["application_scope_outcome_"+result["verdict"]] += 1
+    if claim["status"] == "outside":
+        require(len(claim["values"]) > 1 and claim["constant"] in claim["values"],
+                "no distinguishing question")
+        counts["application_scope_extension_addresses"] += sum(v != claim["constant"] for _, v in claim["copies"])
+    else:
+        for value, term in zip(claim["values"], claim["programs"], strict=True):
+            body = term["program"]["body"]
+            require(body["restricted"] and len(body["domain"]) == 1 and body["values"] == [value] and term["support"]
+                    and set(term["support"]) <= set(claim["exact"]), "unbounded scoped commitment")
+
+
 def application_counts(trial):
     outcome = Counter()
     detail = trial.get("recursive")
@@ -140,6 +172,8 @@ def application_counts(trial):
             outcome["application_program_"+kind] += 1
             outcome["application_used_members"] += len(sites)
             outcome["application_explicit"] += int(p["explicit"])
+        if "scope" in p:
+            scope_counts(outcome, h["basis"], p, r, trial["mode"])
         if "challenge" in p:
             challenge_counts(outcome, p, r, trial["mode"])
         if not labels:

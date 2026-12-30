@@ -7,6 +7,53 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_restrict_to_certified_inputs_without_rewriting_old_receipts(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_readers as ext, v22_experiment_composition as comp
+        from scripts import v22_experiment_scope as scoped, v22_application_evidence as evidence
+        from collections import Counter
+        a, b = (1, -1, -1), (2, -1, -1)
+        samples, refs = [], ["r0"]
+        current = np.uint8([4, 0])
+        for cmd, values in [(b, [4, 0]), (b, [10, 0]), (a, [10, 0]), (b, [0, 0]), (a, [0, 8]), (b, [10, 0])]:
+            entry = dict(before_ref=refs[-1], event_id=f"r{len(refs)}")
+            refs.append(entry["event_id"])
+            samples.append(original(entry, cmd, current, [np.uint8(values)]))
+            current = np.uint8(values)
+        groups = {r: r for r in refs[2:]}
+        groups["r7"] = "r7"
+        pool = ext.Readers(samples, a, {}, groups, None, "full")
+        plan = discover(samples, current[None, :], [a], {}, "full", 8, None, readers=pool)
+        args = (pool, {}, plan["choice"], None, None)
+        config = dict(definitions=True, products=True, challenges=True, scopes=True, application_history={})
+        data = comp.reproduce(*args, **config)
+        body = dict(**data, version=1, control=False, cost=dict(elapsed_ns=3, allocated=8, compile_ns=1))
+        r, = body["rows"]
+        self.assertEqual(body["basis"]["dropped"], [1])
+        self.assertEqual(r["scope"]["status"], "tested")
+        self.assertEqual(comp.commitment(*args, body, **config), body)
+        for key in ("exact", "routes", "values", "programs"):
+            bad = deepcopy(body)
+            bad["rows"][0]["scope"][key] = []
+            with self.assertRaises(ValueError):
+                comp.commitment(*args, bad, **config)
+        order = dict(mode="full", reads=refs, selected=list(a), before=refs[-1], recursive=body)
+        paid, = comp.measure(order, "r7", "continuous", current, groups)
+        self.assertEqual(paid["application"]["status"], "unknown")
+        self.assertEqual(paid["scope"]["verdict"], "supported")
+        evidence.scope_counts(Counter(), body["basis"], r, paid, "full")
+        self.assertFalse(paid["scope"]["credit"])
+        for g, expected in ((None, "unknown"), ("r2", "overlap")):
+            changed, = comp.measure(order, "r7", "continuous", current, dict(groups, r7=g))
+            self.assertEqual(changed["scope"]["separation"], expected)
+            self.assertIsNone(changed["scope"]["survivor"])
+        with self.assertRaises(ValueError):
+            comp.measure(order, "r7", "continuous", current, dict(groups, r1="r1"))
+        del groups["r3"]
+        self.assertEqual(comp.reproduce(*args, **config)["rows"][0]["scope"]["status"], "missing")
+        del groups["r2"]
+        self.assertEqual(scoped.basis(pool)["status"], "unverified")
+
     def test_order_fibres_never_extend_an_unobserved_key(self):
         from scripts.v22_experiment_definitions import temporal, fibre
         labels = [5, 5, 11, 11, 5, 11, 5, 11, 5, 11, 5, 11]

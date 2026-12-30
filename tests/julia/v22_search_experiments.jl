@@ -639,6 +639,50 @@ function failed_reader(button=arm)
 end
 
 function finite_consumers()
+    @testset "缺少通段来源时另证可见的子问题，旧票不转正" begin
+        function prepared(idle=other)
+            d=D.begin!(D.History(),"e0",UInt8[4 0])
+            advance!(d,copy(d.frame),idle)
+            for (a,v) in ((10,0),(0,8))
+                advance!(d,UInt8[a 0],other)
+                advance!(d,UInt8[a v],arm)
+            end
+            advance!(d,UInt8[10 0],other)
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            (;d,book,roots=Dict("e$i"=>"e$i" for i in 2:28),k=T.OnlineKnowledge())
+        end
+        x=prepared()
+        start=extra_paid!(x,arm,UInt8[10 0])
+        order=start.order.recursive
+        sig=only(order.rows)
+        paid=only(start.paid.recursive)
+        @test order.basis.dropped==[1] && order.basis.status=="reconstructed"
+        @test sig.scope.status=="tested" && !sig.scope.control
+        @test paid.application.status=="unknown" && paid.application.separation=="unknown"
+        @test paid.scope.verdict=="supported" && paid.scope.separation=="separate"
+        @test !paid.scope.credit && sig.scope.values[paid.scope.survivor]==0
+        @test all(z->z.program.body.restricted && length(z.program.body.domain)==1,sig.scope.programs)
+        for reason in (:wrong,:unconfirmed,:different,:shared,:withdrawal)
+            y=reason==:wrong ? prepared(arm) : prepared()
+            reason==:unconfirmed && delete!(y.roots,"e7")
+            reason==:different && delete!(y.roots,"e2")
+            reason==:shared && (y.roots["e7"]="e2")
+            receipt=extra_paid!(y,arm,UInt8[10 0];withdraw=reason==:withdrawal)
+            r=only(receipt.paid.recursive)
+            q=only(receipt.order.recursive.rows)
+            @test r.application.status!="supported"
+            if reason==:different
+                @test receipt.order.recursive.basis.status=="unverified"
+                @test isnothing(r.scope)
+            elseif reason==:wrong
+                @test q.scope.status=="missing" && isnothing(r.scope)
+            else
+                @test r.scope.verdict==(reason==:withdrawal ? "withdrawn" : "unknown")
+                @test isnothing(r.scope.survivor)
+            end
+        end
+    end
     @testset "同题部分表的采用、像外等待、反证和恢复" begin
         d=D.begin!(D.History(),"e0",UInt8[4 0])
         book=G.Memory()

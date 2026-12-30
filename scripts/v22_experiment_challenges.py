@@ -100,6 +100,19 @@ def solve(pool, ports, table, request, spec, row, left):
     app = row["application"]
     eligible = {app["use"]["value"]} if app["use"] else set(app["values"])
     require(eligible <= set(current["values"]), "lost a supported program")
+    programs = programs_for(current, fields, answers, exact)
+    addition = set(current["values"]) if app["revisit"] else set()
+    for test in tests:
+        if test["kind"] in ("before", "joint"):
+            addition.difference_update(cases[test["case"]-1]["values"])
+    m = len(current["values"])
+    return dict(status="checked", spent=cost, origins=None not in origins, raw="incomparable",
+                tests=tests, cases=cases, programs=programs, addition=sorted(addition), pairs=m*(m-1)//2,
+                control=False)
+
+
+def programs_for(current, fields, answers, exact):
+    n = len(answers)
     programs = []
     for r in current["routes"]:
         keys = [tuple(fields[k][i] for k in r["inputs"]) for i in range(n+1)]
@@ -109,14 +122,7 @@ def solve(pool, ports, table, request, spec, row, left):
                 "unconfirmed local factor")
         body = dict(domain=[list(target)], values=[r["value"]], restricted=True)
         programs.append(dict(program=dict(kind="product", input=r["inputs"], body=body), support=proof["eligible"]))
-    addition = set(current["values"]) if app["revisit"] else set()
-    for test in tests:
-        if test["kind"] in ("before", "joint"):
-            addition.difference_update(cases[test["case"]-1]["values"])
-    m = len(current["values"])
-    return dict(status="checked", spent=cost, origins=None not in origins, raw="incomparable",
-                tests=tests, cases=cases, programs=programs, addition=sorted(addition), pairs=m*(m-1)//2,
-                control=False)
+    return programs
 
 
 def measure(test, labels, separation, mode):
