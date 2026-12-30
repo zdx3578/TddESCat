@@ -1,6 +1,9 @@
 # Each confirmation group votes at most once for an independent method.
 # Multiple consumers of the same demonstration can never prove each other.
 function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site)
+    if plan.version===8 && event==group && fibre_candidate(item)
+        get!(history.fibre.verified,(item.id,site),(;event,plan.before,sequence=plan.sequence))
+    end
     if plan.version>=7 && !isnothing(item.method) && item.new_role && item.purpose===:aggregate
         get!(history.ordered.supported,(item.id,site),(;event,plan.before,group,at=2plan.sequence+1,actual))
     end
@@ -192,6 +195,11 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         visible=settle_visible!(knowledge.dependencies,history.visible_maps,plan,view,event,group,answers,continuous)
         receipt=merge(receipt,(;visible))
     end
+    if plan.version===8
+        fibre=settle_fibres!(knowledge.dependencies,history,plan,frame,after,event,group,
+            requests,profile,answers,continuous && independent)
+        receipt=merge(receipt,(;fibre))
+    end
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
     if plan.version>=2
         reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
@@ -240,6 +248,7 @@ function verify_revision_history(k,history)
     revision_version(history)>=2 && verify_revision_gaps(k,history)
     revision_version(history)>=6 && verify_visible_maps(k,history)
     revision_version(history)>=7 && verify_orders(k,history.ordered,2history.sequence+1)
+    revision_version(history)===8 && verify_fibres(k.dependencies,history.fibre,2history.sequence+1)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
     for (id,t) in history.active

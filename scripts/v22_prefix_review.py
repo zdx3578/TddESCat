@@ -68,6 +68,8 @@ def review_prefix(public, through, *, strict_regions=None, strict_projection=Non
     pinned = identity(producer["learning_build"])
     ledger = Receipts(ProjectionLedger(public, True), native=True, authority=AuthorityAudit(public),
                       strict_regions=original, strict_projection=projected, strict_availability=available)
+    from scripts.v22_fibre_contract import public_protocol
+    ledger.method_protocol = public_protocol(public,pin=producer)
     review = Review(public, 5)
     require(review.evidence.enabled, "missing native evidence contract")
     alerts = []

@@ -345,6 +345,7 @@ class Receipts:
         self.route_review = RouteReview()
         self.previous = None
         self.generated_methods = MethodReview()
+        self.method_protocol = None
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -419,6 +420,8 @@ class Receipts:
         if capability is not None:
             row["capability"] = capability
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
+        from scripts.v22_fibre_contract import require_payment_version
+        require_payment_version(self.method_protocol,decision,check)
         methods = review_method_payment(self.generated_methods, event, decision, check, prior, data, cmd, valid_history)
         if methods is not None:
             row["generated_methods"] = methods
@@ -582,6 +585,8 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
     ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority,
                       strict_regions=strict_regions, strict_projection=strict_projection,
                       strict_availability=strict_availability)
+    from scripts.v22_fibre_contract import public_protocol
+    ledger.method_protocol = public_protocol(public)
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
         if health_review is not None:

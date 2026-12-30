@@ -138,7 +138,12 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
                  for c in paid.get("ordered", {}).get("results", ())])
 
     def outputs(issue, paid):
-        return (maps(issue, paid), ordered(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
+        info, actual = issue.get("fibre", {}), paid.get("fibre", {})
+        fibres = ([(c["purpose"],c["member"],c["probe"]) for c in info.get("probes",())],
+                  [(c["member"],c["generation"],c["programs"],c["answer"]) for c in info.get("calls",())],
+                  [(u["member"],u["actual"],u["status"]) for u in actual.get("uses",())],
+                  [v["term"] for v in actual.get("revisions",())], (actual.get("publication") or {}).get("term"))
+        return (fibres, maps(issue, paid), ordered(issue, paid), [tuple(c[k] for k in ("generation", "purpose", "inputs", "expected", "members"))
                  for c in issue["calls"]],
                 [(x["origin"], x["ports"], x["unseen"], x["new_role"]) for x in paid["repairs"]],
                 [(x["generation"], x["status"]) for x in paid["publications"]],
@@ -263,7 +268,7 @@ def replay_game(game, source, transact, trace, *, version=4):
 
 
 def revision_trials(ctx, pop, *, version=4):
-    require(type(version) is int and version in (4, 5, 6, 7), "invalid study method protocol")
+    require(type(version) is int and version in (4, 5, 6, 7, 8), "invalid study method protocol")
     root = ctx.output/"revisions"
     root.mkdir()
     command = julia_command(ROOT, ctx.runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))

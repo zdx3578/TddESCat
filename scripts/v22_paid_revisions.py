@@ -17,7 +17,7 @@ def dropped_input(original, repaired, failure, site, *, version=3):
     proof = repaired.get("failure")
     # A refuted literal has no published definition. From v4 it can
     # contribute a demonstration, but can never impersonate a method.
-    require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "unknown paid revision protocol")
+    require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8), "unknown paid revision protocol")
     literal = (version >= 4 and original["method"] is None and original["definition"] is None
                and proof and proof["parent"] is None and proof["ports"] == old
                and proof["program"] == original["program"])

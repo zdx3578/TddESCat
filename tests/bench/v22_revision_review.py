@@ -177,7 +177,7 @@ def review_revisions(directory, pop, build, *, strict_regions=True, strict_proje
     verify_version(registration, strict_availability, field="phase_availability_version")
     registration.pop("phase_availability_version", None)
     if "method_protocol" in report:
-        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7),
+        require(type(version) is int and version == registration.pop("method_protocol") and version in (3, 4, 5, 6, 7, 8),
                 "wrong projection-discovery protocol")
     cmd = registration.pop("command")
     require(Path(cmd[0]).is_absolute() and Path(cmd[0]).name == "julia"
