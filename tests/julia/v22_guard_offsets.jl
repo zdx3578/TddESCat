@@ -1,4 +1,6 @@
 using TddESCat, Test
+include("v22_guard_clauses.jl")
+include("v21_live_guard_inputs.jl")
 
 @testset "组件颜色守卫逐项比较原顺序和偏移，不把未知误当反例" begin
     T=TddESCat

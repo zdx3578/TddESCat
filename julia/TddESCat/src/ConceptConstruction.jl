@@ -1692,17 +1692,18 @@ function invent_path_conditions(contexts,examples,connectivity;max_depth=typemax
         push!(pigments,colors)
         push!(fronts,Set([subject]))
     end
-    visited = Set()
+    # A new vector of new sets is built at every depth. Keep the old ones
+    # unchanged as keys: the context order matters, the order within a
+    # frontier does not. Tuple keys specialize on every combination of widths.
+    visited = Set{Vector{Set{String}}}()
     result = NamedTuple[]
     depth = 0
     while true
-        key = Tuple(Tuple(sort!(collect(f))) for f in fronts)
-        key in visited && return result
+        in!(fronts,visited) && return result
         if depth>max_depth
             outstanding[]=true
             return result
         end
-        push!(visited,key)
         if depth > 1
             values = [Set(c for v in f for c in get(pigments[i],v,())) for (i,f) in enumerate(fronts)]
             for pigment in sort!(collect(reduce(union,values)))

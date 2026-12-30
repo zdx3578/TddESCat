@@ -1,5 +1,31 @@
 using Test,TddESCat
 
+@testset "多跳守卫按每个情境的完整前沿判重，先判闭合再判深度" begin
+    T=TddESCat
+    scope=T.RelationScope("visible-frame","same","components-exact","color-support-1","before")
+    context=T.RelationEvaluation(scope,Dict("same"=>0),1)
+    role=T.BEFORE_ROLE_COLUMN
+    # At depths one and two the union is identical, but the two contexts
+    # have exchanged frontiers. Depth three repeats depth one exactly.
+    a=["a$i" for i in 1:235]
+    b=["b$i" for i in 1:192]
+    adjacent=[[(from,to) for from in ("x",first(b)) for to in a];
+              [(from,to) for from in ("y",first(a)) for to in b]]
+    T.observe_relation!(context,"adjacent-4",[role,role],adjacent;event_reads=["same"],domain_complete=true)
+    T.observe_relation!(context,"color-4",[role,T.BEFORE_COLOR_COLUMN],
+        [(last(a),4),(last(b),3),(first(b),2)];event_reads=["same"],domain_complete=true)
+    contexts=[(;context,subjects=Dict(4=>subject)) for subject in ("x","y")]
+    examples=[(;verdict=T.proven),(;verdict=T.disproven)]
+    expected=[(;depth=2,pigment=2),(;depth=2,pigment=3)]
+    for max_depth in (1,2,3,typemax(Int))
+        outstanding=Ref(false)
+        rows=T.invent_path_conditions(contexts,examples,4;max_depth,outstanding)
+        @test rows==(max_depth==1 ? NamedTuple[] : expected)
+        @test outstanding[]==(max_depth==1)
+    end
+    @test T.invent_path_conditions(reverse(contexts),examples,4)==[(;depth=2,pigment=4)]
+end
+
 @testset "撤证后计数、接触、多跳不能从旧行恢复确定结论" begin
     T=TddESCat
     function scene(;pixel=3,open=false)
