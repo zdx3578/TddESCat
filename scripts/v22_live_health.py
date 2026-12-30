@@ -250,8 +250,8 @@ class LiveHealth:
         except (ValueError, TypeError, OSError, IndexError, KeyError, AttributeError, OverflowError) as error:
             self.fail(error)
 
-    def clear(self):
-        self.roles.clear()
+    def clear(self, *, isolated=None):
+        self.roles.clear(isolated=isolated)
         self.foundation.clear()
         self.monitor.totals["censored_bindings"] += len(self.unresolved)
         self.unresolved.clear()
@@ -375,7 +375,7 @@ class LiveHealth:
                     print(f"逐步复核 {self.monitor.game} 第 {step} 步 {' '.join(warnings)} {path}", flush=True)
             self.chain = digest
             if status != "continuous":
-                self.clear()
+                self.clear(isolated=(event, prior, data) if status == "isolated" else None)
         self.previous = event["event_id"]
         self.sequence = event["sequence"]
         self.started = True

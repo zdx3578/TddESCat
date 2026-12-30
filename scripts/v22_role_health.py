@@ -1,11 +1,11 @@
 """Recheck fallback role consumers on one confirmed public segment."""
-from collections import defaultdict
+from collections import ChainMap, defaultdict
 from functools import lru_cache
 import json
 from pathlib import Path
 import re
 
-from scripts.v14_public_prefix import effect_declaration_rows, read_public_file
+from scripts.v14_public_prefix import effect_declaration_rows, read_public_file, receipt_boundary
 from scripts.v22_health import identity, require
 from tests.bench.v14_computation_process import frame_identity
 from tests.bench.v14_numeric_process import check_guard_witness_closure, components
@@ -186,14 +186,38 @@ class RoleHealth:
         self.project = lru_cache(maxsize=None)(position_inputs)
         self.clear()
 
-    def clear(self):
+    def clear(self, *, isolated=None):
+        # An isolated action ends consecutive command history and all current
+        # consumers. Confirmed guard examples still belong to the same trial
+        # domain when game, session, level and frame shape are unchanged.
+        keep = False
+        if isolated is not None:
+            event, prior, data = isolated
+            key, before = event["event_id"], event["before_ref"]
+            require(event["completion"] == "confirmed" and event["action"]["id"] == 7
+                    and key not in self.events and key not in self.witnesses and key != self.root
+                    and before == (self.last if self.last is not None else self.root),
+                    "inconsistent isolated role prefix")
+            frame = prior["frame"][-1]
+            keep = (receipt_boundary(event, prior, data) == "continuous" and data["state"] == "NOT_FINISHED"
+                    and data["frame"] and all(len(f) == len(frame) and all(len(r) == len(frame[0]) for r in f)
+                                              for f in data["frame"]))
+            if keep:
+                self.witnesses.update(self.events)
+                # check_guard_phases stops at 7 when rebuilding a sample's
+                # previous commands. The barrier itself is never a sample.
+                self.witnesses[key] = dict(before_ref=before, completion="confirmed", action=dict(event["action"]))
+                self.observations[key] = compact(data)
+                self.previous, self.last = 7, key
+        if not keep:
+            self.witnesses = {}
+            self.observations = {}
+            self.previous = 0
+            self.root = None
+            self.last = None
         self.project.cache_clear()
         self.events = {}
         self.sources = {}
-        self.observations = {}
-        self.previous = 0
-        self.root = None
-        self.last = None
         self.reads = {}
 
     def vectors(self, event, decision, prior, data, status, counts, signals):
@@ -210,13 +234,15 @@ class RoleHealth:
             if "role_recall" not in cert:
                 gates[ref] = gate
                 continue
-            require(all(row["event_ref"] in self.events for row in cert["comparison"]),
+            history = ChainMap(self.events, self.witnesses)
+            require(all(row["event_ref"] in history and history[row["event_ref"]]["action"]["id"] in range(1, 7)
+                        for row in cert["comparison"]),
                     "role proposal used a future or withdrawn source")
             check_guard_witness_closure(cert)
-            checked = check_guard_phases(cert, self.events, self.observations.__getitem__, root=self.root)
+            checked = check_guard_phases(cert, history, self.observations.__getitem__, root=self.root)
             definitions = [row["entry"]["stable_id"] for row in cert["candidates"]]
             role = cert["incidence_views"][0]["operands"][checked["query"]-1]
-            source = role_signature(role["support"], self.events[role["event"]]["action"])
+            source = role_signature(role["support"], history[role["event"]]["action"])
             for read in reads:
                 if "query" in read:
                     require(read["definition"] in definitions, "unknown role consumer")
@@ -248,7 +274,9 @@ class RoleHealth:
 
     def consume(self, event, decision, prior, data, status, counts, signals):
         key, before = event["event_id"], event["before_ref"]
-        require(key != before and key not in self.events and event["completion"] == "confirmed"
+        require(key != before and key != self.root and key not in self.events and key not in self.witnesses
+                and event["completion"] == "confirmed"
+                and (before not in self.witnesses or self.observations[before] == compact(prior))
                 and (self.last is None or self.last == before) and decision.get("action", event["action"]) == event["action"]
                 and decision.get("before_ref", before) == before, "inconsistent role prefix")
         if self.root is None:

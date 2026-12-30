@@ -59,7 +59,7 @@ def replay(public, *, full_rebuild=False):
                              signals=signals, detail=detail))
             counts.update(metrics)
             if status != "continuous":
-                roles.clear()
+                roles.clear(isolated=(event, prior, data) if status == "isolated" else None)
         else:
             roles.clear()
         previous = event, data
