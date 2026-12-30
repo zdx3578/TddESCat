@@ -125,7 +125,7 @@ function domain_permissions(plan,claim,invalid)
     true
 end
 
-function settle_domain!(index,plan,claim,after,ref)
+function settle_domain!(index,plan,claim,after,ref;publish=true)
     domain_permissions(plan,claim,index.invalid) && ref ∉ plan.reads ||
         error("Late or changed domain issue")
     isnothing(claim) && return nothing
@@ -144,7 +144,7 @@ function settle_domain!(index,plan,claim,after,ref)
     existing=get(index.owners,claim.id,nothing)
     if !isnothing(existing)
         existing.origin.result==result || error("Changed domain receipt")
-    elseif active && !isempty(uses)
+    elseif publish && active && !isempty(uses)
         register_consumer!(index,claim.id,(;kind=:domain_read,source=ref,control=false,plan=plan.seal,result);reads)
     end
     result

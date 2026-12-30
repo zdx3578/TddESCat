@@ -83,3 +83,35 @@ class DomainTrial(TestCase):
         r = domain_reads(*scenario(begin, x))["rows"][0]
         self.assertEqual((r["status"], r["value"], r["proof"]["keys"], r["proof"]["rebound"]),
                          ("known", 1, [[1], [2]], [[2], [1]]))
+
+    def test_software_binding_requires_live_refusal_and_separate_evidence(self):
+        from scripts import v22_search_domain as sd
+        from scripts.v22_unified_search import Requests
+        prefix, caller = scenario(HISTORY)
+        requests = Requests().before(caller, "full")
+        self.assertIsNone(sd.before(prefix, caller, [], None, ()))
+        self.assertRaises(ValueError, sd.before, prefix, caller, requests, None, ())
+        binding = dict(steps=[["domain_reads", 1]], claim=domain_reads(prefix, caller), latest=[1],
+                       cost=dict(elapsed_ns=55, allocated=1752, compile_ns=0))
+        self.assertEqual(sd.before(prefix, caller, requests, binding, ()), binding)
+        for change in [dict(latest=[4]), dict(steps=[["changed", 1]]),
+                       dict(claim=dict(binding["claim"], control=True)), dict(cost=None)]:
+            with self.assertRaises(ValueError):
+                sd.before(prefix, caller, requests, dict(binding, **change), ())
+        groups = {f"a{i}":f"o{i}" for i in range(1, 11)}
+        for mode, source, verdict in [("full", groups, "separate"),
+                                      ("shadow", groups, "separate"),
+                                      ("full", dict(groups, a10="o1"), "overlap"),
+                                      ("full", dict(groups, a5=None), "unknown")]:
+            payment = sd.after(binding, caller["reads"], mode, [4, 4, 0], "a10", source)
+            use = payment["comparison"][0]
+            self.assertEqual(payment["result"]["uses"][0]["status"], "supported")
+            self.assertEqual(payment["separation"], verdict)
+            changed = sd.after(binding, caller["reads"], mode, [4, 4, 0], "a10", dict(source, a3="new"))
+            self.assertNotEqual(changed["provenance"], payment["provenance"])
+            self.assertEqual(use["net"], 2 if verdict == "separate" and mode == "full" else None)
+            self.assertEqual(use["net"], use["increment"])
+            self.assertFalse(payment["control"])
+        wrong = sd.after(binding, caller["reads"], "full", [1, 1, 0], "a10", groups)
+        self.assertEqual(wrong["comparison"][0]["net"], -2)
+        self.assertEqual(wrong["result"]["uses"][0]["status"], "refuted")

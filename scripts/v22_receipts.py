@@ -431,12 +431,15 @@ class Receipts:
             objects = self.objects.verify(self.generated_reads.samples, event, decision, check, prior, data, boundary)
             if objects is not None:
                 row["generated_objects"] = objects
-        discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
+        prepare = self.unified_search.prepare if self.unified_search and self.unified_search.domain else None
+        discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary, before_search=prepare)
         if discovery is not None:
             row["generated_reads"] = discovery
         if self.unified_search:
+            experiments = self.route_review.experiments
+            groups = experiments.groups if experiments is not None else None
             row["unified_search"] = self.unified_search.verify(event, decision, check, prior,
-                                                                self.generated_reads.samples)
+                                                                self.generated_reads.samples, groups=groups)
             row["after_prefix"] = self.prefix
         elif self.unified_search is False:
             require(all("unified_search" not in entry for entry in (decision, check)), "unlicensed search")

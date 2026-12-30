@@ -331,8 +331,9 @@ const INDEPENDENCE_MEANING=CapabilityMeaning(:three_valued,:independent_group,:r
     :all_sources,:unknown,:complete_inverse_image,:source_eligibility)
 const ORIGIN_REQUIREMENTS=(:origins=>ORIGIN_MEANING,:source_independence=>INDEPENDENCE_MEANING)
 
-function compute_capabilities(;retained=false)
+function compute_capabilities(;retained=false,terminal=false)
     catalog=ComputeCapabilities()
+    terminal && terminal_definition!(catalog)
     register_capability!(catalog,:read_confirmation_origins,:origins,(:groups,:event,:sources),
         read_confirmation_origins,check_confirmation_origins;meaning=ORIGIN_MEANING)
     register_capability!(catalog,:assess_source_independence,:source_independence,(:origins,:event,:sources),

@@ -95,4 +95,74 @@ end
         @test N.CHANNEL[].kernel.sequence>count
     end
 end
+
+function search_client(mode;repeat=false,missing=false,withdraw=false,refute=false)
+    d=history()
+    plan=ask(d).plan
+    k=T.OnlineKnowledge()
+    prior=obs(d.frame,1)
+    Base.ScopedValues.with(T.SEARCH_HISTORY=>d,T.SEARCH_MODE=>mode) do
+        issue=T.freeze_search(k,prior,plan,10)
+        sealed=Dict{String,Any}("generated_reads"=>plan,T.SEARCH_TICKET=>issue)
+        @test T.verify_search(k,prior,sealed,10)
+        if mode in (:no_discovery,:no_failure)
+            @test !hasproperty(issue,:terminal) && isempty(issue.requests)
+            return
+        end
+        found=issue.terminal
+        @test found.steps==[("domain_reads",1)] && !found.claim.control
+        item=only(found.claim.rows)
+        @test item.value==4 && only(found.latest)==1
+        @test only(issue.requests).conflict==["a1","a2"] && only(plan.rows).value===nothing
+        altered=reseal(issue,(;terminal=merge(found,(;latest=[4]))))
+        @test_throws ErrorException T.verify_search(k,prior,merge(sealed,Dict(T.SEARCH_TICKET=>altered)),10)
+        groups=Dict("a$i"=>"o$i" for i in 1:10)
+        repeat && (groups["a10"]="o2")
+        missing && delete!(groups,"a5")
+        withdraw && push!(k.dependencies.invalid,item.program)
+        frame=refute ? UInt8[4 1 0] : UInt8[4 4 0]
+        record=Ref{Any}(nothing)
+        after=obs(frame,2)
+        function observe(h,delta,shared,streams,actual)
+            s=(;prefix="a10",h.anchor,phase=:after,reader=plan,after,groups,menu=[1,2,3,4,5],
+                generation=k.dependencies.generation,protection=issue.protection,permissions=issue.reads,
+                issue.build,issue.catalog)
+            event=T.ObservedRefinement(:receipt,s.prefix,issue,h.paths,shared,streams,actual)
+            result=T.advance_search!(k,s,event)
+            record[]=result.record
+            @test T.advance_search!(k,s,event).record==result.record
+            result.groups
+        end
+        G.advance!(d,A.action_frame_diff("a10",d.before,plan.command,d.frame,[frame]);observe)
+        payment=record[].terminal
+        @test !payment.control && !record[].applied
+        if withdraw
+            @test payment.status=="withdrawn" && !haskey(k.dependencies.owners,found.claim.id)
+            return
+        end
+        @test only(payment.result.uses).status==(refute ? "refuted" : "supported")
+        @test payment.separation==(repeat ? "overlap" : missing ? "unknown" : "separate")
+        allowed=!(repeat || missing || mode==:shadow)
+        @test payment.eligible==allowed
+        @test payment.provenance!=T.terminal_basis(merge(groups,Dict("a3"=>"other")),issue,"a10").provenance
+        @test haskey(k.dependencies.owners,found.claim.id)==(allowed && mode!=:no_retention)
+        v=only(payment.comparison)
+        @test v.errors==Int(refute) && v.baseline==v.latest==(refute ? 1 : 2)
+        @test v.net==(allowed ? (refute ? 0 : 2) : nothing)
+        @test v.increment==v.net
+        refute && @test all(x->x.status!="known",ask(d).claim.rows)
+    end
+end
+
+@testset "未满足的原读数合约调用软件，分开结算观测、独立性和强对照" begin
+    for mode in T.SEARCH_MODES
+        search_client(mode)
+    end
+    for kw in ((;repeat=true),(;missing=true),(;refute=true),(;withdraw=true))
+        search_client(:full;kw...)
+    end
+    N.with_backend(N.contract()) do
+        search_client(:full)
+    end
+end
 end

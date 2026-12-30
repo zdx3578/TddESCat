@@ -1704,7 +1704,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     reviewing && StepReview.settle!(state,ticket,check_record,entry,resulting,confirmations.seen)
     if haskey(decision_record,SEARCH_TICKET)
         check_record[SEARCH_TICKET]=settle_search!(knowledge,decision_record[SEARCH_TICKET],
-            decision_record["generated_reads"],resulting.observation,event,check_record["generated_reads"].status,paid)
+            decision_record["generated_reads"],resulting.observation,event,check_record["generated_reads"].status,paid;
+            groups=confirmations.seen)
     end
     if haskey(decision_record,"search_experiment_version")
         check_record["search_experiment_version"]=decision_record["search_experiment_version"]

@@ -754,7 +754,7 @@ class GeneratedReadAudit:
         self.feedback.clear()
         self.availability.clear()
 
-    def verify(self, event, decision, check, prior, data, boundary, *, retired=()):
+    def verify(self, event, decision, check, prior, data, boundary, *, retired=(), before_search=None):
         self.predictions = None
         obligations = None
         if self.semantics is not None:
@@ -807,6 +807,8 @@ class GeneratedReadAudit:
         counts[issue["status"]] += 1
         prefix = Prefix(self.samples, frame, command)
         repairs = prefix.verify_rows(issue, counts, retired)
+        if before_search is not None:
+            before_search(prefix, issue, decision.get("unified_search"), retired)
         carry = revisit(prefix, self.waiting, issue)
         predictions = prefix.predictions()
         impacts = prefix.impacts(issue)

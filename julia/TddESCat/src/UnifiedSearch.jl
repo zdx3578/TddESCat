@@ -82,4 +82,5 @@ end
 include("SearchPartitions.jl")
 include("SearchEvidence.jl")
 include("SearchMethods.jl")
+include("SearchDomain.jl")
 include("SearchSettlement.jl")

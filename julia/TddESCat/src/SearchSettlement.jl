@@ -44,9 +44,11 @@ function search_step!(k,s,e::SearchBefore)
     isdisjoint(e.reads,index.invalid) || throw(ArgumentError("Withdrawn observation prefix"))
     (;plans,invalid,method)=search_bindings(k,s,e)
     requests=hasproperty(s,:reader) ? observed_requests(k,s.reader) : NamedTuple[]
+    terminal=search_terminal(k,s,requests)
     mode=String(search_mode())
     body=(;version=UNIFIED_SEARCH_VERSION,s.anchor,s.prefix,s.catalog,s.build,e.command,e.sequence,
         s.menu,s.protection,mode,plans=deepcopy(plans),invalid,requests,method,reads=e.reads)
+    isnothing(terminal) || (body=merge(body,(;terminal)))
     (;body...,seal=semantic_hash(body))
 end
 
@@ -104,10 +106,10 @@ function live_search_issue(k,s,issue)
     true
 end
 
-function freeze_search(k,obs,reader,sequence)
+function freeze_search(k,obs,reader,sequence;terminal_cost=nothing)
     identity=active_search_inventory()
     use=SearchBefore(:before_use,reader.before,reader.command,sequence,reader.reads)
-    snapshot=(;reader,prefix=reader.before,reader.anchor,phase=:before,menu=collect(obs.available_actions),
+    snapshot=(;reader,terminal_cost,prefix=reader.before,reader.anchor,phase=:before,menu=collect(obs.available_actions),
         generation=k.dependencies.generation,protection=reader.extent,permissions=reader.reads,
         build=isempty(SEARCH_BUILD[]) ? identity.program : SEARCH_BUILD[],catalog=identity.digest)
     advance_search!(k,snapshot,use)
@@ -117,7 +119,8 @@ function verify_search(k,obs,record,sequence)
     required=!isnothing(SEARCH_HISTORY[]) && haskey(record,"generated_reads")
     haskey(record,SEARCH_TICKET)==required || error("Missing or unsolicited search commitment")
     if required
-        actual=freeze_search(k,obs,record["generated_reads"],sequence)
+        cost=get(get(record[SEARCH_TICKET],:terminal,(;)),:cost,nothing)
+        actual=freeze_search(k,obs,record["generated_reads"],sequence;terminal_cost=cost)
         record[SEARCH_TICKET]==actual || error("Changed search authority before dispatch")
     end
     true
@@ -308,11 +311,12 @@ function search_step!(k,s,e::ObservedRefinement)
         failed=probe.value.tested && !probe.value.valid ? [revoked;issue.method.id] : revoked
         isempty(failed) || advance_search!(k,s,SearchWithdrawal(:withdrawal,e.origin,failed))
         evidence=isempty(issue.requests) ? NamedTuple[] : settle_requests!(k,issue,s.reader,s.after,e.origin)
+        terminal=settle_terminal!(k,s,issue,e.origin)
         retained=filter(key->!any(p->p.fields==key && p.id in revoked,issue.plans),result.keys)
         plans=refinement_programs!(k,s,e,root,merge(result,(;keys=retained)))
-        (;plans,revoked,evidence)
+        (;plans,revoked,evidence,terminal)
     end
-    (;plans,revoked,evidence)=restore.value
+    (;plans,revoked,evidence,terminal)=restore.value
     induction=@timed revise_search_method!(k,s,e,root,trial,result,plans,probe.value,parent,paid,baseline.value)
     method=induction.value
     if result.status=="pending"
@@ -331,18 +335,21 @@ function search_step!(k,s,e::ObservedRefinement)
         tested=fields,trial=String(trial.status),applied=real,revoked,evidence,
         alternatives=comparison.value.alternatives,counterfactual=comparison.value.counterfactual,
         original=length(e.actual),members=n,representatives=length(chosen),image,result,plans,costs,method)
+    isnothing(terminal) || (record=merge(record,(;terminal)))
     bank.search_events[slot]=(;issue=issue.seal,root,s.anchor,s.catalog,s.build,issue.sequence,receipt=get(s,:receipt,nothing),
         plans,record=deepcopy(record))
     (;groups=chosen,record)
 end
 
-function settle_search!(k,issue,reader,after,event,status,paid)
+function settle_search!(k,issue,reader,after,event,status,paid;groups=nothing)
     history=SEARCH_HISTORY[]
     !isnothing(history) && issue.prefix==event["before_ref"] && issue.command==action_key(event["action"]) &&
         issue.sequence==event["sequence"] || error("Crossed search receipt")
     ref=event["event_id"]
-    receipt=semantic_hash((ref,issue.seal,reader.seal,status,event["response_blob"],after.guid,
-        after.state,after.levels_completed,after.full_reset,[GeneratedReads.screen(f) for f in after.frames]))
+    terminal_source=hasproperty(issue,:terminal) ? terminal_basis(groups,issue,ref) : nothing
+    contents=(ref,issue.seal,reader.seal,status,event["response_blob"],after.guid,
+        after.state,after.levels_completed,after.full_reset,[GeneratedReads.screen(f) for f in after.frames])
+    receipt=semantic_hash(isnothing(terminal_source) ? contents : (contents,terminal_source))
     previous=get(k.constructions.search_events,search_slot(ref),nothing)
     if !isnothing(previous)
         previous.receipt==receipt || throw(ArgumentError("Changed paid search receipt"))
@@ -359,7 +366,7 @@ function settle_search!(k,issue,reader,after,event,status,paid)
             report[]=(;status="withdrawn",source=issue.seal)
             return GeneratedReads.refine(d.paths,actual)
         end
-        snapshot=(;prefix=ref,d.anchor,phase=:after,reader,after,receipt,menu=delta.menu,generation=k.dependencies.generation,
+        snapshot=(;prefix=ref,d.anchor,phase=:after,reader,after,receipt,terminal_source,menu=delta.menu,generation=k.dependencies.generation,
             protection=issue.protection,permissions=issue.reads,issue.build,issue.catalog,recorded)
         use=ObservedRefinement(:receipt,ref,issue,d.paths,shared,streams,actual)
         result=advance_search!(k,snapshot,use)

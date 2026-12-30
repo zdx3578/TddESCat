@@ -7,7 +7,7 @@ from collections import Counter
 from functools import lru_cache
 import json
 
-from scripts import v22_search_methods
+from scripts import v22_search_domain, v22_search_methods
 from scripts.v22_operational import action, require, digest
 from scripts.v22_search_proofs import PublicBlocks, canonical, check_proof, collision, minima
 
@@ -90,7 +90,8 @@ def configure(ledger, commit, source, session):
     if mode is not None:
         identity, catalog = inventory()
         require(session["native_action_category"] == identity, "changed native search provider")
-        ledger.unified_search = Observer(mode, source, catalog, version=supplied(commit))
+        ledger.unified_search = Observer(mode, source, catalog, version=supplied(commit),
+                                         domain=v22_search_domain.supplied(commit))
     else:
         ledger.unified_search = False
 
@@ -225,14 +226,21 @@ class Requests:
 
 
 class Observer:
-    def __init__(self, mode, build, catalog, *, version=2):
+    def __init__(self, mode, build, catalog, *, version=2, domain=False):
         self.version = version
+        self.domain, self.prepared = domain, None
         self.mode, self.build, self.catalog = mode, build, catalog
         self.blocks = PublicBlocks()
         self.queries = Requests()
         self.seen = set()
 
-    def verify(self, event, decision, check, prior, samples):
+    def prepare(self, prefix, reader, issue, retired):
+        require(self.domain and self.prepared is None and isinstance(issue, dict), "missing or duplicate reader issue")
+        requests = self.queries.before(reader, self.mode)
+        terminal = v22_search_domain.before(prefix, reader, requests, issue.get("terminal"), retired)
+        self.prepared = reader["seal"], requests, terminal
+
+    def verify(self, event, decision, check, prior, samples, *, groups=None):
         issue, record = decision.get(NAME), check.get(NAME)
         reader = decision.get("generated_reads")
         due = reader is not None
@@ -243,11 +251,19 @@ class Observer:
         if status == "settled":
             require(samples and samples[-1].event == event["event_id"], "no current public sample")
             self.blocks.align(samples[:-1], reader["anchor"], len(samples[-1].prior))
+        if self.domain:
+            require(self.prepared is not None and self.prepared[0] == reader["seal"], "unverified pre-action reader")
+            _, requests, terminal = self.prepared
+            self.prepared = None
+        else:
+            requests, terminal = self.queries.before(reader, self.mode), None
         body = dict(version=self.version, anchor=reader["anchor"], prefix=event["before_ref"], catalog=self.catalog,
                     build=self.build, command=list(action(event["action"])), sequence=event["sequence"],
                     menu=prior["available_actions"], protection=reader["extent"], mode=self.mode,
                     plans=self.blocks.plans if self.blocks.reads == reader["reads"] else [], invalid=[],
-                    reads=reader["reads"], requests=self.queries.before(reader, self.mode))
+                    reads=reader["reads"], requests=requests)
+        if terminal is not None:
+            body["terminal"] = terminal
         if self.version == 2:
             body["method"] = (self.blocks.method or {}).get("next") if self.blocks.reads == reader["reads"] else None
         require(digest(issue) == digest(dict(body, seal=digest(body))), "missing or changed pre-action binding")
@@ -256,9 +272,9 @@ class Observer:
             self.blocks = PublicBlocks()
             self.queries = Requests()
             return dict(status=status, counts=dict(unavailable=1))
-        return self.settle(samples[-1], issue, record, reader=reader)
+        return self.settle(samples[-1], issue, record, reader=reader, origins=groups)
 
-    def settle(self, sample, issue, record, *, reader=None):
+    def settle(self, sample, issue, record, *, reader=None, origins=None):
         require(type(issue["version"]) is int and issue["version"] == self.version
                 and sample.event not in self.seen and self.blocks.reads == issue["reads"]
                 and self.blocks.plans == issue["plans"] and self.mode == issue["mode"]
@@ -296,12 +312,18 @@ class Observer:
             require("method" in issue, "missing method seal")
             expected["method"] = v22_search_methods.reconstruct(self.blocks.method, issue, root, result, plans,
                                                                conflict, alternatives, blocks)
+        if "terminal" in issue:
+            require(self.domain and reader is not None, "unauthorized auxiliary prediction")
+            expected["terminal"] = v22_search_domain.after(issue["terminal"], issue["reads"], self.mode,
+                                                           sample.windows[-1], sample.event, origins)
         require(digest(record) == digest(expected), "changed binding, group, counterfactual or consumption")
         self.blocks.plans = plans
         counts = cost_summary(record["costs"], self.version)
         if self.version == 2:
             self.blocks.method = expected["method"]
             counts.update(v22_search_methods.counters(issue["method"], self.blocks.method))
+        if "terminal" in expected:
+            counts.update(v22_search_domain.counts(issue["terminal"], expected["terminal"]))
         counts.update("evidence_"+item["status"] for item in evidence)
         trigger = result["trigger"]
         sibling = any(p["valid"] for p in alternatives)
@@ -337,4 +359,6 @@ class Observer:
                     sign=issue["seal"], tested=tested, published=plans, revoked=revoked, alternatives=alternatives,
                     prior_method=issue.get("method"), queries=requests, result=result["status"], reason=result["reason"],
                     source=issue["anchor"], catalog=issue["catalog"],
+                    **({"terminal": dict(issue=issue["terminal"], payment=expected["terminal"])}
+                       if "terminal" in expected else {}),
                     **({"method": expected["method"]} if self.version == 2 else {}))
