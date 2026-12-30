@@ -200,6 +200,45 @@ class ContextTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_priority_dependency(dict(old, revision_service_version=4), "child")
 
+    def test_review_priority_does_not_start_an_unranked_spatial_experiment(self):
+        from copy import deepcopy
+        from scripts.v19_context import review_priority_dependency
+
+        def offer(id_, q, source, reason, subject):
+            return dict(action={"id": id_}, question=q, source=source, reason=reason, subject=subject,
+                        comparison_scope="same", ready=True, control=False, unit="observation",
+                        unvisited=False, separation=0, information=0, contrast=False)
+
+        review = offer(2, "review", "relation", "test_context_transfer", [{"revision_review": True}])
+        ordinary = offer(1, "ordinary", "base", "coverage", [])
+        spatial = offer(1, "probe", "spatial", "experiment_on_unknown_visual_effect", ["effect", [1, 1]])
+        ranked = ["ordinary", "review"]
+        comparison = dict(scope="same", scopes=["same"], unit="fair_service",
+                          rows=[dict(action=[2, -1, -1], question="review", science=None, goal=None, consequences=[])],
+                          unknown=[[2, -1, -1]], winner=[2, -1, -1], reason="only_in_service_domain",
+                          opportunities=dict(duties=["3:branch:review"], eligible=[1], conflict=None))
+        ballot = dict(revision_service_version=4, action_comparison_version=3, service_vote_version=1,
+                      spatial_start_version=4, history_starts=[], history_continuations=[], visual_continuations=[],
+                      spatial_starts=[], branch_continuations=["review"], served=["review"], choice=review,
+                      candidates=[review, spatial, ordinary], ready=ranked, ranking_ready=ranked, service_index=0,
+                      comparison_before="before", remaining_actions=3, comparison=comparison)
+        original = deepcopy(ballot)
+        result = review_priority_dependency(ballot, "review")
+        self.assertEqual(result["actual"]["question"], "review")
+        self.assertEqual(result["without_priority"]["question"], "ordinary")
+        self.assertTrue(result["command_changed"])
+        self.assertEqual(ballot, original)
+        # An already ranked spatial option may still compete on merit.
+        # It did not own start priority in this vote.
+        all_ranked = ranked+["probe"]
+        active = dict(ballot, ready=all_ranked, ranking_ready=all_ranked,
+                      candidates=[review, dict(spatial, action={"id": 3}), ordinary])
+        self.assertEqual(review_priority_dependency(active, "review")["without_priority"]["question"], "ordinary")
+        with self.assertRaisesRegex(ValueError, "spatial experiment start"):
+            review_priority_dependency(dict(ballot, spatial_starts=["probe"]), "review")
+        with self.assertRaises(ValueError):
+            review_priority_dependency(dict(ballot, comparison=dict(comparison, winner=[1, -1, -1])), "review")
+
     def test_translation_and_direction(self):
         def grid(*rows):
             return dict(state="NOT_FINISHED", levels_completed=1, available_actions=[1], frame=[[r] for r in rows])
