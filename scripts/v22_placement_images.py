@@ -2,6 +2,7 @@
 from collections import defaultdict
 from scripts.v22_experiment_definitions import fibre
 from scripts.v22_operational import require
+from scripts import v22_placement_contexts as conditions
 
 
 LIMIT = 8 * 65536
@@ -13,7 +14,7 @@ def shift(k, dx, dy, width, size):
     return target if 0 <= x < width and 0 < target <= size else None
 
 
-def solve(prefix, command, kept, budget):
+def solve(prefix, command, kept, budget, *, contextual=False, repair=True):
     selected, active = [], set()
     pairs = defaultdict(list)
     for i in kept:
@@ -78,7 +79,30 @@ def solve(prefix, command, kept, budget):
                 if len(valid) == 2:
                     break
         targets = []
-        offset = None
+        offset = ctx = None
+        status = "ambiguous" if valid else "conflict" if candidates else "missing"
+
+        def inspect(delta, start=tuple(changed), x=a, y=b):
+            return conditions.context(prefix, selected, index, start, x, y, delta, shift, budget)
+
+        if contextual and repair and not valid:
+            recovered = []
+            for delta in candidates:
+                alternative = inspect(delta)
+                if alternative is None:
+                    return None
+                if alternative:
+                    require(alternative["misses"], "unneeded placement repair")
+                    recovered.append((delta, alternative))
+                    if len(recovered) > 1:
+                        status = "conditional_ambiguity"
+                        break
+            if len(recovered) == 1:
+                delta, ctx = recovered[0]
+                offset = list(delta)
+                status = ctx["state"]
+                if status == "repaired":
+                    valid.append(delta)
         if len(valid) == 1:
             u, v = valid[0]
             offset = [u, v]
@@ -88,10 +112,16 @@ def solve(prefix, command, kept, budget):
             targets = [j for t in index[None, b]
                        if (j := shift(t, u, v, width, size)) and prefix.current[j-1] == a]
             status = "defined" if targets else "outside"
-        else:
-            status = "ambiguous" if valid else "conflict" if candidates else "missing"
-        fits.append(dict(prior=a, value=b, offset=offset, targets=targets, initial=initial,
-                         arrivals=len(changed), matched=len(candidates), status=status))
+            if contextual and targets and not ctx:
+                ctx = inspect(offset)
+                if ctx is None:
+                    return None
+                require(ctx, "inconsistent projected image")
+        row = dict(prior=a, value=b, offset=offset, targets=targets, initial=initial,
+                   arrivals=len(changed), matched=len(candidates), status=status)
+        if contextual:
+            row["context"] = ctx
+        fits.append(row)
     return dict(fits=fits, active=active, exact=selected)
 
 
@@ -109,6 +139,8 @@ def program(prefix, result, fit):
         matched = [k for k in active if row.prior[k-1] == a]
         actual = {k for k in matched if row.windows[-1][k-1] == b}
         expected = {k for k in matched if (j := earlier(k)) in active and row.prior[j-1] == b}
+        if i+1 in fit.get("context", {}).get("misses", ()):
+            expected.clear()
         require(actual == expected, "unobserved placement")
         counts.append([len(matched)-len(actual), len(actual)])
         for bit, n in enumerate(counts[-1]):
@@ -119,7 +151,10 @@ def program(prefix, result, fit):
     sources = [earlier(k) for k in fit["targets"]]
     require(proof["value"] == b+1 and all(j in active and prefix.current[j-1] == b for j in sources),
             "placement outside observed support")
-    return dict(sources=sources, counts=counts, proof=proof)
+    result = dict(sources=sources, counts=counts, proof=proof)
+    if "context" in fit:
+        result["condition"] = conditions.proof(fit["context"])
+    return result
 
 
 def alternatives(fits):
@@ -130,7 +165,7 @@ def alternatives(fits):
     return {k: next(iter(y)) for k, y in labels.items() if len(y) == 1}
 
 
-def remove_origins(prefix, command, origins, rows):
+def remove_origins(prefix, command, origins, rows, **flags):
     masks, left = [], [LIMIT]
     if rows:
         for group in dict.fromkeys(origins):
@@ -140,7 +175,7 @@ def remove_origins(prefix, command, origins, rows):
             left[0] -= sum(len(p["sites"]) for p in rows)
             if left[0] < 0:
                 break
-            solution = solve(prefix, command, kept, left)
+            solution = solve(prefix, command, kept, left, **flags)
             if solution is None:
                 break
             other = alternatives(solution["fits"])
@@ -148,5 +183,9 @@ def remove_origins(prefix, command, origins, rows):
             for p in rows:
                 found = {other.get(k) for k in p["sites"]}
                 replies.append(next(iter(found)) if len(found) == 1 else None)
-            masks.append(dict(origin=group, answers=replies))
+            entry = dict(origin=group, answers=replies)
+            if flags.get("contextual"):
+                common = alternatives([r for r in solution["fits"] if r["targets"] and not r["context"]["missing"]])
+                entry["admitted"] = [all(other.get(k) == p["value"] == common.get(k) for k in p["sites"]) for p in rows]
+            masks.append(entry)
     return dict(masks=masks, mask_cost=LIMIT-max(left[0], 0), complete=left[0] >= 0)

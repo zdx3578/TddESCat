@@ -501,7 +501,8 @@ class ExperimentReview:
         if self.placements:
             placements = placement.commitment(pool, self.position_history, frame, plan, predictions, recursive,
                                               decision["adjacent_effect"]["forecast"],
-                                              decision["search_experiment"].get("placements"))
+                                              decision["search_experiment"].get("placements"),
+                                              version=int(self.placements))
         order = admission(arb, plan, selected, companions=self.companions,
                           predictions=predictions, recursive=recursive, placements=placements)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before

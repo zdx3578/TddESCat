@@ -638,6 +638,66 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function conditional_placements()
+    @testset "伴随输入消失只作试验，实收反例后重新生成条件" begin
+        # Two shifted input streams in distinct fibres. Change their
+        # separation so only one displacement explains both histories.
+        frame(i,j)=permutedims(UInt8[k==i || k==j ? 2 : k<7 ? 0 : 3 for k in 1:12])
+        d=D.begin!(D.History(),"e0",frame(1,7))
+        advance!(d,frame(2,8),arm)
+        advance!(d,frame(2,10),other)
+        advance!(d,frame(3,11),arm)
+        advance!(d,frame(3,7),other)
+        book=G.Memory()
+        G.align!(book,d.anchor)
+        x=(;d,book,roots=Dict("e$i"=>"e$i" for i in 1:15),k=T.OnlineKnowledge())
+        function issued(step)
+            order=step.order.placements
+            i=only(findall(r->r.prior==0 && r.value==2,order.rows))
+            item=order.rows[i]
+            item,order.programs[item.slot],step.paid.placements[i]
+        end
+        firstp,firstlaw,result=issued(extra_paid!(x,arm,frame(4,8)))
+        @test result.status=="supported" && firstp.path=="trial" && !firstp.use
+        @test firstlaw.context.required==[3] && isempty(firstlaw.context.missing)
+        extra_paid!(x,other,frame(4,0))
+        adverse=extra_paid!(x,arm,frame(4,0))
+        p,law,r=issued(adverse)
+        @test p.path=="reuse" && !p.use && p.ancestor==firstp.binding
+        @test law.context.missing==[3] && law.context.state=="distinguish"
+        @test r.status=="refuted" && r.alternative===true
+        @test !book.stats[X.placement_key(p.problem)].authorized
+        @test any(o->o.prior==0 && o.status=="excluded",extra_issue(x,arm).placements.obstacles)
+        extra_paid!(x,other,frame(4,7))
+        @test !any(p->p.prior==0,extra_issue(x,arm;mode=:no_failure).placements.rows)
+        again=extra_paid!(x,arm,frame(5,8))
+        q,nextlaw,s=issued(again)
+        @test s.status=="supported" && q.path=="trial" && !q.use && q.problem!=p.problem
+        @test q.revision.event=="e7" && q.revision.retired==firstp.binding && q.revision.binding==p.binding
+        @test nextlaw.context.misses==[7] && nextlaw.context.required==[3]
+        @test nextlaw.program.condition.body.domain==[[1],[0]]
+        @test nextlaw.program.condition.body.values==[1,0]
+        @test !book.stats[X.placement_key(p.problem)].authorized
+        extra_paid!(x,other,frame(5,7))
+        old=book.stats[X.placement_key(q.problem)]
+        @test old.authorized && old.test.required==[3]
+        @test !any(r->r.use,extra_issue(x,arm;mode=:no_retention).placements.rows)
+        confirmed=extra_paid!(x,arm,frame(6,8))
+        nextp,_,payment=issued(confirmed)
+        consumer=confirmed.order.placements.consumer
+        @test nextp.binding in consumer.refs
+        @test consumer.state=="unsigned" && isnothing(nextp.final)
+        tied=merge(nextp,(;final=[nextp.value]))
+        @test X.placement_forecast("x",arm,true,[tied]).state=="same"
+        changed=merge(nextp,(;final=[0]))
+        @test X.placement_forecast("x",arm,true,[changed]).edits==[(6,0,2)]
+        @test_throws ErrorException X.placement_forecast("x",arm,true,[changed,changed])
+        @test nextp.use && nextp.ancestor==q.binding && payment.status=="supported"
+        @test nextp.execution.program==T.semantic_hash((nextp.offset,old.body,old.test))
+        @test !book.stats[X.placement_key(p.problem)].authorized
+    end
+end
+
 function placement_consumers()
     @testset "从真实到达反推相对读数，保留未变化的否证" begin
         shape(k)=permutedims(UInt8[i==k ? 2 : 0 for i in 1:7])
@@ -670,7 +730,7 @@ function placement_consumers()
         p=placement(wrong.order)
         @test p.path=="reuse" && p.sites==[4] && p.value==p.cold==2
         @test p.execution.value==2 && p.execution.reads==1
-        @test p.execution.program==T.semantic_hash((t.offset,only(trial.order.placements.programs).program.proof.body))
+        @test p.execution.program==T.semantic_hash((t.offset,only(trial.order.placements.programs).program.proof.body,nothing))
         @test only(wrong.paid.placements).status=="refuted"
         @test !y.book.stats[X.placement_key(p.problem)].authorized
         @test isempty(extra_issue(y,arm).placements.rows)
@@ -773,6 +833,7 @@ end
 
 function finite_consumers()
     placement_consumers()
+    conditional_placements()
     transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin
         function setup(z=3)

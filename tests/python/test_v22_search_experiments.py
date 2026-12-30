@@ -7,6 +7,107 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_relative_conditions_discriminate_before_repairing(self):
+        from collections import Counter
+        from copy import deepcopy
+        from scripts import v22_experiment_readers as ext, v22_placement_evidence as audit
+        from scripts import v22_experiment_placements as model
+        from scripts.v22_operational import digest
+
+        command, move = (1, -1, -1), (2, -1, -1)
+        samples, groups, history, reads = [], {}, {}, ["e0"]
+        ledger = audit.PlacementHistory()
+        captured = []
+
+        def image(i, j):
+            return np.uint8([2 if k in (i, j) else 0 if k < 7 else 3 for k in range(1, 13)])
+
+        def add(i, j, key=move):
+            event = "e"+str(len(reads))
+            before = samples[-1].windows[-1] if samples else image(1, 7)
+            samples.append(original(dict(before_ref=reads[-1], event_id=event), key, before, [image(i, j)]))
+            groups[event] = event
+            reads.append(event)
+            return event
+
+        def issue(mode="full"):
+            pool = ext.Readers(samples, command, {}, groups, None, mode)
+            args = (pool, history, samples[-1].windows[-1][None, :], dict(choice=None, status="waiting"),
+                    None, None, dict(expects_empty=True, edits=[], command=command))
+            ticket = dict(version=2, control=False, cost=dict(elapsed_ns=0, allocated=0, compile_ns=0),
+                          **model.discover(*args, version=2))
+            sealed = model.commitment(*args, ticket, version=2)
+            self.assertEqual(digest(ticket), digest(sealed))
+            with self.assertRaises(ValueError):
+                model.commitment(*args, ticket, version=1)
+            return dict(mode=mode, placements=sealed, reads=reads[:], before=reads[-1], selected=list(command))
+
+        def settle(i, j):
+            ticket = issue()
+            event = add(i, j, command)
+            before, after = samples[-1].prior, samples[-1].windows[-1]
+            paid = model.measure(ticket, event, "continuous", before, after, groups)
+            sealed = ticket["placements"]
+            k, = [t for t, p in enumerate(sealed["rows"]) if p["prior"] == 0 and p["value"] == 2]
+            grid = audit.grid(sealed, dict(expects_empty=True, edits=[]), before[None, :],
+                              dict(frame=[after[None, :]]), "continuous")
+            spatial = dict(issue=sealed, reads=ticket["reads"], payments=paid, grid=grid)
+            loc = dict(before=ticket["before"], event=event)
+            q = dict(**loc, selected=list(command), mode="full", confirmation=event,
+                     placements=spatial, boundary="continuous")
+            scores = Counter()
+            ledger.record(q, loc, scores, lambda name, item: captured.append(name))
+            model.retain(history, ticket, paid, event)
+            self.assertEqual(ledger.history, history)
+            p = sealed["rows"][k]
+            return p, sealed["programs"][p["slot"]-1], paid[k], scores, q
+
+        add(2, 8, command)
+        add(2, 10)
+        add(3, 11, command)
+        add(3, 7)
+        p, law, r, _, _ = settle(4, 8)
+        self.assertEqual((r["status"], law["context"]["required"]), ("supported", [3]))
+        add(4, 0)
+        failed, law, r, scores, detail = settle(4, 0)
+        self.assertEqual((failed["path"], failed["use"], r["alternative"]), ("reuse", False, True))
+        self.assertEqual(law["context"]["missing"], [3])
+        self.assertEqual(scores["placement_held_final_lost"], 1)
+        self.assertEqual(scores["placement_grid_qualified_lost"], 0)
+        with self.assertRaises(ValueError):
+            q = deepcopy(detail)
+            q["placements"]["grid"]["qualified"] += 1
+            audit.counts(q)
+        self.assertFalse(history[p["problem"]]["authorized"])
+        add(4, 7)
+        self.assertFalse(any(x["prior"] == 0 for x in issue("no_failure")["placements"]["rows"]))
+        repaired, law, payment, _, _ = settle(5, 8)
+        self.assertNotEqual(p["problem"], repaired["problem"])
+        self.assertEqual(repaired["revision"]["binding"], failed["binding"])
+        self.assertEqual(repaired["revision"]["retired"], p["binding"])
+        self.assertEqual(law["context"]["misses"], [7])
+        self.assertEqual(law["program"]["condition"]["body"]["values"], [1, 0])
+        self.assertEqual((repaired["use"], payment["status"]), (False, "supported"))
+        add(5, 7)
+        self.assertFalse(any(x["use"] for x in issue("no_retention")["placements"]["rows"]))
+        correct = deepcopy(history[repaired["problem"]])
+        history[repaired["problem"]]["test"]["body"]["values"][0] = 0
+        with self.assertRaises(ValueError):
+            issue()
+        history[repaired["problem"]] = correct
+        last, _, payment, scores, batch = settle(6, 8)
+        self.assertEqual((last["use"], last["ancestor"], payment["status"]),
+                         (True, repaired["binding"], "supported"))
+        self.assertEqual(scores["placement_repaired_reuse_supported"], 1)
+        self.assertEqual(batch["placements"]["issue"]["consumer"]["edits"], [[6, 0, 2]])
+        with self.assertRaises(ValueError):
+            tampered = deepcopy(batch)
+            tampered["placements"]["issue"]["consumer"]["edits"] = []
+            audit.counts(tampered)
+        self.assertIn("placement_conditional_reuse", captured)
+        self.assertIn("placement_distinction", captured)
+        self.assertFalse(history[p["problem"]]["authorized"])
+
     def test_first_relative_read_its_commutation_and_retraction(self):
         from collections import Counter
         from copy import deepcopy

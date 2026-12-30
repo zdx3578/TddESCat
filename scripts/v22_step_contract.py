@@ -231,7 +231,15 @@ def placement_supplied(commit):
     files = snapshot(commit, tags)
     matches = [tag in files.get(path, b"") for path, tag in tags.items()]
     require(all(matches) or not any(matches), "partial relative placement contract")
-    return all(matches)
+    conditional = {SRC+"PlacementContexts.jl": b"function repair_position(",
+                   SRC+"ExperimentPlacements.jl": b"version=2,control=false",
+                   "scripts/v22_placement_contexts.py": b"def context(",
+                   "scripts/v22_placement_images.py": b"conditions.proof(",
+                   "scripts/v22_placement_evidence.py": b"def conditional_counts("}
+    more = snapshot(commit, conditional)
+    extra = [tag in more.get(path, b"") for path, tag in conditional.items()]
+    require(not any(extra) or (all(matches) and all(extra)), "partial placement conditions")
+    return 2 if all(extra) else int(all(matches))
 
 
 @lru_cache(maxsize=32)

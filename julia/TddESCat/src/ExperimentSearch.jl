@@ -223,6 +223,7 @@ include("ExperimentChallenges.jl")
 include("ExperimentScope.jl")
 include("ExperimentTrialDomains.jl")
 include("ExperimentTransport.jl")
+include("PlacementContexts.jl")
 include("PlacementImages.jl")
 include("ExperimentPlacements.jl")
 

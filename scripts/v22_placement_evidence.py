@@ -24,6 +24,7 @@ def grid(issue, forecast, prior, data, boundary):
     require(base.shape == actual.shape, "different placement grid")
     experiment = base.copy()
     reuse = base.copy()
+    qualified = base.copy()
     for p in issue["rows"]:
         indices = np.array(p["sites"])-1
         require(p["final"] == base[indices].tolist(), "changed terminal comparator")
@@ -32,9 +33,16 @@ def grid(issue, forecast, prior, data, boundary):
         experiment[indices] = p["value"]
         if p["path"] == "reuse":
             reuse[indices] = p["value"]
-    return dict(signed=True, applied=sum(p["path"] != "withdrawn" for p in issue["rows"]),
+    if issue.get("consumer"):
+        for site, v, predicted in issue["consumer"]["edits"]:
+            require(1 <= site <= len(base) and qualified[site-1] == v != predicted, "invalid signed placement edit")
+            qualified[site-1] = predicted
+    result = dict(signed=True, applied=sum(p["path"] != "withdrawn" for p in issue["rows"]),
                 original=int(np.count_nonzero(actual != base)), all=int(np.count_nonzero(actual != experiment)),
                 reuse=int(np.count_nonzero(actual != reuse)))
+    if issue["version"] == 2:
+        result["qualified"] = int(np.count_nonzero(actual != qualified))
+    return result
 
 
 def compare(counts, name, ours, base):
@@ -46,14 +54,60 @@ def compare(counts, name, ours, base):
     counts[name+"net_positions"] += base-ours
 
 
+def conditional_counts(issue, j, p, r, law, out):
+    ctx = law["context"]
+    state = ctx["state"]
+    current = set(ctx["available"])
+    required = set(ctx["required"])
+    repaired = state == "repaired"
+    require(sorted(required-current) == ctx["missing"] and
+            repaired == bool(ctx["misses"]) == bool(law["program"]["condition"])
+            and state in ("consistent", "distinguish", "repaired")
+            and (state == "distinguish") == bool(ctx["missing"]) and
+            p["use"] is (p["path"] == "reuse" and not ctx["missing"]), "altered incident condition")
+    out["placement_context_"+state] += 1
+    if issue["complete"]:
+        out["placement_context_lost_permission"] += sum(not m["admitted"][j] for m in issue["masks"])
+    if p["revision"] is not None:
+        require(repaired and p["revision"]["problem"] != p["problem"], "inherited suspended program")
+        out["placement_revision_questions"] += 1
+    if r["status"] not in ("supported", "refuted"):
+        return
+    if state == "distinguish":
+        require(type(r["alternative"]) is bool and not (r["alternative"] and r["equal"]),
+                "invalid distinction trial")
+        choice = "plain" if r["equal"] else "guarded" if r["alternative"] else "neither"
+        out["placement_distinguish_"+choice] += 1
+    else:
+        require(r["alternative"] is None, "no simultaneous alternative")
+    errors = r["errors"]
+    prefix = "placement_qualified_" if p["use"] else "placement_held_" if p["path"] == "reuse" else None
+    if prefix:
+        out[prefix+"verified"] += 1
+        out[prefix+"correct"] += int(not errors["predicted"])
+        out[prefix+"members"] += len(p["sites"])
+        out[prefix+"all_peers_wrong"] += int(not errors["predicted"] and all(errors[k] for k in PEERS))
+        for key in PEERS+("cold",):
+            compare(out, prefix+key+"_", errors["predicted"], errors[key])
+    if repaired:
+        out["placement_repaired_"+p["path"]+"_"+r["status"]] += 1
+
+
 def counts(q):
     h = q["placements"]
     issue, bill, whole = h["issue"], h["payments"], h["grid"]
     out = Counter(placement_commands=1, placement_rows=len(bill), placement_work=issue["spent"],
                   placement_mask_work=issue["mask_cost"], placement_programs=len(issue["programs"]),
                   placement_deletions=len(issue["masks"]), placement_completed=int(issue["complete"]))
+    if issue["version"] == 2:
+        projection = placement.images.conditions.forecast_edits(
+            q["before"], q["selected"], whole["signed"], issue["rows"])
+        require(projection == issue["consumer"], "unsealed placement forecast")
+        if projection:
+            out["placement_forecast_"+projection["state"]] += 1
+            out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] == 1 and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
     for label, value in issue["cost"].items():
@@ -80,6 +134,8 @@ def counts(q):
         raw = {k: v for k, v in p.items() if k != "binding"}
         proof = {k: v for k, v in law.items() if k != "digest"}
         key = digest([h["reads"][0], q["selected"], p["prior"], p["value"], p["offset"]])
+        if law["program"].get("condition"):
+            key = digest([key, law["context"]["required"]])
         sites, ys = p["sites"], r["actual"]
         require(1 <= p["slot"] <= len(issue["programs"]) and key == p["problem"] == law["problem"] and
                 law["digest"] == digest([q["before"], q["selected"], issue["origins"], proof])
@@ -91,6 +147,8 @@ def counts(q):
                 and len(ys) == (len(sites) if q["boundary"] == "continuous" else 0),
                 "altered placement or duplicated member")
         used.update(sites)
+        if issue["version"] == 2:
+            conditional_counts(issue, j, p, r, law, out)
         prefix = "placement_"+p["path"]+"_"
         out[prefix+"questions"] += 1
         out[prefix+r["status"]] += 1
@@ -112,7 +170,12 @@ def counts(q):
         require(r["errors"] == errors, "wrong placement score")
         miss = errors["predicted"]
         if p["path"] != "withdrawn" and errors["final"] is not None:
-            for part in ("all", "reuse") if p["path"] == "reuse" else ("all",):
+            parts = ["all"]
+            if p["path"] == "reuse":
+                parts.append("reuse")
+            if p.get("use"):
+                parts.append("qualified")
+            for part in parts:
                 delta[part] += errors["final"]-miss
                 scored.add(part)
         if r["status"] not in ("supported", "refuted"):
@@ -131,7 +194,7 @@ def counts(q):
     if whole["applied"] is not None:
         require(whole["applied"] == sum(p["path"] != "withdrawn" for p in issue["rows"]),
                 "missing placement grid")
-        for part in ("all", "reuse"):
+        for part in ("all", "reuse", "qualified") if issue["version"] == 2 else ("all", "reuse"):
             require(whole["original"]-whole[part] == delta[part], "changed placement grid")
             if part in scored:
                 compare(out, "placement_grid_"+part+"_", whole[part], whole["original"])
@@ -162,7 +225,17 @@ class PlacementHistory:
                 require(old["support"] == digest(h["reads"][:i]) and old["group"] == issue["origins"][i-1],
                         "detached relative history")
                 proof = issue["programs"][p["slot"]-1]["program"]
-                require(p["execution"] == dict(program=digest([old["offset"], old["body"]]),
+                identity = [old["offset"], old["body"]]
+                if issue["version"] == 2:
+                    identity.append(old["test"])
+                    require(bool(old["test"]) == bool(proof["condition"]), "wrong repaired permission")
+                    if old["test"]:
+                        law = issue["programs"][p["slot"]-1]
+                        guard = old["test"]["body"]
+                        query = [1]*len(old["test"]["required"])
+                        require(old["test"]["required"] == law["context"]["required"] and
+                                guard["values"][guard["domain"].index(query)] == 1, "invalid condition")
+                require(p["execution"] == dict(program=digest(identity),
                         reads=len(proof["sources"]), value=old["value"]) and old["value"] == p["value"] and
                         old["body"]["values"][old["body"]["domain"].index([1])] == old["value"]+1,
                         "missing previous-program execution")
@@ -171,6 +244,16 @@ class PlacementHistory:
                 require(p["execution"] is None and p["ancestor"] is None, "unearned placement grant")
             now = dict(location, binding=p["binding"], command=q["selected"], sites=p["sites"],
                        offset=p["offset"], group=r["group"], status=r["status"], errors=r["errors"])
+            if issue["version"] == 2:
+                now.update(use=p["use"], revision=p["revision"], alternative=r["alternative"])
+                if p["revision"]:
+                    earlier = self.history.get(p["revision"]["problem"])
+                    require(earlier and not earlier["authorized"] and
+                            {k: earlier[k] for k in p["revision"]} == p["revision"], "missing suspended parent")
+                    if p["use"] and r["status"] == "supported":
+                        remember("placement_conditional_reuse", dict(prior=prior, current=now))
+                if r["alternative"] is not None:
+                    remember("placement_distinction", dict(prior=prior, current=now))
             if r["status"] == "supported":
                 self.openings[p["binding"]] = now
                 if all(r["errors"][k] for k in PEERS):

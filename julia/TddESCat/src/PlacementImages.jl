@@ -43,7 +43,7 @@ function position_constraints(d,c,kept,budget)
     (;active,exact,arrivals,index)
 end
 
-function position_fibre(d,diagram,pair,budget)
+function position_fibre(d,diagram,pair,budget;repair=true)
     (;active,exact,arrivals,index)=diagram
     prior,value=pair
     height,width=size(d.frame)
@@ -67,9 +67,9 @@ function position_fibre(d,diagram,pair,budget)
         end
     end
     matched=length(candidates)
-    offset=nothing
+    offset=context=nothing
     function result(status;targets=Int[])
-        (;prior,value,initial,matched,arrivals=length(positive),status,offset,targets)
+        (;prior,value,initial,matched,arrivals=length(positive),status,offset,targets,context)
     end
     for delta in candidates
         # The positive inclusion is already proven. A single additional
@@ -92,7 +92,15 @@ function position_fibre(d,diagram,pair,budget)
         end
         offset=delta
     end
-    isnothing(offset) && return result(iszero(matched) ? "missing" : "conflict")
+    if isnothing(offset)
+        iszero(matched) && return result("missing")
+        repair || return result("conflict")
+        revised=repair_position(d,diagram,pair,candidates,budget)
+        isnothing(revised) && return nothing
+        revised isa String && return result(revised)
+        offset,context=revised.delta,revised.context
+        context.state=="repaired" || return result(context.state)
+    end
     budget[]-=length(donors(0))
     budget[]<0 && return nothing
     targets=Int[]
@@ -100,15 +108,21 @@ function position_fibre(d,diagram,pair,budget)
         t=move_site(k,offset,height,width)
         !iszero(t) && D.ink(d.frame,t)==prior && push!(targets,t)
     end
-    result(isempty(targets) ? "outside" : "defined";targets)
+    isempty(targets) && return result("outside")
+    if isnothing(context)
+        context=position_context(d,diagram,pair,offset,budget)
+        isnothing(context) && return nothing
+        context===false && error("Placement contradicts exact image")
+    end
+    result("defined";targets)
 end
 
-function position_solve(d,c,kept,budget)
+function position_solve(d,c,kept,budget;repair=true)
     graph=position_constraints(d,c,kept,budget)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
     for pair in sort!(collect(keys(graph.arrivals)))
-        r=position_fibre(d,graph,pair,budget)
+        r=position_fibre(d,graph,pair,budget;repair)
         isnothing(r) && return nothing
         push!(fits,r)
     end
@@ -131,7 +145,7 @@ function position_program(d,graph,fit)
         for k in graph.active
             D.ink(s.frame,k)==prior || continue
             j=source(k)
-            read=j in graph.active && D.ink(s.frame,j)==value
+            read=i ∉ fit.context.misses && j in graph.active && D.ink(s.frame,j)==value
             seen=D.paint(get(s.writes,k,0),prior)==value
             read==seen || error("Position image failed substitution")
             if seen
@@ -152,7 +166,8 @@ function position_program(d,graph,fit)
     q=(;columns=[input],answers=labels,query=[1])
     proof=proved_factor([q],Native.structure_factors!(Native.CHANNEL[],[q]),1,collect(eachindex(input)))
     proof.status=="defined" && proof.value==value+1 || error("No supported translation")
-    (;sources,counts,proof)
+    condition=position_condition_proof(fit.context)
+    (;sources,counts,proof,condition)
 end
 
 function position_answers(fits,targets)
@@ -163,7 +178,7 @@ function position_answers(fits,targets)
     [get(answers,k,-1) for k in targets]
 end
 
-function placement_masks(d,c,origins,rows)
+function placement_masks(d,c,origins,rows;repair=true)
     masks=NamedTuple[]
     budget=Ref(COMMAND_BUDGET)
     for origin in unique(origins)
@@ -171,7 +186,7 @@ function placement_masks(d,c,origins,rows)
         kept=findall(x->x!=origin,origins)
         budget[]-=sum(length(p.sites) for p in rows)
         budget[]<0 && break
-        result=position_solve(d,c,kept,budget)
+        result=position_solve(d,c,kept,budget;repair)
         isnothing(result) && break
         sites=Int[k for p in rows for k in p.sites]
         table=Dict(zip(sites,position_answers(result.fits,sites)))
@@ -179,7 +194,14 @@ function placement_masks(d,c,origins,rows)
             values=Int[table[k] for k in p.sites]
             allequal(values) && first(values)>=0 ? first(values) : nothing
         end
-        push!(masks,(;origin,answers))
+        # Reopen every competitor after deletion. A repaired application
+        # must survive on a common domain, not just as a possible trial.
+        live=[f for f in result.fits if !isempty(f.targets) && isempty(f.context.missing)]
+        qualified=Dict(zip(sites,position_answers(live,sites)))
+        admitted=map(rows) do p
+            all(k->qualified[k]==p.value && table[k]==p.value,p.sites)
+        end
+        push!(masks,(;origin,answers,admitted))
     end
     (;masks,spent=COMMAND_BUDGET-max(budget[],0),complete=budget[]>=0)
 end

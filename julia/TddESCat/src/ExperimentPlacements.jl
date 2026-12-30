@@ -29,13 +29,24 @@ function placement_roles(d,c,plan,pool,predictions,recursive)
 end
 
 function placement_problem(d,c,fit)
-    T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+    base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+    isempty(fit.context.misses) ? base : T.semantic_hash((base,fit.context.required))
 end
 
 function placement_use(pool,plan,c,fit,program,problem,graph)
     (;book,d,invalid)=pool
     old=plan.mode=="no_retention" ? nothing : get(book.stats,placement_key(problem),nothing)
-    ancestor=execution=nothing
+    revision=ancestor=execution=nothing
+    test=program.condition
+    if !isnothing(test) && plan.mode!="no_retention"
+        # No authority is inherited from the broader claim.
+        base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+        failed=get(book.stats,placement_key(base),nothing)
+        if !isnothing(failed) && !failed.authorized &&
+           any(i->d.samples[i].event==failed.event,fit.context.misses)
+            revision=(;failed.problem,failed.binding,failed.event,failed.retired)
+        end
+    end
     path="trial"
     if !isnothing(old)
         i=findfirst(s->s.event==old.event,d.samples)
@@ -55,16 +66,24 @@ function placement_use(pool,plan,c,fit,program,problem,graph)
                 !iszero(out) && D.ink(d.frame,out)==fit.prior && push!(input,k)
             end
             input==program.sources || error("Different placement image")
+            isnothing(test)==isnothing(old.test) || error("Changed placement condition")
+            if !isnothing(test)
+                probe=Int[a in fit.context.available for a in old.test.required]
+                condition=T.finite_table(old.test.body.domain,old.test.body.values)
+                old.test.required==fit.context.required && condition(probe)==test.value==1 ||
+                    error("Outside previously authorized condition")
+            end
             calculation=T.finite_table(old.body.domain,old.body.values)
             label=calculation([1])
             label==program.proof.value==fit.value+1 || error("Different transported value")
-            execution=(;value=label-1,program=T.semantic_hash((old.offset,old.body)),reads=length(input))
+            execution=(;value=label-1,program=T.semantic_hash((old.offset,old.body,old.test)),reads=length(input))
             path="reuse"
             ancestor=old.binding
         end
         (old.event in invalid || old.binding in invalid) && (path="withdrawn")
     end
-    (;path,previous=application_stamp(old),ancestor,execution)
+    use=path=="reuse" && isempty(fit.context.missing)
+    (;path,previous=application_stamp(old),ancestor,execution,use,revision)
 end
 
 function placement_search(plan,c,pool,predictions,recursive,forecast)
@@ -73,9 +92,10 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         error("Detached placement request")
     origins=[T.confirmation_group(groups,s.event) for s in d.samples]
     budget=Ref(COMMAND_BUDGET)
-    status=position_solve(d,c,eachindex(d.samples),budget)
+    repair=plan.mode!="no_failure"
+    status=position_solve(d,c,eachindex(d.samples),budget;repair)
     empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
-        rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false)
+        rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false,consumer=nothing)
     isnothing(status) && return empty("incomplete")
     (;graph,fits)=status
     isempty(fits) && return nothing
@@ -122,7 +142,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         permission=placement_use(pool,plan,c,f,program,problem,graph)
         cold=program.proof.value-1
         value=isnothing(permission.execution) ? cold : permission.execution.value
-        definition=(;problem,prior,value,offset,targets,program)
+        definition=(;problem,prior,value,offset,targets,program,f.context)
         digest=T.semantic_hash((plan.before,c,origins,definition))
         push!(programs,(;definition...,digest))
         slot=length(programs)
@@ -142,9 +162,9 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows)
+        placement_masks(d,c,origins,rows;repair)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
-        mask_cost=contrast.spent,contrast.complete)
+        mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
 
 function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=nothing)
@@ -159,13 +179,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=1,control=false,charge.value...,cost)
+    (;version=2,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===1 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===2 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"
@@ -202,7 +222,11 @@ function observed_placements(order,groups,event,prior,after,boundary)
         equal=exact[p.slot]
         status=p.path=="withdrawn" ? "withdrawn" : separation!="separate" || order.mode=="shadow" ?
             "unknown" : equal ? "supported" : "refuted"
-        (;p.binding,group,actual,errors,separation,equal,status)
+        # The alternative effect is empty. Neither hypothesis is
+        # credited when the actual effect matches neither entire set.
+        alternative=continuous && q.context.state=="distinguish" ?
+            !haskey(effects,(q.prior,q.value)) : nothing
+        (;p.binding,group,actual,errors,separation,equal,status,alternative)
     end
 end
 
@@ -232,8 +256,11 @@ function update_placements!(updates,book,order,paid,event)
         elseif r.status!="refuted" && !(invalid && !isnothing(old) && old.authorized)
             continue
         end
-        body=deepcopy(order.placements.programs[p.slot].program.proof.body)
-        item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,authorized=!invalid,
+        law=order.placements.programs[p.slot]
+        body=deepcopy(law.program.proof.body)
+        test=isnothing(law.program.condition) ? nothing :
+            deepcopy((;law.context.required,body=law.program.condition.body))
+        item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,test,authorized=!invalid,
             retired=invalid ? (isnothing(old) ? p.binding : old.binding) : nothing,
             support=T.semantic_hash(order.reads))
         push!(updates,key=>item)
