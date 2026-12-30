@@ -75,6 +75,21 @@ def search_companions(commit):
     return all(present)
 
 
+@lru_cache(maxsize=32)
+def search_readers(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentReaders.jl": b'function extra_predictions(',
+            SRC+"ExperimentSearch.jl": b'record_readers!(readers,',
+            SRC+"ExperimentPayment.jl": b'predictions=observed_predictions(',
+            SRC+"OnlineDriver.jl": b'readers=search_readers[]',
+            "scripts/v22_experiment_readers.py": b'def check_forecast(',
+            "scripts/v22_search_experiments.py": b'ext.check_forecast('}
+    files = snapshot(commit, tags)
+    present = [term in files.get(p, b"") for p, term in tags.items()]
+    require(not any(present) or all(present), "incomplete selected command readers")
+    return all(present)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -126,7 +141,8 @@ def configure(ledger, commit, *, session=None, build=None):
             require(ledger.step_review and build, "experiment without reviewed build")
             ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit),
                                                                waiting_protocol=waiting_supplied(commit),
-                                                               companions=search_companions(commit))
+                                                               companions=search_companions(commit),
+                                                               readers=search_readers(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):

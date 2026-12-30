@@ -1171,8 +1171,9 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 review_sources=search_enabled)
         end
         generated_offers=isnothing(generated) ? () : generated.offers
+        search_readers=search_enabled ? Ref{Any}(nothing) : nothing
         search_plan=search_enabled ? TddESCat.ExperimentSearch.prepare(knowledge,discovery,generated_routes,
-            obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary) : nothing
+            obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary,readers=search_readers) : nothing
         search_questions=isnothing(search_plan) || isempty(search_plan.offers) ? open_questions :
             (open_questions...,search_plan.offers...)
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
@@ -2326,7 +2327,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         end
         if step_review
             if search_enabled && !isnothing(generated_record)
-                decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts)
+                decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts;
+                    readers=search_readers[])
             end
             route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
                 generated,generated_record,arbitration,contracts,obs,remaining;

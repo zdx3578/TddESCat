@@ -36,7 +36,7 @@ end
 # Replay one new binding before admission. All other suppliers, including
 # the original generated route, remain in the ballot. "changed" can be
 # indirect and is never used as a label for the unissued counterfactual.
-function freeze(plan,ar,contracts)
+function freeze(plan,ar,contracts;readers=nothing)
     selected=T.action_key(ar.choice.action)
     first(selected)==7 && return nothing
     probes=findall(c->hasproperty(c,:search_probe),ar.candidates)
@@ -74,6 +74,8 @@ function freeze(plan,ar,contracts)
           selected,question,ranked,served,without,
           changed,changed_question,authority=false)
     served && !ranked && (body=merge(body,(;companion=true)))
+    predictions=extra_predictions(plan,selected,readers)
+    isnothing(predictions) || (body=merge(body,(;predictions)))
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -104,6 +106,9 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     ranked=Command[T.action_key(r.action) for r in ticket.decision.ranked]
     commands=proposal_commands(ranked,order.selected,before,order.competition,record)
     limited=representatives(history,commands,obs)
+    if order.selected in commands && order.selected ∉ limited && G.admissible(order.selected,obs)
+        push!(limited,order.selected)
+    end
     forecasts=D.forecasts(history,obs,before,limited)
     route=record["generated_route"]
     if !isnothing(route.offer) && route.offer.kind=="prepare"
@@ -117,9 +122,13 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
             plan.protected==filter(q->q[1:2] ∉ p.effect.members,plan.holds) ||
             error("Search invalidated original handoff coverage")
     end
+    readers=Ref{Any}(nothing)
     plan=prepare(knowledge,history,book,obs,commands,forecasts,route,
-        control.remaining,groups,order.build)
-    Base.structdiff(order,(;companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
+        control.remaining,groups,order.build;readers)
+    signed=get(order,:predictions,nothing)
+    signed==extra_predictions(plan,order.selected,readers[];recorded=isnothing(signed) ? nothing : signed.cost) ||
+        error("Detached selected-command predictions")
+    Base.structdiff(order,(;predictions=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
         Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
@@ -175,8 +184,11 @@ function measure(order,entry,resulting,groups)
             end
         end
     end
-    (;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
+    payment=(;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
       status,boundary,separation,actual,errors,reference,net,feedback,withdrawn,retained)
+    hasproperty(order,:predictions) || return payment
+    predictions=observed_predictions(order,groups,event,after,boundary)
+    (;payment...,predictions)
 end
 
 function pay!(knowledge,book,order,entry,resulting,groups,measured)
@@ -228,6 +240,10 @@ function receipt!(knowledge,snapshot,event)
     else
         measured
     end
+    if hasproperty(order,:predictions)
+        predictions=permitted_predictions(order,measured,live,knowledge.dependencies.invalid)
+        paid=merge(paid,(;predictions))
+    end
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
@@ -238,14 +254,27 @@ function receipt!(knowledge,snapshot,event)
         end
         # Both the use and the opening it cites must still be current before
         # either can change the ledger, including after a restart.
+        updates=retained_predictions(book,order,paid,event.origin)
         live && settle_prerequisites!(book,order,event.origin)
+        # Discard explicitly revoked grants even when that problem was
+        # absent from the ballot. A future discovery needs a fresh proof.
+        invalid=knowledge.dependencies.invalid
+        if !isempty(invalid)
+            filter!(book.stats) do pair
+                !startswith(pair.first,PREDICTION) ||
+                    (pair.second.event ∉ invalid && pair.second.binding ∉ invalid)
+            end
+        end
+        for (id,item) in updates
+            book.stats[id]=item
+        end
         if live && assessed
             valid=!isnothing(measured.retained)
             book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
                 status=valid ? "retained" : "restricted",retired=measured.withdrawn)
         end
         cursor=(;event=event.origin,result=paid)
-        book.stats[HEAD]=live || !assessed ? cursor : merge(cursor,(;observed=observation))
+        book.stats[HEAD]=paid==observation ? cursor : merge(cursor,(;observed=observation))
     end
     paid
 end

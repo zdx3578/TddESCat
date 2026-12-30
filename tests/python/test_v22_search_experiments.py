@@ -7,6 +7,191 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_equal_addresses_must_rejoin_before_their_outcomes_are_known(self):
+        from scripts import v22_experiment_readers as ext
+        from scripts.v22_growth_evidence import Growth
+        from scripts.v22_search_experiments import summary
+        audit = Growth()
+        billed = []
+
+        initial = np.array([1, 1, 1, 2, 2, 3, 3], dtype=np.uint8)
+        images = [[2, 2, 3, 4, 5, 4, 5], [1, 1, 1, 6, 6, 7, 7], [6, 6, 7, 4, 5, 4, 5],
+                  [1, 1, 1, 8, 8, 8, 9], [8, 8, 9, 4, 5, 4, 5], [1, 1, 1, 8, 8, 8, 9],
+                  [8, 8, 9, 4, 5, 4, 5], [1, 1, 1, 8, 8, 8, 9], [8, 8, 9, 4, 5, 4, 5]]
+        samples, groups, history = [], {}, {}
+        command = [1, -1, -1]
+        for j, raw in enumerate(images, 1):
+            selected = command if j % 2 else [2, -1, -1]
+            event = dict(before_ref=f"e{j-1}", event_id=f"e{j}")
+            if j in (3, 5, 7, 9):
+                pool = ext.Readers(samples, selected, history, groups, None, "full")
+                question = discover(samples, initial.reshape(1, -1), [command], {}, "full", 8, None, readers=pool)
+                issued = pool.predictions(question["choice"])
+                row, = issued
+                self.assertEqual(row["sites"], [3])
+                self.assertEqual(row["aliases"], [7] if j >= 7 else [6, 7])
+                self.assertEqual(row["values"], {3: [7], 5: [8, 9], 7: [9], 9: [9]}[j])
+                self.assertEqual(row["path"], {3:"new", 5:"reuse", 7:"reproof", 9:"reuse"}[j])
+                self.assertEqual(row["verified"]["prefix"], 3 if j == 9 else 0)
+                self.assertEqual(row["verified"]["executions"], {3: 3, 5: 10, 7: 9, 9: 3}[j])
+                self.assertEqual(pool.predictions(dict(sites=[1, 2, 3])), [])
+                charge = dict(elapsed_ns=1, allocated=2, compile_ns=0)
+                signed = dict(version=1, control=False, rows=issued, cost=charge)
+                self.assertEqual(ext.check_forecast(issued, signed), signed)
+                for wrong in (None, dict(signed, control=True), dict(signed, rows=[]), dict(signed, cost={}),
+                              dict(signed, rows=[dict(row, aliases=[6])])):
+                    with self.assertRaises(ValueError):
+                        ext.check_forecast(issued, wrong)
+            after = np.asarray(raw, dtype=np.uint8)
+            groups[f"e{j}"] = f"e{j}"
+            if j in (3, 5, 7, 9):
+                order = dict(mode="full", selected=selected, before=f"e{j-1}", predictions=signed,
+                             reads=[f"e{k}" for k in range(j)])
+                measured = ext.measure(order, f"e{j}", "continuous", after, groups)
+                payment, = measured
+                self.assertEqual(payment["status"], "refuted" if j == 5 else "supported")
+                self.assertEqual(payment["retained"], 6 if j == 3 else 7)
+                self.assertEqual(payment["comparison"]["cold"], 0)
+                for changed, boundary in ((dict(groups, **{f"e{j}":"e1"}), "continuous"), (groups, "boundary")):
+                    withheld, = ext.measure(order, f"e{j}", boundary, after, changed)
+                    self.assertEqual(withheld["status"], "unknown")
+                    self.assertIsNone(withheld["comparison"])
+                with self.assertRaises(ValueError):
+                    ext.measure(order, f"e{j}", "continuous", after, dict(groups, e1="altered"))
+                ext.retain(history, order, measured, f"e{j}")
+                trial = dict(before=order["before"], event=f"e{j}", selected=selected, mode="full",
+                             status="no_opportunity", counts=question["counts"], binding=None, executed=0,
+                             implementations=0, problem=None, served=False, changed=False, candidates=[],
+                             boundary="continuous", confirmation=f"e{j}", predictions=dict(issue=signed, payments=measured))
+                record = dict(step=len(billed)+1, before=order["before"], event=trial["event"], search_experiment=trial)
+                billed.append(record)
+                audit.ingest(record)
+                if j == 3:
+                    for broken in (dict(payment, actual=[]), dict(payment, errors=[1]),
+                                   dict(payment, comparison=None), dict(payment, withdrawn="fake")):
+                        with self.assertRaises(ValueError):
+                            Growth().ingest(dict(record, search_experiment=dict(trial, predictions=dict(issue=signed,
+                                                                                                       payments=[broken]))))
+                if j == 9:
+                    for key in ("support", "program", "checked"):
+                        past = row["previous"]
+                        saved = past[key]
+                        past[key] = 1 if key == "checked" else "swapped"
+                        with self.assertRaises(ValueError):
+                            ext.signature(samples, row, len(initial))
+                        past[key] = saved
+            samples.append(original(event, selected, initial, [after]))
+            initial = after
+        counts = audit.close()["counts"]
+        self.assertEqual(summary(billed)["predictions"], 4)
+        self.assertEqual(counts["reader_failure_reproved"], 1)
+        self.assertEqual(counts["reader_failure_split_refuted"], 1)
+        self.assertEqual(counts["reader_failure_single_supported"], 2)
+        self.assertEqual(counts["reader_opportunity_single_supported"], 1)
+        self.assertEqual(counts["reader_failure_recovered_use"], 1)
+        self.assertEqual(counts["reader_failure_recovered_over_cold"], 0)
+        self.assertEqual(audit.result()["local_chains"], 0)
+        from copy import deepcopy
+        from scripts.v22_growth_evidence import summarize
+        for change in (dict(cold=1), dict(cold=False), dict(extra=0), dict(unchanged=None),
+                       dict(domain_last=20), dict(constant=0), dict(latest=33), dict(original=-1)):
+            with self.subTest(change=change):
+                altered = deepcopy(billed)
+                payment = altered[-1]["search_experiment"]["predictions"]["payments"][0]
+                payment["comparison"].update(change)
+                self.assertRaises(ValueError, summarize, altered)
+        from scripts.v22_operational import digest
+        for change in (dict(previous=None, path="new"), dict(path="reproof"), dict(conflict=[]),
+                       dict(aliases=[6, 7, 7]), dict(sources=["e1", "e3", "e5", "e9"])):
+            with self.subTest(change=change):
+                altered = deepcopy(billed)
+                detail = altered[-1]["search_experiment"]["predictions"]
+                row = detail["issue"]["rows"][0]
+                row.update(change)
+                del row["binding"]
+                detail["payments"][0]["binding"] = row["binding"] = digest(["e8", row])
+                self.assertRaises(ValueError, summarize, altered)
+
+    def test_forecast_is_mandatory_only_for_the_issuing_version(self):
+        from copy import deepcopy
+        from hashlib import sha256
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import v22_experiment_readers as ext
+        from scripts.v22_search_experiments import ExperimentReview, CATALOG, admission, measure, probe_for, summary
+        from scripts.v22_operational import digest
+        from scripts.v22_step_contract import search_readers
+
+        base = Path(__file__).resolve().parents[2]
+        missing = set()
+
+        def files(_, tags):
+            return {k: (base/k).read_bytes() for k in tags if k not in missing}
+
+        with patch("scripts.v22_capabilities.snapshot", side_effect=files):
+            self.assertTrue(search_readers("reader-complete"))
+            missing.add("julia/TddESCat/src/ExperimentReaders.jl")
+            self.assertRaises(ValueError, search_readers, "reader-dropped")
+        with patch("scripts.v22_capabilities.snapshot", return_value={}):
+            self.assertFalse(search_readers("before-readers"))
+
+        a, b, c, target = [np.asarray(frame, dtype=np.uint8) for frame in (
+            [1, 1, 1, 2, 2, 3, 3], [2, 2, 3, 4, 5, 4, 5],
+            [1, 1, 1, 6, 6, 7, 7], [6, 6, 7, 4, 5, 4, 5])]
+        selected = [1, -1, -1]
+        samples = [original(dict(before_ref="e0", event_id="e1"), selected, a, [b]),
+                   original(dict(before_ref="e1", event_id="e2"), [2, -1, -1], b, [c])]
+        prior = dict(available_actions=[1, 2], frame=[[c.tolist()]])
+        data = dict(frame=[[target.tolist()]])
+        origins = {"e1": "e1", "e2": "e2"}
+        readers = ext.Readers(samples, selected, {}, origins, None, "full")
+        plan = discover(samples, c.reshape(1, -1), [selected], {}, "full", 8, None, readers=readers, pending={})
+        plan.update(version=1, before="e2", anchor="e0", build="test", catalog=CATALOG, mode="full",
+                    menu=[1, 2], reads=["e0", "e1", "e2"], origins=["e1"],
+                    competition=dict(version=1, slot=1, seal=digest([selected])),
+                    protection=dict(remaining=8, image=digest([[1, len(c)], sha256(c.tobytes()).hexdigest()])))
+        probe = probe_for("e2", plan["choice"])
+        q = probe["question"]
+        choice = dict(action=dict(id=1), question=q)
+        proposal = dict(**choice, search_probe=probe, source="effect_discrimination", reason="test_search_experiment",
+                        subject=[probe["problem"]], control=False, ready=True)
+        deleted = dict(source="search_experiment", removed=[1], changed_question=False,
+                       changed_command=False, replay=dict(choice=choice))
+        arb = dict(choice=choice, candidates=[proposal], served=[q], ranking_ready=[q],
+                   source_replay=dict(contrasts=[deleted]))
+        event = dict(before_ref="e2", event_id="e3", action=choice["action"], completion="confirmed")
+        rows = readers.predictions(plan["choice"])
+        signed = dict(version=1, control=False, rows=rows, cost=dict(elapsed_ns=26, allocated=8, compile_ns=0))
+
+        def verify(active, predictions, tamper=False):
+            order = admission(arb, plan, selected, predictions=predictions)
+            record = dict(search_experiment=order, candidates=[choice], action=choice["action"],
+                          task_arbitration=arb, generated_route=dict(offer=None, rebind=dict(status="absent")),
+                          generated_reads=dict(reads=plan["reads"]), step_review=dict(route=dict(remaining=8)))
+            paid = measure(order, "e3", "continuous", data, dict(origins, e3="e3"))
+            if tamper:
+                paid["predictions"][0]["comparison"]["cold"] = 1
+            observer = ExperimentReview("full", "test", bound_competition=True, waiting_protocol=True,
+                                        companions=True, readers=active)
+            observer.groups.update(origins)
+            return observer.verify(event, record, dict(search_experiment=paid), prior, data, "continuous", samples, {})
+
+        result = verify(True, signed)
+        old = verify(False, None)
+        self.assertEqual(result["predictions"]["payments"][0]["status"], "supported")
+        self.assertNotIn("predictions", old)
+        counts = summary([dict(search_experiment=result)])
+        self.assertEqual((counts["all_served"], counts["all_independent"], counts["predictions"]), (1, 1, 1))
+        self.assertRaises(ValueError, verify, False, signed)
+        self.assertRaises(ValueError, verify, True, None)
+        self.assertRaises(ValueError, verify, True, signed, True)
+        moved = deepcopy(signed)
+        row = moved["rows"][0]
+        row["aliases"].pop()
+        del row["binding"]
+        row["binding"] = digest(["e2", row])
+        self.assertRaises(ValueError, verify, True, moved)
+
     def test_missing_without_conflict_is_reopened_only_by_a_matching_new_input(self):
         from scripts.v22_operational import digest
         frames = [np.array(row, dtype=np.uint8) for row in ([1,2],[2,2],[1,2],[2,2],[1,3])]

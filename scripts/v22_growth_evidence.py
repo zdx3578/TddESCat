@@ -1,5 +1,6 @@
 """Account only for opportunities independently reconstructed by the public receipt observers."""
 from collections import Counter, defaultdict
+from scripts.v22_experiment_readers import PredictionHistory
 from scripts.v22_operational import require
 
 PEERS = ("original", "unchanged", "latest")
@@ -32,6 +33,7 @@ class Growth:
         self.opportunities = set()
         self.independent = {}
         self.assignments = set()
+        self.predictions = PredictionHistory()
         self.chains = {}
         self.recoveries = {}
         self.first = {}
@@ -178,6 +180,11 @@ class Growth:
             self.window_first.setdefault("local_chain",payment)
 
     def experiment(self, row, q):
+        if "predictions" in q:
+            def remember(name, record):
+                self.first.setdefault(name, record)
+                self.window_first.setdefault(name, record)
+            self.predictions.record(q, locate(row), self.counts, remember)
         chosen = q["problem"]
         require(sum(x["problem"] == chosen for x in q["candidates"]) == int(chosen is not None),
                 "unobserved or repeated experiment")

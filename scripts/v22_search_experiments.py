@@ -4,6 +4,7 @@ from hashlib import sha256
 
 import numpy as np
 
+from scripts import v22_experiment_readers as ext
 from scripts.v22_generated_reads import Prefix, points
 from scripts.v22_operational import action, digest, legal, require
 
@@ -65,7 +66,7 @@ def resumed_input(samples, problem, previous, port, sources, activated):
 
 
 def discover(samples, frame, commands, history, mode, remaining, offer, *,
-             projections=None, available=True, audit=None, pending=None):
+             projections=None, available=True, audit=None, pending=None, readers=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -152,6 +153,11 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *,
                 continue
             counters["matched"] += 1
             ports = sorted(ports)
+            if readers is not None and readers.command[0] == button:
+                selected = tuple(readers.command)
+                original = reference(selected, k, prior)
+                explicit = k in supplied[selected if selected in known else None]
+                readers.collect(prefix, problem, sites, prior, sources, answers, conflict, ports.copy(), original, explicit)
             fallback = ports[0]
             resumed = None
             if pending and problem in pending and mode not in ("shadow", "no_discovery", "no_retention"):
@@ -278,7 +284,7 @@ def verify_service(decision, contract, event, check):
             else ("pending", "search_unread"))
 
 
-def admission(arb, plan, selected, *, companions=False):
+def admission(arb, plan, selected, *, companions=False, predictions=None):
     offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
     trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
     require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
@@ -310,6 +316,8 @@ def admission(arb, plan, selected, *, companions=False):
     if passive:
         body["companion"] = True
         passive_search(body, arb)
+    if predictions is not None:
+        body["predictions"] = predictions
     return dict(body, seal=digest(body))
 
 
@@ -335,26 +343,33 @@ def measure(order, event, boundary, data, groups):
             if errors[0]:
                 withdrawn = choice["binding"]
             retained = next((p for p, e in zip(choice["ports"], errors) if not e), None)
-    return dict(version=1, event=event, before=order["before"], seal=order["seal"], served=order["served"],
-                selected=order["selected"], question=order["question"], status=status, boundary=boundary,
-                separation=separation, actual=actual, errors=errors, reference=reference, net=net,
-                feedback=feedback, withdrawn=withdrawn, retained=retained)
+    payment = dict(version=1, event=event, before=order["before"], seal=order["seal"], served=order["served"],
+                   selected=order["selected"], question=order["question"], status=status, boundary=boundary,
+                   separation=separation, actual=actual, errors=errors, reference=reference, net=net,
+                   feedback=feedback, withdrawn=withdrawn, retained=retained)
+    if "predictions" in order:
+        image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
+        payment["predictions"] = ext.measure(order, event, boundary, image, groups)
+    return payment
 
 
 class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
-    def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False):
+    def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
+                 readers=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
         self.companions = companions
+        self.readers = readers
         self.groups = {}
         self.reset()
 
     def reset(self):
         self.last = None
         self.history = {}
+        self.predictions = {}
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):
@@ -385,9 +400,12 @@ class ExperimentReview:
         require(remaining == arb.get("remaining_actions", remaining), "changed experiment budget")
         route = decision["generated_route"]
         candidates = []
+        pool = None
+        if self.readers and tuple(selected) in set(map(tuple, commands)):
+            pool = ext.Readers(samples, selected, self.predictions, self.groups, route["offer"], self.mode)
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
                             projections=projections, available=route["rebind"] != {"status": "withdrawn"},
-                            audit=candidates, pending=self.pending)
+                            audit=candidates, pending=self.pending, readers=pool)
         counts = explored["counts"]
         require(len({q["problem"] for q in candidates}) == len(candidates)
                 and sum(q["status"] == "missing_input" for q in candidates) == counts["waiting"]
@@ -405,7 +423,9 @@ class ExperimentReview:
         if self.bound_competition:
             slot = ranked.index(tuple(selected))+1 if tuple(selected) in ranked else 0
             plan["competition"] = dict(version=1,slot=slot,seal=digest(ranked))
-        order = admission(arb, plan, selected, companions=self.companions)
+        signed = decision["search_experiment"].get("predictions")
+        predictions = ext.check_forecast(pool.predictions(choice) if pool else [], signed)
+        order = admission(arb, plan, selected, companions=self.companions, predictions=predictions)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         # Freeze the peers before looking at the response. Exact commands include both click axes.
@@ -416,6 +436,10 @@ class ExperimentReview:
         result = measure(order, received, boundary, data, self.groups)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         self.last = received
+        if boundary != "continuous":
+            self.predictions.clear()
+        elif predictions is not None:
+            ext.retain(self.predictions, order, result["predictions"], received)
         if self.waiting_protocol and boundary != "continuous":
             self.pending.clear()
         elif self.waiting_protocol and self.mode not in ("shadow", "no_discovery", "no_retention"):
@@ -450,6 +474,8 @@ class ExperimentReview:
                     offered=choice and choice["command"], without=order["without"], changed=order["changed"],
                     changed_question=order["changed_question"], ranked=order["ranked"], served=order["served"],
                     **({"companion": True} if "companion" in order else {}),
+                    **({"predictions": dict(issue=predictions, payments=result["predictions"])}
+                       if predictions is not None else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
                     boundary=boundary, withdrawn=result["withdrawn"], retained=result["retained"])
 
@@ -473,6 +499,9 @@ def summary(rows):
                 counts["prerequisite_"+key] += len(entries)
         for field in ("failures", "opportunities", "aliases", "masked"):
             counts[field] += trial["counts"][field]
+        if "predictions" in trial:
+            p = trial["predictions"]
+            counts.update(ext.counts(p["issue"], p["payments"]))
         if not trial["binding"]:
             continue
         for use in ("all", trial["trigger"]):

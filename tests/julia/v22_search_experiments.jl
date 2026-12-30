@@ -423,12 +423,163 @@ function protected()
     end
 end
 
+function reading_tape(button=arm)
+    d=D.begin!(D.History(),"e0",UInt8[1 1 1 2 2 3 3])
+    advance!(d,UInt8[2 2 3 4 5 4 5],button)
+    advance!(d,UInt8[1 1 1 6 6 7 7],other)
+    book=G.Memory()
+    G.align!(book,d.anchor)
+    (;d,book,roots=Dict("e$i"=>"e$i" for i in 1:18),k=T.OnlineKnowledge())
+end
+
+function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full)
+    (;d,k,book,roots)=x
+    obs=publicview(d.frame,last(d.samples).command)
+    forecasts=D.forecasts(d,obs,d.before,[c])
+    route=(;before=d.before,offer=nothing)
+    capture=Ref{Any}(nothing)
+    plan=X.prepare(k,d,book,obs,[c],forecasts,route,remaining,roots,"build";mode,readers=capture)
+    ar=T.task_arbitration((;action=G.action(c),reason="coverage"),nothing,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false,
+        open_questions=plan.offers,compatible_service_votes=true,source_routes=true)
+    contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action),d.before,(),nothing)
+    order=X.freeze(plan,ar,contracts;readers=capture[])
+    @test order.selected==c && !order.authority && !hasproperty(order,:readers)
+    if !isnothing(blocked)
+        alt=merge(capture[],(;offer=(;effect=(;members=blocked))))
+        isolated=X.freeze(plan,ar,contracts;readers=alt)
+        @test !hasproperty(isolated,:predictions)
+    end
+    if mode==:full
+        record=Dict{String,Any}("search_experiment"=>order,"generated_route"=>route)
+        ticket=(;decision_record=record,dispatch_scope=(;remaining,),
+            decision=(;ranked=[(;action=G.action(c))]),arbitration=(;ar.served,ar.ranking_ready,contracts))
+        @test X.authorize(k,book,d,roots,restore(ticket),obs,d.before,G.action(c))
+        if hasproperty(order,:predictions)
+            body=Base.structdiff(order,(;predictions=nothing,seal=nothing))
+            dropped=(;body...,seal=T.semantic_hash(body))
+            altered=merge(ticket,(;decision_record=merge(record,Dict("search_experiment"=>dropped))))
+            @test_throws ErrorException X.authorize(k,book,d,roots,altered,obs,d.before,G.action(c))
+            revoked=first(order.predictions.rows).binding
+            push!(k.dependencies.invalid,revoked)
+            @test_throws ErrorException X.authorize(k,book,d,roots,restore(ticket),obs,d.before,G.action(c))
+            delete!(k.dependencies.invalid,revoked)
+        end
+    end
+    order
+end
+
+function extra_paid!(x,c,frame;withdraw=false)
+    order=extra_issue(x,c)
+    (;d,roots,k,book)=x
+    entry=(;event=Dict("event_id"=>d.before),observation=publicview(d.frame,last(d.samples).command))
+    after=publicview(frame,c)
+    event="e"*string(length(d.samples)+1)
+    response=(;event=Dict("event_id"=>event,"before_ref"=>d.before,"action"=>after.action,
+                           "completion"=>"confirmed"),observation=after)
+    measured=X.measure(order,entry,response,roots)
+    book.last=event # the ordinary route has committed this receipt first
+    withdraw && push!(k.dependencies.invalid,order.before)
+    paid=X.pay!(k,book,order,entry,response,roots,measured)
+    @test paid==X.pay!(k,book,order,entry,response,roots,measured)
+    advance!(d,frame,c)
+    (;order,paid)
+end
+
+function secondary_readers()
+    @testset "同令未覆盖成员的实收、同值地址保留、分歧、限制和独立重用" begin
+        x=reading_tape()
+        issue=extra_issue(x,arm;blocked=[(2,0)])
+        @test issue.choice.sites==[1,2]
+        first=only(issue.predictions.rows)
+        @test first.sites==[3] && first.ports==[6] && first.values==[7] && first.aliases==[6,7]
+        @test first.trigger=="opportunity" && first.reference==3 && first.latest==3
+        @test !issue.predictions.control && isnothing(first.previous)
+        for mode in (:no_discovery,:no_opportunity)
+            @test !hasproperty(extra_issue(x,arm;mode),:predictions)
+        end
+        @test !hasproperty(extra_issue(x,arm;remaining=1),:predictions)
+        @test isempty(x.book.stats)
+        p=extra_paid!(x,arm,UInt8[6 6 7 4 5 4 5])
+        measured=only(p.paid.predictions)
+        @test measured.status=="supported" && measured.comparison.original==1
+        @test measured.comparison.cold==0 && measured.comparison.constant==1
+        extra_paid!(x,other,UInt8[1 1 1 8 8 8 9])
+        q=extra_paid!(x,arm,UInt8[8 8 9 4 5 4 5])
+        next=only(q.order.predictions.rows)
+        @test next.previous.event=="e3" && next.ports==[6,7] && next.values==[8,9]
+        @test next.trigger=="failure" && next.problem==first.problem
+        miss=only(q.paid.predictions)
+        @test miss.status=="refuted" && miss.withdrawn==next.binding && miss.retained==7
+        extra_paid!(x,other,UInt8[1 1 1 8 8 8 9])
+        r=extra_paid!(x,arm,UInt8[8 8 9 4 5 4 5])
+        repaired=only(r.order.predictions.rows)
+        @test repaired.previous.event=="e5" && repaired.previous.retired==next.binding
+        @test repaired.ports==[7] && repaired.binding!=next.binding && repaired.values==[9]
+        @test only(r.paid.predictions).status=="supported"
+        # After one independently confirmed reproof the same input can
+        # execute the retained graph. New examples still require payment.
+        extra_paid!(x,other,UInt8[1 1 1 8 8 8 9])
+        live=extra_issue(x,arm)
+        again=only(live.predictions.rows)
+        @test again.path=="reuse" && again.ports==[7]
+        @test again.verified.prefix==3 && again.verified.executions==3
+        @test again.previous.program==again.verified.program
+        @test again.previous.support==T.semantic_hash((repaired.sources,repaired.answers))
+        @test again.values==repaired.values
+        @test !hasproperty(extra_issue(x,arm;mode=:no_retention),:predictions)
+        slot=X.prediction_key(again.problem,arm)
+        history=x.book.stats[slot]
+        for broken in ((;support="detached"),(;checked=1),(;program=(;operation="absent",inputs=(1,2))))
+            x.book.stats[slot]=merge(history,broken)
+            @test_throws ErrorException extra_issue(x,arm)
+            x.book.stats[slot]=history
+        end
+        @test T.semantic_hash(again)==T.semantic_hash(only(extra_issue(x,arm).predictions.rows))
+        click=(6,5,0)
+        y=reading_tape(click)
+        first_click=only(extra_paid!(y,click,UInt8[6 6 7 4 5 4 5]).order.predictions.rows)
+        @test first_click.ports==[0] && first_click.verified.program.projection=="click"
+        extra_paid!(y,other,UInt8[1 1 1 8 8 9 9])
+        resumed=merge(y,(;book=restore(y.book)))
+        live_click=only(extra_issue(resumed,click).predictions.rows)
+        @test live_click.path=="reuse" && live_click.ports==[0] && live_click.values==[9]
+        @test live_click.verified.prefix==1 && live_click.verified.executions==3
+        for revoked in (first_click.binding,live_click.binding)
+            push!(resumed.k.dependencies.invalid,revoked)
+            @test !hasproperty(extra_issue(resumed,click),:predictions)
+            delete!(resumed.k.dependencies.invalid,revoked)
+        end
+        z=reading_tape()
+        confirmed=extra_paid!(z,arm,UInt8[6 6 7 4 5 4 5])
+        claim=only(confirmed.order.predictions.rows)
+        key=X.prediction_key(claim.problem,arm)
+        @test haskey(z.book.stats,key)
+        push!(z.k.dependencies.invalid,claim.binding)
+        extra_paid!(z,other,UInt8[1 1 1 8 8 9 9])
+        @test !haskey(z.book.stats,key)
+        fresh=only(extra_issue(z,arm).predictions.rows)
+        @test fresh.path=="new" && isnothing(fresh.previous) && fresh.verified.prefix==0
+        for cause in (:withdrawn,:overlap,:unknown)
+            w=reading_tape()
+            cause==:overlap && (w.roots["e3"]="e1")
+            cause==:unknown && delete!(w.roots,"e1")
+            receipt=extra_paid!(w,arm,UInt8[6 6 7 4 5 4 5];withdraw=cause==:withdrawn)
+            u=only(receipt.paid.predictions)
+            @test u.status==(cause==:withdrawn ? "withdrawn" : "unknown")
+            @test isnothing(u.retained) && isnothing(u.comparison) && u.actual==[7]
+        end
+    end
+end
+
+secondary_readers()
 prerequisites()
 test_receipt()
 recovery()
 protected()
 T.NativeActionCategory.with_backend(T.NativeActionCategory.contract()) do
     T.NativeActionCategory.begin_dispatch!()
+    secondary_readers()
     prerequisites()
     test_receipt()
     recovery()

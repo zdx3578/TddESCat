@@ -99,7 +99,7 @@ end
 # Reconstruct a complete, typed program only for the winning relation. The
 # finite reverse index has removed non-solutions, but is not a proof. The
 # interpreter must recover the relation from the original data independently.
-function fit_program(d,choice,indices)
+function fit_program(d,choice,indices;recheck=false,transfer=false)
     slots=Symbol[Symbol(:input,i) for i in eachindex(choice.ports)]
     ports=[A.ReadPort(:surface,:image); [A.ReadPort(name,:site) for name in slots]]
     cmd=A.ReadGraph(A.ReadPort(:command,:command))
@@ -146,11 +146,19 @@ function fit_program(d,choice,indices)
     values=unique([choice.values;choice.reference])
     losses=[Int[a==b ? 0 : length(choice.sites) for a in values] for b in values]
     risk=G.information(values,losses)
-    risk.changes && risk.groups==length(values) && isnothing(risk.gain) ||
+    (risk.changes || recheck && length(values)==1) && risk.groups==length(values) && isnothing(risk.gain) ||
         error("Unobservable experiment or unearned probability")
-    (;nodes=fit.operations,executions=fit.executions,distinct=risk.groups,weighted=false,
-      complete=result.complete,operations=String.(ops),
-      projection=dynamic ? string(first(only(cmd.ops))) : nothing)
+    checked=(;nodes=fit.operations,executions=fit.executions,distinct=risk.groups,weighted=false,
+        complete=result.complete,operations=String.(ops),
+        projection=dynamic ? string(first(only(cmd.ops))) : nothing)
+    transfer || return checked
+    # Store only a verified slice. Its arguments will be rebound to the
+    # confirmed address at settlement, never to a response cell.
+    operation,inputs=only(first(result.variants).graph.ops)
+    all(r->length(r.graph.ports)==2 && r.root==3 && only(r.graph.ops)==(operation,inputs),
+        result.variants) || error("Incompatible prediction programs")
+    program=(;operation=string(operation),inputs,checked.projection)
+    (;checked...,program,prefix=0)
 end
 
 # Unseen commands share the older table only when equality with every
@@ -205,9 +213,12 @@ function resume_input!(resumed,activated,d,book,problem,ports,sources)
                     source=first(sources),support=length(sources)))
 end
 
-function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
+include("ExperimentReaders.jl")
+
+function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing)
     active=representatives(d,commands,obs)
     supplied=Dict(t.command=>t.effects for t in forecasts)
+    isnothing(readers) || merge!(readers.tables,supplied)
     isempty(setdiff(active,keys(supplied))) || error("Experiment lost a complete command")
     blocks=[b for b in d.groups if !all(iszero,b.answers)]
     matches=matching_inputs(d,blocks)
@@ -261,6 +272,7 @@ function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid)
                 continue
             end
             matched+=1
+            record_readers!(readers,problem,indices,ports,answers,sources,b.sites,prior,conflict,mode)
             mode in (:shadow,:no_discovery,:no_retention) ||
                 resume_input!(frontier.resumed,activated,d,book,problem,ports,sources)
             old=mode==:no_retention ? nothing : get(book.stats,ROLE*problem,nothing)
@@ -333,13 +345,13 @@ function offer(before,choice)
 end
 
 function prepare(knowledge,d,book,obs,commands,forecasts,route,remaining,groups,build;
-        mode=T.search_mode(),frozen=boundary(knowledge.dependencies,obs,d.before,remaining,build;mode))
+        mode=T.search_mode(),readers=nothing,frozen=boundary(knowledge.dependencies,obs,d.before,remaining,build;mode))
     # An earlier consumer can register a dependency. Its ticket remains
     # frozen. Only this later consumer sees the refreshed generation.
     generation=knowledge.dependencies.generation
     generation>=frozen.generation || error("Search crossed knowledge generations")
     snapshot=(;frozen...,generation,phase=:before,anchor=d.anchor)
-    data=(;d,book,obs,commands,forecasts,route,remaining,groups,mode)
+    data=(;d,book,obs,commands,forecasts,route,remaining,groups,mode,readers)
     T.advance_search!(knowledge,snapshot,ExperimentEvent(:before_use,d.before,data))
 end
 
@@ -352,7 +364,10 @@ function before_use(knowledge,snapshot,event)
         d.anchor==book.anchor && (isempty(book.last) || book.last==d.before || isempty(d.samples)) ||
         error("Stale experimental prefix")
     reads=D.source_ids(d)
-    result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid)
+    capture=get(event.data,:readers,nothing)
+    readers=isnothing(capture) ? nothing : reader_pool(d,book,route.offer,groups,index.invalid)
+    result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid;readers)
+    isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()
     origins=isnothing(result.choice) ? Union{Nothing,String}[] :
         Union{Nothing,String}[T.confirmation_group(groups,s) for s in result.choice.sources]
