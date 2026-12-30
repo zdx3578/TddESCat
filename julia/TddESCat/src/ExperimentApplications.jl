@@ -293,6 +293,7 @@ function update_applications!(updates,book,order,paid,event)
         end
         isnothing(acquired) || push!(grants,acquired)
         request=order.recursive.requests[p.index]
+        retain_transport!(updates,book,p,r,request,event,order.selected)
         status=confirmed ? m.status : !isnothing(acquired) ? "tested" : isempty(retired) ? "observed" : "restricted"
         authorized=confirmed || !isnothing(acquired) || (!isnothing(old) && old.authorized)
         item=(;event,p.binding,status,retired,grants,authorized,checked=length(p.sources),

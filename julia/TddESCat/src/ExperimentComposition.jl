@@ -197,6 +197,7 @@ function recursive_rows(plan,c,pool,predictions,forecast)
     products=product_definitions!(components,requests,canonical)
     basis=scope_basis(d,groups)
     scope_budget=Ref(COMMAND_BUDGET)
+    transport_cache=transport_state()
     guard_budget=Ref(COMMAND_BUDGET)
     challenge_budget=Ref(COMMAND_BUDGET)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
@@ -224,7 +225,8 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         challenge=competing_images!(pool,ports,q,p,application,components,challenge_budget)
         scope=scoped_trial!(basis,pool,c,ports,q,p,components,challenge,plan.mode,scope_budget)
         domains=trial_guards!(scope,challenge,components,ports,q,guard_budget)
-        body=(;p...,tests,operand_image,application,challenge,scope,domains)
+        transport=transport_row!(transport_cache,pool,c,q,p,components.definitions[p.index],application,basis,plan.mode)
+        body=(;p...,tests,operand_image,application,challenge,scope,domains,transport)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
@@ -295,7 +297,8 @@ function observed_recipes(order,groups,ref,after,boundary)
         application=measured_application(p,actual,ancestry,order.mode)
         challenge=measure_challenge(p,actual,ancestry,order.mode)
         scope=observe_scope(p.scope,actual,scoped,order.mode)
-        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application,challenge,scope))
+        transport=measure_transport(p.transport,actual,isnothing(scoped) ? ancestry : scoped,order.mode)
+        push!(payments,(;p.binding,status,separation,group,actual,errors,withdrawn,application,challenge,scope,transport))
     end
     payments
 end
@@ -313,7 +316,8 @@ function permitted_recipes(order,measured,live,invalid,book)
         challenge=isnothing(r.challenge) || eligible ? r.challenge :
             merge(r.challenge,(;verdict="withdrawn",survivor=nothing,broken=nothing))
         scope=isnothing(r.scope) || eligible ? r.scope : merge(r.scope,(;verdict="withdrawn",survivor=nothing))
-        push!(uses,merge(row,(;application,challenge,scope)))
+        transport=permitted_transport(p,r,eligible,book,order.mode,invalid)
+        push!(uses,merge(row,(;application,challenge,scope,transport)))
     end
     uses
 end

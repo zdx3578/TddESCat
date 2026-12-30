@@ -6,6 +6,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_challenges as experiments
 from scripts.v22_step_readings import endpoint
+from scripts import v22_experiment_transport as projection
 from scripts import v22_experiment_scope as scoped, v22_experiment_applications as apps
 
 PEERS = ("original", "unchanged", "latest", "domain_last", "final")
@@ -125,6 +126,58 @@ def scope_counts(counts, diagram, row, paid, mode):
                     and set(term["support"]) <= set(claim["exact"]), "unbounded scoped commitment")
 
 
+def transport_counts(counts, trial, p, r):
+    claim, result = p["transport"], r["transport"]
+    if not claim:
+        require(result is None, "unexpected transport receipt")
+        return
+    path = claim["path"]
+    counts["application_transport_"+path] += 1
+    counts["application_transport_work"] += claim["spent"]
+    if "routes" not in claim:
+        require(result is None and path in ("unassigned", "unread", "incomplete"), "unsupported transport")
+        return
+    detail = trial["recursive"]["issue"]
+    roles = claim["routes"]
+    values = sorted({x["proof"]["value"] for x in roles if x["proof"]["status"] == "defined"})
+    active = [x for x in roles if x["usable"]]
+    require(not detail["definitions"][p["index"]-1]["exact"] and not p["application"]["use"]
+            and claim["control"] is False and trial["selected"][0] == 6
+            and all(list(c) != list(trial["selected"]) and c[0] == 6 for c in claim["commands"])
+            and len(claim["commands"]) == len(p["sources"]) and all(p["origins"])
+            and [x["role"] for x in roles] == ["owner", "closure"]
+            and [x["origin"] for x in claim["deletions"]] == list(dict.fromkeys(p["origins"]))
+            and values == claim["values"] and claim["value"] == (values[0] if len(values) == 1 else None)
+            and all(not x["proof"]["eligible"] and x["without"] == roles[1-j]["proof"]["value"]
+                    for j, x in enumerate(roles)), "changed command quotient")
+    separation = r["application"]["separation"]
+    if detail["basis"]:
+        require(detail["basis"]["status"] == "reconstructed", "incomplete role basis")
+        if trial["boundary"] == "continuous" and r["group"] is not None and separation != "overlap":
+            separation = "separate"
+    expected = projection.measure(claim, r["actual"], separation, trial["mode"])
+    require(result == expected or result == dict(expected, status="withdrawn"), "changed transport observation")
+    counts["application_transport_result_"+result["status"]] += 1
+    if path not in ("trial", "reuse"):
+        return
+    require(len(values) == 1 and (path == "reuse") == bool(active), "no unique role")
+    name = "transport_"+path
+    counts["application_"+name+"_obligations"] += len(claim["deletions"])
+    counts["application_"+name+"_alternatives"] += int(all(x["without"] == values[0] for x in roles))
+    if result["status"] not in ("supported", "refuted"):
+        return
+    require(result["separation"] == "separate" and r["group"] is not None and
+            r["group"] not in p["origins"], "dependent transport receipt")
+    counts["application_"+name+"_verified"] += 1
+    counts["application_"+name+"_correct"] += int(not result["misses"])
+    counts["application_"+name+"_positions"] += len(r["actual"])
+    counts["application_"+name+"_errors"] += result["misses"]
+    for k in PEERS:
+        compare(counts, name+"_"+k, result["misses"], r["errors"][k])
+    counts["application_"+name+"_all_peers_wrong"] += int(
+        not result["misses"] and all(r["errors"][k] for k in PEERS))
+
+
 def application_counts(trial):
     outcome = Counter()
     detail = trial.get("recursive")
@@ -172,6 +225,8 @@ def application_counts(trial):
             outcome["application_program_"+kind] += 1
             outcome["application_used_members"] += len(sites)
             outcome["application_explicit"] += int(p["explicit"])
+        if "transport" in p:
+            transport_counts(outcome, trial, p, r)
         if "scope" in p:
             scope_counts(outcome, h["basis"], p, r, trial["mode"])
         if "challenge" in p:
@@ -231,6 +286,15 @@ def application_counts(trial):
         if count:
             compare(outcome, "grid", whole["misses"], whole["original"])
             outcome["application_grid_changed"] += int(bool(changed))
+        for name in ("trial", "reuse"):
+            # These sites have been proven disjoint. Substitute the
+            # precommitted answers in a separate copy of the signed grid.
+            jobs = [r["errors"]["final"]-r["transport"]["misses"] for p, r in zip(h["rows"], bill, strict=True)
+                    if (p.get("transport") or {}).get("path") == name]
+            if jobs:
+                errors = whole["original"]-sum(jobs)
+                require(errors >= 0, "impossible transport gain")
+                compare(outcome, "transport_"+name+"_grid", errors, whole["original"])
     return outcome
 
 
@@ -242,6 +306,41 @@ class ApplicationHistory:
         self.last = {}
         self.restricted = {}
         self.paid = set()
+        self.projections = {}
+
+    def record_transport(self, q, p, r, now, counts, remember, keep):
+        m = r.get("transport")
+        if not m or m["status"] == "withdrawn":
+            return
+        t = p["transport"]
+        claim = q["recursive"]["issue"]
+        answers = claim["requests"][p["index"]-1]["answers"]
+        confirmed = m["status"] in ("supported", "refuted")
+        if confirmed:
+            pair = (r["group"], p["problem"])
+            require(pair not in self.paid, "duplicated projected role")
+            self.paid.add(pair)
+        for route in t["routes"]:
+            old = self.projections.get(projection.lookup(p, route))
+            require((digest(old) if old else None) == route["previous"], "unbound role history")
+            if not route["usable"]:
+                continue
+            require(old and old["authorized"] and old["binding"] == route["ancestor"]
+                    and old["event"] in p["sources"] and old["value"] == route["proof"]["value"],
+                    "unconfirmed command transport")
+            i = p["sources"].index(old["event"])
+            require(p["origins"][i] == old["group"] and i+1 in route["proof"]["support"]
+                    and old["command"] == t["commands"][i] and old["value"] == answers[i]
+                    and i >= old["checked"] and
+                    old["support"] == digest([p["sources"][:old["checked"]], answers[:old["checked"]]]),
+                    "altered transport source")
+        if t["path"] in ("trial", "reuse"):
+            witness = dict(now, path=t["path"], status=m["status"], value=t["value"], errors=r["errors"],
+                           misses=m["misses"], command=q["selected"], control=False,
+                           parents=[x["ancestor"] for x in t["routes"] if x["usable"]])
+            remember("application_transport_"+t["path"], witness)
+        if keep and q["boundary"] == "continuous":
+            projection.retain(self.projections, p, r, answers, q["event"], q["selected"])
 
     def record_trial(self, q, p, r, key, now, counts, remember, keep):
         """A winner is a source for a future call. Only a prior use has a score."""
@@ -305,6 +404,8 @@ class ApplicationHistory:
                 self.last[key] = q["event"]
             now = dict(location, binding=p["binding"], problem=p["problem"], sites=p["sites"],
                        path=a["path"], status=m["status"], group=group, identity=use and use["identity"])
+            if "transport" in p:
+                self.record_transport(q, p, r, now, counts, remember, keep)
             if "experiment" in a:
                 counts["application_trial_diverged"] += sum(t["state"] == "diverged" for t in a["probes"])
                 counts["application_trial_deferred"] += int(bool(p["domains"] and p["domains"]["status"] == "incomplete"))

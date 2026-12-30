@@ -1,6 +1,8 @@
 """Independently replay a failed projection and its typed descendants."""
 import numpy as np
 
+from scripts import v22_experiment_transport as roles
+
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_scope as scoped, v22_trial_domains as domains
 from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
@@ -48,7 +50,7 @@ def bind(ports, data, old, cold, sources, answers):
 
 
 def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None,
-              products=False, challenges=False, scopes=False, trial_reuse=False):
+              products=False, challenges=False, scopes=False, trial_reuse=False, transport=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -110,6 +112,8 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
     available = product.COMMAND_BUDGET
     contrast_budget = COMMAND_BUDGET
     scope_budget = COMMAND_BUDGET
+    projection = dict(left=COMMAND_BUDGET, cache={}, proofs={})
+    require(not transport or trial_reuse, "missing transport input")
     guard_budget = COMMAND_BUDGET
     require(not trial_reuse or scopes, "missing source projection")
     require(not scopes or challenges, "missing scope input")
@@ -172,6 +176,9 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             body["domains"] = guard
             if guard:
                 guard_budget -= guard["spent"]
+        if transport:
+            body["transport"] = roles.forecast(projection, pool, application_history, request, body,
+                                                applications[index-1], diagram)
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
                 **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}),
@@ -179,10 +186,10 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
 
 
 def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None,
-              products=False, challenges=False, scopes=False, trial_reuse=False):
+              products=False, challenges=False, scopes=False, trial_reuse=False, transport=False):
     data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
                       application_history=application_history, products=products, challenges=challenges, scopes=scopes,
-                      trial_reuse=trial_reuse)
+                      trial_reuse=trial_reuse, transport=transport)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")
@@ -235,6 +242,8 @@ def measure(order, event, boundary, image, groups):
             results[-1]["application"] = consumer.measure(p, actual, ancestry, order["mode"])
         if "challenge" in p:
             results[-1]["challenge"] = challenge.measure(p["challenge"], actual, ancestry, order["mode"])
+        if "transport" in p:
+            results[-1]["transport"] = roles.measure(p["transport"], actual, restricted or ancestry, order["mode"])
         if "scope" in p:
             results[-1]["scope"] = scoped.measure(p["scope"], actual, restricted, order["mode"])
     return results

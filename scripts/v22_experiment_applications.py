@@ -3,6 +3,7 @@ from scripts.v22_operational import digest, require
 from scripts.v22_read_requirements import evaluate
 from scripts.v22_experiment_definitions import operand_image
 from scripts import v22_experiment_products as product, v22_trial_domains as domains
+from scripts import v22_experiment_transport as roles
 
 
 def applications(spec, trial, operands, cold):
@@ -230,6 +231,7 @@ def retain(history, order, paid, event):
         if acquired:
             grants.append(acquired)
         answers = claim["requests"][p["index"]-1]["answers"]
+        roles.retain(history, p, r, answers, event, order["selected"])
         status = m["status"] if confirmed else "tested" if acquired else "restricted" if retired else "observed"
         authorized = confirmed or bool(acquired) or bool(old and old["authorized"])
         history[key] = dict(event=event, binding=p["binding"], status=status, authorized=authorized,

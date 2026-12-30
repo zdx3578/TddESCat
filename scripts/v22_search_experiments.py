@@ -396,7 +396,7 @@ class ExperimentReview:
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  readers=False, reachability=False, composition=False, extensions=False, definitions=False,
-                 applications=False, products=False, challenges=False, scopes=False, trial_reuse=False):
+                 applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -410,6 +410,7 @@ class ExperimentReview:
         self.challenges = challenges
         self.scopes = scopes
         self.trial_reuse = trial_reuse
+        self.transport = transport
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -486,7 +487,7 @@ class ExperimentReview:
                                         decision["search_experiment"].get("recursive"), definitions=self.definitions,
                                         application_history=self.usage if self.applications else None,
                                         products=self.products, challenges=self.challenges, scopes=self.scopes,
-                                        trial_reuse=self.trial_reuse)
+                                        trial_reuse=self.trial_reuse, transport=self.transport)
         order = admission(arb, plan, selected, companions=self.companions,
                           predictions=predictions, recursive=recursive)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before

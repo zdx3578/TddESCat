@@ -7,6 +7,120 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_complete_command_projection_is_not_exact(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext
+        from scripts import v22_experiment_applications as apps, v22_experiment_transport as roles
+        from scripts.v22_operational import digest
+
+        ring = np.uint8([2, 2, 2, 0, 7, 2, 1, 2, 0, 7, 2, 2, 2, 0, 7])
+        left = roles.projections(ring, 5, (6, 0, 1))
+        right = roles.projections(ring, 5, (6, 1, 1))
+        self.assertNotEqual(left[0], right[0])
+        self.assertEqual(left[1], right[1])
+        ring[6] = 4
+        self.assertNotEqual(roles.projections(ring, 5, (6, 1, 1))[1], right[1])
+        self.assertIsNone(roles.projections(ring, 5, (6, 5, 0)))
+        before = np.uint8([2, 2, 2, 2, 5, 2, 2, 0])
+        samples, refs, groups, history = [], ["e0"], {}, {}
+        current = before
+
+        def observe(i, label):
+            nonlocal current
+            cmd = (6, i, 0) if i >= 0 else (2, -1, -1)
+            event = "e"+str(len(refs))
+            after = before.copy()
+            after[-1] = label
+            samples.append(original(dict(before_ref=refs[-1], event_id=event), cmd, current, [after]))
+            refs.append(event)
+            groups[event] = event
+            current = after
+
+        def issue(i, mode="full", tamper=False):
+            cmd = (6, i, 0)
+            pool = ext.Readers(samples, cmd, {}, groups, None, mode)
+            choice = discover(samples, current[None, :], [cmd], {}, mode, 8, None, readers=pool)["choice"]
+            config = dict(definitions=True, application_history=history, products=True, challenges=True, scopes=True,
+                          trial_reuse=True, transport=True)
+            claim = comp.reproduce(pool, {}, choice, None, None, **config)
+            row, = claim["rows"]
+            if tamper:
+                signed = dict(version=1, control=False, **claim, cost=dict(allocated=0, elapsed_ns=0, compile_ns=0))
+                row["transport"]["commands"][0][1] = i
+                row["binding"] = digest([refs[-1], list(cmd), claim["requests"][0],
+                                         {k: v for k, v in row.items() if k != "binding"}])
+                comp.commitment(pool, {}, choice, None, None, signed, **config)
+            return dict(mode=mode, selected=list(cmd), reads=refs.copy(), before=refs[-1], recursive=claim), row
+
+        for i, v in ((0, 7), (5, 6)):
+            observe(i, v)
+            observe(-1, 0)
+        self.assertIsNone(issue(0)[1]["transport"])
+        self.assertIsNone(issue(1, "no_opportunity")[1]["transport"])
+        self.assertEqual(issue(4)[1]["transport"]["path"], "unsupported")
+        del groups["e1"]
+        self.assertEqual(issue(1)[1]["transport"]["path"], "unassigned")
+        groups["e1"] = "e1"
+        with self.assertRaises(ValueError):
+            issue(1, tamper=True)
+        order, p = issue(1)
+        t = p["transport"]
+        self.assertIsNone(p["application"]["use"])
+        self.assertEqual((t["path"], t["value"]), ("trial", 7))
+        self.assertEqual([d["values"] for d in t["deletions"]], [[], [7]])
+        self.assertEqual(t["routes"][0]["proof"]["eligible"], [])
+        observe(1, 7)
+        paid = comp.measure(order, "e5", "continuous", current, groups)
+        self.assertEqual(paid[0]["transport"]["status"], "supported")
+        apps.retain(history, order, paid, "e5")
+        key = roles.lookup(p, t["routes"][0])
+        self.assertIn(key, history)
+        self.assertNotIn(roles.lookup(p, t["routes"][1]), history)
+        observe(-1, 0)
+        self.assertEqual(issue(2, "no_retention")[1]["transport"]["path"], "trial")
+        trial, row = issue(2)
+        target = row["transport"]
+        self.assertEqual(target["path"], "reuse")
+        self.assertEqual(target["routes"][0]["ancestor"], p["binding"])
+        changed = deepcopy(history[key])
+        history[key]["command"] = [6, 0, 0]
+        with self.assertRaises(ValueError):
+            issue(2)
+        history[key] = changed
+        observe(2, 6)
+        groups["e7"] = "e1"
+        wrong = comp.measure(trial, "e7", "continuous", current, groups)
+        self.assertEqual(wrong[0]["transport"], dict(status="unknown", separation="overlap", misses=1))
+        apps.retain(history, trial, wrong, "e7")
+        self.assertFalse(history[key]["authorized"])
+        self.assertEqual(history[key]["retired"], p["binding"])
+        from collections import Counter
+        from scripts import v22_application_evidence as account
+
+        def record(ledger, tx, bill, event):
+            issue = dict(tx["recursive"], version=1, control=False, cost=dict(elapsed_ns=1, allocated=2, compile_ns=0))
+            detail = dict(issue=issue, payments=bill, grid=dict(signed=False, applied=None))
+            location = dict(event=event, before=tx["before"])
+            sample = dict(**location, mode="full", confirmation=bill[0]["group"], selected=tx["selected"],
+                          boundary="continuous", recursive=detail)
+            totals = Counter()
+            ledger.record(sample, location, totals, lambda *args: None)
+            return totals
+
+        ledger = account.ApplicationHistory()
+        first = record(ledger, order, paid, "e5")
+        self.assertEqual(first["application_transport_trial_correct"], 1)
+        incomplete = deepcopy(paid)
+        incomplete[0]["transport"]["misses"] = 8
+        with self.assertRaises(ValueError):
+            record(account.ApplicationHistory(), order, incomplete, "e5")
+        with self.assertRaises(ValueError):
+            record(account.ApplicationHistory(), trial, wrong, "e7")
+        second = record(ledger, trial, wrong, "e7")
+        self.assertEqual(second["application_transport_reuse"], 1)
+        self.assertEqual(second["application_transport_reuse_verified"], 0)
+        self.assertEqual(second["application_transport_result_unknown"], 1)
+
     def test_common_domain_equals_all_inclusion_minimal_covers(self):
         from itertools import combinations, product
         from scripts import v22_trial_domains as guards

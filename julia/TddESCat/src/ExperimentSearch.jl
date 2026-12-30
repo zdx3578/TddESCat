@@ -222,6 +222,7 @@ include("ExperimentProducts.jl")
 include("ExperimentChallenges.jl")
 include("ExperimentScope.jl")
 include("ExperimentTrialDomains.jl")
+include("ExperimentTransport.jl")
 
 function discover(d,book,obs,commands,forecasts,route,remaining,mode,invalid;readers=nothing,groups=nothing)
     active=representatives(d,commands,obs)

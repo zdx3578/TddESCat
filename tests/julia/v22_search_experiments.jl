@@ -638,7 +638,72 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function transport_consumers()
+    @testset "新坐标先独立检验角色映射，再在同一成员上复用" begin
+        frame(y)=UInt8[2 2 2 2 5 2 2 y]
+        click(i)=(6,i,0)
+        function history()
+            d=D.begin!(D.History(),"e0",frame(0))
+            for (i,v) in ((0,7),(5,6))
+                advance!(d,frame(v),click(i))
+                advance!(d,frame(0),other)
+            end
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            (;d,book,roots=Dict("e$i"=>"e$i" for i in 1:20),k=T.OnlineKnowledge())
+        end
+        x=history()
+        function row(x,i;mode=:full)
+            only(extra_issue(x,click(i);mode).recursive.rows)
+        end
+        @test isnothing(row(x,0).transport)
+        @test isnothing(row(x,1;mode=:no_opportunity).transport)
+        @test row(x,4).transport.path=="unsupported"
+        z=history()
+        delete!(z.roots,"e1")
+        @test row(z,1).transport.path=="unassigned"
+        test=extra_paid!(x,click(1),frame(7))
+        p=only(test.order.recursive.rows)
+        t=p.transport
+        @test t.path=="trial" && t.value==7 && !t.control
+        @test t.commands==[click(0),click(5)] && isnothing(p.application.use)
+        @test first(t.routes).proof.support==[1] && isempty(first(t.routes).proof.eligible)
+        @test first(t.deletions).values==[] && last(t.deletions).values==[7]
+        @test only(test.paid.recursive).transport.status=="supported"
+        grants=filter(k->startswith(k,X.TRANSPORT),collect(keys(x.book.stats)))
+        @test length(grants)==1
+        key=only(grants)
+        @test x.book.stats[key].binding==p.binding
+        extra_paid!(x,other,frame(0))
+        x=merge(x,(;book=restore(x.book)))
+        @test row(x,2;mode=:no_retention).transport.path=="trial"
+        @test first(row(x,2).transport.routes).ancestor==p.binding
+        z=merge(x,(;book=restore(x.book),k=T.OnlineKnowledge()))
+        push!(z.k.dependencies.invalid,p.binding)
+        @test row(z,2).transport.path=="withdrawn"
+        live=extra_paid!(x,click(2),frame(7))
+        @test only(live.order.recursive.rows).transport.path=="reuse"
+        @test only(live.paid.recursive).transport.status=="supported"
+        @test x.book.stats[key].binding==p.binding
+        extra_paid!(x,other,frame(0))
+        x.roots["e9"]="e3"
+        wrong=extra_paid!(x,click(3),frame(6))
+        bad=only(wrong.paid.recursive).transport
+        @test bad.separation=="overlap" && bad.status=="unknown" && bad.misses==1
+        @test !x.book.stats[key].authorized && x.book.stats[key].retired==p.binding
+        for kind in (:overlap,:unknown,:withdrawn,:refuted)
+            z=history()
+            kind==:overlap && (z.roots["e5"]="e1")
+            kind==:unknown && delete!(z.roots,"e5")
+            seen=extra_paid!(z,click(1),frame(kind==:refuted ? 6 : 7);withdraw=kind==:withdrawn)
+            @test only(seen.paid.recursive).transport.status==(kind in (:overlap,:unknown) ? "unknown" : string(kind))
+            @test !haskey(z.book.stats,key)
+        end
+    end
+end
+
 function finite_consumers()
+    transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin
         function setup(z=3)
             d=D.begin!(D.History(),"e0",UInt8[8 8 8 0])

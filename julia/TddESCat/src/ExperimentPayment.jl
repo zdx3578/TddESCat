@@ -287,7 +287,7 @@ function receipt!(knowledge,snapshot,event)
         if !isempty(invalid)
             filter!(book.stats) do pair
                 app=startswith(pair.first,APPLICATION)
-                !(app || startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
+                !(app || startswith(pair.first,TRANSPORT) || startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
                     (pair.second.event ∉ invalid && pair.second.binding ∉ invalid &&
                      (!app || live_application(pair.second,invalid)))
             end

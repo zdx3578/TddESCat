@@ -41,6 +41,32 @@ function given(columns,answers,current;arm=a,product=false,challenge=false)
 end
 
 function replay()
+    @testset "包含闭包必须保留颜色、轮廓和完整命令" begin
+        frame=UInt8[2 2 2 0 7;2 1 2 0 7;2 2 2 0 7]
+        a=X.command_roles(frame,(6,0,1))
+        b=X.command_roles(frame,(6,1,1))
+        @test first(a)!=first(b) && last(a)==last(b)
+        alt=copy(frame)
+        alt[2,2]=4
+        @test first(a)==first(X.command_roles(alt,(6,0,1)))
+        @test last(b)!=last(X.command_roles(alt,(6,1,1)))
+        @test isnothing(X.command_roles(frame,(6,1,4)))
+        d=(;frame,samples=[(;frame,command=(6,0,1)),(;frame,command=(6,4,1))])
+        q=(;indices=[1,2],answers=[0,8])
+        p=(;origins=["a","b"])
+        state=X.transport_state()
+        test(c,z)=X.transport_proof!(state.frames,z,d,c,q,p)
+        @test test((6,1,1),Ref(1)).path=="incomplete" && isempty(state.frames)
+        model=test((6,1,1),state.remaining)
+        owner,chain=model.alternatives
+        @test owner.proof.status=="outside" && chain.proof.value==0
+        @test chain.proof.support==[1] && isempty(chain.proof.eligible)
+        @test model.deletions==[(;origin="a",values=Int[]),(;origin="b",values=[0])]
+        # Both alternative tables must be re-solved after a withdrawal.
+        probes=[(;columns=[[1,1,2]],answers=[0,8,1],query=[1]),
+                (;columns=[[1,2,2]],answers=[0,8,1],query=[2])]
+        @test [r.values for r in X.transport_deletions(probes,["a","b","c"])]==[[8],[0,1],[8]]
+    end
     @testset "不列举全部实现也能核对极小定义的共同适用域" begin
         edges=[BitSet([1,2]),BitSet([2,3]),BitSet([1,2,4]),BitSet([3,2])]
         @test X.minimal_edge_union(edges)==BitSet([1,2,3])
