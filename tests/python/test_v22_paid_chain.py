@@ -86,6 +86,46 @@ class PaidChain(TestCase):
             self.assertRaises(ValueError, inspect_rows, modified)
         self.assertRaises(ValueError, inspect_rows, rows[:-1]+rows[1:2])
 
+    def test_continue_uses_the_remaining_guards_in_the_paid_aggregate(self):
+        from scripts.v22_method_clients import clients, client_seal
+
+        raw = {}
+        rows = chain_fixture(raw)
+        event, decision, check = raw[4]
+        route = decision["generated_route"]
+        read, plan = decision["generated_reads"], decision["capability"]
+        read["extent"] = [2, 3]
+        guard = dict(holds=[[0, 0, 0], [1, 1, 3]], protected=[[1, 1, 3]])
+        route.update(served=True, offer=dict(kind="continue", plan=guard))
+        picture = [[0, 2, 3], [1, 3, 4]]
+
+        def original_clients():
+            return client_seal(*clients(decision, read["before"], read["command"], picture))
+
+        seal = original_clients()
+        decision["generated_methods"]["clients"] = seal
+        self.assertEqual(payment_evidence(event, decision, check, rows[3])["clients"], seal)
+        for replacement in ([], guard["holds"], [[0, 1, 3]], [[1, 1, 4]]):
+            changed = deepcopy(decision)
+            changed["generated_route"]["offer"]["plan"]["protected"] = replacement
+            with self.assertRaisesRegex(ValueError, "independent aggregate"):
+                payment_evidence(event, changed, check, rows[3])
+        # A malformed coordinate can flatten to a real protected site.
+        guard["protected"] = [[4, 0, 3]]
+        with self.assertRaises(ValueError):
+            aggregate_clients(read, route, plan)
+        guard["protected"] = [[1, 1, 3]]
+        route["offer"]["kind"] = "prepare"
+        self.assertEqual(aggregate_clients(read, route, plan), original_clients())
+        self.assertNotEqual(aggregate_clients(read, route, plan), seal)
+        route["offer"]["kind"] = "continue"
+        route["served"] = False
+        ignored = aggregate_clients(read, route, plan)
+        self.assertEqual(ignored, original_clients())
+        route["served"] = True
+        del guard["protected"]
+        self.assertEqual(aggregate_clients(read, route, plan), ignored)
+
     def test_missing_proof_is_not_a_measured_zero(self):
         rows = chain_fixture()
         self.assertEqual(inspect_rows(rows[:-1])["status"], "no_later_use")
