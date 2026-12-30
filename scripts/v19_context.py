@@ -378,9 +378,14 @@ def review_priority_dependency(arb, question):
             or matching[0]["subject"][-1].get("revision_review") is not True):
         raise ValueError("No unique served review for the selected command")
 
+    # Validate admissions, including spatial starts, against the original
+    # ballot once. Removing a branch duty in the comparison below must not
+    # reopen an experiment outside that round or change its priority list.
+    priority = frozen_history_priority(arb)
+
     def rank(inputs, check):
         leader, scope, _ = frozen_offer_ranking(offers, ready, inputs["service_index"],
-            priority=frozen_history_priority(inputs), compatible=True, arbitration=inputs, check_report=check)
+            priority=priority, compatible=True, arbitration=inputs, check_report=check)
         if check and leader != inputs["choice"]:
             raise ValueError("Review priority does not reproduce the original choice")
         return dict(action=leader["action"], question=leader["question"], reason=leader["reason"], scope=scope)
