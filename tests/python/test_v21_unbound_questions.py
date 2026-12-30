@@ -85,6 +85,22 @@ class UnboundQuestions(unittest.TestCase):
                        "published_joint_effects,unresolved_condition", "unresolved_condition,unresolved_condition"):
             self.assertFalse(self.audit(self.case(reason)))
 
+    def test_unknown_competing_binding_only_verifies_a_pending_question(self):
+        reason = "incomplete_effect_binding,learned_condition_unknown,unverified_competing_binding"
+        case = self.case(reason)
+        self.assertEqual(self.audit(case), {"q": ("pending", "needs_observation")})
+        for invalid in (reason + ",unverified_competing_binding", "unverified_competing_binding,incomplete_effect_binding",
+                        reason + ",unsupported", "published_joint_effects,unverified_competing_binding"):
+            self.assertFalse(self.audit(self.case(invalid)))
+        for key, value in (("status", "resolved"), ("reason", "declared_action_outputs_checked")):
+            edited = deepcopy(case)
+            edited[1]["question_settlement"]["questions"][0][key] = value
+            with self.assertRaises(ValueError):
+                self.audit(edited)
+        case[0]["task_arbitration"]["candidates"][0]["control"] = True
+        with self.assertRaises(ValueError):
+            self.audit(case)
+
     def test_multiple_unbound_reasons_have_one_canonical_form(self):
         reasons = ["incomplete_effect_binding", "learned_condition_unknown"]
         self.assertEqual(self.audit(self.case(",".join(reasons))), {"q": ("pending", "needs_observation")})

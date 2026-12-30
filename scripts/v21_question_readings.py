@@ -12,7 +12,7 @@ def unbound_base_reason(reason):
     # They may coexist on a single unbound action. The offer, command,
     # lack of queries and lack of control are checked separately.
     missing = {"incomplete_effect_binding", "competing_measurement_successors", "unresolved_condition",
-               "unqualified_joint_effects"}
+               "unqualified_joint_effects", "unverified_competing_binding"}
     return (parts == sorted(causes) and not causes.isdisjoint(missing)
             and causes <= missing | {"learned_condition_unknown", "entry_colors_out_of_scope"})
 
