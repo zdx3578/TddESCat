@@ -2,7 +2,7 @@
 from scripts.v22_operational import digest, require
 from scripts.v22_read_requirements import evaluate
 from scripts.v22_experiment_definitions import operand_image
-from scripts import v22_experiment_products as product
+from scripts import v22_experiment_products as product, v22_trial_domains as domains
 
 
 def applications(spec, trial, operands, cold):
@@ -68,12 +68,24 @@ def estimate(candidate):
     return len(arg) if kind == "product" else arg if kind == "relation" else 1, len(body["domain"])
 
 
+def eligible(granted, candidates):
+    regular = [g for g in granted if "experiment" not in g["grant"]]
+    if regular:
+        return regular
+    values = {p["value"] for p in candidates}
+    if len(values) == 1:
+        return regular
+    return granted
+
+
 def pick(granted, candidates):
+    granted = eligible(granted, candidates)
     values = {x["value"] for x in granted or candidates}
     return next(iter(values)) if len(values) == 1 else None
 
 
-def forecast(ports, history, mode, command, data, request, spec, row, *, products=False, joint=None):
+def forecast(ports, history, mode, command, data, request, spec, row, *, products=False, joint=None,
+             diagram=None, trial_reuse=False):
     old = None if mode == "no_retention" else history.get((row["problem"], tuple(command)))
     active, probes = [], []
     if old:
@@ -84,8 +96,15 @@ def forecast(ports, history, mode, command, data, request, spec, row, *, product
             require(g["event"] in row["sources"], "orphaned grant")
             check = rebind(ports, spec, request, data, g["program"])
             if isinstance(check, dict):
-                active.append(dict(**check, grant=g))
-                probes.append(dict(binding=g["binding"], state="usable", value=check["value"]))
+                state = "usable"
+                if g.get("experiment"):
+                    if diagram and (diagram["status"] != "reconstructed" or None in row["origins"]):
+                        state = "unverified"
+                    else:
+                        state = domains.status(g["guard"], ports, data, request["answers"])
+                if state == "usable":
+                    active.append(dict(**check, grant=g))
+                probes.append(dict(binding=g["binding"], state=state, value=check["value"]))
             else:
                 probes.append(dict(binding=g["binding"], state=check, value=None))
     plan = request["cold"]
@@ -108,6 +127,7 @@ def forecast(ports, history, mode, command, data, request, spec, row, *, product
         families.append(dict(kind=kind, image=sorted({p["value"] for p in branch}),
                              rows=sorted({j for p in branch for j in p["support"]}), without=exempt, retained=keep))
     shared = sorted(set(families[0]["rows"]).intersection(families[1]["rows"]))
+    active = eligible(active, candidates)
     chosen = grant = None
     if pick(active, candidates) is not None:
         if active:
@@ -133,7 +153,9 @@ def forecast(ports, history, mode, command, data, request, spec, row, *, product
     return dict(path=path, previous=digest(old) if old else None, probes=probes, cold=cold, use=use,
                 values=values, families=families, shared=shared, canonical=canonical,
                 revisit=old["event"] if old else None,
-                ancestors=[*grant["ancestors"], grant["binding"]] if grant else [], control=False)
+                ancestors=[*grant["ancestors"], grant["binding"]] if grant else [], control=False,
+                **(dict(experiment=grant and grant.get("experiment"), guard=grant and grant.get("guard"))
+                   if trial_reuse else {}))
 
 
 def measure(row, actual, separation, mode):
@@ -153,6 +175,39 @@ def measure(row, actual, separation, mode):
     return dict(status=status, separation=separation, misses=misses, cold=cold, withdrawn=withdrawn)
 
 
+def next_grant(p, r, event):
+    a = p["application"]
+    if r["application"]["status"] == "supported":
+        grant = dict(event=event, binding=p["binding"], ancestors=a["ancestors"], program=a["use"]["program"])
+        if a.get("experiment"):
+            grant.update(experiment=a["experiment"], guard=a["guard"])
+        return grant
+    if "experiment" not in a:
+        return None
+    if r.get("scope") and r["scope"]["verdict"] == "supported":
+        experiment = "scope"
+    elif not a["use"] and r.get("challenge") and r["challenge"]["verdict"] == "supported":
+        experiment = "challenge"
+    else:
+        return None
+    index = r[experiment]["survivor"]-1
+    proof = p[experiment]["programs"][index]
+    program = proof["program"]
+    value, = program["body"]["values"]
+    require(program["body"]["restricted"] and len(program["body"]["domain"]) == 1 and proof["support"]
+            and r["actual"] and set(r["actual"]) == {value} and r["group"] and r["group"] not in p["origins"],
+            "unbounded or unconfirmed trial")
+    if a["use"] and a["use"]["value"] != value:
+        return None
+    if a["experiment"]:
+        return dict(event=event, binding=p["binding"], ancestors=a["ancestors"],
+                    program=a["use"]["program"], experiment=a["experiment"], guard=a["guard"])
+    if not p["domains"] or p["domains"]["status"] != "checked":
+        return None
+    return dict(event=event, binding=p["binding"], ancestors=[], program=program, experiment=experiment,
+                guard=p["domains"]["guards"][index])
+
+
 def retain(history, order, paid, event):
     if order["mode"] in ("shadow", "no_retention", "no_discovery"):
         return
@@ -166,14 +221,16 @@ def retain(history, order, paid, event):
             continue
         confirmed = m["status"] in ("supported", "refuted")
         retired = [u["binding"] for u in a["probes"] if u["state"] == "conflict" or
-                   (u["state"] == "usable" and (any(y != u["value"] for y in r["actual"])
+                   (u["value"] is not None and (any(y != u["value"] for y in r["actual"])
                    if "challenge" in p else m["status"] == "refuted"))]
+        acquired = next_grant(p, r, event)
         grants = [g for g in old["grants"] if g["binding"] not in retired and
-                  (m["status"] != "supported" or g["binding"] not in a["ancestors"])] if old else []
-        if m["status"] == "supported":
-            grants.append(dict(event=event, binding=p["binding"], ancestors=a["ancestors"], program=a["use"]["program"]))
+                  (not acquired or (g["binding"] not in acquired["ancestors"] and
+                   ("experiment" not in a or g["program"] != acquired["program"])))] if old else []
+        if acquired:
+            grants.append(acquired)
         answers = claim["requests"][p["index"]-1]["answers"]
-        status = m["status"] if confirmed else "restricted" if retired else "observed"
-        authorized = confirmed or bool(old and old["authorized"])
+        status = m["status"] if confirmed else "tested" if acquired else "restricted" if retired else "observed"
+        authorized = confirmed or bool(acquired) or bool(old and old["authorized"])
         history[key] = dict(event=event, binding=p["binding"], status=status, authorized=authorized,
                             retired=retired, grants=grants, checked=len(answers), support=digest([p["sources"], answers]))

@@ -41,6 +41,13 @@ function given(columns,answers,current;arm=a,product=false,challenge=false)
 end
 
 function replay()
+    @testset "不列举全部实现也能核对极小定义的共同适用域" begin
+        edges=[BitSet([1,2]),BitSet([2,3]),BitSet([1,2,4]),BitSet([3,2])]
+        @test X.minimal_edge_union(edges)==BitSet([1,2,3])
+        @test isempty(X.minimal_edge_union(BitSet[]))
+        @test_throws ErrorException X.minimal_edge_union([BitSet()])
+        @test X.guard_status((;inputs=[3],target=[1]),[1,2],(;columns=[[0],[2]],current=[0,2]),[3])=="missing"
+    end
     @testset "收窄命令重建后，常值与像外复制仅用于区分" begin
         d=D.begin!(D.History(),"r0",UInt8[8 11 0])
         click=(6,0,0)

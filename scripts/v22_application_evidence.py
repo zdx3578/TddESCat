@@ -6,7 +6,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_challenges as experiments
 from scripts.v22_step_readings import endpoint
-from scripts import v22_experiment_scope as scoped
+from scripts import v22_experiment_scope as scoped, v22_experiment_applications as apps
 
 PEERS = ("original", "unchanged", "latest", "domain_last", "final")
 
@@ -243,6 +243,50 @@ class ApplicationHistory:
         self.restricted = {}
         self.paid = set()
 
+    def record_trial(self, q, p, r, key, now, counts, remember, keep):
+        """A winner is a source for a future call. Only a prior use has a score."""
+        a, m = p["application"], r["application"]
+        arm, use, group = a["experiment"], a["use"], r["group"]
+        measured = m["status"] in ("supported", "refuted")
+        scope = r["scope"]
+        if arm:
+            prev = self.bindings.get(a["ancestors"][-1]) if a["ancestors"] else None
+            require(arm in ("scope", "challenge") and keep and a["path"] == "reuse" and prev
+                    and prev["key"] == key and prev["event"] in p["sources"] and prev["identity"] == use["identity"]
+                    and prev["installed"].get("experiment") == arm and prev["installed"].get("guard") == a["guard"]
+                    and a["cold"] is None,
+                    "trial not bound to a prior tested key")
+            counts["application_trial_reused"] += 1
+            counts["application_trial_missing_at_dispatch"] += int(a["cold"] is None)
+            scoped = (scope and p["scope"]["status"] == "tested" and scope["separation"] == "separate"
+                      and scope["verdict"] in ("supported", "neither", "mixed"))
+            if measured or scoped:
+                require(group and prev["group"] != group and group not in p["origins"] and
+                        (group, key) not in self.paid and r["actual"], "dependent single-key reuse")
+                if not measured:
+                    self.paid.add((group, key))
+                counts["application_trial_reuse_checked"] += 1
+                counts["application_trial_reuse_correct"] += int(m["misses"] == 0)
+                for k in PEERS:
+                    compare(counts, "trial_"+k, m["misses"], r["errors"][k])
+                compare(counts, "trial_cold", m["misses"], m["cold"])
+                remember("application_trial_reuse", dict(first=prev["installed"], use=now, errors=r["errors"],
+                                                         misses=m["misses"], cold=m["cold"]))
+        if measured or not keep or m["status"] == "withdrawn" or q["boundary"] != "continuous":
+            return
+        grant = apps.next_grant(p, r, q["event"])
+        if not grant:
+            return
+        if not arm:
+            require((group, key) not in self.paid, "duplicate single-key trial")
+            self.paid.add((group, key))
+        identity = digest(grant["program"])
+        installed = dict(now, experiment=grant["experiment"], identity=identity, status="tested", guard=grant["guard"])
+        self.bindings[p["binding"]] = dict(installed=installed, event=q["event"], key=key, group=group,
+                                            identity=identity, strong=False, loss=None)
+        counts["application_trial_installed"] += 1
+        remember("application_trial_installed", installed)
+
     def record(self, q, location, counts, remember):
         detail = q["recursive"]
         if "grid" not in detail:
@@ -261,6 +305,12 @@ class ApplicationHistory:
                 self.last[key] = q["event"]
             now = dict(location, binding=p["binding"], problem=p["problem"], sites=p["sites"],
                        path=a["path"], status=m["status"], group=group, identity=use and use["identity"])
+            if "experiment" in a:
+                counts["application_trial_diverged"] += sum(t["state"] == "diverged" for t in a["probes"])
+                counts["application_trial_deferred"] += int(bool(p["domains"] and p["domains"]["status"] == "incomplete"))
+                if a["experiment"]:
+                    now.update(experiment=a["experiment"], guard=a["guard"])
+                self.record_trial(q, p, r, key, now, counts, remember, keep)
             remember("application_"+a["path"], now)
             if m["status"] not in ("supported", "refuted"):
                 continue

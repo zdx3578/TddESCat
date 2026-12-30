@@ -77,9 +77,7 @@ function scoped_trial!(basis,pool,c,ports,q,p,components,challenge,mode,remainin
         current=first(challenge.cases)
         programs=challenge.programs
     else
-        data=components.inputs[indices].data
-        fields=NamedTuple[(;column=data.columns[i],current=data.current[i],sites=[v]) for (i,v) in pairs(ports)]
-        append!(fields,earlier_parameters(components.geometry[n],answers,n-1))
+        fields=trial_fields(components,ports,q)
         current=local_images(fields,answers,exact,BitSet(),BitSet();witness=true)
         programs=prove_challenges!(current,fields,answers,exact)
     end

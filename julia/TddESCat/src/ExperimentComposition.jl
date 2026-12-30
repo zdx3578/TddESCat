@@ -197,6 +197,7 @@ function recursive_rows(plan,c,pool,predictions,forecast)
     products=product_definitions!(components,requests,canonical)
     basis=scope_basis(d,groups)
     scope_budget=Ref(COMMAND_BUDGET)
+    guard_budget=Ref(COMMAND_BUDGET)
     challenge_budget=Ref(COMMAND_BUDGET)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
     masks=NamedTuple[]
@@ -219,10 +220,11 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         q=requests[p.index]
         independent=canonical[p.index]
         application=forecast_definition(pool,c,ports,q,p,components.definitions[p.index],
-            independent.witness,independent.operands,components.inputs[q.indices].data,plan.mode,products[p.index])
+            independent.witness,independent.operands,components.inputs[q.indices].data,plan.mode,products[p.index],basis)
         challenge=competing_images!(pool,ports,q,p,application,components,challenge_budget)
         scope=scoped_trial!(basis,pool,c,ports,q,p,components,challenge,plan.mode,scope_budget)
-        body=(;p...,tests,operand_image,application,challenge,scope)
+        domains=trial_guards!(scope,challenge,components,ports,q,guard_budget)
+        body=(;p...,tests,operand_image,application,challenge,scope,domains)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end

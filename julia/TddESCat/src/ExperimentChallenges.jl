@@ -160,9 +160,7 @@ function competing_images!(pool,ports,q,p,a,components,remaining)
     cost*=length(distinct)
     cost>remaining[] && return (;status="incomplete",spent=0)
     remaining[]-=cost
-    data=components.inputs[q.indices].data
-    fields=NamedTuple[(;column=data.columns[i],current=data.current[i],sites=[k]) for (i,k) in pairs(ports)]
-    append!(fields,earlier_parameters(components.geometry[n],q.answers,n-1))
+    fields=trial_fields(components,ports,q)
     exact=components.definitions[p.index].exact
     cases=NamedTuple[]
     for (i,(rows,hidden)) in pairs(distinct)

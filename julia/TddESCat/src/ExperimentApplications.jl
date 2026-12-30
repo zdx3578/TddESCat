@@ -102,13 +102,26 @@ function live_application(item,invalid)
         all(g->g.binding ∉ invalid && g.event ∉ invalid && isdisjoint(g.ancestors,invalid),item.grants)
 end
 
+# Retain a one-key test only for a future use. A competing test never
+# displaces an ordinary permission or an unambiguous cold answer.
+# If two tested alternatives still disagree, withhold the prediction.
+function eligible_grants(granted,candidates)
+    regular=filter(r->!hasproperty(r.grant,:experiment),granted)
+    isempty(regular) || return regular
+    if !isempty(candidates) && allequal(r.value for r in candidates)
+        return regular
+    end
+    granted
+end
+
 function select_application(granted,options)
-    available=isempty(granted) ? options : granted
+    candidates=eligible_grants(granted,options)
+    available=isempty(candidates) ? options : candidates
     isempty(available) && return nothing
     allequal(r.value for r in available) ? first(available).value : nothing
 end
 
-function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,products)
+function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,products,basis=nothing)
     (;d,book,invalid)=pool
     old=mode=="no_retention" ? nothing : get(book.stats,application_key(p.problem,c),nothing)
     probes=NamedTuple[]
@@ -125,8 +138,12 @@ function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,pr
             r=restricted ? :withdrawn : apply_definition(d,c,ports,q,data,grant.program)
             state=r isa Symbol ? string(r) : "usable"
             value=r isa Symbol ? nothing : r.value
+            if state=="usable" && hasproperty(grant,:experiment)
+                state=!isnothing(basis) && (basis.status!="reconstructed" || any(isnothing,p.origins)) ?
+                    "unverified" : guard_status(grant.guard,ports,data,q.answers)
+            end
             push!(probes,(;grant.binding,state,value))
-            r isa Symbol || push!(ready,(;r...,grant))
+            state=="usable" && push!(ready,(;r...,grant))
         end
     end
     candidates=applications(spec,witness,operands,q.cold)
@@ -150,6 +167,7 @@ function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,pr
         push!(families,(;kind,image,rows,without,retained))
     end
     shared=intersect(families[1].rows,families[2].rows)
+    ready=eligible_grants(ready,candidates)
     answer=select_application(ready,candidates)
     grant=chosen=nothing
     if !isnothing(answer) && !restricted
@@ -185,7 +203,9 @@ function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,pr
     # Recurrence on the identical command is observable even without a
     # usable or confirmed answer. Keep it distinct from a grant.
     revisit=isnothing(old) ? nothing : old.event
-    (;path,previous=application_stamp(old),revisit,probes,cold,use,values,families,
+    experiment=isnothing(grant) ? nothing : get(grant,:experiment,nothing)
+    guard=isnothing(experiment) ? nothing : grant.guard
+    (;path,previous=application_stamp(old),revisit,probes,cold,use,values,families,experiment,guard,
         shared,ancestors,canonical=operands,control=false)
 end
 
@@ -207,6 +227,46 @@ function measured_application(p,actual,separation,mode)
     (;status,separation,misses,cold=missing_cold,withdrawn)
 end
 
+# A later user may consume the outcome of an already signed experiment.
+# A post-outcome survivor never becomes the first answer for this receipt.
+# Outside the observed image no permission can be created here.
+function tested_grant(p,r,event)
+    a=p.application
+    if !isnothing(r.scope) && r.scope.verdict=="supported"
+        experiment="scope"
+        selected=r.scope.survivor
+        term=p.scope.programs[selected]
+    elseif isnothing(a.use) && !isnothing(r.challenge) && r.challenge.verdict=="supported"
+        experiment="challenge"
+        selected=r.challenge.survivor
+        term=p.challenge.programs[selected]
+    else
+        return nothing
+    end
+    program=term.program
+    value=only(program.body.values)
+    program.body.restricted && length(program.body.domain)==1 && !isempty(term.support) &&
+        !isnothing(r.group) && r.group ∉ p.origins && !isempty(r.actual) && all(==(value),r.actual) ||
+        error("Detached single-key test")
+    # Never rescue a wrong first answer by pointing at another survivor.
+    !isnothing(a.use) && a.use.value!=value && return nothing
+    if !isnothing(a.experiment)
+        return (;event,p.binding,a.ancestors,a.use.program,a.experiment,a.guard)
+    end
+    (isnothing(p.domains) || p.domains.status!="checked") && return nothing
+    guard=p.domains.guards[selected]
+    (;event,p.binding,ancestors=String[],program,experiment,guard)
+end
+
+function next_grant(p,r,event)
+    a=p.application
+    if r.application.status=="supported"
+        g=(;event,p.binding,a.ancestors,a.use.program)
+        return isnothing(a.experiment) ? g : (;g...,a.experiment,a.guard)
+    end
+    tested_grant(p,r,event)
+end
+
 function update_applications!(updates,book,order,paid,event)
     hasproperty(order,:recursive) || return
     for (p,r) in zip(order.recursive.rows,paid.recursive)
@@ -221,21 +281,20 @@ function update_applications!(updates,book,order,paid,event)
         # an overlapping receipt can falsify its table, but it can never
         # validate a substitute or count as an independent correction.
         retired=String[t.binding for t in a.probes if t.state=="conflict" ||
-                       (t.state=="usable" && any(!=(t.value),r.actual))]
+                       (!isnothing(t.value) && any(!=(t.value),r.actual))]
+        acquired=next_grant(p,r,event)
         grants=NamedTuple[]
         if !isnothing(old)
             for g in old.grants
                 g.binding in retired && continue
-                m.status=="supported" && g.binding in a.ancestors && continue
+                !isnothing(acquired) && (g.binding in acquired.ancestors || g.program==acquired.program) && continue
                 push!(grants,g)
             end
         end
-        if m.status=="supported"
-            push!(grants,(;event,p.binding,a.ancestors,a.use.program))
-        end
+        isnothing(acquired) || push!(grants,acquired)
         request=order.recursive.requests[p.index]
-        status=confirmed ? m.status : isempty(retired) ? "observed" : "restricted"
-        authorized=confirmed || (!isnothing(old) && old.authorized)
+        status=confirmed ? m.status : !isnothing(acquired) ? "tested" : isempty(retired) ? "observed" : "restricted"
+        authorized=confirmed || !isnothing(acquired) || (!isnothing(old) && old.authorized)
         item=(;event,p.binding,status,retired,grants,authorized,checked=length(p.sources),
               support=T.semantic_hash((p.sources,request.answers)))
         push!(updates,key=>item)

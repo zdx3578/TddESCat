@@ -2,7 +2,7 @@
 import numpy as np
 
 from scripts.v22_operational import digest, require
-from scripts import v22_experiment_scope as scoped
+from scripts import v22_experiment_scope as scoped, v22_trial_domains as domains
 from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
 from scripts.v22_read_requirements import evaluate, solve
 from scripts import v22_experiment_products as product, v22_experiment_challenges as challenge
@@ -48,7 +48,7 @@ def bind(ports, data, old, cold, sources, answers):
 
 
 def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None,
-              products=False, challenges=False, scopes=False):
+              products=False, challenges=False, scopes=False, trial_reuse=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -110,6 +110,8 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
     available = product.COMMAND_BUDGET
     contrast_budget = COMMAND_BUDGET
     scope_budget = COMMAND_BUDGET
+    guard_budget = COMMAND_BUDGET
+    require(not trial_reuse or scopes, "missing source projection")
     require(not scopes or challenges, "missing scope input")
     diagram = scoped.basis(pool) if scopes else None
     require(not challenges or products, "missing intervention input")
@@ -153,7 +155,8 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             if application_history is not None:
                 body["application"] = consumer.forecast(ports, application_history, pool.mode, command, data,
                                                         request, applications[index-1], body, products=products,
-                                                        joint=generated[index-1] if products else None)
+                                                        joint=generated[index-1] if products else None,
+                                                        diagram=diagram, trial_reuse=trial_reuse)
         if challenges:
             probe = challenge.solve(pool, ports, data, request, applications[index-1], body, contrast_budget)
             if probe:
@@ -164,6 +167,11 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             if test:
                 scope_budget -= test["spent"]
             body["scope"] = test
+        if trial_reuse:
+            guard = domains.obligations(body, ports, data, request["answers"], guard_budget)
+            body["domains"] = guard
+            if guard:
+                guard_budget -= guard["spent"]
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
                 **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}),
@@ -171,9 +179,10 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
 
 
 def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None,
-              products=False, challenges=False, scopes=False):
+              products=False, challenges=False, scopes=False, trial_reuse=False):
     data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
-                      application_history=application_history, products=products, challenges=challenges, scopes=scopes)
+                      application_history=application_history, products=products, challenges=challenges, scopes=scopes,
+                      trial_reuse=trial_reuse)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")

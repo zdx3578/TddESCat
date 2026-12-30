@@ -7,6 +7,115 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_common_domain_equals_all_inclusion_minimal_covers(self):
+        from itertools import combinations, product
+        from scripts import v22_trial_domains as guards
+        alphabet = frozenset(range(4))
+        choices = [frozenset(s) for i in range(1, 5) for s in combinations(alphabet, i)]
+        for edges in product(choices, repeat=3):
+            covers = [s for s in choices if all(s & e for e in edges)]
+            needed = set().union(*(s for s in covers if not any(x < s for x in covers)))
+            self.assertEqual(guards.minimal_union(edges), needed)
+        term = dict(program=dict(input=[1], body=dict(domain=[[1]])), support=[1])
+        guard = guards.compile_guard({1: [1, 2, 1], 2: [2, 1, 1], 3: [2, 1, 2]}, term, [4, 3])
+        self.assertEqual(guard, dict(accepted=[1], inputs=[1, 3], target=[1, 2]))
+        data = np.uint8([[1, 2, 2], [2, 1, 1], [1, 1, 2], [1, 2, 1]])
+        self.assertEqual(guards.status(guard, [1, 2, 3], data, [4, 3, 4]), "diverged")
+        self.assertEqual(guards.status(guard, [1, 2], data, [4, 3, 4]), "missing")
+        with self.assertRaises(ValueError):
+            guards.minimal_union([{1}, set()])
+
+    def test_future_key_retains_the_trial_but_never_rewrites_the_ballot(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_composition as comp, v22_experiment_readers as ext
+        from scripts import v22_experiment_applications as apps
+        a, b = (1, -1, -1), (2, -1, -1)
+        current = np.uint8([8, 8, 8, 0])
+        samples, refs, groups, usage = [], ["e0"], {}, {}
+
+        def observe(c, values):
+            nonlocal current
+            event = f"e{len(refs)}"
+            samples.append(original(dict(before_ref=refs[-1], event_id=event), c, current, [np.uint8(values)]))
+            refs.append(event)
+            if len(refs) > 2:
+                groups[event] = event
+            current = np.uint8(values)
+
+        def issue(mode="full"):
+            pool = ext.Readers(samples, a, {}, groups, None, mode)
+            choice = discover(samples, current[None, :], [a], {}, mode, 8, None, readers=pool)["choice"]
+            config = dict(definitions=True, application_history=usage, products=True, challenges=True, scopes=True,
+                          trial_reuse=True)
+            claim = comp.reproduce(pool, {}, choice, None, None, **config)
+            return dict(mode=mode, selected=list(a), reads=refs.copy(), before=refs[-1], recursive=claim)
+
+        observe(b, current)
+        for point, value in (([1, 2, 2], 4), ([2, 1, 1], 3)):
+            observe(b, point+[0])
+            observe(a, point+[value])
+        observe(b, [1, 1, 3, 0])
+        first = issue()
+        p, = first["recursive"]["rows"]
+        self.assertIsNone(p["application"]["use"])
+        self.assertEqual(p["scope"]["values"], [3, 4])
+        observe(a, [1, 1, 3, 4])
+        result = comp.measure(first, refs[-1], "continuous", current, groups)
+        self.assertEqual(result[0]["application"]["status"], "unanswered")
+        self.assertEqual(result[0]["scope"]["survivor"], 2)
+        apps.retain(usage, first, result, refs[-1])
+        key = (p["problem"], a)
+        grant, = usage[key]["grants"]
+        self.assertEqual(grant["program"]["body"], dict(domain=[[1]], values=[4], restricted=True))
+        self.assertEqual(grant["experiment"], "scope")
+        observe(b, [1, 2, 1, 0])
+        self.assertEqual(issue("no_retention")["recursive"]["rows"][0]["application"]["path"], "split")
+        trial = issue()
+        side, = trial["recursive"]["rows"]
+        vote = side["application"]
+        self.assertEqual((vote["path"], vote["experiment"], vote["cold"]), ("reuse", "scope", None))
+        self.assertEqual(vote["ancestors"], [p["binding"]])
+        self.assertEqual(vote["use"]["value"], 4)
+        for value in (3, 4):
+            actual = np.uint8([1, 2, 1, value])
+            paid = comp.measure(trial, "e9", "continuous", actual, dict(groups, e9="e9"))
+            again = deepcopy(usage)
+            apps.retain(again, trial, paid, "e9")
+            if value == 3:
+                self.assertEqual(again[key]["grants"], [])
+                self.assertEqual(again[key]["retired"], [p["binding"]])
+            else:
+                self.assertEqual(again[key]["grants"][0]["ancestors"], [p["binding"]])
+        selected = [dict(value=4, grant=grant)]
+        self.assertEqual(apps.pick(selected, [dict(value=3)]), 3)
+        self.assertEqual(apps.pick(selected, [dict(value=3), dict(value=4)]), 4)
+        self.assertIsNone(apps.pick(selected+[dict(value=3, grant=grant)], []))
+        from scripts import v22_application_evidence as account
+        from collections import Counter
+
+        def record(authority, transaction, payments, event, numbers):
+            data = dict(**transaction["recursive"], version=1, control=False,
+                        cost=dict(elapsed_ns=3, allocated=8, compile_ns=1))
+            item = dict(issue=data, payments=payments,
+                        grid=dict(signed=False, applied=None, original=None, changed=None, misses=None))
+            loc = dict(before=transaction["before"], event=event)
+            signature = dict(**loc, mode="full", selected=list(a), confirmation=event,
+                             recursive=item, boundary="continuous")
+            authority.record(signature, loc, numbers, lambda *args: None)
+
+        for value in (3, 4):
+            paid = comp.measure(trial, "e9", "continuous", np.uint8([1, 2, 1, value]), dict(groups, e9="e9"))
+            authority, numbers = account.ApplicationHistory(), Counter()
+            record(authority, first, result, "e7", numbers)
+            record(authority, trial, paid, "e9", numbers)
+            self.assertEqual(numbers["application_trial_reuse_checked"], 1)
+            self.assertEqual(numbers["application_trial_missing_at_dispatch"], 1)
+            self.assertEqual(numbers["application_trial_cold_missing"], 1)
+            self.assertEqual(numbers["application_trial_reuse_correct"], int(value == 4))
+            self.assertEqual(numbers["application_confirmed"], 0)
+            with self.assertRaises(ValueError):
+                record(account.ApplicationHistory(), trial, paid, "e9", Counter())
+
     def test_restrict_to_certified_inputs_without_rewriting_old_receipts(self):
         from copy import deepcopy
         from scripts import v22_experiment_readers as ext, v22_experiment_composition as comp

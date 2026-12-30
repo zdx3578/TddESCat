@@ -639,6 +639,69 @@ function failed_reader(button=arm)
 end
 
 function finite_consumers()
+    @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin
+        function setup(z=3)
+            d=D.begin!(D.History(),"e0",UInt8[8 8 8 0])
+            advance!(d,copy(d.frame),other)
+            for (a,b,c,v) in ((1,2,2,4),(2,1,1,3))
+                advance!(d,UInt8[a b c 0],other)
+                advance!(d,UInt8[a b c v],arm)
+            end
+            advance!(d,UInt8[1 1 z 0],other)
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            (;d,book,roots=Dict("e$i"=>"e$i" for i in 2:40),k=T.OnlineKnowledge())
+        end
+        # Two previously equivalent one-key descriptions disagree on
+        # whether this use is in their domain. Never choose by site ID.
+        diverged=setup(2)
+        ex=extra_paid!(diverged,arm,UInt8[1 1 2 4])
+        @test only(ex.order.recursive.rows).domains.guards[2].inputs==[1,3]
+        extra_paid!(diverged,other,UInt8[1 2 1 0])
+        blocked=only(extra_issue(diverged,arm).recursive.rows).application
+        @test isnothing(blocked.use) && only(blocked.probes).state=="diverged"
+        x=setup()
+        first=extra_paid!(x,arm,UInt8[1 1 3 4])
+        p=only(first.order.recursive.rows)
+        r=only(first.paid.recursive)
+        @test p.scope.values==[3,4] && r.scope.survivor==2
+        @test p.application.path=="split" && isnothing(p.application.use)
+        @test r.application.status=="unanswered"
+        key=X.application_key(p.problem,arm)
+        g=only(x.book.stats[key].grants)
+        @test g.experiment=="scope" && g.binding==p.binding
+        @test g.program.body.domain==[[1]] && g.program.body.values==[4]
+        @test g.program.input==[1]
+        extra_paid!(x,other,UInt8[1 2 1 0])
+        x=merge(x,(;book=restore(x.book)))
+        cold=only(extra_issue(x,arm;mode=:no_retention).recursive.rows).application
+        @test cold.path=="split" && isnothing(cold.use)
+        for (value,kind) in ((3,"refuted"),(4,"supported"))
+            y=(;d=deepcopy(x.d),book=restore(x.book),roots=copy(x.roots),k=T.OnlineKnowledge())
+            nxt=extra_paid!(y,arm,UInt8[1 2 1 value])
+            a=only(nxt.order.recursive.rows).application
+            @test a.values==[3,4] && isnothing(a.cold)
+            @test a.experiment=="scope" && a.use.value==4 && a.path=="reuse"
+            @test a.ancestors==[p.binding] && a.use.program==g.program
+            m=only(nxt.paid.recursive)
+            @test m.application.status=="unknown" && m.scope.separation=="separate"
+            item=y.book.stats[key]
+            if kind=="refuted"
+                @test item.retired==[p.binding] && isempty(item.grants)
+            else
+                @test only(item.grants).ancestors==[p.binding] && isempty(item.retired)
+            end
+        end
+        push!(x.k.dependencies.invalid,p.binding)
+        @test isnothing(only(extra_issue(x,arm).recursive.rows).application.use)
+        for reason in (:same,:missing,:withdraw)
+            z=setup()
+            reason==:same && (z.roots["e7"]="e2")
+            reason==:missing && delete!(z.roots,"e7")
+            extra_paid!(z,arm,UInt8[1 1 3 4];withdraw=reason==:withdraw)
+            @test !haskey(z.book.stats,key) || isempty(z.book.stats[key].grants)
+        end
+    end
     @testset "缺少通段来源时另证可见的子问题，旧票不转正" begin
         function prepared(idle=other)
             d=D.begin!(D.History(),"e0",UInt8[4 0])
