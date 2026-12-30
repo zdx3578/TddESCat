@@ -190,6 +190,8 @@ def paid_prefix(public, destination, launch, count):
     from scripts.v22_phase_contract import producer_contract, producer_projection, supervision
     from scripts.v22_prefix_review import boundary
     from scripts.v22_receipts import inspect
+    from scripts.v22_step_recheck import game_reading
+    from scripts.v22_step_sources import paid_reading
 
     pin = supervision(public)
     reg = producer_contract(pin, launch["commit"])
@@ -199,7 +201,7 @@ def paid_prefix(public, destination, launch, count):
     game = public.parent.parent.name if public.parent.name == "transport-retry" else public.parent.name
     observer = LiveHealth(public, None, game, windows.WIDTH, verify=True)
     followups = windows.Followups(observer.monitor.game, launch)
-    details = []
+    details, independent = [], []
 
     class RawSteps:
         def check(self, event, decision, check, prior, data, ledger):
@@ -208,6 +210,7 @@ def paid_prefix(public, destination, launch, count):
                 detail = followups.read(ledger.rows[-1], sample)
                 require(detail["event"] == event["event_id"] and detail["response"] == event["response_blob"]
                         and detail["chain"] == observer.chain, "detached diagnostic")
+                independent.append(paid_reading(event, decision, check, prior, data, ledger.rows[-1], sample))
                 details.append(detail)
 
     summary = inspect(public, destination, partial=True, require_projections=True, require_native=True,
@@ -226,6 +229,7 @@ def paid_prefix(public, destination, launch, count):
         panel.update(open_signals=last["open_signals"], open_bindings=last["open_bindings"])
     return dict(status="partial", formal_acceptance=False, count=count, chain=live["chain"], clocks=clocks,
                 windows=panels, observations=details, activity=readings, coverage="decisions_and_step_diagnoses",
+                step_recheck=game_reading(game, independent),
                 predictions=windows.prediction_contrasts(rows, summary), receipt_evidence=summary["receipt_evidence"])
 
 

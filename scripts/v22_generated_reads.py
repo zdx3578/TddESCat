@@ -687,6 +687,7 @@ class GeneratedReadAudit:
     def __init__(self, *, strict_regions=True, strict_projection=True, strict_availability=True):
         require(type(strict_availability) is bool, "invalid phase availability contract")
         self.strict_availability = strict_availability
+        self.semantics = None
         require(type(strict_projection) is bool, "invalid phase projection contract")
         self.strict_projection = strict_projection
         require(type(strict_regions) is bool, "invalid ordered reading contract")
@@ -745,6 +746,8 @@ class GeneratedReadAudit:
         return examples
 
     def reset(self):
+        if self.semantics is not None:
+            self.semantics.reset()
         self.samples.clear()
         self.predictions = None
         self.waiting.clear()
@@ -753,6 +756,9 @@ class GeneratedReadAudit:
 
     def verify(self, event, decision, check, prior, data, boundary, *, retired=()):
         self.predictions = None
+        obligations = None
+        if self.semantics is not None:
+            obligations = self.semantics.check(event, decision, check, prior, data, boundary, retired=retired)
         before, ref = event["before_ref"], event["event_id"]
         require(ref not in self.seen and ref != before, "duplicate discovery receipt")
         self.seen.add(ref)
@@ -898,6 +904,8 @@ class GeneratedReadAudit:
         report = dict(event=ref, before=before, seal=issue["seal"], status=result["status"], counts=dict(counts),
                       changes=changes, feedback=feedback, impacts=impacts, window_loss=phase_evidence,
                       registered=len(self.registered), examples=self.examples(prefix, issue, result), orders=orders)
+        if obligations is not None:
+            report["semantics"] = obligations
         if region is not None:
             report["region"] = dict(issue=region, settlement=outcome)
         if read is not None:

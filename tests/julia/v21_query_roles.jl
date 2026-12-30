@@ -1,5 +1,31 @@
 using Test, TddESCat
 
+@testset "数值状态对齐同一批次的独立读数，修订与扩展字段保留原文" begin
+    T=TddESCat
+    library=T.query_role_library()
+    a=(slots=Dict("a"=>1,"b"=>2),features=Dict("frame"=>4,"action"=>2))
+    b=(slots=Dict("b"=>2,"a"=>1),features=Dict("action"=>2,"frame"=>4))
+    first_key=T.query_state_id!(library,a)
+    @test first_key==T.query_state_id!(library,b)==T.response_digest(a)
+    @test length(library.observations)==length(library.states)==1
+    a.features["action"]=3
+    second_key=T.query_state_id!(library,a)
+    @test first_key!=second_key==T.response_digest(a)
+    a.slots["b"]=5
+    third_key=T.query_state_id!(library,a)
+    @test third_key==T.response_digest(a) && third_key ∉ (first_key,second_key)
+    @test T.query_state_id!(library,b)==first_key
+    @test library.states[first_key]==T.parse_json(T.JSON.json(b))
+    legacy=(;b.features,b.slots)
+    @test T.query_state_id!(library,legacy)==first_key
+    extended=(;b...,extra=true)
+    @test T.query_state_id!(library,extended)==T.response_digest(extended)!=first_key
+    @test length(library.observations)==3 && length(library.states)==4
+    @test length(library.state_ids)==2
+    @test !hasproperty(T.frozen_query_roles(library),:observations)
+    @test isempty(T.query_role_library().observations)
+end
+
 @testset "受阻数值语言在同次提议内共享，异源和撤回隔离" begin
     T=TddESCat
     frame=zeros(UInt8,4,5)

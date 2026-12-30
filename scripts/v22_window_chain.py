@@ -234,7 +234,12 @@ def latency_windows(raw, windows, audit, *, missing=()):
 
 def actions(public, attempt, health, launch, trace, rows, raw, windows):
     """One sequential read of the diagnostics, retaining cross-window and per-action histories."""
+    from scripts.v22_step_recheck import game_reading
+    from scripts.v22_step_sources import original_records, paid_reading
+
     history = Followups(attempt["game"], launch)
+    original = original_records(public, attempt["game"])
+    independent = []
     events = []
     segment = 0
     for event in health["evidence"]["events"]:
@@ -252,6 +257,10 @@ def actions(public, attempt, health, launch, trace, rows, raw, windows):
             row, step, stamp = rows[i], events[i], raw["rows"][i]
             _, sample = read(live.root_for(public), f"step-{i+1:06d}.json")
             checked = history.read(row, sample)
+            command = next(original, None)
+            require(command is not None, "unbound diagnostic without original confirmation")
+            independent.append(paid_reading(*command, row, sample))
+            del command
             require(all(checked[k] == step[k] for k in ("step", "event", "command", "before", "action", "response"))
                     and all(checked[k] == stamp[k] for k in ("step", "event", "action", "chain")),
                     "step evidence, health and latency disagree")
@@ -267,12 +276,14 @@ def actions(public, attempt, health, launch, trace, rows, raw, windows):
                       by_action_feedback=Counter(x["state"] for x in signals if "/" in x["metric"]),
                       native_requests=requests, open_signals=dict(history.pending),
                       open_bindings=len(history.bindings), censored=sum(len(d["censored"]) for d in data[first-1:last]))
-    require(len(events) == len(rows) == len(data) == len(raw["rows"]), "different number of paid steps")
+    require(next(original, None) is None and len(events) == len(rows) == len(data) == len(raw["rows"]),
+            "different number of paid steps")
     trailing = dict(history.pending) if segment > history.segment else {}
     if segment > history.segment:
         history.clear()
     live_tasks = history.close(health)
     return dict(steps=data, windows=windows, live_tasks=live_tasks, chain=history.chain,
+                step_recheck=game_reading(attempt["game"], independent),
                 censored_on_final_reset=trailing, open_signals=history.pending,
                 open_bindings=list(history.bindings.values()))
 
@@ -494,6 +505,7 @@ def review_game(root, attempt, launch, health, summary):
 def public_windows(root, build, papers, output):
     """Read only sealed public attempts, with a fresh independent check of all original paid steps."""
     from scripts.v22_collection_io import read_health
+    from scripts.v22_step_recheck import aggregate
 
     _, manifest = read(root, "manifest.json")
     _, status = read(root, "status.json")
@@ -501,7 +513,7 @@ def public_windows(root, build, papers, output):
     records = lifecycle.review(root/"checks", root/"captures", papers, build=build, challenge=True)
     blind = check_blind(records["blind"])
     files, games, predictions = {}, {}, {}
-    samples, responses = [], []
+    samples, responses, independent = [], [], []
     counts = Counter()
     saved = kind+"-lifecycle.json"
     files[saved] = write(output, saved, records)
@@ -513,6 +525,7 @@ def public_windows(root, build, papers, output):
         del health
         samples.extend(paid)
         responses.extend(first)
+        independent.extend(detail["step_recheck"]["steps"])
         games[game] = detail["timing"]
         predictions[game] = detail["predictions"]
         times, closed = detail["clocks"], detail["closure"]
@@ -529,13 +542,14 @@ def public_windows(root, build, papers, output):
             "changed measured batch latency")
     _, batch = read(root, "checks/health.json", summary["step_health"])
     tasks = task_readings(batch["capabilities"]["groups"])
-    require(len(games) == 25 and counts["selected"] == summary["selected"] == len(samples) and
+    require(len(games) == 25 and counts["selected"] == summary["selected"] == len(samples) == len(independent) and
             counts["measured_ns"] == records["counts"]["observed"]["elapsed_ns"] and
             all(counts[k] == summary["reflection"]["counts"][k]
                 for k in ("windows", "tails", "active_unread", "missing_windows")),
             "different public populations or costs")
     return dict(artifacts=files, selected=summary["selected"], charged=summary["actual"], counts=counts,
                 original_timing=summary["review_latency"], latency=actual["totals"], blind=blind, health=tasks,
+                step_recheck=aggregate(independent),
                 predictions=cohort(predictions), earlier_charges=summary["actual"]-summary["selected"],
                 net_savings_ns=None, causal_gain=None)
 

@@ -1977,7 +1977,47 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
     return state
 end
 
+# The ordinary observation contains two maps of exact integer readings.
+# Equal complete states have the same incoming quantity. Only a quantity
+# with different outgoing values can witness an indistinguishable pair.
+const NumericObservationState=NamedTuple{(:slots,:features),Tuple{Dict{String,Int},Dict{String,Int}}}
+
 function numeric_obligations(f)
+    initial=Dict{Int,Int}()
+    conflicts=Set{Int}()
+    missing=String[]
+    for event in f.order
+        row=f.rows[event]
+        x,y=row.before,row.after
+        if isnothing(x) || isnothing(y)
+            push!(missing,event)
+        elseif x isa Int && y isa Int && row.state isa NumericObservationState
+            get!(initial,x,y)==y || push!(conflicts,x)
+        else
+            # Historical or extended state representations can have the
+            # same canonical bytes as an ordinary row. Compare all of them
+            # together, preserving the original validation of their values.
+            return canonical_numeric_obligations(f)
+        end
+    end
+    indistinguishable=Vector{String}[]
+    isempty(conflicts) && return (;indistinguishable,missing)
+    # Both maps participate in exact key equality independent of insertion
+    # order. The index is discarded before any observation can be corrected.
+    groups=Dict{Tuple{Int,NumericObservationState},Vector{String}}()
+    for event in f.order
+        row=f.rows[event]
+        (isnothing(row.before) || isnothing(row.after) || row.before ∉ conflicts) && continue
+        push!(get!(Vector{String},groups,(row.before,row.state)),event)
+    end
+    for events in values(groups)
+        allequal(f.rows[event].after for event in events) || push!(indistinguishable,sort!(events))
+    end
+    sort!(indistinguishable;by=first)
+    return (;indistinguishable,missing)
+end
+
+function canonical_numeric_obligations(f)
     outcomes=Dict{String,Dict{Int,Vector{String}}}()
     missing=String[]
     for event in f.order

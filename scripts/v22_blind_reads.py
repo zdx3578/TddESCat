@@ -352,7 +352,7 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def trajectories(directory, *, preview=False, guards=None, recurrences=None):
+def trajectories(directory, *, preview=False, guards=None, recurrences=None, observations=None):
     """Freeze each source identity before opening any descriptive reference."""
     files = []
     seen = set()
@@ -425,6 +425,8 @@ def trajectories(directory, *, preview=False, guards=None, recurrences=None):
             guards.attach(ledger, totals, hashes[1], rows)
         if recurrences is not None:
             recurrences.attach(ledger, game, rows)
+        if observations is not None:
+            observations.attach(ledger, totals, rows)
         require(hashes == [digest(path), digest(summary)] and
                 checksums == {name: digest(p) for name, p in auxiliary.items()},
                 "audit source changed while scanning")
@@ -508,7 +510,11 @@ def report(ledger, reference, layers, modes):
 
 def review(directory, reference, layers, *, preview=False, guards=None, guard_sha256=None,
            signals=None, signal_sha256=None, later=None, later_sha256=None,
-           recurrences=None, recurrence_sha256=None):
+           recurrences=None, recurrence_sha256=None, observations=None, observation_sha256=None):
+    require((observations is None) == (observation_sha256 is None), "missing sealed observation study")
+    if observations is not None:
+        from scripts.v22_observation_blind import SealedObservations
+        observations = SealedObservations(observations, observation_sha256)
     require((guards is None) == (guard_sha256 is None), "guard receipt directory and frozen digest required together")
     require((signals is None) == (signal_sha256 is None) and (guards is not None or signals is None) and
             (signals is not None or later is later_sha256 is None), "missing original erasures or signal evidence")
@@ -523,16 +529,20 @@ def review(directory, reference, layers, *, preview=False, guards=None, guard_sh
     if recurrences is not None:
         from scripts.v22_recurrence_blind import SealedRecurrences
         recurrences = SealedRecurrences(recurrences, recurrence_sha256, guards)
-    ledger, files = trajectories(directory, preview=preview, guards=guards, recurrences=recurrences)
-    observations = guards.finish() if guards is not None else None
+    ledger, files = trajectories(directory, preview=preview, guards=guards, recurrences=recurrences,
+                                 observations=observations)
+    followups = observations.finish() if observations is not None else None
+    guard_rows = guards.finish() if guards is not None else None
     bindings = recurrences.finish() if recurrences is not None else None
     # Load the human checklist only after all measured traces have been reduced.
     source = {str(p): digest(p) for p in (reference, layers)}
     table = parse_table(reference.read_text(encoding="utf-8"))
     levels, schemes = parse_layers(layers.read_text(encoding="utf-8"))
     result = report(ledger, table, levels, schemes)
-    if observations is not None:
-        result["guard_observations"] = observations
+    if followups is not None:
+        result["observation_trials"] = followups
+    if guard_rows is not None:
+        result["guard_observations"] = guard_rows
     if bindings is not None:
         result["member_observations"] = bindings
     require(all(v == digest(Path(p)) for p, v in source.items()), "reference changed while scanning")
@@ -556,12 +566,15 @@ if __name__ == "__main__":
     parser.add_argument("--later-sha256", help="已封存的下一次调用材料 SHA-256")
     parser.add_argument("--recurrences", type=Path, help="原成员首次跨情境签发和缺帧复访")
     parser.add_argument("--recurrence-sha256", help="核对原签发后封存的成员复访汇总 SHA-256")
+    parser.add_argument("--observations", type=Path, help="缺帧复读的签发、结算与单通知撤回汇总")
+    parser.add_argument("--observation-sha256", help="独立复核后外部签封的复读汇总 SHA-256")
     args = parser.parse_args()
     output = review(args.directory.resolve(strict=True), args.reference.resolve(strict=True),
                     args.layers.resolve(strict=True), preview=args.preview, guards=args.guards,
                     guard_sha256=args.guard_sha256, signals=args.signals, signal_sha256=args.signal_sha256,
                     later=args.later, later_sha256=args.later_sha256,
-                    recurrences=args.recurrences, recurrence_sha256=args.recurrence_sha256)
+                    recurrences=args.recurrences, recurrence_sha256=args.recurrence_sha256,
+                    observations=args.observations, observation_sha256=args.observation_sha256)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(output, handle, ensure_ascii=False, indent=2, sort_keys=True)
     print(json.dumps(dict(**output["counts"], unresolved=output["unresolved"]["counts"]), ensure_ascii=False))
