@@ -5,6 +5,23 @@ const T=TddESCat
 const N=T.NativeActionCategory
 raw(x)=T.parse_json(T.JSON.json(x))
 
+@testset "实收超域与缺失分开，空联合单元不签发基线概率" begin
+    targets=raw([(;domain=["a","b","c"]),(;domain=[1,2]),(;domain=[0,1,2])])
+    baseline=raw(collect(1:18)./171)
+    @test eltype(baseline)==Any
+    full=[(x,y,z) for x in ("a","b","c") for y in (1,2) for z in 0:2]
+    for x in ("a","b","c","d",nothing), y in (0,1,2,nothing), z in (0,1,2,3,nothing)
+        actual=Any[x,y,z]
+        expected=findall(row->all(isnothing(v) || a==v for (a,v) in zip(row,actual)),full)
+        cells=T.circuit_receipt_indices(targets,actual)
+        @test cells==expected
+        mass=T.circuit_baseline_mass(baseline,cells)
+        @test mass==(isempty(expected) ? 0.0 : sum(baseline[expected]))
+    end
+    @test_throws DimensionMismatch T.circuit_receipt_indices(targets,Any[1])
+    @test T.circuit_receipt_indices(raw([(;domain=[1,1,2])]),Any[1])==[1,2]
+end
+
 function observe!(agenda,id,action,label;before="before-"*id)
     effects=T.PublicEffects(id,before,action,0,1,T.LocalEffect[],T.Pixel[],
         String[],Dict{String,Any}(),true,0,T.MeterBinding[],String[])

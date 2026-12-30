@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from scripts.v14_public_prefix import public_blob, read_public_file
-from scripts.v22_timing import DESIGN_FIELDS, design_cost
+from scripts.v22_timing import DESIGN_FIELDS, MASS_FIELDS, design_cost
 from tddesc_tools.execution_pressure import settlement_interval, settlement_profile
 
 
@@ -40,7 +40,7 @@ def checkpoint_timings(public, rows, head):
 # Independent of the online recorder. Counts of designs, draws and masses
 # describe work, never durations. Refuse new fields until they are classified.
 TIMING_FIELDS = frozenset(("lock", "encode", "write", "wait_read", "decode", "validate", "caller_ns", "service_ns"))
-BRIDGE_FIELDS = TIMING_FIELDS | DESIGN_FIELDS | {"first_id", "last_id", "calls", "service_reports"}
+BRIDGE_FIELDS = TIMING_FIELDS | DESIGN_FIELDS | MASS_FIELDS | {"first_id", "last_id", "calls", "service_reports"}
 
 
 def bridge_times(counts):

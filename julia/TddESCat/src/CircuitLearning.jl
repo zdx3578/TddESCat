@@ -3526,6 +3526,37 @@ function circuit_confidence_comparison(references,active,bayesian;extended=true)
     return (;uniform=corrected(references["uniform"]),reset=corrected(references["reset"]))
 end
 
+# Linear indices of exactly the compatible cells in the frozen joint law.
+# A missing outcome leaves a free coordinate. A measured value outside the
+# domain has no compatible cell, even if other coordinates are still unknown.
+function circuit_receipt_indices(targets,actual)
+    length(targets)==length(actual) || throw(DimensionMismatch("Unaligned forecast receipt"))
+    slots=Vector{Vector{Int}}()
+    for (t,v) in zip(targets,actual)
+        values=t["domain"]
+        admissible=isnothing(v) ? collect(eachindex(values)) : findall(==(v),values)
+        isempty(admissible) && return Int[]
+        push!(slots,admissible)
+    end
+    matches=Int[1]
+    for (t,positions) in zip(targets,slots)
+        width=length(t["domain"])
+        if isone(length(positions))
+            pos=only(positions)
+            for i in eachindex(matches)
+                matches[i]=(matches[i]-1)*width+pos
+            end
+        else
+            matches=Int[(i-1)*width+j for i in matches for j in positions]
+        end
+    end
+    matches
+end
+
+# JSON arrays are decoded as Vector{Any}. sum on an empty slice has no
+# additive identity there. Preserve the original summation for non-empty slices.
+circuit_baseline_mass(probabilities,matches)=isempty(matches) ? 0.0 : sum(probabilities[matches])
+
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing,
                                     control=nothing,control_readable=true,experiment_sources=(),change_process=nothing,
                                     response_gate=nothing)
@@ -3590,17 +3621,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     parameter_conditioning = get(p,"receipt_parameter_conditioning",false) === true
     encoded = !outside && (partial || parameter_conditioning) ? [isnothing(value) ? nothing : findfirst(==(value),t["domain"])-1
         for (value,t) in zip(actual,p["targets"])] : nothing
-    sizes = [length(t["domain"]) for t in p["targets"]]
-    matches = Int[]
-    for k in 0:prod(sizes)-1
-        at = k
-        match = true
-        for j in reverse(eachindex(sizes))
-            at,index = divrem(at,sizes[j])
-            match &= isnothing(actual[j]) || p["targets"][j]["domain"][index+1]==actual[j]
-        end
-        match && push!(matches,k+1)
-    end
+    matches = outside ? Int[] : circuit_receipt_indices(p["targets"],actual)
     outcomes = NamedTuple[]
     for m in p["members"]
         f=m["forecast"]
@@ -3650,7 +3671,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     mixture=closed ? circuit_logsumexp(scores) : nothing
     mass_status = !closed ? "unresolved" : isempty(scores) ? "structural_zero" :
         iszero(exp(mixture)) ? "numeric_underflow" : "supported"
-    baseline_probability=sum(p["baseline"][matches])
+    baseline_probability=circuit_baseline_mass(p["baseline"],matches)
     accuracy=if closed && length(matches)==1
         full=[sum(m["weight"]*m["forecast"]["probabilities"][k] for (m,_) in active) for k in eachindex(p["baseline"])]
         correct=only(matches)

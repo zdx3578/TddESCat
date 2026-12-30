@@ -23,6 +23,30 @@ class ExecutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 observed(calls=2, **invalid)
 
+    def test_query_mass_counters_are_work_not_timing(self):
+        from scripts.v19_reflection_audit import checked_bridge_profile
+        from tddesc_tools.execution_pressure import bridge_group, bridge_profile
+
+        a = dict(generation="g", command="1", before="a", monotonic_ns=9, sequence=1,
+                 previous_ns=None, counters={}, calls=[], stage="startup")
+        counts = dict(calls=1, service_reports=1, service_ns=1,
+                      mass_reports=1, mass_calls=4, mass_blocks=2, mass_values=18, mass_padding=240)
+        call = dict(worker="w", operation="query_circuit", status="completed", counts=counts)
+        b = dict(a, sequence=2, monotonic_ns=11, previous_ns=2, calls=[call], stage="closed")
+        row = execution_intervals([a, b], {"1": "a"})
+        self.assertEqual(row["circuit_work"]["mass_values"], 18)
+        self.assertEqual(row["bridge"][0]["measurements"], {"service_ns": 1, "calls": 1, "service_reports": 1})
+        profile = dict(bridge_timing=bridge_profile([bridge_group(a, call)]))
+        checked_bridge_profile(profile, 2, [(a, call)])
+        for bad in (dict(call, operation="sample_circuit"), dict(call, counts=dict(counts, mass_padding=239)),
+                    dict(call, counts=dict(counts, mass_reports=2)), dict(call, counts=dict(counts, extra=1)),
+                    dict(call, counts={k: v for k, v in counts.items() if k != "mass_calls"})):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    execution_intervals([a, dict(b, calls=[bad])], {"1": "a"})
+                with self.assertRaises(ValueError):
+                    checked_bridge_profile(profile, 2, [(a, bad)])
+
     def test_cutoff_belongs_to_previous_interval(self):
         a = dict(generation="g", command="1", before="a", monotonic_ns=9, sequence=1,
                  previous_ns=None, counters={}, calls=[], stage="startup")
