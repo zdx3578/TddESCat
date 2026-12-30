@@ -19,6 +19,10 @@ policy_representative!(prior::Dict{Tuple,Int},values,chosen,j)=
 # field names and symbols. role_wire already performs exactly those steps.
 # Keep the existing reader for custom encodings, floats and other atom types.
 projection_wire_safe(::Union{Nothing,Bool,Int,UInt8,Symbol})=true
+# Small exact counts may be held in BigInt fields. JSON lowers these to Int,
+# whose signed decimal compute wire is identical. Keep large counts on the
+# original path, including the parser's choice of numeric representation.
+projection_wire_safe(n::BigInt)=typemin(Int)<=n<=typemax(Int)
 projection_wire_safe(s::String)=isvalid(s)
 projection_wire_safe(v::Union{Tuple,NamedTuple,Vector,BitVector})=all(projection_wire_safe,v)
 projection_wire_safe(v::Dict{String})=all(isvalid,keys(v)) && all(projection_wire_safe,values(v))

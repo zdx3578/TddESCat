@@ -26,6 +26,24 @@ using Test,TddESCat,Random
     for value in (3.25,[missing],Dict(1=>"numeric name"),big(2)^80)
         @test !T.projection_wire_safe(value)
     end
+    for n in (typemin(Int),typemax(Int),0,1,-1,2^54+1,-(2^57+3),rand(rng,Int,24)...)
+        counts=BigInt[n,1]
+        value=(;events=[(;counts,query=:evidence)],gate=Dict("minimum"=>big(n)))
+        @test T.projection_wire_safe(value)
+        expected=IOBuffer()
+        T.compute_wire(expected,T.parse_json(T.JSON.json(value)))
+        direct=IOBuffer()
+        T.role_wire(direct,value)
+        @test take!(expected)==take!(direct)
+        original=T.projection_digest(value)
+        @test original==T.response_digest(value)
+        counts[2]+=1
+        @test original!=T.projection_digest(value)==T.response_digest(value)
+    end
+    for n in (big(typemin(Int))-1,big(typemax(Int))+1)
+        @test !T.projection_wire_safe((;counts=[n]))
+        @test T.projection_digest((;counts=[n]))==T.response_digest((;counts=[n]))
+    end
 end
 
 @testset "原位置和删列键均复核完整答案，拒绝篡改与过期见证" begin
