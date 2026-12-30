@@ -516,6 +516,35 @@ end
     end
 end
 
+function test_plain_dependency()
+    title=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:result)
+    part=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:part)
+    for typed in (false,true)
+        book=T.ComputeCapabilities()
+        T.register_capability!(book,:mid,:middle,(:new,),identity,isequal;meaning=typed ? part : nothing)
+        T.register_capability!(book,:compose,:goal,(:middle,),identity,isequal;meaning=title)
+        solve(args;added=nothing,requirements=())=T.advance_search!(book,snap(),
+            T.SearchBinding("e1",book,title,args;added,requirements))
+        @test solve((;)).status===:waiting
+        back=solve((;new=2))
+        forward=solve((;new=2);added=:new)
+        @test back.status===:ready
+        @test forward.status===:ready && forward.value==back.value==2
+        @test solve((;new=2);added=:new,requirements=(:middle=>part,)).status===(typed ? :ready : :waiting)
+        @test T.advance_search!(book,snap(),T.SearchBinding("e1",book,part,(;new=2);added=:new)).status===
+            (typed ? :ready : :waiting)
+        T.withdraw_capability!(book,:mid,1)
+        @test solve((;new=2);added=:new).status===:waiting
+    end
+end
+
+@testset "未作终端承诺的中间算子仍可按原契约正向接线" begin
+    test_plain_dependency()
+    N.with_backend(N.contract()) do
+        test_plain_dependency()
+    end
+end
+
 @testset "非专用消费者只能按契约调用有根复合" begin
     purpose=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:cardinality)
     alien=T.CapabilityMeaning(:map,:distance,:finite,:all,:reject,:check,:cardinality)

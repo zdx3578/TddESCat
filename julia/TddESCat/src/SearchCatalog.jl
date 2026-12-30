@@ -105,9 +105,12 @@ function search_indexes(book)
     outputs=Dict{CapabilityMeaning,Vector{Symbol}}()
     users=Dict{Symbol,Vector{ComputeCapability}}()
     for cs in values(book.producers), c in cs
-        isnothing(c.meaning) && continue
-        ports=get!(Vector{Symbol},outputs,c.meaning)
-        c.output in ports || push!(ports,c.output)
+        # A helper without a result contract may still produce an internal
+        # input. Only typed results are discoverable as terminal answers.
+        if !isnothing(c.meaning)
+            ports=get!(Vector{Symbol},outputs,c.meaning)
+            c.output in ports || push!(ports,c.output)
+        end
         for input in c.inputs
             push!(get!(Vector{ComputeCapability},users,input),c)
         end
