@@ -55,13 +55,20 @@ function complete_arrivals!(d,g,kept,origins,fits,budget)
     wanted=Dict((f.prior,f.value)=>Dict{Int,Vector{Int}}() for f in fits if arrival_gap(f))
     isempty(wanted) && return true
     retained=BitSet(kept)
-    for i in retained
-        s=d.samples[i]
-        budget[]-=length(s.writes)+1
-        budget[]<0 && return false
-        for (k,w) in s.writes
-            fibre=get(wanted,D.ends(w),nothing)
-            isnothing(fibre) || push!(get!(Vector{Int},fibre,i),k)
+    if isnothing(g.history)
+        for i in retained
+            s=d.samples[i]
+            budget[]-=length(s.writes)+1
+            budget[]<0 && return false
+            for (k,w) in s.writes
+                fibre=get(wanted,D.ends(w),nothing)
+                isnothing(fibre) || push!(get!(Vector{Int},fibre,i),k)
+            end
+        end
+    else
+        # These entries were built from this deletion's retained rows.
+        for pair in keys(wanted)
+            wanted[pair]=g.history[pair]
         end
     end
     for (slot,f) in pairs(fits)

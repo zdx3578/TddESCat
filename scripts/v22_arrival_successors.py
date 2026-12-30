@@ -8,7 +8,7 @@ def shape(points, width):
     return [[(k-1) % width - x0, (k-1)//width - y0] for k in points]
 
 
-def extend(prefix, fits, exact, retained, groups, left, shift):
+def extend(prefix, fits, exact, retained, groups, left, shift, *, history=None):
     # Independently compare every occurrence to the first translated image.
     needed = {(r["prior"], r["value"]): {} for r in fits
               if r["status"] in ("missing", "ambiguous", "conflict", "conditional_ambiguity")}
@@ -16,15 +16,19 @@ def extend(prefix, fits, exact, retained, groups, left, shift):
         return True
     width, n = prefix.width, len(prefix.samples)
     kept = set(retained)
-    for i in sorted(kept):
-        s = prefix.samples[i]
-        left[0] -= 1 + len(s.edits)
-        if left[0] < 0:
-            return False
-        for k in sorted(s.edits):
-            pair = (int(s.prior[k-1]), int(s.windows[-1][k-1]))
-            if pair in needed:
-                needed[pair].setdefault(i+1, []).append(k)
+    if history is not None:
+        for pair in needed:
+            needed[pair] = history[pair]
+    else:
+        for i in sorted(kept):
+            s = prefix.samples[i]
+            left[0] -= 1 + len(s.edits)
+            if left[0] < 0:
+                return False
+            for k in sorted(s.edits):
+                pair = (int(s.prior[k-1]), int(s.windows[-1][k-1]))
+                if pair in needed:
+                    needed[pair].setdefault(i+1, []).append(k)
     for fit in fits:
         rows = needed.get((fit["prior"], fit["value"]))
         if rows is None:

@@ -63,7 +63,7 @@ def conditional_counts(issue, j, p, r, law, out):
     if successor:
         hits = ctx["hits"]
         gate = law["program"]["condition"]
-        require(issue["version"] == 3 and hits and ctx["period"] > 0 and
+        require(issue["version"] in (3, 4) and hits and ctx["period"] > 0 and
                 hits == list(range(hits[0], len(issue["origins"])+1, ctx["period"])) and
                 len(issue["origins"])+1-hits[-1] == ctx["period"] and gate["eligible"] and
                 gate["value"] == 1 and gate["deletions"][0], "unproved arrival schedule")
@@ -116,7 +116,7 @@ def counts(q):
             out["placement_forecast_"+projection["state"]] += 1
             out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] in (1, 2, 3) and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
     for label, value in issue["cost"].items():

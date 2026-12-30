@@ -92,9 +92,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3), "unknown incidence version")
+    require(version in (1, 2, 3, 4), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3, groups=origins)
-    solution = images.solve(prefix, command, range(len(h)), left, **flags)
+    solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
         return stop("incomplete")
     fits = solution["fits"]
@@ -153,7 +153,9 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
                         final=[final.get(t, prior) for t in sites] if signed else None)
             rows.append(dict(**body, binding=digest([seal, body])))
     result = dict(state="checked", origins=origins, spent=images.LIMIT-left[0], rows=rows,
-                  programs=programs, obstacles=obstacles, **images.remove_origins(prefix, command, origins, rows, **flags))
+                  programs=programs, obstacles=obstacles,
+                  **images.remove_origins(prefix, command, origins, rows, focused=version >= 4,
+                                          basis=solution.get("basis"), **flags))
     if version >= 2:
         result["consumer"] = images.conditions.forecast_edits(sources[-1], command, signed, rows)
     return result

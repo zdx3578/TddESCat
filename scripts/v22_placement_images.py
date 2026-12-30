@@ -14,36 +14,64 @@ def shift(k, dx, dy, width, size):
     return target if 0 <= x < width and 0 < target <= size else None
 
 
-def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None):
+def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None,
+          focus=None, basis=None, publish=False):
     selected, active = [], set()
     pairs = defaultdict(list)
+    history = defaultdict(lambda: defaultdict(list)) if ordered and repair and focus is not None else None
     for i in kept:
         s = prefix.samples[i]
         budget[0] -= 1 + len(s.edits)
         if budget[0] < 0:
             return None
         active.update(s.edits)
-        if list(s.command) == command:
+        exact = list(s.command) == command
+        if exact:
             selected.append(i)
-            for k in sorted(s.edits):
-                a, b = int(s.prior[k-1]), int(s.windows[-1][k-1])
-                require(a != b, "empty public transition")
+        if not exact and history is None:
+            continue
+        for k in sorted(s.edits):
+            a, b = int(s.prior[k-1]), int(s.windows[-1][k-1])
+            require(a != b, "empty public transition")
+            if focus is not None and a not in focus:
+                continue
+            if exact:
                 pairs[a, b].append((i, k))
-    budget[0] -= (len(selected)+1)*len(active)
-    if budget[0] < 0:
-        return None
+            if history is not None:
+                history[a, b][i+1].append(k)
     width = prefix.width
     size = len(prefix.current)
     inputs = {i: prefix.samples[i].prior for i in selected}
     inputs[None] = prefix.current
-    sites = sorted(active)
     index = defaultdict(list)
     colours = {v for _, v in pairs}
-    for i, ink in inputs.items():
-        for k in sites:
-            v = int(ink[k-1])
-            if v in colours:
-                index[i, v].append(k)
+    if basis is not None:
+        # The retained active set is a subset. A full row can be
+        # reused verbatim only if no position disappeared.
+        count, raw = basis
+        if len(active) == count:
+            index = raw
+        else:
+            for i in inputs:
+                for b in colours:
+                    points = raw.get((i, b), ())
+                    budget[0] -= len(points)
+                    if budget[0] < 0:
+                        return None
+                    index[i, b] = [k for k in points if k in active]
+        budget[0] -= len(inputs)*len(colours)
+        if budget[0] < 0:
+            return None
+    else:
+        budget[0] -= len(inputs)*len(active)
+        if budget[0] < 0:
+            return None
+        sites = sorted(active)
+        for i, ink in inputs.items():
+            for k in sites:
+                v = int(ink[k-1])
+                if v in colours:
+                    index[i, v].append(k)
     fits = []
     for (a, b), changed in sorted(pairs.items()):
         first, k = min(changed, key=lambda p: len(index[p[0], b]))
@@ -59,25 +87,65 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
                 return None
             candidates = [(u, v) for u, v in candidates
                           if (j := shift(target, -u, -v, width, size)) in active and inputs[i][j-1] == b]
-        # Check actual index sets, independently of the producer's
-        # inclusion test and count of unmatched predictions.
-        valid = []
-        for u, v in candidates:
-            found = set()
-            for i in selected:
-                budget[0] -= len(index[i, b])
-                if budget[0] < 0:
-                    return None
-                for j in index[i, b]:
-                    k = shift(j, u, v, width, size)
-                    if k and inputs[i][k-1] == a:
-                        found.add((i, k))
-                if len(found) > len(changed):
-                    break
-            if found == set(changed):
-                valid.append((u, v))
-                if len(valid) == 2:
-                    break
+        if focus is not None:
+            # Once the image contains all observed arrivals, a further hit
+            # on a positive row refutes even the all-or-nothing guard.
+            valid, viable = [], []
+            expected = set(changed)
+            live = sorted({i for i, _ in changed})
+            silent = sorted(set(selected).difference(live))
+            for u, v in candidates:
+                extra = False
+                for i in live:
+                    for j in index[i, b]:
+                        budget[0] -= 1
+                        if budget[0] < 0:
+                            return None
+                        k = shift(j, u, v, width, size)
+                        if k and inputs[i][k-1] == a and (i, k) not in expected:
+                            extra = True
+                            break
+                    if extra:
+                        break
+                if extra:
+                    continue
+                viable.append((u, v))
+                for i in silent:
+                    for j in index[i, b]:
+                        budget[0] -= 1
+                        if budget[0] < 0:
+                            return None
+                        k = shift(j, u, v, width, size)
+                        if k and inputs[i][k-1] == a:
+                            extra = True
+                            break
+                    if extra:
+                        break
+                if not extra:
+                    valid.append((u, v))
+                    if len(valid) == 2:
+                        break
+        else:
+            viable = candidates
+            # Check actual index sets, independently of the producer's
+            # inclusion test and count of unmatched predictions.
+            valid = []
+            for u, v in candidates:
+                found = set()
+                for i in selected:
+                    budget[0] -= len(index[i, b])
+                    if budget[0] < 0:
+                        return None
+                    for j in index[i, b]:
+                        k = shift(j, u, v, width, size)
+                        if k and inputs[i][k-1] == a:
+                            found.add((i, k))
+                    if len(found) > len(changed):
+                        break
+                if found == set(changed):
+                    valid.append((u, v))
+                    if len(valid) == 2:
+                        break
         targets = []
         offset = ctx = None
         status = "ambiguous" if valid else "conflict" if candidates else "missing"
@@ -87,7 +155,7 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
 
         if contextual and repair and not valid:
             recovered = []
-            for delta in candidates:
+            for delta in viable:
                 alternative = inspect(delta)
                 if alternative is None:
                     return None
@@ -122,9 +190,12 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True, order
         if contextual:
             row["context"] = ctx
         fits.append(row)
-    if ordered and repair and not successor.extend(prefix, fits, selected, kept, groups, budget, shift):
+    if ordered and repair and not successor.extend(prefix, fits, selected, kept, groups, budget, shift, history=history):
         return None
-    return dict(fits=fits, active=active, exact=selected)
+    result = dict(fits=fits, active=active, exact=selected)
+    if publish:
+        result['basis'] = (len(active), index)
+    return result
 
 
 def program(prefix, result, fit):
@@ -169,9 +240,11 @@ def alternatives(fits):
     return {k: next(iter(y)) for k, y in labels.items() if len(y) == 1}
 
 
-def remove_origins(prefix, command, origins, rows, **flags):
+def remove_origins(prefix, command, origins, rows, *, focused=False, **flags):
     masks, left = [], [LIMIT]
     if rows:
+        if focused:
+            flags["focus"] = {int(prefix.current[k-1]) for p in rows for k in p["sites"]}
         for group in dict.fromkeys(origins):
             if group is None:
                 continue

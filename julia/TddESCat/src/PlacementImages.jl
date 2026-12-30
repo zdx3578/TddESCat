@@ -10,40 +10,108 @@ function move_site(k,offset,height,width)
     0<=x<width && 0<=y<height ? D.site(width,x,y) : 0
 end
 
-function position_constraints(d,c,kept,budget)
+function position_constraints(d,c,kept,budget;focus=nothing,basis=nothing,ordered=false)
     active=BitSet()
     exact=Int[]
     arrivals=Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
+    history=ordered && !isnothing(focus) ? Dict{Tuple{Int,Int},Dict{Int,Vector{Int}}}() : nothing
     for i in kept
         s=d.samples[i]
         budget[]-=length(s.writes)+1
         budget[]<0 && return nothing
         union!(active,keys(s.writes))
-        s.command==c || continue
-        push!(exact,i)
+        same=s.command==c
+        same && push!(exact,i)
+        same || !isnothing(history) || continue
         for k in sort!(collect(keys(s.writes)))
             pair=D.ends(s.writes[k])
-            push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+            isnothing(focus) || first(pair) in focus || continue
+            same && push!(get!(Vector{Tuple{Int,Int}},arrivals,pair),(i,k))
+            if !isnothing(history)
+                times=get!(Dict{Int,Vector{Int}},history,pair)
+                push!(get!(Vector{Int},times,i),k)
+            end
         end
     end
-    # Build the inverse images once for this evidence world. No product
-    # of the sites of two successive images is materialised.
     frames=[exact;0]
-    budget[]-=length(frames)*length(active)
-    budget[]<0 && return nothing
     index=Dict{Tuple{Int,Int},Vector{Int}}()
     colours=BitSet(last(t) for t in keys(arrivals))
-    for i in frames
-        frame=iszero(i) ? d.frame : d.samples[i].frame
-        for k in active
-            v=D.ink(frame,k)
-            v in colours && push!(get!(Vector{Int},index,(i,v)),k)
+    if isnothing(basis)
+        budget[]-=length(frames)*length(active)
+        budget[]<0 && return nothing
+        for i in frames
+            frame=iszero(i) ? d.frame : d.samples[i].frame
+            for k in active
+                v=D.ink(frame,k)
+                v in colours && push!(get!(Vector{Int},index,(i,v)),k)
+            end
+        end
+    else
+        # Only raw frame positions are shared. Dropping rows can remove
+        # active positions but never introduce new ones. Reopen every
+        # candidate, even when the entire source index is still usable.
+        budget[]-=length(frames)*length(colours)
+        budget[]<0 && return nothing
+        if length(active)==length(basis.active)
+            index=basis.index
+        else
+            for i in frames, v in colours
+                points=get(basis.index,(i,v),nothing)
+                isnothing(points) && continue
+                budget[]-=length(points)
+                budget[]<0 && return nothing
+                index[i,v]=Int[k for k in points if k in active]
+            end
         end
     end
-    (;active,exact,arrivals,index)
+    (;active,exact,arrivals,index,history)
 end
 
-function position_fibre(d,diagram,pair,budget;repair=true)
+# An input that passes the positive equations can still add spurious
+# targets. A command-wide condition cannot silence a positive row without
+# losing its required targets. On an empty row such a repair is possible.
+function projected_offsets(d,pair,positive,exact,donors,candidates,budget)
+    prior,value=pair
+    height,width=size(d.frame)
+    required=BitSet(i for (i,_) in positive)
+    silent=Int[i for i in exact if i ∉ required]
+    viable=empty(candidates)
+    offset=nothing
+    for delta in candidates
+        viable_here=true
+        extra=false
+        for rows in (required,silent)
+            extra=false
+            for i in rows
+                s=d.samples[i]
+                for k in donors(i)
+                    budget[]-=1
+                    budget[]<0 && return nothing
+                    t=move_site(k,delta,height,width)
+                    iszero(t) && continue
+                    D.ink(s.frame,t)==prior || continue
+                    if D.paint(get(s.writes,t,0),prior)!=value
+                        extra=true
+                        break
+                    end
+                end
+                extra && break
+            end
+            if extra
+                viable_here=rows===silent
+                break
+            end
+        end
+        viable_here || continue
+        push!(viable,delta)
+        extra && continue
+        isnothing(offset) || return (;status="ambiguous",viable,offset=nothing)
+        offset=delta
+    end
+    (;status="checked",viable,offset)
+end
+
+function position_fibre(d,diagram,pair,budget;repair=true,screen=false)
     (;active,exact,arrivals,index)=diagram
     prior,value=pair
     height,width=size(d.frame)
@@ -71,26 +139,34 @@ function position_fibre(d,diagram,pair,budget;repair=true)
     function result(status;targets=Int[])
         (;prior,value,initial,matched,arrivals=length(positive),status,offset,targets,context)
     end
-    for delta in candidates
-        # The positive inclusion is already proven. A single additional
-        # prediction disproves the reverse inclusion.
-        hits=0
-        for j in exact
-            points=donors(j)
-            budget[]-=length(points)
-            budget[]<0 && return nothing
-            for k in points
-                t=move_site(k,delta,height,width)
-                !iszero(t) && D.ink(d.samples[j].frame,t)==prior && (hits+=1)
+    if screen
+        tested=projected_offsets(d,pair,positive,exact,donors,candidates,budget)
+        isnothing(tested) && return nothing
+        tested.status=="ambiguous" && return result("ambiguous")
+        offset=tested.offset
+        candidates=tested.viable
+    else
+        for delta in candidates
+            # The positive inclusion is already proven. A single additional
+            # prediction disproves the reverse inclusion.
+            hits=0
+            for j in exact
+                points=donors(j)
+                budget[]-=length(points)
+                budget[]<0 && return nothing
+                for k in points
+                    t=move_site(k,delta,height,width)
+                    !iszero(t) && D.ink(d.samples[j].frame,t)==prior && (hits+=1)
+                end
+                hits>length(positive) && break
             end
-            hits>length(positive) && break
+            hits==length(positive) || continue
+            if !isnothing(offset)
+                offset=nothing
+                return result("ambiguous")
+            end
+            offset=delta
         end
-        hits==length(positive) || continue
-        if !isnothing(offset)
-            offset=nothing
-            return result("ambiguous")
-        end
-        offset=delta
     end
     if isnothing(offset)
         iszero(matched) && return result("missing")
@@ -117,12 +193,13 @@ function position_fibre(d,diagram,pair,budget;repair=true)
     result("defined";targets)
 end
 
-function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing)
-    graph=position_constraints(d,c,kept,budget)
+function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing,
+                        focus=nothing,basis=nothing)
+    graph=position_constraints(d,c,kept,budget;focus,basis,ordered=ordered && repair)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
     for pair in sort!(collect(keys(graph.arrivals)))
-        r=position_fibre(d,graph,pair,budget;repair)
+        r=position_fibre(d,graph,pair,budget;repair,screen=!isnothing(focus))
         isnothing(r) && return nothing
         push!(fits,r)
     end
@@ -182,15 +259,18 @@ function position_answers(fits,targets)
     [get(answers,k,-1) for k in targets]
 end
 
-function placement_masks(d,c,origins,rows;repair=true,ordered=false)
+function placement_masks(d,c,origins,rows;repair=true,ordered=false,basis=nothing)
     masks=NamedTuple[]
     budget=Ref(COMMAND_BUDGET)
+    # A competing answer at k must start at its current colour. Rebuild
+    # support from every retained write, keeping ALL results at these colours.
+    focus=BitSet(p.prior for p in rows)
     for origin in unique(origins)
         isnothing(origin) && continue
         kept=findall(x->x!=origin,origins)
         budget[]-=sum(length(p.sites) for p in rows)
         budget[]<0 && break
-        result=position_solve(d,c,kept,budget;repair,ordered,origins)
+        result=position_solve(d,c,kept,budget;repair,ordered,origins,focus,basis)
         isnothing(result) && break
         sites=Int[k for p in rows for k in p.sites]
         table=Dict(zip(sites,position_answers(result.fits,sites)))

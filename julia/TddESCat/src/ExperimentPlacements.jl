@@ -167,7 +167,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows;repair,ordered=true)
+        placement_masks(d,c,origins,rows;repair,ordered=true,basis=graph)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
         mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
@@ -184,13 +184,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=3,control=false,charge.value...,cost)
+    (;version=4,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===3 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===4 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"

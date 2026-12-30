@@ -660,6 +660,38 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function projected_competitors()
+    @testset "删除来源只缩小终点原色，重开所有同色竞争，保留支撑及空行" begin
+        image(n)=permutedims(UInt8[(n>>i)&1 for i in 0:2])
+        total=Ref(0)
+        for i in 0:7, j in 0:7, k in 0:7
+            d=D.begin!(D.History(),"e0",image(i))
+            advance!(d,image(j),arm)
+            advance!(d,image(k),arm)
+            origins=["g","h"]
+            basis=X.position_solve(d,arm,[1,2],Ref(65536)).graph
+            for kept in ([1],[2],[1,2])
+                full,left=Ref(65536),Ref(65536)
+                a=X.position_solve(d,arm,kept,full;ordered=true,origins)
+                b=X.position_solve(d,arm,kept,left;ordered=true,origins,focus=BitSet([0]))
+                @test a.graph.active==b.graph.active && a.graph.exact==b.graph.exact &&
+                    filter(f->f.prior==0,a.fits)==b.fits && left[]>=full[]
+                using_index=X.position_solve(d,arm,kept,Ref(65536);ordered=true,origins,focus=BitSet([0]),basis)
+                @test using_index.fits==b.fits && using_index.graph.active==a.graph.active
+                total[]+=left[]-full[]
+            end
+        end
+        @test total[]>0
+        d=D.begin!(D.History(),"e0",UInt8[0 1 0 1 0 1 0 0 2 0 2 0 2 0])
+        advance!(d,UInt8[0 0 1 0 0 0 0 0 0 2 0 0 0 0],arm)
+        advance!(d,UInt8[0 1 0 1 0 1 0 0 2 0 2 0 2 0],other)
+        q=X.position_solve(d,arm,[1,2],Ref(4096);focus=BitSet([0]))
+        @test Set(f.value for f in q.fits)==Set([1,2])
+        @test all(f->f.status=="conflict",q.fits)
+        @test isnothing(X.position_solve(d,arm,[1,2],Ref(1);focus=BitSet([0])))
+    end
+end
+
 function successor_consumers()
     @testset "由未解到达的次序重建两端作用，删证不缝合时间" begin
         image(n)=UInt8[i<=n ? 7 : 4 for row in 1:2, i in 1:7]
@@ -683,6 +715,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
         first=extra_issue(x,arm).placements
+        @test first.version==4
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -918,6 +951,7 @@ end
 function finite_consumers()
     placement_consumers()
     conditional_placements()
+    projected_competitors()
     successor_consumers()
     transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin

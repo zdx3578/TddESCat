@@ -7,6 +7,50 @@ from scripts.v22_search_experiments import discover
 
 
 class SearchExperiments(TestCase):
+    def test_mask_projection_all_colours_and_unchanged_sites(self):
+        from itertools import product
+        from scripts.v22_generated_reads import Prefix
+        from scripts.v22_placement_images import solve, remove_origins
+        command = [1, -1, -1]
+
+        def source(rows, *, swap=False):
+            samples = [original(dict(before_ref=str(i), event_id=str(i+1)),
+                                (2, -1, -1) if swap and i else tuple(command), f, [g])
+                       for i, (f, g) in enumerate(zip(rows, rows[1:]))]
+            return Prefix(samples, rows[-1][None, :], command)
+
+        total = 0
+        frames = [np.array(row, dtype=np.uint8) for row in product((0, 1), repeat=3)]
+        flags = dict(contextual=True, ordered=True, groups=["p", "q"])
+        for seq in product(frames, repeat=3):
+            prefix = source(seq)
+            raw = solve(prefix, command, [0, 1], [65536], publish=True, **flags)
+            for kept in ([0], [1], [0, 1]):
+                a, b = [65536], [65536]
+                full = solve(prefix, command, kept, a, **flags)
+                narrow = solve(prefix, command, kept, b, focus={0}, **flags)
+                self.assertEqual(narrow, dict(full, fits=[s for s in full["fits"] if s["prior"] == 0]))
+                indexed = solve(prefix, command, kept, [65536], focus={0}, basis=raw["basis"], **flags)
+                self.assertEqual(indexed, narrow)
+                self.assertGreaterEqual(b[0], a[0])
+                total += b[0] - a[0]
+        self.assertGreater(total, 0)
+        start = np.array([0, 1, 0, 1, 0, 1, 0, 0, 2, 0, 2, 0, 2, 0], dtype=np.uint8)
+        middle = np.zeros_like(start)
+        middle[[2, 9]] = [1, 2]
+        prefix = source([start, middle, start], swap=True)
+        kept = [0, 1]
+        result = solve(prefix, command, kept, [4096], focus={0}, **flags)
+        self.assertEqual([(s["value"], s["status"]) for s in result["fits"]], [(1, "conflict"), (2, "conflict")])
+        self.assertIsNone(solve(prefix, command, kept, [1], focus={0}, **flags))
+        inputs = (prefix, command, flags["groups"], [dict(sites=[3], value=1)])
+        a = remove_origins(*inputs, **flags)
+        full = solve(prefix, command, kept, [4096], publish=True, **flags)
+        b = remove_origins(*inputs, focused=True, basis=full["basis"], **flags)
+        self.assertTrue(b["complete"])
+        self.assertEqual(a["masks"], b["masks"])
+        self.assertGreater(a["mask_cost"], b["mask_cost"])
+
     def test_arrival_successor_requires_a_complete_chain_and_a_new_receipt(self):
         from collections import Counter
         from copy import deepcopy
@@ -72,6 +116,9 @@ class SearchExperiments(TestCase):
         with self.assertRaises(ValueError):
             issue(corrupt=True)
         first = issue()["placements"]
+        current = issue(4)["placements"]
+        self.assertEqual(first["masks"], current["masks"])
+        self.assertEqual(first["programs"], current["programs"])
         law, = first["programs"]
         self.assertEqual(law["targets"], [3, 10])
         self.assertEqual(law["context"]["hits"], [1, 3])

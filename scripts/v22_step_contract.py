@@ -262,11 +262,26 @@ def placement_supplied(commit):
                     "scripts/v22_placement_evidence.py": b"unproved arrival schedule"}
     data = snapshot(commit, continuation)
     started = [tag in data.get(path, b"") for path, tag in continuation.items()]
-    if any(started):
-        current = SRC+"ExperimentPlacements.jl"
-        require(all(started) and all(matches) and conditional[current] not in more[current] and
-                all(tag in more.get(path, b"") for path, tag in conditional.items() if path != current),
+    current = SRC+"ExperimentPlacements.jl"
+    focused = {current: b"version=4,control=false",
+               SRC+"PlacementImages.jl": b"budget[]-=length(frames)*length(colours)",
+               SRC+"ArrivalSuccessors.jl": b"wanted[pair]=g.history[pair]",
+               "scripts/v22_arrival_successors.py": b"needed[pair] = history[pair]",
+               "scripts/v22_experiment_placements.py": b"focused=version >= 4",
+               "scripts/v22_placement_images.py": b"if len(active) == count:",
+               "scripts/v22_placement_evidence.py": b'in (3, 4) and hits'}
+    projection = snapshot(commit, focused)
+    narrowed = [tag in projection.get(path, b"") for path, tag in focused.items()]
+    if any(started) or any(narrowed):
+        require(all(matches) and conditional[current] not in more.get(current, b"") and
+                all(tag in more.get(path, b"") for path, tag in conditional.items() if path != current) and
+                all(tag in data.get(path, b"") for path, tag in continuation.items() if path != current),
                 "partial arrival successor contract")
+        if any(narrowed):
+            require(all(narrowed) and continuation[current] not in data.get(current, b""),
+                    "partial placement deletion projection")
+            return 4
+        require(all(started), "missing successor version")
         return 3
     require(not any(extra) or (all(matches) and all(extra)), "partial placement conditions")
     return 2 if all(extra) else int(all(matches))
