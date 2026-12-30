@@ -6,7 +6,8 @@ const QUERY_ROLE_VERSION=1
 function query_role_library()
     return (;branches=Dict{Any,Vector{NamedTuple}}(),roles=Dict{String,Any}(),languages=Dict{String,Dict{String,String}}(),
         states=Dict{String,Any}(),role_ids=IdDict{Any,String}(),
-        language_ids=IdDict{Any,String}(),state_ids=IdDict{Any,String}())
+        language_ids=IdDict{Any,String}(),state_ids=IdDict{Any,String}(),
+        observations=Dict{NumericObservationState,String}())
 end
 
 # The frontier is read-only between binding and arbitration. Identity is
@@ -21,6 +22,21 @@ function query_material_id!(records,ids,raw)
     end
 end
 
+function query_state_id!(library,state)
+    state isa NumericObservationState || return query_material_id!(library.states,library.state_ids,state)
+    # Independent ports build separate dictionaries for the same readings.
+    # Compare every slot and feature before serialization. Retain a private
+    # key so revising an input dictionary cannot silently change a lookup.
+    id=get(library.observations,state,nothing)
+    isnothing(id) || return id
+    frozen=(slots=copy(state.slots),features=copy(state.features))
+    wire=parse_json(JSON.json(state))
+    key=compute_digest(wire)
+    get!(library.states,key,wire)
+    library.observations[frozen]=key
+    return key
+end
+
 function query_scope!(library,raw)
     isnothing(library) && return parse_json(JSON.json(raw))
     language=get!(library.language_ids,raw.language) do
@@ -30,7 +46,7 @@ function query_scope!(library,raw)
         get!(library.languages,key,refs)
         key
     end
-    state=query_material_id!(library.states,library.state_ids,raw.state)
+    state=query_state_id!(library,raw.state)
     return parse_json(JSON.json(merge(raw,(;language,state))))
 end
 
