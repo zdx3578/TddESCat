@@ -99,6 +99,42 @@ class GrowthReport(TestCase):
         with self.assertRaises(ValueError):
             reader.compare([x],[dict(x,game="b")])
 
+    def test_a_problem_can_be_reused_in_both_directions_without_double_credit(self):
+        rows = example()
+        for q in (rows[0]["search_experiment"],rows[-1]["search_experiment"]):
+            q["trigger"] = "opportunity"
+            q["candidates"][0]["trigger"] = "opportunity"
+        for i, fallback in ((7,3),(8,4),(9,4)):
+            r = trial(i,i-1,feedback=int(fallback==4),fallback=fallback)
+            r.update(action=[2,-1,-1],after_prefix=f"p{i+1}")
+            r["search_experiment"].update(counts=rows[0]["search_experiment"]["counts"],status="proposal",
+                                          implementations=1,executed=2,net=1,reference=4,prior=4)
+            rows.append(r)
+        report = reader.analyze(rows,"g","public")
+        totals = reader.pool([report])
+        self.assertEqual(totals["counts"]["local_chains"],1)
+        self.assertEqual(totals["directions"],{"opportunity":1})
+        self.assertEqual(totals["problem_directions"],{"opportunity":1,"failure":1})
+        self.assertEqual([r["reuse"]["issue"]["step"] for r in report["by_problem_direction"]],[6,8])
+        self.assertEqual(reader.decisions(totals)["missing_directions"],[])
+        for r in rows[-2:]:
+            r["search_experiment"]["changed"] = True
+        reduced = reader.pool([reader.analyze(rows,"g","public")])
+        self.assertEqual(reader.decisions(reduced)["missing_directions"],["failure"])
+
+    def test_group_projection_preserves_service_windows_for_pooling(self):
+        games = ["g"+str(i) for i in range(25)]
+        statuses = {g:g+"stamp" for g in games}
+        basis = dict(reader.analyze(example(),"g","public"),at=[],peak={})
+        def case(path, seal, game):
+            return dict(basis,game=game,status=statuses[game])
+        with TemporaryDirectory() as d, patch.object(reader,"collection",
+                return_value=(statuses,dict(actual=150,selected=150))), patch.object(reader,"group_case",case):
+            totals = reader.pool(reader.group(None,dict(games=games),games,Path(d)/"reports"))
+        self.assertEqual(totals["service"]["counts"]["proposals"],50)
+        self.assertEqual(totals["service"]["by_previous_trigger"]["failure"]["first_value_changed"],25)
+        self.assertEqual(totals["problem_directions"],{"failure":25})
+
     def test_bound_shadow_is_neither_proposal_nor_unserved_experiment(self):
         rows = example()[:1]
         q = rows[0]["search_experiment"]

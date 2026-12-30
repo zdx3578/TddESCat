@@ -236,6 +236,31 @@ def requests_for_review(rows, states):
     return list(records.values())
 
 
+def directional_chains(rows, account):
+    """One first paid pair per (problem, initiating trigger). Never add these to the primary count."""
+    pairs, first = {}, {}
+    for row in rows:
+        q = row.get("search_experiment")
+        if not q or not q.get("previous"):
+            continue
+        key = q["problem"]
+        prior = account.independent.get((key, q["previous"]["event"]))
+        later = account.independent.get((key, row["event"]))
+        if not prior or not later or q["previous"]["binding"] != prior["binding"]:
+            continue
+        if (prior["trigger"] in ("failure","opportunity") and later["path"] == "reuse"
+                and prior["issue"]["event"] in later["sources"] and prior["issue"]["step"] < row["step"]
+                and prior["binding"] != later["binding"] and prior["confirmation"] != later["confirmation"]
+                and prior["retained"] == later["ports"][0] and not prior["changed"] and not later["changed"]
+                and prior["result"] == later["result"] == "supported" and later["peers"]["original"] > 0
+                and later["feedback"] is not None and later["feedback"] > 0):
+            pair = dict(first=prior, reuse=later)
+            first.setdefault(key,pair)
+            pairs.setdefault((key,prior["trigger"]),pair)
+    require(first == account.chains, "different primary growth witnesses")
+    return list(pairs.values())
+
+
 def analyze(rows, game, public, earlier=0):
     account = evidence.Growth()
     periods = []
@@ -262,6 +287,7 @@ def analyze(rows, game, public, earlier=0):
                 experiments=activity,single=peers,first_port=primary,
                 demands=requests_for_review(rows,account.states.values()),recoveries=list(account.recoveries.values()),
                 by_issued_action=issued,served=accounting,
+                by_problem_direction=directional_chains(rows,account),
                 local=list(account.chains.values()),prefixes=[step_of(r) for r in rows])
 
 
@@ -269,7 +295,7 @@ def pool(reports):
     counts, search, trials, directions, recovered = (Counter() for _ in range(5))
     games = {}
     issues = {key:{} for key in ("by_trigger","by_previous_trigger","by_issued_action")}
-    paid = Counter()
+    paid, problem_directions = Counter(), Counter()
     for r in reports:
         g = r["game"]
         require(g not in games,"repeated game in a comparison group")
@@ -281,6 +307,7 @@ def pool(reports):
             counts[k] += growth[k]
         counts.update(growth["counts"])
         directions.update(growth["causes"])
+        problem_directions.update(p["first"]["trigger"] for p in r["by_problem_direction"])
         recovered.update(growth["recovery"])
         search.update(r["search"])
         trials.update(r["experiments"])
@@ -295,7 +322,7 @@ def pool(reports):
                     by_game=interval({g:report[track][name]["difference"] for g,report in games.items()}))
                        for name in evidence.PEERS}
     return dict(games=games,counts=dict(counts),directions=dict(directions),recoveries=dict(recovered),
-                service=dict(counts=dict(paid),**issues),
+                service=dict(counts=dict(paid),**issues),problem_directions=dict(problem_directions),
                 distribution=interval({g:game["growth"]["local_chains"] for g,game in games.items()}),
                 search=dict(search),experiments=dict(trials),charged=sum(x["charged"] for x in games.values()),
                 comparisons=peer,closure_rate=None,control_gain=None,stable_gain=None,
@@ -481,7 +508,8 @@ def group(path, seal, games, out):
         address = chain.write(out,game+".json",r)
         print(out.name, game, r["selected"], address, flush=True)
         reports.append(dict({k:r[k] for k in ("game","selected","earlier","charged","single","first_port","growth",
-                                  "search","experiments","prefixes","at","served","peak")},address=address))
+                                  "search","experiments","prefixes","at","served","peak","by_issued_action",
+                                  "by_problem_direction")},address=address))
         del r
     require(summary["actual"] == sum(r["charged"] for r in reports) and
             summary["selected"] == sum(r["selected"] for r in reports), "different game totals")
@@ -492,8 +520,8 @@ def decisions(summary):
     counts = summary["counts"]
     return dict(registered_primary="independently_confirmed_local_chains",
                 observed_local=counts["local_chains"],directions=summary["directions"],
-                observed_recoveries=summary["recoveries"],missing_directions=[
-                    t for t in ("failure","opportunity") if not summary["directions"].get(t)],
+                observed_recoveries=summary["recoveries"],problem_directions=summary["problem_directions"],
+                missing_directions=[t for t in ("failure","opportunity") if not summary["problem_directions"].get(t)],
                 earliest_order="registration_within_group_then_event_sequence",
                 first_recovery=summary.get("first_recovery"),independent_baseline_repeat=None,
                 human_review=["consumer_coverage","changed_command_forks","independent_repeat",
