@@ -1,0 +1,34 @@
+{
+  "base": "1e539165d8b5101d1fcc5fe8076f8744646e9577",
+  "implementation": "6bf698b10af7e4e14394b02ff1744ffd4d2871414dbb5c48ffdafe8afd9afa21",
+  "tests": "801c42d55325fbf1f0dd1bfba1d5e95341bbb2ca46fa12d8a8e81e88806bd5db",
+  "red": [
+    {
+      "file": "r13-roots-red01.log",
+      "sha256": "5f028fa0f3dd29fc2572d11e7b461e9053338506fc10f246f576422a3f724f4f"
+    },
+    {
+      "file": "r13-roots-red02.log",
+      "sha256": "64d0175b97a0020a1958f6a16c18b078332d4f0be024c01a8fb7f92f7ae3701a"
+    }
+  ],
+  "julia": {
+    "suites": 18,
+    "assertions": 742,
+    "sha256": "b666db88d6ab003f100a36e01c126ee472810c48e9f902cade5472dee688e241"
+  },
+  "python": {
+    "tests": 48,
+    "sha256": "3b629e92eb77b680e6fab5bc375523326628a2c79b3fc62cd64a36ba14912834"
+  },
+  "previous_manifest": "275808e912f0c64269c16f72fcd5e2fe8104bdcf9c1cdac6099e5a0c552e5bca",
+  "replays": [
+    "roots01",
+    "roots02"
+  ],
+  "comparisons_per_replay": {
+    "outputs": 12,
+    "bytes": 271161,
+    "portfolio": "36e6d18228d20b6bad71b65783c80923d34de6bb6b28bb2162029a6950704070"
+  }
+}

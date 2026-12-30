@@ -174,3 +174,5 @@ ask(k,id,at)=T.apply_finite!(k,id,"typed","student",at,"b3",(1,-1,-1),[1],[1])
     end
 end
 end
+
+include("v22_finite_proof_roots.jl")
