@@ -2951,6 +2951,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     surveys={p["question"]:p["survey_scope"] for p in (decision.get("task_arbitration") or {}).get("candidates",())
              if "survey_scope" in p and p["action"]==event["action"]}
     for c in decision.get("question_contracts",()):
+        if "revision_input" in c and prediction["event_reads"].count(c["revision_input"]) != 1:
+            raise ValueError("Repair failure was not read exactly once")
         check_base_model_service(decision.get("task_arbitration") or {},c,queries,event,required=require_base_outputs)
         if c["question"] in surveys:
             probe=c.get("spatial_probe") or {}
@@ -8261,7 +8263,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               role_bindings=None, residual_omission_readings=None, typed_control_validations=None,
                               check_at=None, history_transfers=None, history_groups=None, ordered_controls=None,
                               numeric_votes=None, effect_preparation=None, query_heads=None, query_local=None,
-                              slot_sources=None):
+                              slot_sources=None, omission_history=None):
     """Only return question results that can be recomputed from the public evidence."""
     from scripts.v21_question_readings import unbound_base_reason
     query_answers = {}
@@ -8554,6 +8556,12 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             from scripts.v21_question_readings import pending_observed_relation
 
             expected = pending_observed_relation(c, decision, event, prediction, prior, receipt, check_at, endpoints)
+        elif (source == "relation" and c["reason"] == "test_preparation_omission" and legal
+              and prediction is not None and "public_query" not in c and "scientific_question" not in c):
+            from scripts.v21_question_readings import pending_preparation_omission
+
+            expected = pending_preparation_omission(c, decision, check, event, prediction, prior, response,
+                                                    receipt, check_at, endpoints, omission_history)
         elif (source == "relation" and c["reason"] == "revise_failed_trace" and legal
               and prediction is not None and "public_query" not in c and "scientific_question" not in c):
             from scripts.v21_question_readings import pending_revision
@@ -14965,7 +14973,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
                     check_at=effect_check_at,history_transfers=history_transfers,history_groups=control_groups,
                     ordered_controls=(history_scope,visits) if ordered_version else None, numeric_votes=numeric_votes,
-                    effect_preparation=effect_preparation)
+                    effect_preparation=effect_preparation,
+                    omission_history=effect_preparations.rebound_index if effect_preparations is not None else None)
                 if numerical_reading is not None:
                     numerical_reading["services"] = checked_services(
                         numeric_revisions.later, declared_by_ref, probes, verified_questions, arbitration,

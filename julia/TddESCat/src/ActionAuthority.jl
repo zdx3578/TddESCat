@@ -71,11 +71,13 @@ function authority_receipt(command,prior)
     (row...,completion=="explicit_rejection" ? 2 : 0,0,0)
 end
 
+authority_read_version(c,v)=c.reason===:revision_input ? semantic_hash(["revision_input",c.question,v]) : v
+
 function authority_right(c)
     if c.reason===:member_methods
         return (1,1,authority_id(c.previous),authority_id(c.current),0,0,0)
-    elseif c.reason===:generated_sources
-        return (5,1,authority_id(c.previous),authority_id(c.current),0,0,0)
+    elseif c.reason in (:generated_sources,:revision_input)
+        return (5,1,authority_id(authority_read_version(c,c.previous)),authority_id(authority_read_version(c,c.current)),0,0,0)
     elseif c.reason===:transfer_sources
         return (4,1,authority_id(c.previous),authority_id(c.current),0,0,0)
     elseif c.reason===:grant
@@ -90,6 +92,7 @@ end
 function recovered_right(row)
     c=row["cause"]
     right=authority_right((;reason=Symbol(c["reason"]),previous=c["previous"],current=c["current"],
+        question=get(c,"question",nothing),
         scope=get(c,"scope",nothing),prior_count=get(c,"prior_count",0),
         current_count=get(c,"current_count",0),excluded=get(c,"excluded",())))
     (parse(Int,row["slot"][2:end]),authority_id(row["before"]),authority_id(row["decision"]),right...)
@@ -277,13 +280,13 @@ function authority_review(rec,before,prior,decision,command,bound,remaining,righ
         return (;change=rights[checked.reply[3]])
     end
     checked.reply==[2,slot,0] || error("Invalid native permission")
-    witnesses=[(;kind=row[1],scope=get(c,:scope,nothing),version=c.previous,
+    witnesses=[(;kind=row[1],scope=get(c,:scope,nothing),version=authority_read_version(c,c.previous),
         count=get(c,:prior_count,0)) for (row,c) in zip(evidence,rights)]
     (;change=nothing,prior,decision,slot,revision,command,remaining,witnesses,
         session=frozen.session,freeze=frozen.sequence,review=checked.sequence)
 end
 
-function review_ticket(rec,entry,state,ticket)
+function review_ticket(rec,entry,state,ticket,revisions)
     record=ticket.decision_record
     early=[(;before=g["before"],scope=g["scope"],grant=g["grant"]) for g in prior_screening(rec)]
     early==get(record,"withdrawn_before_dispatch",NamedTuple[]) || error("Lost early grant revocation")
@@ -309,6 +312,7 @@ function review_ticket(rec,entry,state,ticket)
     isnothing(transfer) || push!(rights,transfer)
     generated=GeneratedRoutes.revision(state.knowledge,entry,record;include_valid=true)
     isnothing(generated) || push!(rights,generated)
+    append!(rights,revisions)
     authority_review(rec,ticket.before,entry.event["response_blob"],ticket.decision_sha256,
         action_key(ticket.item.action),gate.command,gate.remaining,rights)
 end

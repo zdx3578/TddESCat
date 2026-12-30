@@ -124,6 +124,26 @@ function check_served_contracts(served,contracts,action,before_ref)
         error("Frozen contracts do not match the questions served by this command")
 end
 
+# A second relation may own all transition ports of this same command.
+# The failed attempt motivates the companion, never an observed answer.
+function companion_revision(c,task)
+    c.source==:relation && c.reason=="revise_failed_trace" || return nothing
+    !isnothing(task) && task.intent==:revise_failed_trace && return nothing
+    intent,command,ports,producers,failure=c.subject
+    intent==:revise_failed_trace && command==action_key(c.action) &&
+        isempty(ports) && isempty(producers) && isempty(c.queries) && isnothing(c.model) &&
+        failure.event isa String && !isempty(failure.event) && failure.event!=c.before_ref &&
+        failure.attribution==:unresolved || error("Invalid companion failure source")
+    domain=(intent,command,ports,producers,[(:first,failure.first)],nothing,nothing)
+    c.question==service_question_key(:relation,domain) || error("Changed failure revision subject")
+    return failure.event
+end
+
+function freeze_question_prediction!(payload,c)
+    hasproperty(c,:revision_input) && union!(payload["event_reads"],(c.revision_input,))
+    payload["predicted_values"]["question-" * c.question]=c
+end
+
 function attach_phase_response(arbitration,reader)
     isnothing(reader) && return arbitration
     action = arbitration.choice.action
@@ -314,6 +334,8 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         public_query=isnothing(prefix_queries) ? public_relation_question(p) :
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        revision=companion_revision(record,relation_task)
+        isnothing(revision) || (record=merge(record,(revision_input=revision,)))
         use=isnothing(control_uses_by_question) ? (!isnothing(control_use) && id==control_use.question ? control_use : nothing) :
             get(control_uses_by_question,id,nothing)
         if !isnothing(use)

@@ -82,3 +82,52 @@ class FailedTrace(unittest.TestCase):
                 target[name] = value
                 with self.assertRaises(ValueError):
                     self.verify()
+
+    def test_other_task_does_not_give_a_revision_its_transition_ports(self):
+        def side(version):
+            self.setUp()
+            self.decision["public_relation_task"] = dict(self.task, intent="other", reads=["first"])
+            self.forecast["event_reads"] = ["first"]
+            contract, = self.decision["question_contracts"]
+            contract["queries"] = self.row["queries"] = []
+            self.row["reason"] = "needs_observation"
+            if version:
+                contract["revision_input"] = "lost"
+                self.forecast["event_reads"].append("lost")
+            return contract
+
+        for version in (False, True):
+            contract = side(version)
+            self.assertEqual(self.verify(), {self.key: ("pending", "needs_observation")})
+            offers = self.decision["task_arbitration"]["candidates"]
+            offers.append(deepcopy(offers[0]))
+            self.assertEqual(self.verify(), {self.key: ("pending", "needs_observation")})
+            offers[-1]["control"] = True
+            self.assertRaises(ValueError, self.verify)
+            offers.pop()
+            self.row["status"] = "resolved"
+            self.assertRaises(ValueError, self.verify)
+            contract = side(version)
+            self.obligation["initial"] = "wrong"
+            self.assertRaises(ValueError, self.verify)
+            contract = side(version)
+            contract["queries"] = self.row["queries"] = ["port"]
+            self.assertRaises(ValueError, self.verify)
+            side(version)
+            self.receipts["again"][0]["before_ref"] = "first"
+            self.assertEqual(self.verify(), {})
+            side(version)
+            self.decision["adopted_proofs"] = [dict(question=self.key)]
+            self.assertEqual(self.verify(), {})
+        side(True)
+        self.forecast["event_reads"].remove("lost")
+        self.assertRaises(ValueError, self.verify)
+        side(True)
+        self.forecast["event_reads"].append("lost")
+        self.assertRaises(ValueError, self.verify)
+        contract = side(True)
+        contract["revision_input"] = "first"
+        self.assertRaises(ValueError, self.verify)
+        self.setUp()
+        self.decision["question_contracts"][0]["revision_input"] = "lost"
+        self.assertRaises(ValueError, self.verify)

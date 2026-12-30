@@ -178,6 +178,11 @@ def guard_feedback(read, prior, data, status, action, source):
                 first=next(iter(changed), None))
 
 
+def same_shape(frame, data):
+    return bool(data["frame"]) and all(len(f) == len(frame) and all(len(r) == len(frame[0]) for r in f)
+                                       for f in data["frame"])
+
+
 class RoleHealth:
     def __init__(self, public):
         from scripts.v22_receipts import position_inputs
@@ -186,11 +191,48 @@ class RoleHealth:
         self.project = lru_cache(maxsize=None)(position_inputs)
         self.clear()
 
-    def clear(self, *, isolated=None):
+    def terminal_history(self, event, prior, data):
+        # Motion trials belong to a game, level and frame domain. A lost
+        # attempt stops all current uses. Its older comparisons are inert
+        # until a same-session non-full restart is independently observed.
+        before, key = event["before_ref"], event["event_id"]
+        if (data["state"] != "GAME_OVER" or event["action"]["id"] not in range(1, 7)
+                or receipt_boundary(event, prior, data) != "continuous" or not self.observations):
+            return None
+        require(event["completion"] == "confirmed" and before == self.last and key != self.root
+                and key not in self.witnesses and key not in self.events
+                and self.observations[before] == compact(prior), "inconsistent terminal role prefix")
+        previous = self.observations[before]["frame"][-1]
+        if not same_shape(previous, data):
+            return None
+        self.witnesses.update(self.events)
+        return key, compact(data), self.root, self.witnesses, self.observations
+
+    def restart_history(self, history, event, prior, data):
+        end, terminal, root, witnesses, observations = history
+        key = event["event_id"]
+        require(event["completion"] == "confirmed" and event["action"]["id"] == 0 and event["before_ref"] == end
+                and key not in (end, root) and key not in witnesses and prior and compact(prior) == terminal,
+                "inconsistent role restart")
+        if (data.get("full_reset") is not False or data["state"] != "NOT_FINISHED" or not terminal["guid"]
+                or any(terminal[k] != data.get(k) for k in ("game_id", "guid", "levels_completed"))
+                or not same_shape(terminal["frame"][-1], data)):
+            return False
+        self.root, self.witnesses, self.observations = root, witnesses, observations
+        # A RESET can only end previous(), never serve as a comparison row.
+        self.witnesses[key] = dict(before_ref=end, completion="confirmed", action=dict(event["action"]))
+        self.observations[key] = compact(data)
+        self.previous, self.last = 0, key
+        return True
+
+    def clear(self, *, isolated=None, terminal=None, restart=None):
+        require(sum(x is not None for x in (isolated, terminal, restart)) <= 1, "conflicting role boundary")
+        stopped = getattr(self, "stopped", None)
+        self.stopped = self.terminal_history(*terminal) if terminal is not None else None
         # An isolated action ends consecutive command history and all current
         # consumers. Confirmed guard examples still belong to the same trial
         # domain when game, session, level and frame shape are unchanged.
-        keep = False
+        keep = restart is not None and stopped is not None and self.restart_history(stopped, *restart)
         if isolated is not None:
             event, prior, data = isolated
             key, before = event["event_id"], event["before_ref"]
@@ -200,8 +242,7 @@ class RoleHealth:
                     "inconsistent isolated role prefix")
             frame = prior["frame"][-1]
             keep = (receipt_boundary(event, prior, data) == "continuous" and data["state"] == "NOT_FINISHED"
-                    and data["frame"] and all(len(f) == len(frame) and all(len(r) == len(frame[0]) for r in f)
-                                              for f in data["frame"]))
+                    and same_shape(frame, data))
             if keep:
                 self.witnesses.update(self.events)
                 # check_guard_phases stops at 7 when rebuilding a sample's
@@ -273,6 +314,7 @@ class RoleHealth:
         return dict(state=state, proofs=proofs, control=False, gates=gates)
 
     def consume(self, event, decision, prior, data, status, counts, signals):
+        self.stopped = None
         key, before = event["event_id"], event["before_ref"]
         require(key != before and key != self.root and key not in self.events and key not in self.witnesses
                 and event["completion"] == "confirmed"

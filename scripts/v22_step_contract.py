@@ -76,6 +76,20 @@ def search_companions(commit):
 
 
 @lru_cache(maxsize=32)
+def revision_inputs(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"QuestionContracts.jl": b'function companion_revision(',
+            SRC+"OnlineDriver.jl": b'TddESCat.freeze_question_prediction!(prediction.payload,c)',
+            SRC+"UnsentDecisions.jl": b'function revision_rights(',
+            SRC+"ActionAuthority.jl": b'authority_read_version(c,v)=',
+            "scripts/v22_authority.py": b'def revision_sources('}
+    files = snapshot(commit, tags)
+    present = [term in files.get(p, b"") for p, term in tags.items()]
+    require(not any(present) or all(present), "incomplete companion repair contract")
+    return all(present)
+
+
+@lru_cache(maxsize=32)
 def search_readers(commit):
     from scripts.v22_capabilities import snapshot
     tags = {SRC+"ExperimentReaders.jl": b'function extra_predictions(',
@@ -127,6 +141,7 @@ def declaration(commit, record, frozen=False):
 
 
 def configure(ledger, commit, *, session=None, build=None):
+    ledger.revision_inputs = revision_inputs(commit)
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
         from scripts.v22_generated_objects import GeneratedObjectAudit
@@ -145,9 +160,14 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                readers=search_readers(commit))
 
 
-def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):
+def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):
     if enabled is None:
         return None
+    from scripts.v22_authority import revision_sources
+    revision_sources(decision, expected=repairs)
+    if not repairs:
+        require(not any(r["cause"]["reason"] == "revision_input" for r in decision.get("unsent_revisions", ())),
+                "unsolicited companion withdrawal")
     for section in (decision, check):
         require(("search_experiment_version" in section) == experiments and
                 (not experiments or enabled and type(section["search_experiment_version"]) is int and

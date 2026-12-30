@@ -17,7 +17,8 @@ class TestStepContract(unittest.TestCase):
         self.assertFalse(steps.from_files({}))
         for k in current:
             self.assertRaises(ValueError, steps.from_files, {**current, k: b""})
-        with patch.object(steps, "supplied", return_value=True):
+        with (patch.object(steps, "supplied", return_value=True),
+              patch.object(steps, "revision_inputs", return_value=True)):
             steps.declaration("commit", {"step_review_version": 1})
             steps.declaration("commit", {"step_review_version": 0}, True)
             for value in (True, 0, None, "1"):
@@ -26,6 +27,7 @@ class TestStepContract(unittest.TestCase):
             ledger = SimpleNamespace(method_protocol=8, generated_reads=SimpleNamespace())
             steps.configure(ledger, "commit")
             self.assertTrue(ledger.step_review)
+            self.assertTrue(ledger.revision_inputs)
             self.assertIsNotNone(ledger.objects)
             self.assertIsNotNone(ledger.generated_reads.semantics)
         with patch.object(steps, "supplied", return_value=False):

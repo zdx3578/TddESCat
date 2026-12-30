@@ -977,6 +977,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         position_trace=isnothing(position_bank) ? nothing : NamedTuple[]
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,empty_followups,
+                allow_failure_revision=TddESCat.live_revision(rec,knowledge.dependencies,relations.restart),
                 position_bank,position_trace,position_method=:direct,uncertainty=relation_scores,
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,information_order,
@@ -1898,7 +1899,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                     p=c.regulation_probe
                     union!(prediction.payload["event_reads"],(p.source,p.group))
                 end
-                prediction.payload["predicted_values"]["question-" * c.question] = c
+                TddESCat.freeze_question_prediction!(prediction.payload,c)
                 if hasproperty(c,:capability)
                     # With no single forecast a relation can create the
                     # prediction first, with only that relation's own reads.

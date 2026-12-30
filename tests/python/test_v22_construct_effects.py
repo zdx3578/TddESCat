@@ -109,6 +109,29 @@ class ConstructEffectsTest(TestCase):
         with self.assertRaisesRegex(ValueError, "unknown parent"):
             _task("45", events, steps, 5, None)
 
+    def test_a_historical_refutation_is_not_a_current_reuse(self):
+        steps = [step(n) for n in range(1, 6)]
+        for row in steps[3:]:
+            row["segment"] = 3
+        events = [dict(revision(n), trial="public-domain") for n in (3, 4, 5)]
+        events[0]["wrong"]["query"] = "port"
+        events[0]["rejected"] = ["port"]
+        for row in events[1:]:
+            row.update(parent_expression="p", parent_queries=["port"])
+        report = _task("45", events, steps, 5, None)
+        self.assertEqual(report["counts"]["comparable"], 3)
+        self.assertEqual(report["counts"]["reuses"], 0)
+        self.assertFalse(report["revisions"])
+        self.assertEqual(report["pending"]["historical_parent"], 2)
+        self.assertEqual([r["event"] for r in report["unresolved"]], ["event-3"])
+        for change in (dict(trial="another"), dict(parent_expression="forged"),
+                       dict(parent_queries=[]), dict(parent_queries=["other"]), dict(sources=["event-1"]),
+                       dict(parent=["event-2", "k", 1])):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "parent"):
+                _task("45", events[:2] + [dict(events[2], **change)], steps, 5, None)
+        with self.assertRaisesRegex(ValueError, "parent"):
+            _task("45", [dict(events[0], verdict=True, wrong=None)] + events[1:], steps, 5, None)
+
     def test_joint_three_way_obstruction_and_all_minima(self):
         columns = [[1, 1, 2], [1, 2, 2]]
         choices = [[1, 2], [2, 3], [1, 3]]

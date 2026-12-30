@@ -1,3 +1,14 @@
+function check_revision_withdrawal(cause,decision)
+    cause["reason"]=="revision_input" || return
+    source=cause["previous"]
+    rows=filter(c->c["question"]==cause["question"],decision["question_contracts"])
+    length(rows)==1 || error("Missing or duplicated companion revision")
+    c=only(rows)
+    length(cause)==5 && c["source"]=="relation" && c["reason"]=="revise_failed_trace" && isempty(c["queries"]) &&
+        c["revision_input"]==last(c["subject"])["event"]==source && cause["current"]===nothing &&
+        cause["excluded"]==[source] || error("Withdrawal differs from the original failed attempt")
+end
+
 # Only a ticket that has never reached the durable command ledger can
 # be taken back. The slot stays at this exact predecessor and sequence.
 function unsent_revisions(rec)
@@ -16,10 +27,42 @@ function unsent_revisions(rec)
         previous["command_id"]==id && previous["before_ref"]==rec.before_ref &&
             previous["action"]==row["action"] && get(previous,"unsent_revisions",[])==records ||
             error("Changed unsent decision")
+        check_revision_withdrawal(row["cause"],previous)
         push!(seen,blob)
         push!(records,row)
     end
     records
+end
+
+function live_revision(rec,index,failure)
+    isnothing(failure) && return true
+    failure.event in index.invalid && return false
+    # The in-memory index can predate an unsent revision after recovery.
+    !any(unsent_revisions(rec)) do row
+        c=row["cause"]
+        c["reason"]=="revision_input" && c["previous"]==failure.event
+    end
+end
+
+function revision_rights(rec,state,ticket,prediction)
+    rights=NamedTuple[]
+    task=get(ticket.decision_record,"public_relation_task",nothing)
+    for c in ticket.arbitration.contracts
+        source=companion_revision(c,task)
+        hasproperty(c,:revision_input) == !isnothing(source) || error("Changed failure revision ownership")
+        isnothing(source) && continue
+        c.revision_input==source && c.before_ref==rec.before_ref && c.action==ticket.item.action &&
+            c.question in ticket.arbitration.served && last(c.subject)==state.relations.restart &&
+            0 < get(rec.sequence_by_event,source,0) < rec.sequence_by_event[rec.before_ref] &&
+            !isnothing(prediction) && prediction.before_ref==rec.before_ref &&
+            prediction.payload["action"]==c.action && prediction.payload["predicted_values"]["question-" * c.question]==c &&
+            count(==(source),prediction.payload["event_reads"])==1 && ticket.read_events==prediction.payload["event_reads"] ||
+            error("Companion revision lost its confirmed failure or prediction")
+        valid=live_revision(rec,state.knowledge.dependencies,state.relations.restart)
+        push!(rights,(;reason=:revision_input,c.question,previous=source,
+            current=valid ? source : nothing,excluded=valid ? String[] : [source]))
+    end
+    rights
 end
 
 function archive_unissued!(rec,entry,ticket,change)
@@ -40,6 +83,7 @@ function archive_unissued!(rec,entry,ticket,change)
         get(decision,"unsent_revisions",[])==prior || error("Crossed unsent decision")
     cause=parse_json(JSON.json(change))
     all(r->r["cause"]!=cause,prior) || error("Reinserted expired qualification")
+    check_revision_withdrawal(cause,decision)
     if change.reason===:generated_sources
         proof=decision["generated_route"]
         change.previous==proof["scope"]==semantic_hash(proof["reads"]) &&
@@ -85,8 +129,9 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config;disco
             ticket.decision_record["command_id"]==id &&
             !ispath(store_path(rec.store,"commands",id*".json")) ||
             error("Intervening or uncertain public command")
+        revisions=revision_rights(rec,state,ticket,prediction)
         if !isnothing(LIVE_AUTHORITY[])
-            review=review_ticket(rec,entry,state,ticket)
+            review=review_ticket(rec,entry,state,ticket,revisions)
             isnothing(review.change) || return archive_unissued!(rec,entry,ticket,review.change)
             return Base.ScopedValues.with(NATIVE_PERMISSION=>review) do
                 authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
@@ -98,6 +143,9 @@ function dispatch_claimed_action!(rec,entry,state,ticket,prediction,config;disco
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
         change=membership_change(state,ticket.decision_record)
         isnothing(change) || return archive_unissued!(rec,entry,ticket,change)
+        for right in revisions
+            isnothing(right.current) && return archive_unissued!(rec,entry,ticket,right)
+        end
         authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery)
     finally
         unlock(rec.mutex)

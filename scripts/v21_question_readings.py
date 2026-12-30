@@ -249,10 +249,13 @@ def _unbound_offer(contract, decision, event, prediction):
     action = event["action"]
     subject = contract["subject"]
     reason = contract["reason"]
+    keys = {"source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}
+    if reason == "revise_failed_trace" and "revision_input" in contract:
+        keys.add("revision_input")
     if (contract["source"] != "relation" or not isinstance(subject, list)
-            or len(subject) != 5 or subject[2] != [] or (not subject[3] and reason != "revise_failed_trace")
-            or contract.get("model") is not None or set(contract) != {
-                "source", "reason", "subject", "action", "question", "before_ref", "queries", "model"}):
+            or len(subject) != 5 or subject[2] != []
+            or (not subject[3] and reason not in ("revise_failed_trace", "test_preparation_omission"))
+            or contract.get("model") is not None or set(contract) != keys):
         return None
     command = [action["id"], action.get("x", -1), action.get("y", -1)]
     # ActionAgenda projects the obligation onto the question domain. Two
@@ -264,6 +267,10 @@ def _unbound_offer(contract, decision, event, prediction):
         if not isinstance(obligation, dict) or "first" not in obligation:
             raise ValueError("Missing original command of the failed trace")
         fields.append(["first", obligation["first"]])
+    if reason == "test_preparation_omission":
+        if not isinstance(obligation, dict) or not {"producer", "relation"} <= obligation.keys():
+            raise ValueError("Missing original writer of the omitted preparation")
+        fields.extend([[name, obligation[name]] for name in ("producer", "relation")])
     if reason == "test_concrete_effect" and obligation is not None:
         if (action["id"] == 6 or not isinstance(obligation, dict)
                 or set(obligation) != {"comparison", "producers"}
@@ -282,7 +289,10 @@ def _unbound_offer(contract, decision, event, prediction):
             or subject[3] != sorted(set(subject[3])) or contract["question"] != key
             or contract["before_ref"] != event["before_ref"] or key not in arbitration["served"]
             or contract["action"] != action or prediction["predicted_values"].get("question-" + key) != contract
-            or len(offers) != 1 or offers[0]["control"] is not False or offers[0]["ready"] is not True
+            or not offers or (len(offers) != 1 and (
+                reason not in ("test_preparation_omission", "revise_failed_trace")
+                or any(semantic_digest(o) != semantic_digest(offers[0]) for o in offers[1:])))
+            or offers[0]["control"] is not False or offers[0]["ready"] is not True
             or "scientific_question" in offers[0] or any(offers[0][k] != contract[k] for k in
                                                        ("source", "reason", "subject", "action"))):
         raise ValueError("Unbound relation probe differs from the paid command or frozen producer")
@@ -358,20 +368,107 @@ def pending_observed_relation(contract, decision, event, prediction, prior, rece
     return "pending", "requires_further_evidence" if selected else "needs_observation"
 
 
+def pending_preparation_omission(contract, decision, check, event, prediction, prior, response,
+                                  receipt, check_at, endpoints, history):
+    """Verify a historical contrast. Neither the contrast nor a co-served vote proves causation."""
+    from tests.bench.v14_computation_process import response_context
+    from tests.bench.v14_numeric_process import digest
+
+    task = decision.get("public_relation_task") or {}
+    if (history is None or receipt is None or check_at is None or decision.get("coverage_predecessor_version") != 1
+            or task.get("intent") != "test_preparation_omission" or not contract["queries"]):
+        return None
+    key = _unbound_offer(contract, decision, event, prediction)
+    if (key is None or any(p.get("question") == key for p in decision["adopted_proofs"])
+            or not _own_transitions(contract, task, prediction, event, endpoints)):
+        return None
+    trial = task["obligation"]
+    # The index derives the exact wire, including all outside pixel runs
+    # and alternative writers, on the earlier consumer's real prefix.
+    if history.closed_omission is None:
+        return None
+    current, index, expected = history.closed_omission
+    if (current.event != event["event_id"] or current.before != event["before_ref"]
+            or current.context != response_context(prior) or decision["context_coverage"]["context"] != current.context
+            or list(current.action) != contract["subject"][1] or digest(trial) != expected):
+        raise ValueError("Omission service changed the pre-existing trial")
+    baseline = history.rows[index]
+    command = event["action"]
+    consumed, actual = receipt(baseline.event)
+    before, source = receipt(baseline.before)
+    if (consumed["event_id"] != baseline.event or consumed["before_ref"] != baseline.before
+            or before["event_id"] != baseline.before or consumed["action"] != command
+            or baseline.action != current.action or response_context(source) != baseline.context
+            or any(source[k] != prior[k] for k in ("game_id", "guid", "levels_completed"))):
+        raise ValueError("Omission service moved its original comparison")
+    edges = []
+    needed = set()
+    for fact in trial["candidates"]:
+        writer = history.rows[fact["writer"]]
+        refs = [writer.before, writer.event]
+        if current.previous:
+            refs.append(history.rows[current.previous].event)
+        refs.extend([baseline.before, baseline.event])
+        reads = list(dict.fromkeys(refs))
+        needed.update(reads)
+        edges.append(dict(fact, writer_event=writer.event, kind="role_support", input_port=0,
+                          action=None, comparison=0, tested_producer=None, usage="omission_test",
+                          since=fact["writer"], through=fact["writer"], reads=reads,
+                          scope="historical_contrast", baseline=baseline.event))
+    supplied = [e for e in task["fact_reads"] if e["usage"] != "dispatch_legality"]
+    if not edges or digest(supplied) != digest(edges) or not needed.issubset(task["reads"]):
+        raise ValueError("Omission did not read its historical writers and consumer")
+
+    def signature(e, report):
+        record = report["evidence"]
+        if (record["action"] != command or record["event_ref"] != e["event_id"]
+                or record["before_ref"] != e["before_ref"]):
+            raise ValueError("Contrast borrowed another event's effects")
+        return [[part[k] for k in ("family", "before", "after", "values")] for part in record["effects"]]
+
+    earlier = signature(consumed, check_at(baseline.event))
+    result = signature(event, check)
+    advanced = response["levels_completed"] > prior["levels_completed"]
+    same = (advanced == (actual["levels_completed"] > source["levels_completed"])
+            and actual["state"] == response["state"]
+            and (advanced or response["state"] != "NOT_FINISHED" or result == earlier))
+    unchanged = (all(response[k] == prior[k] for k in ("levels_completed", "state", "available_actions"))
+                 and all(frame == prior["frame"][-1] for frame in response["frame"]))
+    observation = "changed_to_no_effect" if unchanged else "same_response" if same else "different_response"
+    expected = dict(status=observation, writer=trial["writer"], consumer=baseline.event, baseline_effects=len(earlier),
+                    candidates=trial["candidates"], uncontrolled=trial["uncontrolled"], isolated=trial["isolated"],
+                    scope="observed_context")
+    relation = check["public_relation_feedback"]
+    feedback = relation["feedback"]
+    status = dict(intent=task["intent"], result="observed", state=response["state"], advanced=advanced, tests=[])
+    if (relation["event"] != current.event or relation["before"] != current.before or relation["context"] != current.context
+            or digest(relation["fact_flow"]["confirmed_task"]) != digest(status)
+            or any(feedback[k] != status[k] for k in ("intent", "result", "tests"))
+            or digest(feedback.get("omission")) != digest(expected)):
+        raise ValueError("Omission observation does not match its ordered public effects")
+    return "pending", "requires_further_evidence"
+
+
 def pending_revision(contract, decision, event, prediction, prior, receipt, check_at, endpoints):
     """A failed attempt motivates a new question. It supplies no causal answer."""
     from tests.bench.v14_computation_process import response_context
 
     task = decision.get("public_relation_task") or {}
     if (contract["reason"] != "revise_failed_trace" or receipt is None or check_at is None
-            or not contract["queries"] or task.get("intent") != contract["reason"]
             or decision.get("coverage_predecessor_version") != 1):
         return None
+    selected = task.get("intent") == contract["reason"]
     key = _unbound_offer(contract, decision, event, prediction)
-    if (key is None or any(p.get("question") == key for p in decision["adopted_proofs"])
-            or not _own_transitions(contract, task, prediction, event, endpoints)):
+    if key is None or any(p.get("question") == key for p in decision["adopted_proofs"]):
         return None
-    obligation = task["obligation"]
+    if selected:
+        if "revision_input" in contract:
+            raise ValueError("Selected revision claimed a co-served reading")
+        if not contract["queries"] or not _own_transitions(contract, task, prediction, event, endpoints):
+            return None
+    elif contract["queries"] or contract["subject"][3] or (task and task["action"] != event["action"]):
+        raise ValueError("Co-served revision borrowed another task's endpoints")
+    obligation = contract["subject"][4]
     if (set(obligation) != {"event", "initial", "first", "level", "attempt", "attribution", "role",
                             "prefix", "experiment_path", "cursor"} or obligation["attribution"] != "unresolved"
             or any(type(obligation[k]) is not int for k in ("level", "attempt", "cursor"))
@@ -379,7 +476,11 @@ def pending_revision(contract, decision, event, prediction, prior, receipt, chec
             or obligation["prefix"] != [] or obligation["experiment_path"] != [] or obligation["cursor"] != 1):
         return None
     end = obligation["event"]
-    if end not in task["reads"] or end == event["event_id"]:
+    # A legacy co-served contract names its motive in the signed subject.
+    # It has no paid transition and makes no claim of having read one.
+    if "revision_input" in contract and (contract["revision_input"] != end or prediction["event_reads"].count(end) != 1):
+        raise ValueError("Unbound revision input")
+    if (selected and end not in task["reads"]) or end == event["event_id"]:
         raise ValueError("Revision did not read the previous failure")
     last, lost = receipt(end)
     restart, current = receipt(event["before_ref"])
@@ -428,7 +529,7 @@ def pending_revision(contract, decision, event, prediction, prior, receipt, chec
             or decision["context_coverage"]["context"] != now
             or (now == context and contract["subject"][1] == obligation["first"])):
         raise ValueError("Revision changed its first action or starting context")
-    return "pending", "requires_further_evidence"
+    return "pending", "requires_further_evidence" if selected else "needs_observation"
 
 
 def pending_concrete_effect(contract, decision, event, prediction, endpoints):

@@ -248,6 +248,9 @@ class Effects:
         windows = {r["query"]: r for r in outcomes if r["query"] in prospective}
         require(windows.keys() == prospective, "45 missing support settlement")
         remember_support_confirmations(decision, event, prior, outcomes, self.confirmations)
+        plane = prior["frame"][-1]
+        domain = identity([prior["game_id"], prior["guid"], prior["levels_completed"],
+                           len(plane), len(plane[0]), event["action"]["id"]])
         for trial in trials:
             proof = trial.get("support_relation")
             if proof is None:
@@ -265,7 +268,10 @@ class Effects:
             confirmation = trial.get("support_validation")
             wrong = ({k: errors[0][k] for k in ("query", "predicted", "measured", "variable")} if errors else None)
             self._add("45", ref, dict(kind="support", key=trial["key"], version=trial["version"],
-                                      proof=identity(proof), sources=train, phase=proof["phase"],
+                                      proof=identity(proof), sources=train, phase=proof["phase"], trial=domain,
+                                      rejected=sorted(q["query"] for q in errors),
+                                      parent_expression=revision and revision["expression"],
+                                      parent_queries=revision and revision["queries"],
                                       rank=proof["rank"], pivots=proof["pivots"], offset=proof["offset"],
                                       extent=proof["extent"], possible=proof["possible"],
                                       parent=revision and [revision["event"], revision["key"], revision["version"]],
@@ -477,7 +483,20 @@ def _support(row, steps, known, counts, pending, revisions):
     if row["parent"]:
         parent = known.get(tuple(row["parent"]))
         require(parent and parent["verdict"] is False and parent["step"] < row["step"]
-                and parent["event"] in row["sources"] and steps[parent["event"]]["segment"] == step["segment"], "45 unknown parent counterexample")
+                and parent["event"] in row["sources"], "45 unknown parent counterexample")
+        origin = steps[parent["event"]]
+        if origin["segment"] != step["segment"]:
+            # An old independently refuted query can remain in the fitted
+            # relation. It cannot pay for a later within-segment recovery.
+            require(origin["segment"] < step["segment"] and origin["boundary"] == "continuous"
+                    and row.get("trial") and row["trial"] == parent.get("trial")
+                    and row.get("parent_expression") == parent["proof"]
+                    and row.get("parent_queries") and row["parent_queries"] == parent.get("rejected")
+                    and set(row["parent_queries"]) <= set(parent["queries"])
+                    and parent["wrong"].get("query") in row["parent_queries"],
+                    "45 invalid historical parent")
+            pending["historical_parent"] += 1
+            return verdict
         admission = row["admission"]
         approved = known.get((admission, row["key"], row["version"]))
         reuse = bool(approved and parent["step"] < approved["step"] < row["step"]

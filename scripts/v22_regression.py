@@ -78,6 +78,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_observation_order.", "test_v22_reader_semantics.", "test_v22_receipt_contracts.",
           "test_v22_step_recheck.", "test_v22_waiting_prices.",
           "test_v22_fibre_policy.", "test_v22_ranking_attempts.", "test_v22_generated_value.", "test_v22_value_continuity.",
+          "test_v21_preparation_omission.", "test_v21_restart_contracts.", "test_v22_revision_input.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
           "test_v22_experiment_factor.",
@@ -340,6 +341,7 @@ class Checks:
             ("v22_archive_frames",), ("v22_finite_resume",), ("v22_query_branches",), ("v22_checkpoint_chunks",), ("v22_checkpoint_edges",), ("v22_recovery_tuples",), ("v22_initial_prediction",), ("intervention_learning",), ("relation_use",),
             ("competitive_role_binding",), ("role_boundary_contrasts",),
             ("v22_transfer",), ("v22_transfer_runtime", out/"transfer.json"),
+            ("v22_revision_input",),
             ("v22_commitment", out/"commitment.json", out/"unsent"),
         ]
         self.parallel([(self.jl, *args) for args in suites] + [(self.protocol,)])

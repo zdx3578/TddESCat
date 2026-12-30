@@ -166,7 +166,7 @@ class RoleTests(TestCase):
         self.assertEqual(list(self.roles.sources), ["new"])
         self.assertEqual(self.roles.sources["new"]["previous"], 5)
 
-    def guard(self, *, changed_shape=False, isolate_first=False):
+    def guard(self, *, changed_shape=False, isolate_first=False, restart_first=False):
         raw = json.loads((FIXTURES/"v22_guard_recovery.json").read_bytes())
         cert = raw["pair"][1]["certificate"]
         # Bind the three public shape witnesses to consecutive events.
@@ -177,6 +177,9 @@ class RoleTests(TestCase):
             target["frame"][-1][2][4] = 9
         for i, key in enumerate("abc"):
             before = "0ab"[i]
+            if restart_first and key == "b":
+                views[i] = self.restart(before, views[i])
+                before = "restart"
             if isolate_first and key == "b":
                 prior = views[i]
                 views[i] = dict(prior, action_input=dict(id=7))
@@ -228,6 +231,62 @@ class RoleTests(TestCase):
         self.isolate("cut", "next", prior, after)
         packet["decision"]["effect_declarations"][0]["before_ref"] = "cut"
         return dict(packet, key="again", before="cut", prior=after)
+
+    def restart(self, before, prior, **changes):
+        terminal = dict(event_id="lost", before_ref=before, action=dict(id=2), completion="confirmed")
+        end = dict(prior, state="GAME_OVER", action_input=dict(id=2))
+        self.post("lost", before, terminal["action"], prior, end, status="terminal")
+        self.roles.clear(terminal=(terminal, prior, end))
+        self.assertFalse(self.roles.events or self.roles.reads or self.roles.sources or self.roles.witnesses)
+        reset = dict(event_id="restart", before_ref="lost", completion="confirmed", action=dict(id=0))
+        data = dict(prior, full_reset=False, action_input=dict(id=0))
+        data.update(changes)
+        self.roles.clear(restart=(reset, end, data))
+        return data
+
+    def test_same_trial_restart_separates_guard_witnesses_from_command_history(self):
+        packet = self.guard(restart_first=True)
+        self.assertEqual(list(self.roles.events), ["b", "c"])
+        self.assertEqual(set(self.roles.witnesses), {"a", "restart"})
+        self.assertEqual(self.roles.sources["b"]["previous"], 0)
+        detail, counts, signals = self.post(**packet)
+        self.assertTrue(signals["role_vector_bound"])
+        self.assertEqual((counts["role_vector_observed"], counts["role_vector_reused"]), (1, 0))
+        self.assertFalse(detail["vector"]["control"])
+
+    def test_explicit_restart_never_resumes_position_or_consumption(self):
+        packet = self.guard()
+        self.post(**packet)
+        data = self.restart("next", packet["data"])
+        self.assertFalse(self.roles.sources or self.roles.events or self.roles.reads)
+        packet["decision"]["effect_declarations"][0]["before_ref"] = "restart"
+        replay = dict(packet, before="restart", key="fresh", prior=data)
+        detail, counts, signals = self.post(**replay)
+        self.assertIsNone(detail["vector"]["proofs"][0]["prior_event"])
+        self.assertEqual((counts["role_vector_reused"], self.roles.sources["fresh"]["previous"]), (0, 0))
+        self.assertFalse(detail["vector"]["control"])
+        for change in (dict(full_reset=True), dict(full_reset=None), dict(state="WIN"), dict(game_id="other"),
+                       dict(guid="another"), dict(levels_completed=1), dict(frame=[[[1]]])):
+            self.roles.clear()
+            packet = self.guard()
+            data = self.restart("c", packet["prior"], **change)
+            packet["decision"]["effect_declarations"][0]["before_ref"] = "restart"
+            self.assertFalse(self.roles.witnesses or self.roles.events or self.roles.observations)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "future or withdrawn"):
+                self.post(**dict(packet, key="fresh", prior=data, before="restart"))
+
+    def test_restart_requires_the_original_terminal_and_immediate_confirmed_reset(self):
+        for change in (dict(before_ref="other"), dict(completion="unknown"), dict(action=dict(id=1)),
+                       dict(event_id="a")):
+            self.roles.clear()
+            prior = self.guard()["prior"]
+            terminal = dict(event_id="lost", before_ref="c", action=dict(id=2), completion="confirmed")
+            end = dict(prior, state="GAME_OVER", action_input=dict(id=2))
+            self.post("lost", "c", terminal["action"], prior, end, status="terminal")
+            self.roles.clear(terminal=(terminal, prior, end))
+            event = dict(event_id="restart", before_ref="lost", completion="confirmed", action=dict(id=0))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "restart"):
+                self.roles.clear(restart=(dict(event, **change), end, dict(prior, full_reset=False)))
 
     def test_isolation_retains_guard_witnesses_without_transferring_consumption(self):
         packet = self.isolated_guard()

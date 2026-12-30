@@ -246,6 +246,17 @@ def audit_unsent(public, decision, event, roots):
                     and cause["current"] == digest(sorted(set(proof["reads"]) - excluded))
                     and excluded.isdisjoint((decision.get("generated_route") or {}).get("reads", ())),
                     "reused withdrawn discovery evidence")
+        elif cause["reason"] == "revision_input":
+            from scripts.v22_authority import revision_sources
+            source = cause["previous"]
+            require(set(cause) == {"reason", "question", "previous", "current", "excluded"}
+                    and cause["current"] is None and cause["excluded"] == [source]
+                    and (cause["question"], source) in revision_sources(old, expected=True)
+                    and sum(c["question"] == cause["question"] for c in old["question_contracts"]) == 1,
+                    "invented companion withdrawal")
+            require(all(c["subject"][4]["event"] != source for c in decision.get("question_contracts", ())
+                        if c["source"] == "relation" and c["reason"] == "revise_failed_trace"),
+                    "reused withdrawn repair source")
         elif cause["reason"] == "transfer_sources":
             proof = old["adjacent_effect"]["transport"]
             require(proof["version"] == 2 and cause["previous"] == digest([proof["active"], proof["archived"]])

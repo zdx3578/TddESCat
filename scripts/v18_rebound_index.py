@@ -95,6 +95,8 @@ class ReboundIndex:
         self.rows = [None]
         self.visits = defaultdict(list)
         self.pending = {}
+        self.omission_proofs = {}
+        self.closed_omission = None
         self.active = defaultdict(dict)
         self.roles = {}
         self.receipts = {}
@@ -211,6 +213,11 @@ class ReboundIndex:
                                isolated=len(matched)==1 and not outside and not added and not removed,
                                uncontrolled_pixels=sum(b-a+1 for _,a,b,_,_ in outside)))
             self.pending[address] = fact["writer"]
+            # Seal the opening while all writers are still available.
+            # Ordinary contrasts also survive a reset of the live role set.
+            trial = dict(fact, consumer=len(self.rows)-1, comparison_context=source, candidates=candidates,
+                         uncontrolled=dict(controls, pixel_spans=outside), isolated=opened[-1]["isolated"])
+            self.omission_proofs[address] = (trial["consumer"], digest(trial))
             if not writer.previous or added or removed:
                 continue
             shapes = [part[k] for _,_,part in matched for k in ("before","after")]
@@ -235,6 +242,9 @@ class ReboundIndex:
                 and self._suffix(row.previous,scope,receipt)[0] != self._suffix(writer.previous,scope,receipt)[0]):
             return
         del self.pending[address]
+        proof = self.omission_proofs.pop(address, None)
+        if proof is not None:
+            self.closed_omission = (row, *proof)
         if writer.previous:
             bucket = writer.menu,self.rows[writer.previous].action
             self.active.get(bucket,{}).pop(address,None)
@@ -293,6 +303,7 @@ class ReboundIndex:
 
     def consume(self, event, prior, response, decision, check, scopes, access, check_at, *, raw):
         """Derive the winner before indexing this receipt, including on raw dispatches."""
+        self.closed_omission = None
         receipt = access["receipt"]
         if self.previous and self.rows[self.previous].event != event["before_ref"]:
             if receipt(event["before_ref"])[0]["action"]["id"] != 0:

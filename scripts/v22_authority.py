@@ -9,6 +9,32 @@ from scripts.v21_action_category import ACTION_OPERATIONS, ACTION_PROTOCOL
 from scripts.v22_operational import digest, require
 
 
+def revision_sources(decision, *, expected=None):
+    """Bind co-served repair motives separately from transition ownership."""
+    primary = (decision.get("public_relation_task") or {}).get("intent")
+    served = decision.get("task_arbitration", {}).get("served", ())
+    rows, seen = [], set()
+    for c in decision.get("question_contracts", ()):
+        marked = "revision_input" in c
+        needs = (c.get("source") == "relation" and c.get("reason") == "revise_failed_trace"
+                 and primary != "revise_failed_trace")
+        if expected is not None:
+            require(marked == (expected and needs), "missing or unsolicited repair source")
+        if not marked:
+            continue
+        subject, source, question = c.get("subject"), c["revision_input"], c.get("question")
+        require(needs and question in served and question not in seen and c.get("queries") == []
+                and c.get("model") is None and isinstance(subject, list) and len(subject) == 5
+                and subject[0] == c["reason"] and subject[2:4] == [[], []]
+                and c.get("before_ref") == decision.get("before_ref") and c.get("action") == decision.get("action")
+                and isinstance(source, str) and source and source != c["before_ref"]
+                and isinstance(subject[4], dict) and subject[4].get("event") == source
+                and subject[4].get("attribution") == "unresolved", "detached companion repair")
+        seen.add(question)
+        rows.append((question, source))
+    return rows
+
+
 def rights(decision):
     """Recover every witness in issuer order, including unchosen ranked grants."""
     witnesses = []
@@ -45,6 +71,9 @@ def rights(decision):
                 "incorrect generated source scope")
         if reads:
             witnesses.append(dict(kind=5, scope=None, version=generated["scope"], count=0))
+    for question, source in revision_sources(decision):
+        version = digest(["revision_input", question, source])
+        witnesses.append(dict(kind=5, scope=None, version=version, count=0))
     return witnesses
 
 

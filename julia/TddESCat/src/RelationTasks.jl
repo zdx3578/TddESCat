@@ -1400,7 +1400,7 @@ function ordered_preparation_followup!(offers,agenda,obs,decision,plan,context,b
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
-                             empty_followups=nothing,
+                             empty_followups=nothing,allow_failure_revision=true,
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,information_order=nothing,
                              role_control_index=nothing,click_sites=nothing,joint_roles=false,phase_responses=true,
                              phase_reader=nothing,role_interpretation_index=nothing,before_ref=nothing,
@@ -1471,7 +1471,7 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
                 end
             end
         end
-        if !isempty(rows)
+        if allow_failure_revision && !isempty(rows)
             function rank_revision(row)
                 key = action_key(row.action)
                 support = key[1] == 6 ? point_component(decision.groups,key[2:3]) : nothing

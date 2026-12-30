@@ -350,6 +350,7 @@ class Receipts:
         self.previous = None
         self.generated_methods = MethodReview()
         self.method_protocol = None
+        self.revision_inputs = False
         self.step_review = None
         self.followup_seal = None
         self.objects = None
@@ -380,7 +381,8 @@ class Receipts:
         self.step += 1
         self.followup_seal = v22_step_contract.verify(self.step_review, event, decision, check, prior,
                                                       self.step, self.followup_seal,
-                                                      experiments=self.route_review.experiments is not None)
+                                                      experiments=self.route_review.experiments is not None,
+                                                      repairs=self.revision_inputs)
         a = cmd[0]
         ticket = decision.get("adjacent_effect")
         boundary = classify(prior, event, data)
