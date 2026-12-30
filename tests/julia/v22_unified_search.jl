@@ -138,6 +138,61 @@ end
     end
 end
 
+@testset "重复修订产生受保护的生成程序，必须先独立检验再用" begin
+    @test T.UNIFIED_SEARCH_VERSION==2
+    @test isdefined(T,:revise_search_method!)
+    if isdefined(T,:revise_search_method!)
+        N.with_backend(N.contract()) do
+            for mode in (:full,:shadow,:no_retention,:no_failure)
+                k=T.OnlineKnowledge()
+                d=G.History()
+                values=fill(UInt8(2),1,18)
+                e=[input(0,[copy(values)])]
+                for i in 1:10
+                    first=copy(values)
+                    if iseven(i) && i>=4
+                        first[17]=iszero(i%4) ? 4 : 2
+                        values=first
+                    elseif i==1
+                        first[1]=5
+                        values=first
+                    elseif i==2
+                        first[2]=3
+                    else
+                        first[i]=3
+                        first[i+1]=4
+                    end
+                    push!(e,input(i,[first,copy(values)]))
+                end
+                G.begin!(d,"e0",last(e[1].observation.frames))
+                trial=Base.ScopedValues.with(T.SEARCH_HISTORY=>d,T.SEARCH_MODE=>mode) do
+                    steps=NamedTuple[]
+                    for i in 1:10
+                        push!(steps,advance_test!(k,d,e[i],e[i+1],i))
+                        i==5 && (k=restore(k))
+                    end
+                    steps
+                end
+                if mode in (:no_failure,:no_retention)
+                    @test all(t->isnothing(t.issue.method) && isnothing(t.result.method.next),trial)
+                    continue
+                end
+                @test all(t->isnothing(t.issue.method),trial[1:3])
+                learned=trial[3].result.method
+                @test learned.solved && learned.revisions==2
+                @test learned.bases==[[2],[3]]
+                @test trial[4].issue.method==learned.next && !learned.next.enabled
+                @test trial[5].result.method.gain && !trial[5].result.method.applied
+                @test trial[6].issue.method.enabled && trial[6].issue.method.confirmed=="e5"
+                @test trial[7].result.method.applied==(mode==:full)
+                @test trial[7].result.method.gain && !trial[7].result.applied
+                @test all(t->t.result.method.next===nothing ||
+                    t.result.method.next.source==t.result.root.origin.origin,trial)
+            end
+        end
+    end
+end
+
 @testset "原生反例引导最小解、并列回代与游标来源" begin
     k=T.OnlineKnowledge()
     view=snap()

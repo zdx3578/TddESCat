@@ -7,12 +7,14 @@ from collections import Counter
 from functools import lru_cache
 import json
 
+from scripts import v22_search_methods
 from scripts.v22_operational import action, require, digest
 from scripts.v22_search_proofs import PublicBlocks, canonical, check_proof, collision, minima
 
 NAME = "unified_search"
 MODES = ("full", "shadow", "no_failure", "no_opportunity", "no_discovery", "no_retention")
-STAGES = ("preparation", "application", "observed", "direct", "comparison", "solve", "publish")
+LEGACY_COSTS = ("preparation", "application", "observed", "direct", "comparison", "solve", "publish")
+STAGES = (*LEGACY_COSTS, "probe", "induction")
 SRC = "julia/TddESCat/src/"
 ROUTES = {"scripts/run.jl": b'"unified_search_version"=>',
           SRC+"OnlineDriver.jl": b"TddESCat.freeze_search(",
@@ -28,10 +30,19 @@ ROUTES = {"scripts/run.jl": b'"unified_search_version"=>',
 @lru_cache(maxsize=32)
 def supplied(commit):
     from scripts.v22_capabilities import snapshot
-    files = snapshot(commit, ROUTES)
+    method = SRC+"SearchMethods.jl"
+    files = snapshot(commit, (*ROUTES, method))
     present = [tag in files.get(name, b"") for name, tag in ROUTES.items()]
     require(not any(present) or all(present), "partial unified search producer")
-    return all(present)
+    source = files.get(SRC+"UnifiedSearch.jl", b"")
+    if b"const UNIFIED_SEARCH_VERSION=2" in source:
+        require(all(present) and b'include("SearchMethods.jl")' in source
+                and b"function revise_search_method!(" in files.get(method, b"")
+                and b"revise_search_method!(" in files[SRC+"SearchSettlement.jl"], "unbound search method")
+        return 2
+    require(method not in files and (not any(present) or b"const UNIFIED_SEARCH_VERSION=1" in source),
+            "unrecognized search version")
+    return int(all(present))
 
 
 def declaration(commit, record, source, frozen=False):
@@ -40,7 +51,7 @@ def declaration(commit, record, source, frozen=False):
         require(not keys.intersection(record), "search on unversioned producer")
         return None
     version, mode = record.get(NAME+"_version"), record.get(NAME+"_mode")
-    require(type(version) is int and version == int(not frozen) and mode in MODES
+    require(type(version) is int and version == (0 if frozen else supplied(commit)) and mode in MODES
             and source and record.get(NAME+"_build") == source, "unbound search mode or build")
     return None if frozen else mode
 
@@ -64,7 +75,7 @@ def configure(ledger, commit, source, session):
     if mode is not None:
         identity, catalog = inventory()
         require(session["native_action_category"] == identity, "changed native search provider")
-        ledger.unified_search = Observer(mode, source, catalog)
+        ledger.unified_search = Observer(mode, source, catalog, version=supplied(commit))
     else:
         ledger.unified_search = False
 
@@ -143,8 +154,9 @@ def reconstruct_plans(issue, root, result, revoked):
     return plans
 
 
-def cost_summary(receipt):
-    require(set(receipt) == set(STAGES), "missing search charges")
+def cost_summary(receipt, version=2):
+    stages = STAGES if version == 2 else LEGACY_COSTS
+    require(set(receipt) == set(stages), "missing search charges")
     counts = Counter()
     for stage, usage in receipt.items():
         require(set(usage) == {"elapsed_ns", "allocated", "compile_ns"}
@@ -153,7 +165,7 @@ def cost_summary(receipt):
         counts["allocated_bytes"] += usage["allocated"]
         counts["compile_ns"] += usage["compile_ns"]
     # This conservative comparison includes the continuously paid direct guard.
-    counts["added_ns"] = sum(receipt[k]["elapsed_ns"] for k in STAGES if k != "direct")
+    counts["added_ns"] = sum(receipt[k]["elapsed_ns"] for k in stages if k != "direct")
     return counts
 
 
@@ -198,7 +210,8 @@ class Requests:
 
 
 class Observer:
-    def __init__(self, mode, build, catalog):
+    def __init__(self, mode, build, catalog, *, version=2):
+        self.version = version
         self.mode, self.build, self.catalog = mode, build, catalog
         self.blocks = PublicBlocks()
         self.queries = Requests()
@@ -215,11 +228,13 @@ class Observer:
         if status == "settled":
             require(samples and samples[-1].event == event["event_id"], "no current public sample")
             self.blocks.align(samples[:-1], reader["anchor"], len(samples[-1].prior))
-        body = dict(version=1, anchor=reader["anchor"], prefix=event["before_ref"], catalog=self.catalog,
+        body = dict(version=self.version, anchor=reader["anchor"], prefix=event["before_ref"], catalog=self.catalog,
                     build=self.build, command=list(action(event["action"])), sequence=event["sequence"],
                     menu=prior["available_actions"], protection=reader["extent"], mode=self.mode,
                     plans=self.blocks.plans if self.blocks.reads == reader["reads"] else [], invalid=[],
                     reads=reader["reads"], requests=self.queries.before(reader, self.mode))
+        if self.version == 2:
+            body["method"] = (self.blocks.method or {}).get("next") if self.blocks.reads == reader["reads"] else None
         require(digest(issue) == digest(dict(body, seal=digest(body))), "missing or changed pre-action binding")
         if status != "settled":
             require(record == dict(status=status, source=issue["seal"]), "false use after boundary")
@@ -229,7 +244,8 @@ class Observer:
         return self.settle(samples[-1], issue, record, reader=reader)
 
     def settle(self, sample, issue, record, *, reader=None):
-        require(sample.event not in self.seen and self.blocks.reads == issue["reads"]
+        require(type(issue["version"]) is int and issue["version"] == self.version
+                and sample.event not in self.seen and self.blocks.reads == issue["reads"]
                 and self.blocks.plans == issue["plans"] and self.mode == issue["mode"]
                 and self.build == issue["build"] and self.catalog == issue["catalog"]
                 and issue["seal"] == digest({k: v for k, v in issue.items() if k != "seal"}),
@@ -257,13 +273,20 @@ class Observer:
         plans = reconstruct_plans(issue, root, result, revoked)
         applied = bool(previous) and not conflict and self.mode != "shadow"
         evidence = self.queries.settle(issue, reader, sample)
-        expected = dict(version=1, source=issue["seal"], root=root, previous=previous, tested=tested, evidence=evidence,
+        expected = dict(version=self.version, source=issue["seal"], root=root, previous=previous, tested=tested, evidence=evidence,
                         trial="conflict" if conflict else "verified", applied=applied, revoked=revoked,
                         alternatives=alternatives, counterfactual=counter, original=len(consumed), members=len(old),
                         representatives=len(groups), image=digest(groups), result=result, plans=plans, costs=record["costs"])
+        if self.version == 2:
+            require("method" in issue, "missing method seal")
+            expected["method"] = v22_search_methods.reconstruct(self.blocks.method, issue, root, result, plans,
+                                                               conflict, alternatives, blocks)
         require(digest(record) == digest(expected), "changed binding, group, counterfactual or consumption")
         self.blocks.plans = plans
-        counts = cost_summary(record["costs"])
+        counts = cost_summary(record["costs"], self.version)
+        if self.version == 2:
+            self.blocks.method = expected["method"]
+            counts.update(v22_search_methods.counters(issue["method"], self.blocks.method))
         counts.update("evidence_"+item["status"] for item in evidence)
         trigger = result["trigger"]
         sibling = any(p["valid"] for p in alternatives)
@@ -286,4 +309,5 @@ class Observer:
                          receiver=sample.event, binding=previous["id"], valid_sibling=sibling,
                          prior_valid=counter, used=applied, conditional_gain=effective, saved_coordinates=saved)
         return dict(status="checked", occurrence=root["occurrence"], problem=origin["problem"],
-                    witness=conflict, trigger=trigger, chain=chain, counts=dict(counts))
+                    witness=conflict, trigger=trigger, chain=chain, counts=dict(counts),
+                    **({"method": expected["method"]} if self.version == 2 else {}))

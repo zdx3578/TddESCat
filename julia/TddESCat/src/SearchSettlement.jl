@@ -60,10 +60,11 @@ function search_step!(k,s,e::SearchBefore)
             end
         end
     end
+    method=sealed_search_method(k,!isnothing(previous) && previous.anchor==s.anchor ? previous : nothing,e,invalid)
     requests=hasproperty(s,:reader) ? observed_requests(k,s.reader) : NamedTuple[]
     mode=String(search_mode())
     body=(;version=UNIFIED_SEARCH_VERSION,s.anchor,s.prefix,s.catalog,s.build,e.command,e.sequence,
-        s.menu,s.protection,mode,plans,invalid,requests,reads=e.reads)
+        s.menu,s.protection,mode,plans,invalid,requests,method,reads=e.reads)
     (;body...,seal=semantic_hash(body))
 end
 
@@ -246,6 +247,7 @@ function search_step!(k,s,e::ObservedRefinement)
         end
         (;alternatives,counterfactual)
     end
+    probe=@timed method_test(e,parent,paid,baseline.value,trial,comparison.value.alternatives)
     # Record the actual equation before any inverse catalogue lookup.
     bank.search_events[slot]=(;issue=issue.seal,root)
     solve=@timed find_refinement(k,s,e,root,parent,paid,trial)
@@ -253,13 +255,16 @@ function search_step!(k,s,e::ObservedRefinement)
     restore=@timed begin
         revoked=String[p.id for p in comparison.value.alternatives if !p.valid]
         !isnothing(previous) && trial.status!=:verified && pushfirst!(revoked,previous.id)
-        isempty(revoked) || advance_search!(k,s,SearchWithdrawal(:withdrawal,e.origin,revoked))
+        failed=probe.value.tested && !probe.value.valid ? [revoked;issue.method.id] : revoked
+        isempty(failed) || advance_search!(k,s,SearchWithdrawal(:withdrawal,e.origin,failed))
         evidence=isempty(issue.requests) ? NamedTuple[] : settle_requests!(k,issue,s.reader,s.after,e.origin)
         retained=filter(key->!any(p->p.fields==key && p.id in revoked,issue.plans),result.keys)
         plans=refinement_programs!(k,s,e,root,merge(result,(;keys=retained)))
         (;plans,revoked,evidence)
     end
     (;plans,revoked,evidence)=restore.value
+    induction=@timed revise_search_method!(k,s,e,root,trial,result,plans,probe.value,parent,paid,baseline.value)
+    method=induction.value
     if result.status=="pending"
         bank.search_frontiers[slot]=result.proof.cursor
     end
@@ -268,13 +273,14 @@ function search_step!(k,s,e::ObservedRefinement)
         application=search_charge(application,receipt,"application"),
         observed=search_charge(observed,receipt,"observed"),direct=search_charge(baseline,receipt,"direct"),
         comparison=search_charge(comparison,receipt,"comparison"),solve=search_charge(solve,receipt,"solve"),
-        publish=search_charge(restore,receipt,"publish"))
-    chosen=real ? trial.groups : baseline.value
+        publish=search_charge(restore,receipt,"publish"),probe=search_charge(probe,receipt,"probe"),
+        induction=search_charge(induction,receipt,"induction"))
+    chosen=method.applied ? probe.value.groups : real ? trial.groups : baseline.value
     image=semantic_hash([(b.sites,b.answers) for b in chosen])
     record=(;version=UNIFIED_SEARCH_VERSION,source=issue.seal,root,previous,
         tested=fields,trial=String(trial.status),applied=real,revoked,evidence,
         alternatives=comparison.value.alternatives,counterfactual=comparison.value.counterfactual,
-        original=length(e.actual),members=n,representatives=length(chosen),image,result,plans,costs)
+        original=length(e.actual),members=n,representatives=length(chosen),image,result,plans,costs,method)
     bank.search_events[slot]=(;issue=issue.seal,root,s.anchor,s.catalog,s.build,issue.sequence,receipt=get(s,:receipt,nothing),
         plans,record=deepcopy(record))
     (;groups=chosen,record)

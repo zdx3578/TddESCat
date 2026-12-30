@@ -153,7 +153,7 @@ class Context:
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             launch["fibre_invention_version"] = 1
             launch["step_review_version"] = 1
-            launch["unified_search_version"] = 1
+            launch["unified_search_version"] = 2
             launch["unified_search_build"] = source_sha256
             launch["unified_search_mode"] = os.environ.get("TDDESCAT_SEARCH_MODE", "full")
             launch["search_experiment_version"] = 1

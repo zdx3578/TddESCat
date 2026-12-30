@@ -15,7 +15,7 @@ function advance_search!(knowledge,snapshot,event)
     end
     search_step!(knowledge,snapshot,event)
 end
-const UNIFIED_SEARCH_VERSION=1
+const UNIFIED_SEARCH_VERSION=2
 const SEARCH_MODES=(:full,:shadow,:no_failure,:no_opportunity,:no_discovery,:no_retention)
 const SEARCH_MODE=Base.ScopedValues.ScopedValue{Symbol}(:full)
 search_mode()=SEARCH_MODE[]
@@ -81,4 +81,5 @@ function search_step!(k,s,e::JointUse)
 end
 include("SearchPartitions.jl")
 include("SearchEvidence.jl")
+include("SearchMethods.jl")
 include("SearchSettlement.jl")

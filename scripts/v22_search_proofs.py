@@ -98,6 +98,7 @@ class PublicBlocks:
         self.history = []
         self.labels = []
         self.plans = []
+        self.method = None
 
     def start(self, anchor, n):
         self.reads = [anchor]
@@ -105,6 +106,7 @@ class PublicBlocks:
         self.labels = [1]*n
         self.history = [()]
         self.plans = []
+        self.method = None
 
     def extend(self, sample):
         require(sample.before == self.reads[-1] and sample.event not in self.reads, "unbound observation")
@@ -133,4 +135,5 @@ class PublicBlocks:
         for sample in samples[len(self.reads)-1:]:
             self.extend(sample)
             self.plans = []
+            self.method = None
         require(requested == self.reads, "missing interval")
