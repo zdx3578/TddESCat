@@ -172,10 +172,11 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
     end
     isempty(requests) || (base=merge(base,(;clients=client_signature(requests,profile))))
     if version===8
-        fibre=fibre_preview(history,base,frame,requests,profile,invalid,continuous)
+        fibre=fibre_preview(history,base,frame,requests,profile,invalid,continuous && prev.event ∉ invalid)
         append!(base.reads,fibre.reads)
         sort!(unique!(base.reads))
         base=merge(base,(;fibre))
+        check_method_coverage(history,base,frame,requests,profile,invalid)
     end
     (;base...,seal=response_digest(base))
 end

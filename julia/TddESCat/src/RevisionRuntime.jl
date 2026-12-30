@@ -168,6 +168,18 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         size(frame)==size(after) && first(plan.command) ∉ (0,7) && event ∉ invalid
     continuous=eligible && !isnothing(prev) && prev.event==plan.before && prev.size==size(frame) &&
         history.sequence+1==plan.sequence && prev.event ∉ invalid
+    if plan.version===8
+        voters=Dict{String,NamedTuple}(c.id=>history.active[c.id]
+            for c in Iterators.flatten((plan.calls,plan.challenges)))
+        withdrawn=intersect(Set(keys(voters)),invalid)
+        prior=isnothing(decision_record) ? nothing : get(decision_record,"generated_methods",nothing)
+        if !isnothing(prior)
+            prior==plan || error("Changed dispatch after the independent method check")
+        elseif plan.before ∉ invalid && isdisjoint(plan.reads,invalid) &&
+                all(id->id ∉ invalid,keys(history.active))
+            check_method_coverage(history,plan,frame,requests,profile,invalid)
+        end
+    end
     receipt=(;plan.version,event,group,plan.seal,conflicts=NamedTuple[],repairs=NamedTuple[],
         publications=NamedTuple[],uses=NamedTuple[],withdrawn=NamedTuple[],plan.unknown)
     if plan.version>=5
@@ -201,6 +213,7 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         receipt=merge(receipt,(;fibre))
     end
     settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,continuous && independent,answers,profile)
+    plan.version===8 && check_method_returns(voters,plan,receipt,after,continuous && independent,answers,withdrawn)
     if plan.version>=2
         reopen_revisions!(knowledge,history,receipt,plan,frame,continuous,independent)
     end

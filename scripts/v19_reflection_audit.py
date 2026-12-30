@@ -66,9 +66,9 @@ def checkpoint_coverage(rows, manifest_order):
                 complete=bool(expected) and expected == observed and head == expected[-1] and not gaps)
 
 
-def sampling(rows, max_gap, *, manifest_order=None):
+def sampling(rows, max_gap, *, manifest_order=None, role="supervisor"):
     start, end = rows[0], rows[-1]
-    require(start["role"] == "supervisor" and start["max_gap_seconds"] == max_gap, "Changed sampling contract")
+    require(start["role"] == role and start["max_gap_seconds"] == max_gap, "Changed sampling contract")
     samples = [r for r in rows if r["kind"] == "sample"]
     points = [start["elapsed"], *(r["elapsed"] for r in samples), end["elapsed"]]
     gap = max(b-a for a,b in zip(points, points[1:]))

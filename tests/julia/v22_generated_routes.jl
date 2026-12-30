@@ -425,3 +425,4 @@ isempty(ARGS) || include(joinpath(@__DIR__, "..", "bench", "v22_generated_routes
 
 include("../bench/v22_conditional_contract.jl")
 include("../bench/v22_conditional_ballot_contract.jl")
+include("../bench/v22_waiting_contract.jl")

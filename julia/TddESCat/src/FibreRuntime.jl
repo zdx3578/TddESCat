@@ -217,12 +217,16 @@ function settle_fibres!(index,history,plan,frame,after,event,group,requests,prof
         isnothing(actual) && continue
         push!(get!(Vector{NamedTuple},paid,line.scope),fibre_payment(line,issued,actual))
     end
+    retired=Dict{Tuple,Vector{String}}()
     for scope in sort!(collect(keys(paid)))
         batch=(;event,plan.before,at=2plan.sequence+1,paid=paid[scope])
+        any(x->x.expect!=x.actual,batch.paid) && (retired[scope]=sort!(unique(ledger.granted[scope])))
         change=fibre_refine!(ledger,issued["bank"].bank,scope,issued,batch)
         isnothing(change) || push!(revisions,change)
     end
-    (;uses,revisions,publication)
+    receipt=(;uses,revisions,publication)
+    check_fibre_returns(index,history,plan,receipt,event,group,answers,available,retired)
+    receipt
 end
 
 function verify_fibres(index,ledger,at)
