@@ -6,9 +6,8 @@ future frame is a separate consumer. Assertions of payment never license
 one another, or a world action.
 """
 module FibreAuthority
-import TddESCat as T
 import ..FibreInvention as F
-import SHA
+const T=parentmodule(@__MODULE__).TddESCat
 const N=T.NativeActionCategory
 const REQUIREMENTS=(:prior,:own,:valid)
 const INPUTS=(:ordered_conflict,:history)
@@ -57,13 +56,21 @@ struct Bank
         base=publish!(book,teaching.root,at,union(teachers[1].roots,teachers[2].roots))
         new(book,base,teaching.sample,Dict(),Dict(),Dict(),Dict(),Dict())
     end
+    # The persistent ledger contains only data. Compile the selected
+    # sources into an ephemeral bank for the present request.
+    function Bank(book,base,current)
+        for p in Iterators.flatten(((base,),values(current)))
+            book.latest[(:program,p.article.body.locator)]=p.article
+        end
+        new(book,base,Tuple{F.Graph,Bool}[],current,Dict(),Dict(),Dict(),Dict())
+    end
 end
 issuer(b,scope)=get(b.current,scope,b.base)
 confirmed(b,p)=p.article.id ∉ b.book.index.invalid &&
     get(b.book.latest,(:program,p.article.body.locator),nothing)==p.article &&
     T.response_digest(p.body)==p.article.body.definition && F.syntax(p.program)==p.body.term
 
-function compile!(b,history,events,reader,at)
+function compile!(b,history,events,reader,at;clients=String[])
     length(history)==2 && all(h->!isempty(h) && issorted(h) && allunique(h) &&
         all(v->length(v)==3 && F.pattern(v)==v,h),history) ||
         throw(ArgumentError("Invalid marked interface"))
@@ -75,7 +82,7 @@ function compile!(b,history,events,reader,at)
         valid=confirmed(b,p))
     programs=map(h->F.lower(p.program,h),history)
     result=T.read_knowledge!(b.book,p.article,p.body,query;purpose=:computation,reader,at,
-           inputs=INPUTS,output=:read_program,verify,reads=events) do _
+           inputs=INPUTS,output=:read_program,verify,reads=union(events,clients)) do _
         (;programs=map(F.syntax,programs))
     end
     result.status===:read || return result
@@ -124,10 +131,12 @@ function execute(program,g)
     end
     (;value=program,checks,tested)
 end
-fingerprint(problem)=map(p->(;frames=map(x->bytes2hex(SHA.sha256(x)),p[1].frames),value=p[2]),problem)
+fingerprint(problem)=map(p->(;frames=map(T.content_hash,p[1].frames),value=p[2]),problem)
 
-function read!(b,grant,problem,before,at,tag)
+read!(b,grant,problem,before,at,tag)=only(read_many!(b,grant,problem,before,at,[tag]))
+function read_many!(b,grant,problem,before,at,tags)
     authorized(b,grant) && at>=grant.receipt.at && before ∉ b.book.index.invalid &&
+        !isempty(tags) && allunique(tags) &&
         grant.history==map(p->F.scope(p[1]),problem) &&
         problem[1][2]!=problem[2][2] || throw(ArgumentError("Unbound or stale query"))
     a,z=map((p,part)->execute(p,part[1]),grant.programs,problem)
@@ -138,14 +147,17 @@ function read!(b,grant,problem,before,at,tag)
     checks=[a.checks,z.checks]
     key=grant.receipt.id
     digest=T.response_digest(fingerprint(problem))
-    content=(;key,before,at,tag,digest,checks,answer)
-    call="fibre-call/"*T.response_digest(content)
-    haskey(b.book.index.owners,call) && throw(ArgumentError("Duplicate query"))
-    T.register_consumer!(b.book.index,call,(;kind=:fibre_query,content);reads=[key,before])
-    if !isnothing(answer)
-        b.pending[call]=(;grant,before,at,digest,answer)
+    map(eachindex(tags)) do i
+        tag=tags[i]
+        content=(;key,before,at,tag,digest,checks,answer)
+        call="fibre-call/"*T.response_digest(content)
+        haskey(b.book.index.owners,call) && throw(ArgumentError("Duplicate query"))
+        T.register_consumer!(b.book.index,call,(;kind=:fibre_query,content);reads=[key,before])
+        if !isnothing(answer)
+            b.pending[call]=(;grant,before,at,digest,answer)
+        end
+        (;answer,checks,call,tested=i==1 ? a.tested.+z.tested : [0,0])
     end
-    (;answer,checks,call,tested=a.tested.+z.tested)
 end
 
 function revise!(b,history,records,at)

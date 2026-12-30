@@ -128,6 +128,11 @@ struct Clause
 end
 syntax(n::Clause)=Any[n.arity,n.code,syntax(n.miss),syntax(n.hit)]
 syntax(n::Union{Bool,Nothing})=n
+restore(n::Union{Bool,Nothing})=n
+function restore(n)
+    n isa AbstractVector && length(n)==4 || throw(ArgumentError("Invalid graph"))
+    Clause(n[1],n[2],restore(n[3]),restore(n[4]))
+end
 
 # A learned graph is a generator. Binding it to the old three-frame
 # interface can remove impossible subprograms without a new observation.

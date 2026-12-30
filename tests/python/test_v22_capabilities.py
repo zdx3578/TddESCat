@@ -404,6 +404,9 @@ class CapabilityEvidence(unittest.TestCase):
 
         games = [f"fixture{i}" for i in range(25)]
         launch = dict(commit=self.older, budget=50)
+        from scripts.v22_fibre_contract import contract_at as method_protocol_at
+        if method_protocol_at(self.older)==8:
+            launch["fibre_invention_version"] = 1
         if strict:
             launch["phase_region_version"] = 1
         if projected:

@@ -329,6 +329,9 @@ def select(folder, seal, row):
     require(Path(row["public"]).resolve() == target.resolve() and target.is_dir(), "incorrect selected attempt")
     from scripts.v22_phase_contract import contract_for_launch, projection_for_launch
     ledger = Receipts(strict_regions=contract_for_launch(seal), strict_projection=projection_for_launch(seal))
+    from scripts.v22_fibre_contract import contract_for_launch as method_contract, public_protocol
+    ledger.method_protocol = public_protocol(target,commit=seal["commit"])
+    require(ledger.method_protocol==method_contract(seal),"fork method differs from original launch")
     verified = audit(target, on_receipt=ledger)
     previous = folder/"checks"/game/"receipts"
     require(verified["game"] == game and verified["commitment_sha256"] == row["receipts"]["commitments"]

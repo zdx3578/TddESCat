@@ -17,6 +17,8 @@ def replay(public):
     from scripts.v22_phase_contract import public_contracts
     strict, projected = public_contracts(public)
     ledger = Receipts(strict_regions=strict, strict_projection=projected)
+    from scripts.v22_fibre_contract import public_protocol
+    ledger.method_protocol = public_protocol(public)
     monitor = GoalEffects(public, 5)
 
     def collect(*args):

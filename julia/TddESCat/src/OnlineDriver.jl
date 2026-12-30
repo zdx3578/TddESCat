@@ -2293,7 +2293,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if !frozen && get(session_contract,"common_action_version",0)==COMMON_ACTION_VERSION &&
                 !haskey(decision_record,"isolated_probe")
             methods=freeze_generated_methods(knowledge,last(obs.frames),rec.before_ref,
-                action_key(item.action),rec.next_sequence;decision_record)
+                action_key(item.action),rec.next_sequence;decision_record,
+                version=get(session_contract,"fibre_invention_version",0)==1 ? 8 : nothing)
             decision_record["generated_methods"]=methods
             isnothing(prediction) || union!(prediction.payload["event_reads"],methods.reads)
         end

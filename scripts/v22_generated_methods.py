@@ -292,7 +292,7 @@ class Publications:
 
 class MethodReview:
     def __init__(self, version=2):
-        require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7), "unsupported method protocol")
+        require(type(version) is int and version in (1, 2, 3, 4, 5, 6, 7, 8), "unsupported method protocol")
         self.version = version
         if version >= 6:
             from scripts.v22_visible_maps import VisibleMaps
@@ -300,6 +300,9 @@ class MethodReview:
         if version >= 7:
             from scripts.v22_ordered_revisions import OrderRevisions
             self.ordered = OrderRevisions()
+        if version == 8:
+            from scripts.v22_fibre_runtime import FibreReview
+            self.fibre = FibreReview()
         self.evidence = None
         self.checked_readers = set()
         self.library = Publications(version)
@@ -361,6 +364,9 @@ class MethodReview:
         body["reads"] = sorted(reads)
         if requests:
             body["clients"] = client.client_seal(requests, profile)
+        if self.version == 8:
+            body["fibre"] = self.fibre.preview(self, body, frame, requests or {}, profile, bool(ready))
+            body["reads"] = sorted(reads.union(body["fibre"]["reads"]))
         return dict(body, seal=digest(body))
 
     def can_correct(self, item):
@@ -384,6 +390,8 @@ class MethodReview:
         if delayed:
             delayed.begin(event, frame)
             paid.update(obstructions=delayed.opened, reopened=[])
+        if self.version == 8:
+            paid["fibre"] = self.fibre.settle(self, plan, frame, after, answers, event, group, bool(valid))
         if self.version >= 5:
             paid["challenges"] = []
         if self.version >= 7:
@@ -421,6 +429,8 @@ class MethodReview:
                 else:
                     paid["uses"].append(outcome)
                 if status == "supported":
+                    if self.version == 8 and group == event:
+                        self.fibre.note(item, sites[0], event, before, sequence)
                     query_row = (observed_row(frame, sites[0], cmd, p["command"], item, profile)
                               if self.version >= 3 and not item["method"] and not item["checked"] else None)
                     if self.version >= 7:
@@ -507,6 +517,12 @@ class MethodReview:
         result = Counter(conflicts=len(paid["conflicts"]), repairs=len(paid["repairs"]),
                          withdrawn=sum(len(x["members"]) for x in paid["withdrawn"]),
                          unavailable=paid["unknown"], payments=1)
+        if self.version == 8:
+            for row in paid["fibre"]["uses"]:
+                result["fibre_" + row["status"]] += 1
+            result["fibre_revisions"] = len(paid["fibre"]["revisions"])
+            result["fibre_probes"] = len(plan["fibre"]["probes"])
+            result["fibre_publications"] = int(bool(paid["fibre"]["publication"]))
         if self.version >= 7:
             for k in ("requests", "derived", "authorized", "withdrawn"):
                 result["ordered_" + k] = len(paid["ordered"][k])

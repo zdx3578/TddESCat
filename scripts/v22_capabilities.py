@@ -1362,6 +1362,8 @@ def public_batch(root, kind, status, record, destination):
     payments, handoffs = {}, {}
     version = launch.get("review_verification")
     from scripts.v22_phase_contract import contract_for_launch, projection_for_launch
+    from scripts.v22_fibre_contract import contract_for_launch as methods_for_launch
+    methods_for_launch(launch)
     strict_regions = contract_for_launch(launch)
     strict_projection = projection_for_launch(launch)
     sealed_readers = b'def receipt_evidence(' in git("show", launch["commit"]+":scripts/v22_receipts.py")

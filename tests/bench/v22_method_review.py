@@ -169,6 +169,10 @@ def check(folder):
         directory = folder/"revisions"
         require(published["report"] == file_digest(directory/"report.json"), "changed revision report")
         from scripts.v22_phase_contract import contract_at, projection_at
+        from scripts.v22_fibre_contract import contract_at as method_protocol_at
+        protocol = method_protocol_at(verifier["commit"], manifest.get("source_sha256"))
+        original = load(directory, "report.json")
+        require((protocol == 8) == (original.get("method_protocol") == 8), "unverified method study version")
         checked = review_revisions(directory, pop, Path(manifest["build_root"]),
                                    strict_regions=contract_at(verifier["commit"], manifest.get("source_sha256")),
                                    strict_projection=projection_at(verifier["commit"], manifest.get("source_sha256")))

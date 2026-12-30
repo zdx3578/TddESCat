@@ -2317,6 +2317,12 @@ function cognitive_run_protocol(session,frozen)
     factor===0 || (fields=merge(fields,(read_factor_version=factor,)))
     opportunity=read_opportunity_contract(session)
     opportunity===0 || (fields=merge(fields,(read_opportunity_version=opportunity,)))
+    if haskey(session,"fibre_invention_version")
+        v=session["fibre_invention_version"]
+        v===(frozen ? 0 : 1) && (frozen || get(session,"common_action_version",0)===COMMON_ACTION_VERSION) ||
+            error("Invalid method generation contract")
+        fields=merge(fields,(fibre_invention_version=v,))
+    end
     membership=get(session,"member_observer_version",0)
     membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
         confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
@@ -2419,6 +2425,8 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:fibre_invention_version,nothing)===get(expected,:fibre_invention_version,nothing) ||
+        error("Changed method generator on recovery")
     get(run,:self_forecast_version,nothing)===get(expected,:self_forecast_version,nothing) ||
         error("Missing or changed self-forecast protocol")
     get(run,:window_carry_version,0)===get(expected,:window_carry_version,0) ||
@@ -2427,6 +2435,9 @@ function checked_recovery_protocol(session,run,frozen)
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
     if hasproperty(run.state,:knowledge) && hasproperty(run.state.knowledge,:constructions)
+        history=get(run.state.knowledge.constructions.method_tasks,REVISION_HISTORY,nothing)
+        isnothing(history) || (revision_version(history)===8)==(get(expected,:fibre_invention_version,0)===1) ||
+            error("Method history belongs to a different protocol")
         verify_revision_tasks(run.state.knowledge)
     end
     journal=get(run.state,:read_generation,nothing)

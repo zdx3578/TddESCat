@@ -1,6 +1,6 @@
 import unittest
 
-from tests.bench.v22_fibre_invention import Graph, induce, interpret, solve, target
+from scripts.v22_fibre_invention import Graph, induce, interpret, solve, target
 
 
 def images(*words):
@@ -61,7 +61,7 @@ class InventedDiagram(unittest.TestCase):
         self.assertRaises(ValueError,induce,[source,dict(other,actual=2)])
 
     def test_compile_before_current_frame(self):
-        from tests.bench.v22_fibre_invention import lower
+        from scripts.v22_fibre_invention import lower
         tree=[1,"0001",[2,"01101001",False,True],True]
         self.assertEqual(lower(tree,("011",)),tree[2])
         self.assertEqual(lower(tree,("001",)),False)
@@ -70,7 +70,7 @@ class InventedDiagram(unittest.TestCase):
     def test_real_teachers_and_reserved_replacement_are_distinct(self):
         import json
         from tests.bench.v22_branch_audit import RECORD,root_identity
-        from tests.bench.v22_fibre_invention import invoke
+        from scripts.v22_fibre_invention import invoke
         root_identity()
         records=[]
         for example in json.loads(RECORD.read_bytes())["proofs"]:
