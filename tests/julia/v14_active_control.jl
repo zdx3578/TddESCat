@@ -515,8 +515,12 @@ end
     @test isnothing(T.active_control_grant(index,grant.scope))
     @test T.active_control_grant(index,alternate.scope)==alternate
     @test !dispatch(again,candidate(again)).arbitration.choice.control
-    retained=T.spatial_control_use(index,spatial,merge(proposal,(expected=nothing,)),field,again.observation)
-    @test dispatch(again,retained).arbitration.choice.control
+    # The alternative grant was acquired at sequence 8. Revisit the same
+    # public context later, without giving the sequence-7 command hindsight.
+    revisited=entry("pre-reuse","alternative",9,baseline,frame(1))
+    retained=T.spatial_control_use(index,spatial,merge(proposal,(expected=nothing,)),field,revisited.observation)
+    @test_throws ErrorException dispatch(again,retained)
+    @test dispatch(revisited,retained).arbitration.choice.control
 
     goal=Dict("relation"=>"public_advancement","definition"=>"advance","goal_action"=>action,
         "preparation"=>(kind=:role_output,role=T.ColorCell[(1,1,0x01)]))
