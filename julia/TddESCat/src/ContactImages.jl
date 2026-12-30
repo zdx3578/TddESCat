@@ -149,10 +149,13 @@ function contact_fit(d,g,f,links,hits,cache,budget,parents)
         pair=(b,r)
         hits[pair]==hits[(a,b)] || continue
         related+=1
-        choice=get!(cache,pair) do
-            contact_preimages(d,g,pair,budget,parents[pair])
+        choice=get(cache,pair,nothing)
+        if isnothing(choice)
+            # A budget stop is neither an empty image nor a reusable result.
+            choice=contact_preimages(d,g,pair,budget,parents[pair])
+            isnothing(choice) && return nothing
+            cache[pair]=choice
         end
-        isnothing(choice) && return nothing
         tried+=choice.candidates
         for (;delta,pivots) in choice.viable
             verified+=1

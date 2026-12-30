@@ -1032,6 +1032,23 @@ function contact_consumers()
         rows=eachindex(x.d.samples)
         raw=X.position_solve(x.d,arm,rows,Ref(X.COMMAND_BUDGET))
         @test target(raw.fits).status=="conflict"
+        # Exhaust the budget at each step of inverse-image construction.
+        # A stopped search must not cache a negative or publish a partial fit.
+        let hits=Dict((0,2)=>[2,3],(2,7)=>[2,3]), cache=Dict{Tuple{Int,Int},NamedTuple}()
+            par=(;status="defined",context=(;state="consistent"),targets=[4,5],offset=(0,1))
+            parents=Dict((2,7)=>par)
+            for n in 0:1
+                left=Ref(n)
+                @test isnothing(X.contact_fit(x.d,raw.graph,target(raw.fits),[7],hits,cache,left,parents))
+                @test isempty(cache) && left[]<0
+            end
+        end
+        left=Ref(X.COMMAND_BUDGET)
+        full=X.position_solve(x.d,arm,rows,left;ordered=true)
+        spent=X.COMMAND_BUDGET-left[]
+        @test 0<spent<4096 && target(full.fits).context.state=="contact"
+        @test all(n->isnothing(X.position_solve(x.d,arm,rows,Ref(n);ordered=true)),0:spent-1)
+        @test X.position_solve(x.d,arm,rows,Ref(spent);ordered=true).fits==full.fits
         @test isnothing(X.position_solve(x.d,arm,rows,Ref(2);ordered=true))
         @test !any(p->p.prior==0 && p.value==2,extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test target(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[6]
