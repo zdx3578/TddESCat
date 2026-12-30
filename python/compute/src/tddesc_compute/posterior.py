@@ -587,6 +587,7 @@ def query(payload):
     # the training mass plans.
     if target.dimension and rows:
         target.prepare_coordinates()
+        target.model.frozen_query = True
     if (target.dimension and len(rows)>1 and len(events)==len(rows)
             and not update_prediction and all(e is None for e in events)):
         from .design_batch import design_batch
