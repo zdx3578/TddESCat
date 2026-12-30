@@ -70,6 +70,19 @@ def verify(sequence):
         if "rested" in issue:
             reject(i, lambda t: t["decision"]["generated_route"].pop("rested"))
             reject(i, lambda t: t["decision"]["generated_route"]["rested"].append({"event": "future"}))
+        if "valuation" in issue:
+            reject(i, lambda t: t["decision"].pop("step_review_version"))
+            reject(i, lambda t: t["decision"]["generated_route"].pop("valuation"))
+            reject(i, lambda t: t["decision"]["generated_route"]["valuation"].update(authority=True))
+            reject(i, lambda t: t["check"]["generated_route"].pop("valuation"))
+            paid = r["check"]["generated_route"]["valuation"]
+            if paid["completed"]:
+                reject(i, lambda t: t["check"]["generated_route"]["valuation"]["completed"].clear())
+                reject(i, lambda t: t["check"]["generated_route"]["valuation"]["completed"][0].update(net=77))
+                reject(i, lambda t: t["check"]["generated_route"]["valuation"]["completed"][0].update(actions=0))
+                reject(i, lambda t: t["check"]["generated_route"]["valuation"]["completed"][0].update(windows=-1))
+            if paid["unpriced"]:
+                reject(i, lambda t: t["check"]["generated_route"]["valuation"]["unpriced"].clear())
         if "reconsidered" in issue:
             reject(i, lambda t: t["decision"]["generated_route"].pop("reconsidered"))
             reject(i, lambda t: t["decision"]["generated_route"].update(reconsidered={"redirect": "invented"}))

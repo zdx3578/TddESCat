@@ -20,7 +20,7 @@ end
 function revision(knowledge,entry,record;include_valid=false)
     p=get(record,"generated_route",nothing)
     isnothing(p) && return nothing
-    p.version in (2,3,4) && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
+    p.version in (2,3,4,5) && p.before==entry.event["event_id"] && p.selected==action_key(record["action"]) &&
         p.scope==semantic_hash(p.reads) && issorted(p.reads) && allunique(p.reads) ||
         error("Mismatched source scope on generated route")
     isempty(p.reads) && return nothing
@@ -121,7 +121,10 @@ function settle!(book,order,before,resulting)
     target=Set{Point}()
     status=nothing
     outcome=nothing
-    measure=get(order,:version,2)>=4
+    measure=get(order,:version,2)==4
+    valued=get(order,:version,2)==5
+    valued==hasproperty(order,:valuation) || error("Changed generated value protocol")
+    valued && check_valuation(book,order;obs=prev)
     if !boundary
         predicted=copy(source)
         for r in order.predictions
@@ -191,9 +194,14 @@ function settle!(book,order,before,resulting)
     boundary || get(order,:version,2)<3 || account!(book,order,checks,event)
     uses=feedback(book,order,checks,event,boundary,actual.available_actions)
     handoff=measure ? (;status,opened,outcome) : (;status,opened)
-    book.last=event
-    boundary && clear!(book)
-    (;event,order.before,order.selected,order.served,order.question,checks,handoff,
+    receipt=(;event,order.before,order.selected,order.served,order.question,checks,handoff,
         damage,outside,error=error_count,progress=actual.levels_completed-prev.levels_completed,
         boundary=string(cut.history),withdrawn,uses.reused,uses.closed,pending=length(book.pending))
+    if valued
+        valuation=settle_value!(book,order,receipt,prev,actual,live)
+        receipt=merge(receipt,(;valuation,))
+    end
+    book.last=event
+    boundary && clear!(book)
+    receipt
 end

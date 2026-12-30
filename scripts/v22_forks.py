@@ -342,7 +342,7 @@ def select(folder, seal, row):
     if ledger.route_review.issued:
         require(ledger.route_review.scheduled == read(previous/"generated-plans.json"),
                 "changed generated comparison or missing pre-action contrast")
-        if ledger.route_review.version in (2, 3, 4):
+        if ledger.route_review.version in (2, 3, 4, 5):
             from scripts.v22_generated_routes import summary
             counts = summary(ledger.rows)
             require(counts == row["receipts"]["generated_route"]

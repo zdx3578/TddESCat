@@ -151,7 +151,9 @@ function priority(book,p)
 end
 
 function prepare(book,obs,before,commands,forecasts,requirements,remaining;invalid=Set{String}(),
-        observations=(),assess_returns=false,purpose=nothing)
+        observations=(),assess_returns=false,purpose=nothing,assess_value=false)
+    assess_value && (assess_returns || !isnothing(purpose)) &&
+        error("Diagnostic routes cannot request production ranking")
     menu=unique(Command[c for c in commands if admissible(c,obs)])
     allowed=Set(menu)
     frame=last(obs.frames)
@@ -197,6 +199,9 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
         selector=get(purpose,:conditional,false) ? conditional_purpose : repurpose
         winner,audit=selector(book,winner,offered,frame,domain,purpose,predictions,observations,rested)
     end
+    if assess_value
+        winner,valuation=price_route(book,winner,offered,rested,obs,before,domain)
+    end
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))
     offers=isnothing(offer) ? () : (offer_for(before,offer),)
@@ -206,6 +211,7 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     end
     route=(;before,menu,predictions,experiments,plans,joins,offers,offer,rebind,answered,rested,
         reads=sort!(collect(domain)))
+    assess_value && return merge(route,(;valuation))
     isnothing(purpose) || return merge(route,(purpose=audit,))
     assess_returns ? merge(route,(;reconsidered)) : route
 end
@@ -248,5 +254,6 @@ function freeze(route,ar;lookup=nothing)
     issue=(;version=3,route.before,selected,without,changed,served,companion,question,route.offer,route.rebind,
         route.joins,route.answered,route.rested,experiments=length(route.experiments),plans=length(route.plans),
         predictions,route.reads,scope=semantic_hash(route.reads))
+    hasproperty(route,:valuation) && return merge(issue,(;version=5,route.valuation))
     hasproperty(route,:reconsidered) ? merge(issue,(;version=4,route.reconsidered)) : issue
 end

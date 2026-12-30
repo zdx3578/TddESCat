@@ -126,3 +126,5 @@ function choose(book,offered,rested)
     rested[i]=merge(rested[i],(;redirect=proposal.scope,attempts=count))
     proposal
 end
+
+include("GeneratedValue.jl")
