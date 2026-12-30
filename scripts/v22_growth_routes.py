@@ -8,7 +8,7 @@ from scripts.v21_common_actions import binding
 from scripts.v21_goal_probability import ratio, weights
 from scripts.v21_information_routes import original_positions, preference, relation
 from scripts.v22_health import identity, require
-from tests.bench.v14_computation_process import checked_circuit_weight_read, digest, frame_identity, raw_class
+from tests.bench.v14_computation_process import checked_circuit_weight_read, close, digest, frame_identity, raw_class
 
 
 def disagreements(branches, observed, probabilities=None):
@@ -146,7 +146,56 @@ def route_replay(arb, event, menu):
                 allocated=sum(c["allocated"] for c in costs))
 
 
-def information(event, decision, check, prior, data, groups, events, continuous):
+def posterior_domains(designs, offers, arb, model_read):
+    """Each direct comparison has its own denominator. Only an indirect sort needs a common one."""
+    by_domain, reports, commands = {}, {}, set()
+    common = None
+    for d, offer in zip(designs,offers,strict=True):
+        key = identity(d["action"])
+        source = d["model_ref"]
+        if source not in reports:
+            reports[source] = model_read(source)
+        report = reports[source]
+        job, members = report["job"], report["members"]
+        basis = (source, d["schema_digest"], d["scope"], d["question_scope"])
+        common = common or basis
+        require(basis == common and job["schema_digest"] == d["schema_digest"] and key not in commands
+                and d["information_route_version"] == 1 and not d["unresolved"]
+                and d["metric"] == "structure_and_parameter_information"
+                and d["qualification"] == "model_domain_estimate" and d["covered_members"]
+                and len(set(d["weight_events"])) == len(d["weight_events"]),
+                "mixed model sources or repeated information design")
+        commands.add(key)
+        ids = set()
+        supported = []
+        for mid, weight, status in d["weights"]:
+            require(mid in members and mid not in ids, "unbound or repeated weighted model")
+            ids.add(mid)
+            if status == "supported":
+                require(type(weight) in (int,float) and math.isfinite(weight) and weight <= 0, "invalid log weight")
+                supported.append((mid,math.exp(weight)))
+            else:
+                require(status == "excluded" and weight is None, "invalid excluded model")
+        require(len(supported) == len(d["covered_members"]) and all(
+            member["id"] == mid and member["posterior_ref"] == members[mid]["posterior"]
+            and close(weight,member["weight"]) for (mid,weight),member in zip(supported,d["covered_members"],strict=True)),
+            "different supported posterior members")
+        axes = dict(scope=d["scope"],metric=d["metric"],targets=job["targets"],covered_members=d["covered_members"],
+                    weight_version=d["weight_version"],model_ref=source)
+        domain = digest(axes)
+        require(domain == d["comparison_domain"] and offer["comparison_domain"] == dict(unit="nats",target=domain)
+                and offer["comparison_scope"] == digest(dict(unit="nats",target=domain)),
+                "changed posterior comparison domain")
+        bucket = by_domain.setdefault(domain,dict(model=source,version=d["weight_version"],domain=domain,
+                                                designs=0,ready=0,rank_reads=0))
+        bucket["designs"] += 1
+        if offer["ready"]:
+            bucket["ready"] += 1
+            bucket["rank_reads"] += int(offer["question"] in arb["ranking_ready"])
+    return list(by_domain.values())
+
+
+def information(event, decision, check, prior, data, groups, events, continuous, *, model_read):
     arb = decision.get("task_arbitration") or {}
     route = route_replay(arb, event, prior["available_actions"])
     designs = decision.get("information_designs", [])
@@ -154,10 +203,7 @@ def information(event, decision, check, prior, data, groups, events, continuous)
               and p["reason"] == "test_circuit_structure"]
     require(len(designs) == len(offers), "missing circuit producer or information consumer")
     chosen = None
-    domains = set()
     for d, p in zip(designs, offers, strict=True):
-        domain = tuple(d[k] for k in ("model_ref", "schema_digest", "weight_version", "comparison_domain",
-                                      "question_scope"))
         require(d["before_ref"] == event["before_ref"] and d["action"] == p["action"]
                 and p["action"]["id"] in prior["available_actions"]
                 and d["unit"] == p["unit"] == "nats" and p["subject"] == d["question_scope"]
@@ -167,14 +213,16 @@ def information(event, decision, check, prior, data, groups, events, continuous)
                                                         prior_events=d["weight_events"]))
                 and all(e in groups and events[e]["sequence"] < event["sequence"] for e in d["weight_events"]),
                 "detached posterior input or exchanged domain")
-        domains.add(domain)
         if p["action"] == event["action"]:
             require(chosen is None, "ambiguous paid design")
             chosen = d
     if designs:
-        require(len(domains) == 1, "mixed model domains")
-        route.update(designs=len(designs), model=designs[0]["model_ref"], version=designs[0]["weight_version"],
+        versions = posterior_domains(designs, offers, arb, model_read)
+        require(len(versions) == 1 or not route["scored"], "mixed indirect model domains")
+        route.update(designs=len(designs), versions=versions,
                      scores=identity([[binding(d["action"]), d["value"]] for d in designs]))
+        if chosen:
+            route.update(model=chosen["model_ref"], version=chosen["weight_version"])
     if chosen:
         forecast = decision.get("circuit_prediction")
         feedback = check.get("circuit_prediction_feedback")
