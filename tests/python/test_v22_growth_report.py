@@ -394,3 +394,93 @@ class GrowthReport(TestCase):
             self.assertFalse(options["output"].exists())
             with self.assertRaises(ValueError):
                 reader.run(Namespace(**dict(options,controls=True)))
+
+
+class RetentionBound(TestCase):
+    """Exhaustively choose or skip one specific problem at each public step."""
+
+    def test_free_service_agrees_with_every_subsequence(self):
+        from itertools import product
+        from tests.bench.v22_retention_bounds import Options, advance
+
+        # A bit represents one distinct address. Include no fit, a mixed
+        # outcome, tied correct alternatives, a new lower address and a gap.
+        cases = [(0, 0), (2, 0), (2, 2), (3, 2), (5, 1), (5, 4), (7, 6), (7, 0)]
+        for seq in product(cases, repeat=4):
+            agenda = {(None, None)}
+            state = Options()
+            for i, (available, right) in enumerate(seq):
+                cause = "failure" if i % 2 else "opportunity"
+                next_states = set(agenda)
+                cases_now = set()
+                ports = [p for p in range(3) if available & (1 << p)]
+                for origin, saved in agenda:
+                    if not ports:
+                        continue
+                    ranked = list(ports)
+                    if saved in ranked:
+                        ranked.remove(saved)
+                        ranked.insert(0, saved)
+                    accurate = [p for p in ranked if right & (1 << p)]
+                    first_ok = ranked[0] in accurate
+                    default_ok = ports[0] in accurate
+                    if origin == "refuted" and first_ok:
+                        cases_now.add("recovered")
+                    if first_ok and not default_ok:
+                        cases_now.add("improved")
+                        if origin != "refuted":
+                            cases_now.add("from_"+origin)
+                    if default_ok and not first_ok:
+                        cases_now.add("regressed")
+                    next_states.add((cause if first_ok else "refuted", next(iter(accurate), None)))
+                outcome = advance(state, available, right, cause)
+                self.assertEqual(set(outcome), cases_now)
+                agenda = next_states
+                state_keys = {("refuted", None)} if state.empty else set()
+                for label in ("refuted", "failure", "opportunity"):
+                    for p in range(3):
+                        if getattr(state, label) & (1 << p):
+                            state_keys.add((label, p))
+                self.assertEqual(state_keys, agenda-{(None, None)})
+
+    def test_different_histories_cannot_borrow_feedback(self):
+        from tests.bench.v22_retention_bounds import Options, advance
+
+        old = Options()
+        self.assertEqual(advance(old, 4, 4, "failure"), [])
+        self.assertEqual(set(advance(old, 5, 4, "opportunity")), {"improved", "from_failure"})
+        self.assertEqual(advance(Options(), 5, 4, "opportunity"), [])
+        with self.assertRaises(ValueError):
+            advance(old, 1, 2, "opportunity")
+
+    def test_click_and_non_click_sources_are_not_interchangeable(self):
+        from collections import Counter
+        import numpy as np
+        from tests.bench.v22_retention_bounds import ink_bits, Segment, opportunity_counts
+        from tests.bench.v22_retention_recheck import Audit
+
+        frame = bytes([0, 2, 2, 1] + [0]*4092)
+        click = [6, 1, 0]
+        self.assertEqual(ink_bits(frame, click)[2], 1 + 4 + 8)
+        self.assertEqual(ink_bits(frame, [1, -1, -1])[2], 4 + 8)
+        segment = Segment(1)
+        other = Audit(1, np.frombuffer(frame, np.uint8))
+        counts = Counter()
+        # Two cells initially have equal histories. A later edit splits
+        # them. A newly visible address is not a previous authorization.
+        for step, (c, values) in enumerate(((click, [2, 1, 1, 2]), ([2, -1, -1], [0, 2, 2, 1]),
+                                           (click, [2, 1, 2, 0]), ([2, -1, -1], [0, 2, 2, 1]),
+                                           ([6, 2, 0], [2, 2, 1, 0])), 1):
+            after = bytes(values + [0]*4092)
+            before = np.frombuffer(frame, np.uint8)
+            measured = np.frombuffer(after, np.uint8)
+            one, changes = opportunity_counts(segment, frame, c, step, after)
+            two, independent = other.compute(c, before, [measured], step, counts, set(), [])
+            self.assertEqual(dict(one), two)
+            self.assertEqual(len(changes), len(independent))
+            if step == 1:
+                self.assertIn((2, 3), segment.groups.values())
+            if step == 3:
+                self.assertNotIn((2, 3), segment.groups.values())
+            frame = after
+        self.assertGreater(counts["distinct_joins"], 0)
