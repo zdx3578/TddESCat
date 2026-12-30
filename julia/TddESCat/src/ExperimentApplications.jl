@@ -43,7 +43,11 @@ function apply_definition(d,c,ports,q,data,program)
         # Rebind a previous body to the *current* query. It is allowed
         # to abstain on previously unseen training keys. Any disagreement
         # inside its own image invalidates it, even on an older row.
-        if kind=="factor"
+        if kind=="product"
+            observed=parameter_keys(ports,data,answers,input)
+            isnothing(observed) && return :missing
+            (;keys,target)=observed
+        elseif kind=="factor"
             j=searchsortedfirst(ports,input)
             j<=length(ports) && ports[j]==input || return :missing
             keys=Vector{Int}[[v] for v in data.columns[j]]
@@ -84,8 +88,9 @@ function estimate(p)
     # Scalar reads and stored table entries break ties only between programs
     # that return the same answer. Never convert them into measured time.
     q=p.program
-    q.kind=="expression" ? (length(q.body.sites),length(q.body.ops)) :
-        (q.kind=="relation" ? q.input : 1,length(q.body.domain))
+    q.kind=="expression" && return (length(q.body.sites),length(q.body.ops))
+    arity=q.kind=="product" ? length(q.input) : q.kind=="relation" ? q.input : 1
+    (arity,length(q.body.domain))
 end
 # One inactive fibre need not invalidate another. Keep dormant permissions
 # in the same problem/command slot. A conflict in the observed graph
@@ -103,7 +108,7 @@ function select_application(granted,options)
     allequal(r.value for r in available) ? first(available).value : nothing
 end
 
-function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode)
+function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode,products)
     (;d,book,invalid)=pool
     old=mode=="no_retention" ? nothing : get(book.stats,application_key(p.problem,c),nothing)
     probes=NamedTuple[]
@@ -125,10 +130,17 @@ function forecast_definition(pool,c,ports,q,p,spec,witness,operands,data,mode)
         end
     end
     candidates=applications(spec,witness,operands,q.cold)
+    if !isnothing(products)
+        isempty(candidates) || error("Unnecessary finite product")
+        for x in products.alternatives
+            program=image_program("product",x.inputs,x.proof.body)
+            push!(candidates,(;program,value=x.proof.value,support=x.proof.eligible))
+        end
+    end
     values=sort!(unique(Int[r.value for r in candidates]))
     cold=length(values)==1 ? only(values) : nothing
     families=NamedTuple[]
-    for kind in ("relation","factor","expression")
+    for kind in ("relation","factor","expression","product")
         rs=[r for r in candidates if r.program.kind==kind]
         image=sort!(unique(Int[r.value for r in rs]))
         rows=sort!(unique(Int[j for r in rs for j in r.support]))

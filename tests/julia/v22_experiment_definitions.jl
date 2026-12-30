@@ -8,7 +8,7 @@ const G=T.GeneratedRoutes
 const a=(1,-1,-1)
 const b=(2,-1,-1)
 
-function given(columns,answers,current;arm=a)
+function given(columns,answers,current;arm=a,product=false)
     d=D.begin!(D.History(),"r0",fill(UInt8(8),1,length(columns)+1))
     function observe(frame,c)
         id="r"*string(length(d.samples)+1)
@@ -25,10 +25,41 @@ function given(columns,answers,current;arm=a)
     q=(;indices=collect(2:2:2length(answers)),answers)
     ports=collect(eachindex(columns))
     cache=Dict{Vector{Int},NamedTuple}()
-    X.discover_definitions(d,arm,ports,[q],cache).definitions |> only
+    result=X.discover_definitions(d,arm,ports,[q],cache)
+    product || return only(result.definitions)
+    request=merge(q,(;cold=(;status="no_match",)))
+    only(X.product_definitions!(result,[request],[(;witness=nothing,operands=nothing)]))
 end
 
 function replay()
+    @testset "同令像上联合分解与反例" begin
+        old=[2,3,3,4]
+        cols=[[0,0,1,1],[0,1,0,1],[0,0,1,1]]
+        query=[0,1,0]
+        p=given(cols,old,query;product=true)
+        @test p.status=="defined" && only(p.stages).complete
+        s=only(p.alternatives)
+        @test s.row==2 && sort(s.inputs)==[1,2]
+        @test all(!isnothing,s.proof.deletions) && s.proof.eligible==[2] && s.proof.value==3
+        @test isnothing(given([[10,0,10]],[0,8,0],[0];product=true))
+        fields=[(;column=v,current=query[i],sites=[i]) for (i,v) in pairs(cols)]
+        shape=X.derive_order(N.CHANNEL[],5)
+        solve(rows;kwargs...)=X.product_plan(fields,shape,old,rows;kwargs...)
+        @test solve(Int[]).status=="missing"
+        @test solve([1]).status=="conflict"
+        @test solve([1,2];budget=1).status=="incomplete"
+        @test solve([2];budget=solve([2]).spent).status=="defined"
+        @test solve([2];budget=solve([2]).spent-1).status=="incomplete"
+        mixed=X.product_plan([(;column=[0,1],current=k,sites=[k+1]) for k in 0:1],
+                             X.derive_order(N.CHANNEL[],3),[2,3],[1,2])
+        @test mixed.status=="split" && length(mixed.solutions)==2
+        # A working joint choice for the first row alone cannot become a
+        # unique answer if testing the other row runs out of resources.
+        partial=X.product_plan([(;column=[0,1],current=k,sites=[k+1]) for k in 0:1],
+                               X.derive_order(N.CHANNEL[],3),[2,3],[1,2];budget=3)
+        @test partial.status=="incomplete" && !last(partial.stages).complete
+        @test !isempty(partial.solutions)
+    end
     @testset "从真实有序关系求投影、删除与回代" begin
         old=[5,5,11,11,5,11,5,11,5,11,5,11]
         r=given([fill(2,length(old))],old,[4])

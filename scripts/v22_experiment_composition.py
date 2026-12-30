@@ -4,6 +4,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_experiment_definitions as factors, v22_experiment_applications as consumer
 from scripts.v22_read_requirements import evaluate, solve
+from scripts import v22_experiment_products as product
 
 READ_BUDGET = 65536
 COMMAND_BUDGET = 8 * READ_BUDGET
@@ -45,7 +46,7 @@ def bind(ports, data, old, cold, sources, answers):
     return dict(path="new" if old is None else "reproof", program=cold["program"], value=result[-1])
 
 
-def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None):
+def reproduce(pool, history, choice, predictions, forecast, *, definitions=False, application_history=None, products=False):
     samples, command = pool.samples, pool.command
     prefix, fixed = pool.domain
     width = prefix.width
@@ -103,13 +104,26 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
             body["explicit"] = covered and (forecast.get("expects_empty") is True or all(i in endpoint for i in sites))
         pending.append(dict(**body, index=index, origins=[pool.groups.get(s) for s in sources],
                             latest=latest, final=final, previous=old, trial=trial))
-    applications = []
+    applications, generated = [], []
+    available = product.COMMAND_BUDGET
+    require(not products or (definitions and application_history is not None), "missing product input")
     if definitions:
         for request in requests:
             key = tuple(request["indices"])
             if key not in matrices:
                 matrices[key] = operands(samples, prefix.current, command, width, ports, key)
             applications.append(factors.rebuild(samples, command, ports, matrices[key], request))
+            if products:
+                plan = request["cold"]
+                witness = (dict(program=plan["program"], value=plan["counts"][0][0])
+                           if plan["status"] == "agreed" else None)
+                canonical = factors.operand_image(ports, matrices[key], witness, applications[-1]["exact"],
+                                                  request["answers"])
+                result = product.problem(ports, matrices[key], request, applications[-1], canonical,
+                                         min(available, product.READ_BUDGET))
+                if result is not None:
+                    available -= result["budget"] if result["status"] == "incomplete" else result["spent"]
+                generated.append(result)
     masks, rows, by_mask = [], [], {}
     for p in pending:
         tests = []
@@ -131,15 +145,16 @@ def reproduce(pool, history, choice, predictions, forecast, *, definitions=False
                                                          request["answers"])
             if application_history is not None:
                 body["application"] = consumer.forecast(ports, application_history, pool.mode, command, data,
-                                                        request, applications[index-1], body)
+                                                        request, applications[index-1], body, products=products,
+                                                        joint=generated[index-1] if products else None)
         rows.append(dict(**body, binding=digest([samples[-1].event, command, request, body])))
     return dict(ports=ports, requests=requests, masks=masks, rows=rows, remaining=remaining,
-                **({"definitions": applications} if definitions else {}))
+                **({"definitions": applications} if definitions else {}), **({"products": generated} if products else {}))
 
 
-def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None):
+def commitment(pool, history, choice, predictions, forecast, signed, *, definitions=False, application_history=None, products=False):
     data = (reproduce(pool, history, choice, predictions, forecast, definitions=definitions,
-                      application_history=application_history)
+                      application_history=application_history, products=products)
             if pool and pool.gaps else None)
     if data is None:
         require(signed is None, "unsolicited recursive evidence")

@@ -176,6 +176,21 @@ def applications_supplied(commit):
     return all(matches)
 
 
+@lru_cache(maxsize=32)
+def products_supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ExperimentComposition.jl": b"products=product_definitions!(",
+            SRC+"ExperimentProducts.jl": b"function supported_product(",
+            SRC+"ExperimentApplications.jl": b"observed=parameter_keys(",
+            "scripts/v22_experiment_composition.py": b"product.problem(",
+            "scripts/v22_experiment_products.py": b"def rebind(",
+            "scripts/v22_experiment_applications.py": b"product.rebind("}
+    files = snapshot(commit, tags)
+    matches = [tag in files.get(path, b"") for path, tag in tags.items()]
+    require(all(matches) or not any(matches), "partial joint read contract")
+    return all(matches)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -234,7 +249,8 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                composition=composition_supplied(commit),
                                                                extensions=extensions_supplied(commit),
                                                                definitions=definitions_supplied(commit),
-                                                               applications=applications_supplied(commit))
+                                                               applications=applications_supplied(commit),
+                                                               products=products_supplied(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):

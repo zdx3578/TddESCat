@@ -61,7 +61,49 @@ class SearchExperiments(TestCase):
             self.assertEqual(reach.observe_extensions(order, groups, "e3", after)[0]["verdict"], "split")
         self.assertEqual(reach.observe_extensions(order, groups, "e3", None)[0]["verdict"], "unobserved")
 
+    def test_joint_alternatives_against_complete_subsets(self):
+        from itertools import product
+        from scripts.v22_experiment_products import problem, READ_BUDGET
+        # Every binary two-column history and query, including aliases.
+        # Exhaust all nonempty subsets independently, with no pruning.
+        def possibilities(fields, answers, exact):
+            expected = set()
+            for keep in product((False, True), repeat=len(fields)):
+                if not any(keep):
+                    continue
+                keys = list(zip(*(col for col, use in zip(fields, keep, strict=True) if use), strict=True))
+                current = keys.pop()
+                if any(x == y and a != b for x, a in zip(keys, answers, strict=True)
+                       for y, b in zip(keys, answers, strict=True)):
+                    continue
+                expected.update(answers[j-1] for j in exact if keys[j-1] == current)
+            return expected
+
+        for x, y in product(product((0, 1), repeat=4), repeat=2):
+            matrix = np.uint8([x, y]).T
+            for answers in ([0, 1, 0], [0, 0, 1], [1, 0, 0]):
+                for exact in ([1], [2], [2, 3], [1, 2, 3]):
+                    spec = dict(exact=exact, inputs=[], ordered=dict(trace=[]))
+                    ans = problem([1, 2], matrix, dict(answers=answers), spec, None, READ_BUDGET)
+                    expected = possibilities([x, y], answers, exact)
+                    if not expected and max(exact) > 1:
+                        past = [[-1]*k+answers[:4-k] for k in range(1, max(exact))]
+                        expected = possibilities([x, y]+past, answers, exact)
+                    self.assertEqual({r["proof"]["value"] for r in ans["alternatives"]}, expected)
+                    self.assertEqual(ans["status"], ("conflict", "defined", "split")[len(expected)])
+        inputs = dict(ports=[1, 2], table=np.uint8([[0, 0], [1, 1], [0, 1]]),
+                      request=dict(answers=[2, 3]), spec=dict(exact=[1, 2], inputs=[], ordered=dict(trace=[])),
+                      canonical=None)
+        interrupted = problem(**inputs, budget=3)
+        self.assertEqual((interrupted["status"], interrupted["alternatives"]), ("incomplete", []))
+        self.assertEqual(problem(**inputs, budget=READ_BUDGET)["status"], "split")
+
     def test_consumer_requires_a_signed_endpoint_and_an_independent_later_use(self):
+        for products in (False, True):
+            with self.subTest(products=products):
+                self.check_consumer(products)
+
+    def check_consumer(self, products):
         from copy import deepcopy
         from scripts import v22_experiment_applications as apps, v22_experiment_composition as comp
         from scripts import v22_experiment_readers as ext, v22_application_evidence as account
@@ -93,12 +135,23 @@ class SearchExperiments(TestCase):
             choice = plan["choice"]
             pred = dict(rows=pool.predictions(choice))
             issued = dict(command=list(a), edits=[[1, 1, 0, 0, 1]], expects_empty=i != 1)
-            config = dict(definitions=True, application_history=usage)
+            config = dict(definitions=True, application_history=usage, products=products)
             body = comp.reproduce(pool, history, choice, pred, issued, **config)
             data = dict(**body, version=1, control=False, cost=dict(elapsed_ns=3, allocated=8, compile_ns=1))
             self.assertEqual(comp.commitment(pool, history, choice, pred, issued, data, **config), data)
             record, = data["rows"]
             app = record["application"]
+            if products and i == 5:
+                supplied, = data["products"]
+                self.assertEqual(supplied["status"], "defined")
+                self.assertEqual(app["use"]["program"]["input"], [1, -4])
+                self.assertEqual(app["use"]["sources"], ["e10"])
+                self.assertEqual(app["ancestors"], [])
+                for field in ("inputs", "proof"):
+                    altered = deepcopy(data)
+                    altered["products"][0]["alternatives"][0][field] = []
+                    with self.assertRaises(ValueError):
+                        comp.commitment(pool, history, choice, pred, issued, altered, **config)
             self.assertEqual(record["final"], None if i == 1 else [0])
             self.assertEqual(record["explicit"], i != 1)
             paths.append(app["path"])
@@ -151,10 +204,10 @@ class SearchExperiments(TestCase):
         tail = stream.close()
         self.assertEqual((first["last"], tail["last"]), (5, 9))
         total = stream.result()["counts"]
-        self.assertEqual(paths, ["new", "reuse", "reuse", "reuse", "unanswered", "unanswered",
-                                 "reproof", "reproof", "reuse"])
+        after = ["reproof", "reuse", "reuse"] if products else ["unanswered", "unanswered", "reproof"]
+        self.assertEqual(paths, ["new", "reuse", "reuse", "reuse", *after, "reproof", "reuse"])
         self.assertEqual(total["application_questions"], 9)
-        self.assertEqual(total["application_used"], 7)
+        self.assertEqual(total["application_used"], 9 if products else 7)
         self.assertEqual(total["application_restored"], 1)
         self.assertEqual(total["application_final_missing"], 1)
         self.assertEqual(total["application_elapsed_ns"], 27)

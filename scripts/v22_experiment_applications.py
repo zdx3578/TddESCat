@@ -2,6 +2,7 @@
 from scripts.v22_operational import digest, require
 from scripts.v22_read_requirements import evaluate
 from scripts.v22_experiment_definitions import operand_image
+from scripts import v22_experiment_products as product
 
 
 def applications(spec, trial, operands, cold):
@@ -34,7 +35,11 @@ def rebind(ports, spec, request, data, program):
         value = computed[-1]
         keys = [tuple(int(x) for x in r) for r in data[:, [ports.index(k) for k in body["sites"]]]]
     else:
-        if kind == "factor":
+        if kind == "product":
+            keys = product.rebind(arg, ports, data, answers)
+            if keys is None:
+                return "missing"
+        elif kind == "factor":
             if arg not in ports:
                 return "missing"
             keys = [(int(x),) for x in data[:, ports.index(arg)]]
@@ -60,7 +65,7 @@ def estimate(candidate):
     kind, arg, body = program["kind"], program["input"], program["body"]
     if kind == "expression":
         return len(body["sites"]), len(body["ops"])
-    return arg if kind == "relation" else 1, len(body["domain"])
+    return len(arg) if kind == "product" else arg if kind == "relation" else 1, len(body["domain"])
 
 
 def pick(granted, candidates):
@@ -68,7 +73,7 @@ def pick(granted, candidates):
     return next(iter(values)) if len(values) == 1 else None
 
 
-def forecast(ports, history, mode, command, data, request, spec, row):
+def forecast(ports, history, mode, command, data, request, spec, row, *, products=False, joint=None):
     old = None if mode == "no_retention" else history.get((row["problem"], tuple(command)))
     active, probes = [], []
     if old:
@@ -87,10 +92,15 @@ def forecast(ports, history, mode, command, data, request, spec, row):
     witness = (dict(program=plan["program"], value=plan["counts"][0][0]) if plan["status"] == "agreed" else None)
     canonical = operand_image(ports, data, witness, spec["exact"], request["answers"])
     candidates = applications(spec, witness, canonical, plan)
+    if joint:
+        require(not candidates, "redundant product")
+        for r in joint["alternatives"]:
+            program = dict(kind="product", input=r["inputs"], body=r["proof"]["body"])
+            candidates.append(dict(program=program, value=r["proof"]["value"], support=r["proof"]["eligible"]))
     values = sorted({p["value"] for p in candidates})
     cold = values[0] if len(values) == 1 else None
     families = []
-    for kind in ("relation", "factor", "expression"):
+    for kind in (("relation", "factor", "expression", "product") if products else ("relation", "factor", "expression")):
         branch = [p for p in candidates if p["program"]["kind"] == kind]
         others = [p for p in candidates if p["program"]["kind"] != kind]
         exempt = sorted({p["value"] for p in others})

@@ -188,6 +188,13 @@ function recursive_rows(plan,c,pool,predictions,forecast)
     # Each used leaf and the whole support are withdrawn in separate
     # worlds. Reconstruct all alternatives there, including aliases.
     components=discover_definitions(d,c,ports,requests,cache)
+    canonical=map(requests) do q
+        witness=q.cold.status=="agreed" ?
+            (;q.cold.program,value=first(only(q.cold.counts))) : nothing
+        operands=supported_recipes(d,c,q,ports,witness,components.inputs)
+        (;witness,operands)
+    end
+    products=product_definitions!(components,requests,canonical)
     by_mask=Dict{Tuple{Int,Vector{Int}},Int}()
     masks=NamedTuple[]
     rows=NamedTuple[]
@@ -207,19 +214,15 @@ function recursive_rows(plan,c,pool,predictions,forecast)
         end
         operand_image=supported_recipes(d,c,requests[p.index],ports,p.trial,components.inputs)
         q=requests[p.index]
-        # Recompute the canonical agreement without a retained program,
-        # even if the latter also fits or the cold search returned a split.
-        witness=q.cold.status=="agreed" ?
-            (;q.cold.program,value=first(only(q.cold.counts))) : nothing
-        canonical=supported_recipes(d,c,q,ports,witness,components.inputs)
+        independent=canonical[p.index]
         application=forecast_definition(pool,c,ports,q,p,components.definitions[p.index],
-            witness,canonical,components.inputs[q.indices].data,plan.mode)
+            independent.witness,independent.operands,components.inputs[q.indices].data,plan.mode,products[p.index])
         body=(;p...,tests,operand_image,application)
         binding=T.semantic_hash((plan.before,c,requests[p.index],body))
         binding in pool.invalid || push!(rows,(;body...,binding))
     end
     isempty(rows) && return nothing
-    (;ports,requests,masks,rows,remaining=remaining[],components.definitions)
+    (;ports,requests,masks,rows,remaining=remaining[],components.definitions,products)
 end
 
 function solve_gap_event(knowledge,snapshot,event)

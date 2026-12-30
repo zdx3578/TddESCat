@@ -108,8 +108,14 @@ def application_counts(trial):
         for name, wrong in errors.items():
             compare(outcome, name, current, wrong)
         compare(outcome, "cold", current, b["cold"])
-        relation, factor, expression = a["families"]
-        require([e["kind"] for e in a["families"]] == ["relation", "factor", "expression"] and
+        kinds = ["relation", "factor", "expression"]
+        if "products" in h:
+            kinds.append("product")
+            extra = h["products"][p["index"]-1]
+            if extra:
+                outcome["application_product_"+extra["status"]] += 1
+        relation, factor = a["families"][:2]
+        require([e["kind"] for e in a["families"]] == kinds and
                 a["shared"] == sorted(set(relation["rows"]).intersection(factor["rows"])), "false independent support")
         if len(factor["image"]) == 1 and factor["image"] == relation["image"]:
             outcome["application_two_families"] += 1

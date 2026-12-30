@@ -674,19 +674,27 @@ function finite_consumers()
         @test lost.application.path=="reuse" && paid.status=="refuted"
         @test paid.withdrawn==lost.binding && paid.misses==paid.cold==1
         @test isempty(normal.book.stats[key].grants)
-        for a in (10,0)
-            gap=turn(normal,a,a==0 ? 3 : 0)
-            @test only(gap.order.recursive.rows).application.path=="unanswered"
-        end
+        # The two gaps of the former vocabulary now have a joint solution.
         new=only(turn(normal,10,0).order.recursive.rows)
-        @test new.application.path=="reproof" && new.application.use.program.kind=="relation"
+        @test new.application.path=="reproof" && new.application.use.program.kind=="product"
+        @test new.application.use.program.input==[1,-4] && new.application.use.sources==["e10"]
         @test new.application.use.identity!=p.application.use.identity
+        @test all(isempty(f.image) for f in new.application.families[1:3])
+        @test isempty(new.application.ancestors)
+        next=only(turn(normal,0,3).order.recursive.rows)
+        @test next.application.path=="reuse" && next.application.ancestors==[new.binding]
+        @test next.application.use.value==3 && next.application.use.sources==["e12"]
+        third=only(turn(normal,10,0).order.recursive.rows)
+        @test third.application.path=="reuse" && third.application.use.identity==new.application.use.identity
         second=only(turn(normal,0,3).order.recursive.rows)
         @test only(second.application.probes).state=="outside"
+        @test second.application.path=="reproof" && second.application.use.program.kind=="relation"
+        @test second.application.use.program.input==2 && isempty(second.application.ancestors)
         @test length(normal.book.stats[key].grants)==2
         again=turn(normal,10,0)
         reused=only(again.order.recursive.rows)
-        @test reused.application.path=="reuse" && reused.application.ancestors==[new.binding]
+        @test reused.application.path=="reuse"
+        @test reused.application.ancestors==[new.binding,next.binding,third.binding]
         @test only(again.paid.recursive).application.status=="supported"
         @test length(normal.book.stats[key].grants)==2
         push!(normal.k.dependencies.invalid,new.binding)

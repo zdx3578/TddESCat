@@ -396,7 +396,7 @@ class ExperimentReview:
 
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  readers=False, reachability=False, composition=False, extensions=False, definitions=False,
-                 applications=False):
+                 applications=False, products=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -406,6 +406,7 @@ class ExperimentReview:
         self.composition = composition
         self.definitions = definitions
         self.applications = applications
+        self.products = products
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -480,7 +481,8 @@ class ExperimentReview:
         if self.composition:
             recursive = comp.commitment(pool, self.recipes, choice, predictions, decision["adjacent_effect"]["forecast"],
                                         decision["search_experiment"].get("recursive"), definitions=self.definitions,
-                                        application_history=self.usage if self.applications else None)
+                                        application_history=self.usage if self.applications else None,
+                                        products=self.products)
         order = admission(arb, plan, selected, companions=self.companions,
                           predictions=predictions, recursive=recursive)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before

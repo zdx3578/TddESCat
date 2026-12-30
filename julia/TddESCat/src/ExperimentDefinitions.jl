@@ -202,5 +202,5 @@ function discover_definitions(d,c,ports,requests,cache)
     plans=[search_factors!(probes,geometry,inputs,cache,d,c,ports,q) for q in requests]
     replies=Native.structure_factors!(Native.CHANNEL[],probes)
     definitions=proof_rows(d,c,requests,plans,probes,replies)
-    (;definitions,inputs)
+    (;definitions,inputs,geometry)
 end
