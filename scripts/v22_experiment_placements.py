@@ -16,7 +16,7 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
     proof = program.get("condition")
     ctx = fit.get("context")
     revision = None
-    if proof and pool.mode != "no_retention":
+    if proof and ctx["state"] != "successor" and pool.mode != "no_retention":
         base = digest([sources[0], pool.command, fit["prior"], fit["value"], fit["offset"]])
         older = history.get(base)
         if older and not older["authorized"] and sources.index(older["event"]) in ctx["misses"]:
@@ -31,9 +31,13 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
                     and old["value"] == fit["value"], "changed relative action")
             domain = old["body"]
             label = domain["values"][domain["domain"].index([1])]
-            inputs = [j for j in sorted(solution["active"]) if prefix.current[j-1] == old["value"] and
-                      (k := images.shift(j, *old["offset"], prefix.width, len(prefix.current))) and
-                      prefix.current[k-1] == fit["prior"]]
+            successor = ctx and ctx["state"] == "successor"
+            if successor:
+                inputs = images.successor.invoke(prefix, fit, old, program, images.shift)
+            else:
+                inputs = [j for j in sorted(solution["active"]) if prefix.current[j-1] == old["value"] and
+                          (k := images.shift(j, *old["offset"], prefix.width, len(prefix.current))) and
+                          prefix.current[k-1] == fit["prior"]]
             require(inputs == program["sources"] and label == program["proof"]["value"] == old["value"]+1,
                     "unchanged placement obligation failed")
             key = [old["offset"], domain]
@@ -41,7 +45,7 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program):
                 test = old["test"]
                 key.append(test)
                 require(bool(test) == bool(proof), "unearned condition")
-                if test:
+                if test and not successor:
                     require(test["required"] == ctx["required"], "different placement condition")
                     query = [int(v in ctx["available"]) for v in test["required"]]
                     lookup = test["body"]
@@ -84,12 +88,12 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
     def stop(state):
         result = dict(state=state, origins=origins, spent=images.LIMIT-max(left[0], 0),
                       obstacles=[], rows=[], programs=[], masks=[], mask_cost=0, complete=False)
-        if version == 2:
+        if version >= 2:
             result["consumer"] = None
         return result
 
-    require(version in (1, 2), "unknown incidence version")
-    flags = dict(contextual=version == 2, repair=pool.mode != "no_failure")
+    require(version in (1, 2, 3), "unknown incidence version")
+    flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3, groups=origins)
     solution = images.solve(prefix, command, range(len(h)), left, **flags)
     if solution is None:
         return stop("incomplete")
@@ -120,18 +124,21 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
                 parts[role.get(k, [0])[0]].append(k)
         if not parts:
             continue
-        left[0] -= len(exact)*len(solution["active"])
+        successor = version >= 3 and fit["context"]["state"] == "successor"
+        left[0] -= 2*(len(h)-fit["context"]["hits"][0]) if successor else len(exact)*len(solution["active"])
         if left[0] < 0:
             return stop("incomplete")
         program = images.program(prefix, solution, fit)
         prior, value, offset = fit["prior"], fit["value"], fit["offset"]
         problem = digest([sources[0], command, prior, value, offset])
-        if program.get("condition"):
+        if successor:
+            problem = images.successor.identity(problem, fit["context"])
+        elif program.get("condition"):
             problem = digest([problem, fit["context"]["required"]])
         status = permission(history, pool, prefix, problem, fit, sources, solution, program)
         identity = dict(problem=problem, prior=prior, value=value, offset=offset)
         definition = dict(**identity, targets=fit["targets"], program=program)
-        if version == 2:
+        if version >= 2:
             definition["context"] = fit["context"]
         seal = digest([sources[-1], command, origins, definition])
         programs.append(dict(**definition, digest=seal))
@@ -147,7 +154,7 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             rows.append(dict(**body, binding=digest([seal, body])))
     result = dict(state="checked", origins=origins, spent=images.LIMIT-left[0], rows=rows,
                   programs=programs, obstacles=obstacles, **images.remove_origins(prefix, command, origins, rows, **flags))
-    if version == 2:
+    if version >= 2:
         result["consumer"] = images.conditions.forecast_edits(sources[-1], command, signed, rows)
     return result
 
@@ -199,7 +206,7 @@ def measure(order, event, boundary, prior, actual, groups):
                   "supported" if match else "refuted")
         payments.append(dict(binding=p["binding"], group=group, actual=ys, separation=separation, equal=match,
                              status=status, errors=errors))
-        if issue["version"] == 2:
+        if issue["version"] >= 2:
             payments[-1]["alternative"] = alternatives[p["slot"]-1]
     return payments
 
@@ -224,8 +231,12 @@ def retain(history, order, paid, event):
         history[p["problem"]] = dict(event=event, problem=p["problem"], binding=p["binding"], offset=list(p["offset"]),
                                      value=p["value"], group=r["group"], body=deepcopy(body), authorized=not invalid,
                                      retired=(old or p)["binding"] if invalid else None, support=digest(order["reads"]))
-        if order["placements"]["version"] == 2:
+        if order["placements"]["version"] >= 2:
             law = order["placements"]["programs"][p["slot"]-1]
             condition = law["program"]["condition"]
-            history[p["problem"]]["test"] = deepcopy(
-                dict(body=condition["body"], required=law["context"]["required"]) if condition else None)
+            ctx = law["context"]
+            if ctx["state"] == "successor":
+                test = dict(period=ctx["period"], shape=ctx["shape"], body=condition["body"])
+            else:
+                test = dict(body=condition["body"], required=ctx["required"]) if condition else None
+            history[p["problem"]]["test"] = deepcopy(test)

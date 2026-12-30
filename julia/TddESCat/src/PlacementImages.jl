@@ -117,7 +117,7 @@ function position_fibre(d,diagram,pair,budget;repair=true)
     result("defined";targets)
 end
 
-function position_solve(d,c,kept,budget;repair=true)
+function position_solve(d,c,kept,budget;repair=true,ordered=false,origins=nothing)
     graph=position_constraints(d,c,kept,budget)
     isnothing(graph) && return nothing
     fits=NamedTuple[]
@@ -126,6 +126,9 @@ function position_solve(d,c,kept,budget;repair=true)
         isnothing(r) && return nothing
         push!(fits,r)
     end
+    if ordered && repair
+        complete_arrivals!(d,graph,kept,origins,fits,budget) || return nothing
+    end
     (;graph,fits)
 end
 
@@ -133,6 +136,7 @@ end
 # by the incident preimage and actual effect on each observation. Duplicate
 # points within a class remain in the count and in the source digest.
 function position_program(d,graph,fit)
+    fit.context.state=="successor" && return successor_program(d,graph,fit)
     (;prior,value,offset,targets)=fit
     height,width=size(d.frame)
     input=Int[]
@@ -178,7 +182,7 @@ function position_answers(fits,targets)
     [get(answers,k,-1) for k in targets]
 end
 
-function placement_masks(d,c,origins,rows;repair=true)
+function placement_masks(d,c,origins,rows;repair=true,ordered=false)
     masks=NamedTuple[]
     budget=Ref(COMMAND_BUDGET)
     for origin in unique(origins)
@@ -186,7 +190,7 @@ function placement_masks(d,c,origins,rows;repair=true)
         kept=findall(x->x!=origin,origins)
         budget[]-=sum(length(p.sites) for p in rows)
         budget[]<0 && break
-        result=position_solve(d,c,kept,budget;repair)
+        result=position_solve(d,c,kept,budget;repair,ordered,origins)
         isnothing(result) && break
         sites=Int[k for p in rows for k in p.sites]
         table=Dict(zip(sites,position_answers(result.fits,sites)))

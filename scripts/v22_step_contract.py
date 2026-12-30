@@ -254,6 +254,20 @@ def placement_supplied(commit):
                    "scripts/v22_placement_evidence.py": b"def conditional_counts("}
     more = snapshot(commit, conditional)
     extra = [tag in more.get(path, b"") for path, tag in conditional.items()]
+    continuation = {SRC+"ExperimentPlacements.jl": b"version=3,control=false",
+                    SRC+"PlacementImages.jl": b"complete_arrivals!(",
+                    SRC+"ArrivalSuccessors.jl": b"function invoke_successor(",
+                    "scripts/v22_arrival_successors.py": b"def compile_program(",
+                    "scripts/v22_experiment_placements.py": b"images.successor.invoke(",
+                    "scripts/v22_placement_evidence.py": b"unproved arrival schedule"}
+    data = snapshot(commit, continuation)
+    started = [tag in data.get(path, b"") for path, tag in continuation.items()]
+    if any(started):
+        current = SRC+"ExperimentPlacements.jl"
+        require(all(started) and all(matches) and conditional[current] not in more[current] and
+                all(tag in more.get(path, b"") for path, tag in conditional.items() if path != current),
+                "partial arrival successor contract")
+        return 3
     require(not any(extra) or (all(matches) and all(extra)), "partial placement conditions")
     return 2 if all(extra) else int(all(matches))
 

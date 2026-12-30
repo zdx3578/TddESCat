@@ -2,7 +2,7 @@
 from collections import defaultdict
 from scripts.v22_experiment_definitions import fibre
 from scripts.v22_operational import require
-from scripts import v22_placement_contexts as conditions
+from scripts import v22_placement_contexts as conditions, v22_arrival_successors as successor
 
 
 LIMIT = 8 * 65536
@@ -14,7 +14,7 @@ def shift(k, dx, dy, width, size):
     return target if 0 <= x < width and 0 < target <= size else None
 
 
-def solve(prefix, command, kept, budget, *, contextual=False, repair=True):
+def solve(prefix, command, kept, budget, *, contextual=False, repair=True, ordered=False, groups=None):
     selected, active = [], set()
     pairs = defaultdict(list)
     for i in kept:
@@ -36,11 +36,11 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True):
     size = len(prefix.current)
     inputs = {i: prefix.samples[i].prior for i in selected}
     inputs[None] = prefix.current
-    ordered = sorted(active)
+    sites = sorted(active)
     index = defaultdict(list)
     colours = {v for _, v in pairs}
     for i, ink in inputs.items():
-        for k in ordered:
+        for k in sites:
             v = int(ink[k-1])
             if v in colours:
                 index[i, v].append(k)
@@ -122,10 +122,14 @@ def solve(prefix, command, kept, budget, *, contextual=False, repair=True):
         if contextual:
             row["context"] = ctx
         fits.append(row)
+    if ordered and repair and not successor.extend(prefix, fits, selected, kept, groups, budget, shift):
+        return None
     return dict(fits=fits, active=active, exact=selected)
 
 
 def program(prefix, result, fit):
+    if (fit.get("context") or {}).get("state") == "successor":
+        return successor.compile_program(prefix, result, fit)
     a, b = fit["prior"], fit["value"]
     u, v = fit["offset"]
     keys, outputs, counts = [], [], []

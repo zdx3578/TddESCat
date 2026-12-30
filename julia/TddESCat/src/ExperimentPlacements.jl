@@ -30,6 +30,7 @@ end
 
 function placement_problem(d,c,fit)
     base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
+    fit.context.state=="successor" && return T.semantic_hash((base,"successor",fit.context.period,fit.context.shape))
     isempty(fit.context.misses) ? base : T.semantic_hash((base,fit.context.required))
 end
 
@@ -38,7 +39,7 @@ function placement_use(pool,plan,c,fit,program,problem,graph)
     old=plan.mode=="no_retention" ? nothing : get(book.stats,placement_key(problem),nothing)
     revision=ancestor=execution=nothing
     test=program.condition
-    if !isnothing(test) && plan.mode!="no_retention"
+    if !isnothing(test) && fit.context.state!="successor" && plan.mode!="no_retention"
         # No authority is inherited from the broader claim.
         base=T.semantic_hash((d.anchor,c,fit.prior,fit.value,fit.offset))
         failed=get(book.stats,placement_key(base),nothing)
@@ -57,22 +58,25 @@ function placement_use(pool,plan,c,fit,program,problem,graph)
         if old.authorized
             T.confirmation_group(pool.groups,old.event)==old.group && old.offset==fit.offset &&
                 old.value==fit.value || error("Placement role changed")
-            # Execute the original transformation on the current ports.
-            height,width=size(d.frame)
-            input=Int[]
-            for k in graph.active
-                D.ink(d.frame,k)==old.value || continue
-                out=move_site(k,old.offset,height,width)
-                !iszero(out) && D.ink(d.frame,out)==fit.prior && push!(input,k)
+            isnothing(test)==isnothing(old.test) || error("Changed placement condition")
+            if fit.context.state=="successor"
+                input=invoke_successor(d,fit,old,program)
+            else
+                height,width=size(d.frame)
+                input=Int[]
+                for k in graph.active
+                    D.ink(d.frame,k)==old.value || continue
+                    out=move_site(k,old.offset,height,width)
+                    !iszero(out) && D.ink(d.frame,out)==fit.prior && push!(input,k)
+                end
+                if !isnothing(test)
+                    probe=Int[a in fit.context.available for a in old.test.required]
+                    condition=T.finite_table(old.test.body.domain,old.test.body.values)
+                    old.test.required==fit.context.required && condition(probe)==test.value==1 ||
+                        error("Outside previously authorized condition")
+                end
             end
             input==program.sources || error("Different placement image")
-            isnothing(test)==isnothing(old.test) || error("Changed placement condition")
-            if !isnothing(test)
-                probe=Int[a in fit.context.available for a in old.test.required]
-                condition=T.finite_table(old.test.body.domain,old.test.body.values)
-                old.test.required==fit.context.required && condition(probe)==test.value==1 ||
-                    error("Outside previously authorized condition")
-            end
             calculation=T.finite_table(old.body.domain,old.body.values)
             label=calculation([1])
             label==program.proof.value==fit.value+1 || error("Different transported value")
@@ -93,7 +97,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
     origins=[T.confirmation_group(groups,s.event) for s in d.samples]
     budget=Ref(COMMAND_BUDGET)
     repair=plan.mode!="no_failure"
-    status=position_solve(d,c,eachindex(d.samples),budget;repair)
+    status=position_solve(d,c,eachindex(d.samples),budget;repair,ordered=true,origins)
     empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
         rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false,consumer=nothing)
     isnothing(status) && return empty("incomplete")
@@ -135,7 +139,8 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
             push!(get!(Vector{Int},parts,block),k)
         end
         isempty(parts) && continue
-        budget[]-=length(exact)*length(graph.active)
+        budget[]-=f.context.state=="successor" ? 2*(length(d.samples)-first(f.context.hits)) :
+            length(exact)*length(graph.active)
         budget[]<0 && return empty("incomplete")
         program=position_program(d,graph,f)
         problem=placement_problem(d,c,f)
@@ -162,7 +167,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows;repair)
+        placement_masks(d,c,origins,rows;repair,ordered=true)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
         mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
@@ -179,13 +184,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=2,control=false,charge.value...,cost)
+    (;version=3,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===2 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===3 && s.control===false && event ∉ order.reads ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"
@@ -258,8 +263,7 @@ function update_placements!(updates,book,order,paid,event)
         end
         law=order.placements.programs[p.slot]
         body=deepcopy(law.program.proof.body)
-        test=isnothing(law.program.condition) ? nothing :
-            deepcopy((;law.context.required,body=law.program.condition.body))
+        test=placement_condition(law)
         item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,test,authorized=!invalid,
             retired=invalid ? (isnothing(old) ? p.binding : old.binding) : nothing,
             support=T.semantic_hash(order.reads))

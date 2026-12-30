@@ -660,6 +660,68 @@ function failed_reader(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 0:28),k=T.OnlineKnowledge())
 end
 
+function successor_consumers()
+    @testset "由未解到达的次序重建两端作用，删证不缝合时间" begin
+        image(n)=UInt8[i<=n ? 7 : 4 for row in 1:2, i in 1:7]
+        function sample(;last=other)
+            d=D.begin!(D.History(),"e0",image(0))
+            for (i,n) in enumerate((1,1,2,2))
+                advance!(d,image(n),i==4 ? last : arm)
+            end
+            book=G.Memory()
+            G.align!(book,d.anchor)
+            (;d,book,roots=Dict("e$i"=>"e$i" for i in 1:18),k=T.OnlineKnowledge())
+        end
+        x=sample()
+        d=x.d
+        solve(rows;origins=nothing)=only(X.position_solve(d,arm,rows,Ref(X.COMMAND_BUDGET);ordered=true,origins).fits)
+        base=only(X.position_solve(d,arm,1:4,Ref(X.COMMAND_BUDGET)).fits)
+        @test isempty(base.targets) && base.status=="missing"
+        @test solve([1,3,4]).continuation.state=="broken_chain"
+        @test solve(1:4;origins=["a","b","c",nothing]).continuation.state=="unassigned"
+        @test solve(1:4).targets==[3,10]
+        @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
+        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        first=extra_issue(x,arm).placements
+        law=only(first.programs)
+        @test law.context.state=="successor" && law.context.hits==[1,3]
+        @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
+        @test law.program.condition.body.values==[0,1] && law.program.proof.value==8
+        @test law.program.condition.eligible==[2]
+        @test all(m->!only(m.admitted),first.masks)
+        x.roots["e5"]="e4"
+        initial=extra_paid!(x,arm,image(3))
+        @test only(initial.paid.placements).status=="unknown"
+        key=X.placement_key(law.problem)
+        @test !haskey(x.book.stats,key)
+        @test only(extra_issue(x,arm).placements.obstacles).continuation.state=="waiting"
+        extra_paid!(x,arm,image(3))
+        firstpaid=extra_paid!(x,arm,image(4))
+        certified=only(firstpaid.order.placements.rows)
+        @test certified.path=="trial" && !certified.use
+        @test only(firstpaid.paid.placements).status=="supported"
+        extra_paid!(x,other,image(4))
+        y=merge(x,(;book=restore(x.book)))
+        @test only(extra_issue(y,arm;mode=:no_retention).placements.rows).path=="trial"
+        old=y.book.stats[key]
+        y.book.stats[key]=merge(old,(;test=merge(old.test,(;period=3))))
+        @test_throws ErrorException extra_issue(y,arm)
+        y.book.stats[key]=old
+        applied=extra_paid!(y,arm,image(5))
+        p=only(applied.order.placements.rows)
+        @test p.use && p.sites==[5,12] && p.ancestor==certified.binding
+        @test p.execution.reads==2 && p.execution.value==p.cold==7
+        @test only(applied.paid.placements).equal
+        @test X.placement_forecast("e8",arm,true,[merge(p,(;final=[4,4]))]).edits==[(5,4,7),(12,4,7)]
+        extra_paid!(y,arm,image(5))
+        y.roots["e11"]="e4"
+        invalid=extra_paid!(y,arm,image(5))
+        @test only(invalid.paid.placements).status=="unknown" && !only(invalid.paid.placements).equal
+        @test !y.book.stats[key].authorized && y.book.stats[key].retired==certified.binding
+        @test only(extra_issue(y,arm).placements.obstacles).continuation.state=="missed"
+    end
+end
+
 function conditional_placements()
     @testset "伴随输入消失只作试验，实收反例后重新生成条件" begin
         # Two shifted input streams in distinct fibres. Change their
@@ -856,6 +918,7 @@ end
 function finite_consumers()
     placement_consumers()
     conditional_placements()
+    successor_consumers()
     transport_consumers()
     @testset "独立区分的单键程序只能给下一次冷算缺答补位" begin
         function setup(z=3)

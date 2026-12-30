@@ -40,7 +40,7 @@ def grid(issue, forecast, prior, data, boundary):
     result = dict(signed=True, applied=sum(p["path"] != "withdrawn" for p in issue["rows"]),
                 original=int(np.count_nonzero(actual != base)), all=int(np.count_nonzero(actual != experiment)),
                 reuse=int(np.count_nonzero(actual != reuse)))
-    if issue["version"] == 2:
+    if issue["version"] >= 2:
         result["qualified"] = int(np.count_nonzero(actual != qualified))
     return result
 
@@ -57,12 +57,21 @@ def compare(counts, name, ours, base):
 def conditional_counts(issue, j, p, r, law, out):
     ctx = law["context"]
     state = ctx["state"]
-    current = set(ctx["available"])
-    required = set(ctx["required"])
+    current = set(ctx.get("available", []))
+    required = set(ctx.get("required", []))
+    successor = state == "successor"
+    if successor:
+        hits = ctx["hits"]
+        gate = law["program"]["condition"]
+        require(issue["version"] == 3 and hits and ctx["period"] > 0 and
+                hits == list(range(hits[0], len(issue["origins"])+1, ctx["period"])) and
+                len(issue["origins"])+1-hits[-1] == ctx["period"] and gate["eligible"] and
+                gate["value"] == 1 and gate["deletions"][0], "unproved arrival schedule")
+        out["placement_successor_"+p["path"]+"_"+r["status"]] += 1
     repaired = state == "repaired"
     require(sorted(required-current) == ctx["missing"] and
-            repaired == bool(ctx["misses"]) == bool(law["program"]["condition"])
-            and state in ("consistent", "distinguish", "repaired")
+            repaired == bool(ctx["misses"]) and (repaired or successor) == bool(law["program"]["condition"])
+            and state in ("consistent", "distinguish", "repaired", "successor")
             and (state == "distinguish") == bool(ctx["missing"]) and
             p["use"] is (p["path"] == "reuse" and not ctx["missing"]), "altered incident condition")
     out["placement_context_"+state] += 1
@@ -99,7 +108,7 @@ def counts(q):
     out = Counter(placement_commands=1, placement_rows=len(bill), placement_work=issue["spent"],
                   placement_mask_work=issue["mask_cost"], placement_programs=len(issue["programs"]),
                   placement_deletions=len(issue["masks"]), placement_completed=int(issue["complete"]))
-    if issue["version"] == 2:
+    if issue["version"] >= 2:
         projection = placement.images.conditions.forecast_edits(
             q["before"], q["selected"], whole["signed"], issue["rows"])
         require(projection == issue["consumer"], "unsealed placement forecast")
@@ -107,12 +116,16 @@ def counts(q):
             out["placement_forecast_"+projection["state"]] += 1
             out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] in (1, 2) and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2, 3) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
     for label, value in issue["cost"].items():
         out["placement_"+label] += value
     for obstacle in issue["obstacles"]:
+        if "continuation" in obstacle:
+            path = obstacle["continuation"]
+            out["placement_successor_from_"+path["parent"]] += 1
+            out["placement_successor_result_"+path["state"]] += 1
         out["placement_equations"] += 1
         out["placement_equation_"+obstacle["status"]] += 1
         out["placement_proposed_offsets"] += obstacle["initial"]
@@ -134,7 +147,9 @@ def counts(q):
         raw = {k: v for k, v in p.items() if k != "binding"}
         proof = {k: v for k, v in law.items() if k != "digest"}
         key = digest([h["reads"][0], q["selected"], p["prior"], p["value"], p["offset"]])
-        if law["program"].get("condition"):
+        if law.get("context", {}).get("state") == "successor":
+            key = placement.images.successor.identity(key, law["context"])
+        elif law["program"].get("condition"):
             key = digest([key, law["context"]["required"]])
         sites, ys = p["sites"], r["actual"]
         require(1 <= p["slot"] <= len(issue["programs"]) and key == p["problem"] == law["problem"] and
@@ -147,7 +162,7 @@ def counts(q):
                 and len(ys) == (len(sites) if q["boundary"] == "continuous" else 0),
                 "altered placement or duplicated member")
         used.update(sites)
-        if issue["version"] == 2:
+        if issue["version"] >= 2:
             conditional_counts(issue, j, p, r, law, out)
         prefix = "placement_"+p["path"]+"_"
         out[prefix+"questions"] += 1
@@ -194,7 +209,7 @@ def counts(q):
     if whole["applied"] is not None:
         require(whole["applied"] == sum(p["path"] != "withdrawn" for p in issue["rows"]),
                 "missing placement grid")
-        for part in ("all", "reuse", "qualified") if issue["version"] == 2 else ("all", "reuse"):
+        for part in ("all", "reuse", "qualified") if issue["version"] >= 2 else ("all", "reuse"):
             require(whole["original"]-whole[part] == delta[part], "changed placement grid")
             if part in scored:
                 compare(out, "placement_grid_"+part+"_", whole[part], whole["original"])
@@ -226,15 +241,21 @@ class PlacementHistory:
                         "detached relative history")
                 proof = issue["programs"][p["slot"]-1]["program"]
                 identity = [old["offset"], old["body"]]
-                if issue["version"] == 2:
+                if issue["version"] >= 2:
                     identity.append(old["test"])
                     require(bool(old["test"]) == bool(proof["condition"]), "wrong repaired permission")
                     if old["test"]:
                         law = issue["programs"][p["slot"]-1]
                         guard = old["test"]["body"]
-                        query = [1]*len(old["test"]["required"])
-                        require(old["test"]["required"] == law["context"]["required"] and
-                                guard["values"][guard["domain"].index(query)] == 1, "invalid condition")
+                        ctx = law["context"]
+                        if ctx["state"] == "successor":
+                            query = [len(issue["origins"])+1-ctx["hits"][-1]]
+                            require(query[0] == old["test"]["period"] == ctx["period"] and
+                                    old["test"]["shape"] == ctx["shape"], "changed arrival domain")
+                        else:
+                            query = [1]*len(old["test"]["required"])
+                            require(old["test"]["required"] == ctx["required"], "altered conditions")
+                        require(guard["values"][guard["domain"].index(query)] == 1, "invalid condition")
                 require(p["execution"] == dict(program=digest(identity),
                         reads=len(proof["sources"]), value=old["value"]) and old["value"] == p["value"] and
                         old["body"]["values"][old["body"]["domain"].index([1])] == old["value"]+1,
@@ -244,7 +265,7 @@ class PlacementHistory:
                 require(p["execution"] is None and p["ancestor"] is None, "unearned placement grant")
             now = dict(location, binding=p["binding"], command=q["selected"], sites=p["sites"],
                        offset=p["offset"], group=r["group"], status=r["status"], errors=r["errors"])
-            if issue["version"] == 2:
+            if issue["version"] >= 2:
                 now.update(use=p["use"], revision=p["revision"], alternative=r["alternative"])
                 if p["revision"]:
                     earlier = self.history.get(p["revision"]["problem"])
