@@ -632,9 +632,11 @@ end
 
 binding_view(model) = model.enclosed ? "geometry-support" : "color-support"
 
+const RolePostings = Dict{Symbol,Dict{Any,Vector{MotionShape}}}
+
 struct EffectRoleIndex
     grids::IdDict{MotionShape,NamedTuple}
-    signatures::Dict{Symbol,Dict{Any,Vector{MotionShape}}}
+    signatures::RolePostings
     competition::Union{Nothing,NamedTuple}
     comparisons::Vector{NamedTuple}
 end
@@ -1129,7 +1131,8 @@ function compiled_joint_observation(fragments,actual)
     return (;prediction,row,status=isnothing(row) ? :unresolved : matching ? :established : :refuted)
 end
 
-function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1,enclosure=nothing)
+function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1,
+                       enclosure=nothing,role_index=nothing)
     isnothing(groups) && (groups = public_components(after))
     isnothing(enclosure) && (enclosure = enclosure_pairs(groups))
     actual = Dict{String,Any}()
@@ -1181,8 +1184,8 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
                     at_origin = isnothing(at_origin) ? nothing : matched[at_origin]
                     at_target = isnothing(at_target) ? nothing : matched[at_target]
                 else
-                    at_origin = model_binding(model,groups,targets;position=part.value)
-                    at_target = model_binding(model,groups,targets;position=destination)
+                    at_origin = model_binding(model,groups,targets;position=part.value,role_index)
+                    at_target = model_binding(model,groups,targets;position=destination,role_index)
                 end
                 if destination==part.value
                     !isnothing(at_origin) && at_origin in remaining ? at_origin : nothing
@@ -1191,7 +1194,7 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
                         at_target : !isnothing(at_origin) && isnothing(at_target) ? at_origin : nothing
                 end
             else
-                model_binding(model,groups,targets)
+                model_binding(model,groups,targets;role_index)
             end
             isnothing(corresponding) || delete!(remaining,corresponding)
             isnothing(corresponding) ? nothing : anchor(corresponding) .- part.value

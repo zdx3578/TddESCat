@@ -32,6 +32,39 @@ const TC = TddESCat
         TC.guard_input_information(unread,atoms,gap).entries)
 end
 
+@testset "相同真值列共享信息量，保留每个谓词的顺序、未读和越界证据" begin
+    population=[(;event="e$i",before="b$i",action=(1,-1,-1),weight=1,old="joint",fine=max(i,2),output=i<=2)
+        for i in 1:5]
+    yes,no,gap=TC.proven,TC.disproven,TC.unknown_truth
+    columns=[[yes,yes,no,no,no],[yes,no,no,no,no],[yes,yes,no,no,gap],[no,no,yes,yes,yes]]
+    order=[1,2,1,3,3,4,2,1]
+    seen=Tuple{Int,Int}[]
+    function observed(p,i)
+        push!(seen,(p,i))
+        columns[order[p]][i]
+    end
+    trace=TC.ExecutionTrace("","test",ReentrantLock(),"","",0,0,Dict(),Dict())
+    info=Base.ScopedValues.with(TC.ACTIVE_EXECUTION=>trace) do
+        TC.guard_input_information(population,eachindex(order),observed)
+    end
+    @test seen==[(j,i) for j in eachindex(order) for i in eachindex(population)]
+    @test getproperty.(info.entries,:position)==collect(eachindex(order))
+    @test getproperty.(info.entries,:status)==
+        ["measured","condition_outside_fine_input","measured","unread","unread",
+         "measured","condition_outside_fine_input","measured"]
+    for j in (1,3,6,8)
+        rows=[merge(x,(;refined=(x.old,y==yes))) for (x,y) in zip(population,columns[order[j]])]
+        @test isequal(info.entries[j].recovered,TC.input_partition_information(rows).recovered)
+    end
+    @test info.entries[4].missing==info.entries[5].missing==["e5"]
+    @test info.entries[4].missing!==info.entries[5].missing
+    @test get(trace.counters,"guard_information_profiles",0)==3
+    @test get(trace.counters,"guard_information_reuses",0)==3
+    @test get(trace.counters,"guard_information_unread",0)==2
+    changed=[merge(x,(;output=true)) for x in population]
+    @test TC.guard_input_information(changed,[1],observed).entries[1].recovered==0.0
+end
+
 @testset "Three-valued guard repair preserves counterexamples" begin
     ids = ["s1", "s2", "b1", "b2"]
     p, q = TC.RecentAction(1), TC.RecentAction(2)

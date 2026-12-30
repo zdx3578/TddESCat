@@ -620,20 +620,31 @@ end
 function guard_input_information(population,literals,evaluate)
     isnothing(population) && return nothing
     facts=[(;r.event,r.before,r.action,r.output) for r in population]
+    # Only a complete truth column on this fixed population determines the
+    # refinement. Keep every literal, evaluation and missing witness separate.
+    profiles=Dict{Vector{Truth},Tuple{String,Union{Float64,Nothing}}}()
     entries=map(enumerate(literals)) do (j,literal)
-        values=[evaluate(literal,i) for i in eachindex(population)]
+        values=Truth[evaluate(literal,i) for i in eachindex(population)]
         missing=[r.event for (r,value) in zip(population,values) if isnothing(r.output) || value==unknown_truth]
         if !isempty(missing)
             return (;position=j,status="unread",missing,recovered=nothing)
         end
-        rows=[merge(r,(;refined=(r.old,value==proven))) for (r,value) in zip(population,values)]
-        # Equal pre-action inputs must agree on the candidate, even if the
-        # candidate would otherwise separate these observed outcomes.
-        split=Dict()
-        all(row->get!(split,row.fine,row.refined)==row.refined,rows) ||
-            return (;position=j,status="condition_outside_fine_input",missing=String[],recovered=nothing)
-        result=input_partition_information(rows)
-        return (;position=j,status="measured",missing=String[],result.recovered)
+        status,recovered=get!(profiles,values) do
+            rows=[merge(r,(;refined=(r.old,value==proven))) for (r,value) in zip(population,values)]
+            # Equal pre-action inputs must agree even when a split would
+            # otherwise separate the observed outcomes.
+            split=Dict()
+            all(row->get!(split,row.fine,row.refined)==row.refined,rows) ||
+                return ("condition_outside_fine_input",nothing)
+            ("measured",input_partition_information(rows).recovered)
+        end
+        (;position=j,status,missing,recovered)
+    end
+    if !isnothing(ACTIVE_EXECUTION[]) && !isempty(entries)
+        unread=count(e->!isempty(e.missing),entries)
+        count_work!("guard_information_profiles",length(profiles))
+        count_work!("guard_information_reuses",length(entries)-unread-length(profiles))
+        count_work!("guard_information_unread",unread)
     end
     return (;measure="uniform_over_confirmed_interventions",target="joint_effect_outcome",unit="nats",facts,entries)
 end
