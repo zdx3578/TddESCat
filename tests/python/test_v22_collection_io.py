@@ -1,5 +1,6 @@
 from collections import Counter
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
@@ -8,9 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from scripts.v22_collection_io import (
-    CollectionPublication, check_reference_contract, publish_rows, read_health, referenced, save_health,
-    save_large, streamed, verify_health_references,
+    CollectionPublication, _health_members, check_reference_contract, publish_rows, read_health, referenced,
+    save_health, save_large, streamed, table_digest, verify_health_references,
 )
+from scripts.v22_health import identity
 
 
 class CollectionTests(unittest.TestCase):
@@ -154,6 +156,72 @@ class CollectionTests(unittest.TestCase):
         path.symlink_to(other)
         with self.assertRaises(OSError):
             read_health(self.root, one, self.seal)
+
+    def test_every_member_boundary_and_unicode_preserve_bytes_and_types(self):
+        source = {"evidence": {"events": [{"text": 'quoted,\n  "😀', "ok": True}, None]},
+                  "large,\n  \"": ["甲", 1, 1.0, 0, -0.0, 1e-80, -1e+301, 10**70, {}, []],
+                  "nested": {"d": [dict(inside="甲"), dict(inside="乙")]}}
+        for indent in (2, None):
+            data = (json.dumps(source, indent=indent, ensure_ascii=False)+"\n").encode()
+            for size in (1, 2, 3, 4, 5, 6, 7, 63, len(data), len(data)+1):
+                with patch("scripts.v22_collection_io.CHUNK", size):
+                    report, length, digest = _health_members(BytesIO(data))
+                self.assertEqual((identity(report), length, digest),
+                                 (identity(source), len(data), sha256(data).hexdigest()))
+
+    def test_unknown_bytes_concatenation_and_duplicate_body_members_even_when_resealed(self):
+        self.references()
+        row = self.rows[0]
+        path = self.checks/row["game"]/"health.json"
+        original = path.read_bytes()
+        for damaged in (original[:-2], original+b"[]", original+original,
+                        original.replace(b'"actions": 9', b'"actions": 9,\n  "actions": 9', 1),
+                        original.replace(b'"last_prefix":', b'"last_prefix": "x", "last_prefix":'),
+                        original.replace(b'"last_prefix":', b'"last_prefix": "x", "\\u006cast_prefix":'),
+                        original.replace(b"true", b"1e999"), original.replace(b"true", b"NaN"),
+                        original.replace(b"true", b"Infinity"), original.replace(b"true", b"\xff")):
+            self.assertNotEqual(damaged, original)
+            path.write_bytes(damaged)
+            reference = dict(row["health_reference"], bytes=len(damaged), sha256=sha256(damaged).hexdigest())
+            with patch("scripts.v22_collection_io.CHUNK", 4):
+                with self.assertRaises(ValueError):
+                    read_health(self.root, dict(row, health_reference=reference), self.seal)
+
+    def test_large_event_table_rejects_damage_across_multiple_reads_and_changed_prefix(self):
+        self.references()
+        row = self.rows[0]
+        path = self.checks/row["game"]/"health.json"
+        report = read_health(self.root, row, self.seal)
+        report["evidence"]["events"] = [dict(key=f"event{i:05d}", measurements=[True]*10) for i in range(5800)]
+        data = (json.dumps(report, ensure_ascii=False, indent=2)+"\n").encode()
+        self.assertGreater(len(data), 1 << 20)
+        ref = dict(row["health_reference"], bytes=len(data), sha256=sha256(data).hexdigest())
+        row = dict(row, health_reference=ref)
+        path.write_bytes(data)
+        self.assertEqual(read_health(self.root, row, self.seal), report)
+        for name in (b"event00000", b"event02849", b"event05799"):
+            path.write_bytes(data.replace(name, b"event99999"))
+            self.assertRaises(ValueError, read_health, self.root, row, self.seal)
+        changed = data.replace(row["receipts"]["last_prefix"].encode(), b"b"*64)
+        path.write_bytes(changed)
+        other = dict(ref, sha256=sha256(changed).hexdigest())
+        self.assertRaises(ValueError, read_health, self.root, dict(row, health_reference=other), self.seal)
+
+    def test_digest_matches_sorted_json_at_every_depth_and_detects_changed_rows(self):
+        entries = [{"值": i, "text": "x,\n  \"👀", "p": [2.0, 0, 1, True, False, -0.0, None]} for i in range(1400)]
+        payload = [{"extra": {"aa": {}}, "z": "tail", "": 1}, {"56": entries, "57": [], "a": {3: -2, 11: 0}}]
+        expected = identity(payload)
+        for depth in range(6):
+            self.assertEqual(table_digest(payload, depth=depth), expected)
+            for mixed in ([], {}, None, -0.0, (), [False, True], {"aa": [1e99]}, {"zero": ("甲",)}):
+                self.assertEqual(table_digest(mixed, depth=depth), identity(mixed))
+        for index in (0, len(entries)//2, -1):
+            prior = entries[index]["值"]
+            entries[index]["值"] = str(prior)
+            self.assertNotEqual(table_digest(payload, depth=3), expected)
+            entries[index]["值"] = prior
+        self.assertRaises(ValueError, table_digest, {"bad": [float("nan")]}, depth=2)
+        self.assertRaises(ValueError, table_digest, payload, depth=-1)
 
     def test_reference_fields_and_format_cannot_be_reassigned(self):
         check_reference_contract(self.seal, b"")
