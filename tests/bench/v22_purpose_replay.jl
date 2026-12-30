@@ -6,6 +6,7 @@ const N=T.NativeActionCategory
 const G=T.GeneratedRoutes
 const D=T.GeneratedReads
 const A=T.AdjacentEffects
+include("v22_conditional_ballot.jl")
 
 function observation(row)
     frames=[permutedims(reshape(hex2bytes(frame),64,64)) for frame in row["frames"]]
@@ -61,9 +62,13 @@ function episode(initial)
             trial.reads==old.reads || error("Used a different prefix")
             alternate=(;trial.purpose,trial.offer,row=ballot_row(trial,commands))
         end
-        emit((;before,anchor=d.anchor,old.offer,old.rebind,old.joins,old.reads,
-              plans=length(old.plans),experiments=length(old.experiments),alternate,
-              row=ballot_row(old,commands)))
+        output=(;before,anchor=d.anchor,old.offer,old.rebind,old.joins,old.reads,
+                 plans=length(old.plans),experiments=length(old.experiments),alternate,
+                 row=ballot_row(old,commands))
+        if get(request,"coverage",false)
+            output=merge(output,(;ballot=coverage_ballot(old,commands,remaining)))
+        end
+        emit(output)
         payment=T.parse_json(readline())
         while haskey(payment,"exclude")
             !isnothing(alternate) && !isnothing(alternate.offer) || error("No qualification to withdraw")
