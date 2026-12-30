@@ -161,6 +161,27 @@ end
                                           (3,1,0),(1,2,1),(2,1,0),(3,1,0)])
             r=turn!(d,index,n,current,[UInt8[x y]],cmd)
             push!(out,r)
+            if !suppress
+                verdict(q;invalid=index.invalid)=T.StepReview.read_verdict(r.issue,q,current,r.after,event(n,cmd);invalid)
+                paid=verdict(r.result)
+                @test paid.status=="settled"
+                @test paid.payments==sum(u->length(u.members),r.result.uses;init=0)
+                if n==6
+                    lost=filter(f->f.scope=="reduced",r.result.failures)
+                    @test !isempty(lost)
+                    without=filter(f->f.scope!="reduced",r.result.failures)
+                    @test_throws ErrorException verdict(merge(r.result,(;failures=without)))
+                    @test_throws ErrorException verdict(merge(r.result,(;failures=[r.result.failures;lost])))
+                    @test_throws ErrorException verdict(merge(r.result,(;trials=NamedTuple[])))
+                    @test_throws ErrorException verdict(r.result;invalid=String[])
+                    @test_throws ErrorException verdict(merge(r.result,(;feedback=merge(r.result.feedback,(;received=NamedTuple[])))))
+                    for changes in ((;reason="conflicting_output"),(;id="fabricated"),(;scope="endpoint"),
+                                    (;members=[(1,1)]),(;actual=-1),(;expected=-1))
+                        failures=[f===first(lost) ? merge(f,changes) : f for f in r.result.failures]
+                        @test_throws ErrorException verdict(merge(r.result,(;failures,)))
+                    end
+                end
+            end
             current=r.after
             if n==6
                 notice=first(r.result.feedback.received)

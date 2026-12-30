@@ -142,6 +142,56 @@ function take!(expected,row,width,phase;failed=false)
     end
 end
 
+# A shortened guard is tested against its full program on the *same*
+# received members. These counterfactuals are not additional colour claims.
+function verify_reductions(plan,result,prior,frame,invalid)
+    length(result.trials)==length(plan.trials) || error("Missing reader revisit")
+    reduced=count(f->f.scope=="reduced",result.failures)
+    notices=result.feedback.received
+    isempty(plan.trials) && iszero(reduced) && isempty(notices) && return
+    width=last(plan.extent)
+    seen=Set{String}()
+    obligations=Dict{String,NamedTuple}()
+    for (trial,paid) in zip(plan.trials,result.trials)
+        trial.id ∉ seen && trial.source in plan.reads && !isempty(trial.sites) &&
+            allunique(trial.sites) && all(i->1<=i<=length(frame) && G.ink(prior,i)==trial.prior,trial.sites) ||
+            error("Invalid shortened reader obligation")
+        push!(seen,trial.id)
+        full=trial.full ? trial.value : trial.prior
+        short=trial.reduced ? trial.value : trial.prior
+        other=trial.other ? trial.value : trial.prior
+        actual=Int[G.ink(frame,i) for i in trial.sites]
+        lost=Int[i for (i,v) in zip(trial.sites,actual) if v==full && v!=short]
+        improved=count(v->v==short && v!=full,actual)
+        (paid.id,paid.source,paid.sites,paid.complete,paid.removed)==
+            (trial.id,trial.source,trial.sites,trial.complete,trial.removed) &&
+            paid.full===full && paid.reduced===short && paid.other===other && paid.actual==actual &&
+            paid.regressed===length(lost) && paid.improved===improved || error("Wrong shortened reader payment")
+        isempty(lost) && continue
+        id="generated-scope/"*T.semantic_hash((trial.id,plan.command,lost))
+        id in invalid || error("Failed shortening remains authorized")
+        obligations[id]=(;trial,lost,full,short)
+    end
+    length(obligations)==reduced==length(notices) || error("Unbalanced reader guard loss")
+    empty!(seen)
+    for failure in result.failures
+        failure.scope=="reduced" || continue
+        item=get(obligations,failure.id,nothing)
+        !isnothing(item) && failure.id ∉ seen && failure.reason=="lost_guard" &&
+            failure.expected===item.short && failure.actual===item.full &&
+            failure.members==G.point.(width,item.lost) || error("Wrong shortened reader failure")
+        push!(seen,failure.id)
+    end
+    for notice in notices
+        item=pop!(obligations,notice.scope,nothing)
+        !isnothing(item) && notice.loss==result.event && notice.source==item.trial.source &&
+            notice.id=="generated-feedback/"*T.semantic_hash((notice.scope,result.event)) &&
+            notice.command==plan.command && notice.sites==item.lost && notice.prior===item.trial.prior &&
+            notice.value===item.trial.value && notice.removed==item.trial.removed ||
+            error("Wrong shortened reader feedback")
+    end
+end
+
 function read_verdict(plan,result,before,after,event;invalid=())
     inv=inventory(plan,last(before.frames))
     ref=event["event_id"]
@@ -151,7 +201,8 @@ function read_verdict(plan,result,before,after,event;invalid=())
         after.action==event["action"] && plan.command==T.action_key(after.action) &&
         result.status==status || error("Wrong reader settlement")
     if status!="settled"
-        isempty(result.uses) && isempty(result.failures) || error("Non-continuous payment")
+        isempty(result.uses) && isempty(result.failures) && isempty(result.trials) &&
+            isempty(result.feedback.received) || error("Non-continuous payment")
         absent(n)=rates(n,0,0;unobserved=n)
         return (;status,endpoint=absent(inv.positions),groups=absent(inv.rows),
             phase=absent(inv.phase_members),phase_groups=absent(inv.phase_groups),payments=0)
@@ -211,7 +262,9 @@ function read_verdict(plan,result,before,after,event;invalid=())
     for use in result.uses
         take!(due,use,width,use.phase)
     end
+    verify_reductions(plan,result,last(before.frames),last(after.frames),invalid)
     for failure in result.failures
+        failure.scope=="reduced" && continue
         phase,reason=get(reasons,failure.id,(-1,""))
         failure.scope==(iszero(phase) ? "endpoint" : "phase") && failure.reason==reason ||
             error("Wrong reader failure cause")
