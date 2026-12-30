@@ -229,6 +229,19 @@ class SearchExperiments(TestCase):
         arb = dict(choice=choice, candidates=[candidate], served=[question], ranking_ready=[question],
                    source_replay=dict(contrasts=[replay]))
         order = admission(arb, plan, selected)
+        survivor = dict(action=choice["action"], question="independent")
+        deferred = dict(arb, choice=survivor, ranking_ready=["independent"], ready=[question, "independent"],
+                        served=[question, "independent"], service_vote_version=1,
+                        source_replay=dict(contrasts=[dict(replay, replay=dict(choice=survivor))]))
+        with self.assertRaises(ValueError):
+            admission(deferred, plan, selected)
+        passive = admission(deferred, plan, selected, companions=True)
+        self.assertTrue(passive["companion"] and passive["served"] and not passive["ranked"])
+        self.assertFalse(passive["authority"] or passive["changed"])
+        for bad in (dict(served=["independent"]), dict(ready=["independent"]), dict(service_vote_version=0),
+                    dict(choice=choice), dict(candidates=[dict(candidate, control=True)])):
+            with self.assertRaises(ValueError):
+                admission(dict(deferred, **bad), plan, selected, companions=True)
         event = dict(before_ref="e2", event_id="e3", action=dict(id=1), completion="confirmed")
         decision = dict(search_experiment=order, candidates=[choice], action=choice["action"],
                         task_arbitration=arb, generated_route=dict(offer=None, rebind=dict(status="absent")),
@@ -244,14 +257,22 @@ class SearchExperiments(TestCase):
         self.assertEqual(measure(order, "e3", "continuous", data, dict(roots, e3="e2"))["separation"], "overlap")
         self.assertIsNone(measure(order, "e3", "boundary", data, roots)["net"])
 
-        def verify(bound=False, **updates):
-            r = ExperimentReview("full", "build", bound_competition=bound)
+        def verify(bound=False, companions=False, **updates):
+            r = ExperimentReview("full", "build", bound_competition=bound, companions=companions)
             r.groups.update(groups)
             args = dict(event=event, decision=decision, check=check, prior=prior, data=data,
                         boundary="continuous", samples=samples, projections={})
             return r.verify(**{**args, **updates})
 
         row = verify()
+        side = admission(deferred, plan, selected, companions=True)
+        record = dict(decision, task_arbitration=deferred, search_experiment=side)
+        bill = dict(search_experiment=measure(side, "e3", "continuous", data, roots))
+        passive = verify(companions=True, decision=record, check=bill)
+        self.assertEqual((passive["companion"], passive["ranked"], passive["served"], passive["net"]),
+                         (True, False, True, -1))
+        with self.assertRaises(ValueError):
+            verify(decision=record, check=bill)
         marker = dict(version=1,slot=1,seal=digest([selected]))
         stamped = admission(arb,dict(plan,competition=marker),selected)
         payment = dict(search_experiment=measure(stamped,"e3","continuous",data,roots))

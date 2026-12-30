@@ -123,6 +123,16 @@ class GrowthReport(TestCase):
             self.assertIsNone(report["trials"][0]["hypothetical"]["outcome"])
             self.assertEqual((report["unique_questions"],report["unique_problems"]), (1,1))
             self.assertEqual(report["trials"][0]["offered"], [6,0,2])
+            shadow = dict(arb, service_vote_version=1, ready=["a", q], served=["a", q])
+            extra = dict(paid, companion=True, served=True)
+            with patch.dict(plan, companion=True, authority=False, served=True, ranked=False, changed=False,
+                            changed_question=False, selected=choice["command"], without=choice["command"]):
+                billed = run(arb=shadow, paid=extra)
+                self.assertEqual((billed["counts"]["companion"], billed["counts"]["served"],
+                                  billed["counts"]["ranked"]), (1, 1, 0))
+                self.assertIsNone(billed["trials"][0]["hypothetical"]["outcome"])
+                with self.assertRaises(ValueError):
+                    run(arb=shadow, paid=dict(extra, companion=False))
             opened = dict(observed,seeds=sorted(["a",q]),eligible=sorted(["a",q]))
             joined = dict(arb,ready=["a",q],served=["a",q],ranking_ready=opened["eligible"],
                           source_replay=dict(actual=opened))

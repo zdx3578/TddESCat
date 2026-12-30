@@ -2349,7 +2349,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         cognitive_independence=nothing
         dispatch_scope=(;before=rec.before_ref,command=action_key(item.action),remaining,grants)
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked],state_history=live_history)
-        service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
+        service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.ranking_ready,
+            arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
             arbitration.program_binding_offers,arbitration.scientific_readers,arbitration.retired_controls,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,

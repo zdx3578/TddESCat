@@ -62,6 +62,19 @@ def waiting_supplied(commit):
     return all(present)
 
 
+@lru_cache(maxsize=32)
+def search_companions(commit):
+    from scripts.v22_capabilities import snapshot
+    tags = {SRC+"ActionAgenda.jl": b'Invalid passive search observation',
+            SRC+"ExperimentPayment.jl": b'function passive_search(order)',
+            SRC+"OnlineDriver.jl": b'arbitration.ready,arbitration.ranking_ready,',
+            "scripts/v22_search_experiments.py": b'def passive_search(order, arb):'}
+    files = snapshot(commit, tags)
+    present = [term in files.get(p, b"") for p, term in tags.items()]
+    require(not any(present) or all(present), "incomplete passive search contract")
+    return all(present)
+
+
 def experiment_declaration(commit, record, frozen=False):
     from scripts.v22_search_experiments import MODES
     if not experiments_supplied(commit):
@@ -112,7 +125,8 @@ def configure(ledger, commit, *, session=None, build=None):
             from scripts.v22_search_experiments import ExperimentReview
             require(ledger.step_review and build, "experiment without reviewed build")
             ledger.route_review.experiments = ExperimentReview(mode, build, bound_competition=bound_competition(commit),
-                                                               waiting_protocol=waiting_supplied(commit))
+                                                               waiting_protocol=waiting_supplied(commit),
+                                                               companions=search_companions(commit))
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False):

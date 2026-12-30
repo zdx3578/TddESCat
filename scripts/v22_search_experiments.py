@@ -244,10 +244,27 @@ def probe_for(before, choice):
                 command=choice["command"], problem=choice["problem"], binding=choice["binding"])
 
 
+def passive_search(order, arb):
+    """A paid reader with no vote and an unchanged winner after full deletion."""
+    q = order["question"]
+    if "companion" not in order:
+        require(not order["served"] or order["ranked"] is True, "undeclared passive search")
+        return False
+    require(order["companion"] is True and order["authority"] is False
+            and order["served"] is True and order["ranked"] is False
+            and order["status"] == "proposal" and q and arb.get("service_vote_version") == 1
+            and q not in arb["ranking_ready"] and q in arb["served"] and q in arb["ready"]
+            and arb["choice"]["question"] != q and not order["changed"] and not order["changed_question"]
+            and list(action(arb["choice"]["action"])) == order["choice"]["command"]
+            == order["selected"] == order["without"], "unbound passive search service")
+    return True
+
+
 def verify_service(decision, contract, event, check):
     order, response = decision["search_experiment"], check["search_experiment"]
     probe = probe_for(event["before_ref"], order["choice"])
-    require(order["status"] == "proposal" and order["served"] is True and order["ranked"] is True
+    passive = passive_search(order, decision.get("task_arbitration", {}))
+    require(order["status"] == "proposal" and order["served"] is True and (order["ranked"] is True or passive)
             and order["authority"] is False and response["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_search_experiment"
             and contract["subject"] == [probe["problem"]] and contract["queries"] == []
@@ -261,12 +278,12 @@ def verify_service(decision, contract, event, check):
             else ("pending", "search_unread"))
 
 
-def admission(arb, plan, selected):
+def admission(arb, plan, selected, *, companions=False):
     offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
     trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
     require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
     question = without = None
-    ranked = served = changed = changed_question = False
+    ranked = served = changed = changed_question = passive = False
     if offers:
         probe = probe_for(plan["before"], plan["choice"])
         question = probe["question"]
@@ -278,15 +295,21 @@ def admission(arb, plan, selected):
         changed_question = arb["choice"]["question"] != other["question"]
         ranked = question in arb["ranking_ready"]
         served = question in arb["served"]
+        passive = (companions and not ranked and arb.get("service_vote_version") == 1 and not changed
+                   and not changed_question and selected == probe["command"] and arb["choice"]["question"] != question)
         require(trial["removed"] == [i] and trial["changed_command"] is changed
                 and trial["changed_question"] is changed_question
                 and proposal["source"] == "effect_discrimination" and proposal["reason"] == "test_search_experiment"
                 and proposal["subject"] == [probe["problem"]] and proposal["control"] is False
                 and proposal["ready"] is True and proposal["question"] == question and proposal["search_probe"] == probe
                 and list(action(proposal["action"])) == probe["command"]
-                and (not served or ranked and selected == probe["command"]), "altered binding removal")
+                and (served and not ranked) == passive and (not passive or "control_use" not in proposal)
+                and (not served or selected == probe["command"]), "altered binding removal")
     body = dict(plan, selected=selected, question=question, ranked=ranked, served=served, without=without,
                 changed=changed, changed_question=changed_question, authority=False)
+    if passive:
+        body["companion"] = True
+        passive_search(body, arb)
     return dict(body, seal=digest(body))
 
 
@@ -321,10 +344,11 @@ def measure(order, event, boundary, data, groups):
 class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
-    def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False):
+    def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
+        self.companions = companions
         self.groups = {}
         self.reset()
 
@@ -381,7 +405,7 @@ class ExperimentReview:
         if self.bound_competition:
             slot = ranked.index(tuple(selected))+1 if tuple(selected) in ranked else 0
             plan["competition"] = dict(version=1,slot=slot,seal=digest(ranked))
-        order = admission(arb, plan, selected)
+        order = admission(arb, plan, selected, companions=self.companions)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         # Freeze the peers before looking at the response. Exact commands include both click axes.
@@ -425,6 +449,7 @@ class ExperimentReview:
                     executed=0 if not choice else choice["verification"]["executions"], selected=selected,
                     offered=choice and choice["command"], without=order["without"], changed=order["changed"],
                     changed_question=order["changed_question"], ranked=order["ranked"], served=order["served"],
+                    **({"companion": True} if "companion" in order else {}),
                     result=result["status"], separation=result["separation"], net=result["net"], feedback=result["feedback"],
                     boundary=boundary, withdrawn=result["withdrawn"], retained=result["retained"])
 
@@ -453,6 +478,8 @@ def summary(rows):
         for use in ("all", trial["trigger"]):
             prefix = use+"_"
             counts[prefix+"verified"] += 1
+            if trial.get("companion"):
+                counts[prefix+"companion"] += 1
             for key in ("ranked", "served", "changed", "changed_question"):
                 counts[prefix+key] += int(trial[key])
             counts[prefix+"proposed"] += int(trial["status"] == "proposal")

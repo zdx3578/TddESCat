@@ -1709,6 +1709,23 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         end
         sort!(served)
     end
+    # The original vote, winner, planned continuations and deletion replay
+    # are immutable. Only a paid, exactly matching, non-causing observation
+    # can now serve an already proposed question without giving it a vote.
+    if compatible_service_votes && any(c->c.source===:search_experiment &&
+            !c.changed_command && !c.changed_question,contrasts)
+        for p in group
+            hasproperty(p,:search_probe) && p.question ∉ round_ready || continue
+            p.ready && !p.control && !hasproperty(p,:control_use) &&
+                p.source==:effect_discrimination && p.reason=="test_search_experiment" &&
+                p.action==choice.action && p.search_probe.command==Parent.action_key(choice.action) &&
+                p.search_probe.question==p.question && p.question!=choice.question && p.question ∉ served ||
+                error("Invalid passive search observation")
+            push!(ready,p.question)
+            push!(served,p.question)
+        end
+        sort!(served)
+    end
     control_offers=NamedTuple[]
     if control_collection
         for q in served

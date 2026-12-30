@@ -59,22 +59,33 @@ function freeze(plan,ar,contracts)
         without=T.action_key(trial.replay.choice.action)
         changed=selected!=without
         changed_question=ar.choice.question!=trial.replay.choice.question
+        passive=!ranked && ar.compatible_service_votes && !changed && !changed_question &&
+            selected==probe.command && ar.choice.question!=question
         candidate.search_probe==probe && !candidate.control && candidate.ready &&
             candidate.question==question && candidate.action==expected.action &&
             trial.removed==[index] && trial.changed_command==changed &&
             trial.changed_question==changed_question && length(paid)==Int(served) &&
-            (!served || (ranked && selected==probe.command && only(paid).search_probe==probe)) ||
+            (served && !ranked)==passive && (!served || (selected==probe.command &&
+            question in ar.ready && only(paid).search_probe==probe)) ||
             error("Detached experimental comparison")
     end
     competition=competition_stamp(plan.proposal_inventory,selected)
     body=(;Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing))...,competition,
           selected,question,ranked,served,without,
           changed,changed_question,authority=false)
+    served && !ranked && (body=merge(body,(;companion=true)))
     (;body...,seal=T.semantic_hash(body))
+end
+
+function passive_search(order)
+    order.served && !order.ranked && order.status=="proposal" && !order.changed &&
+        !order.changed_question && order.without==order.selected==order.choice.command
 end
 
 function checked(order)
     order.version===VERSION && order.authority===false &&
+        (order.served && !order.ranked ? get(order,:companion,false)===true && passive_search(order) :
+            !hasproperty(order,:companion)) &&
         order.seal==T.semantic_hash(Base.structdiff(order,(;seal=nothing))) ||
         error("Changed experimental commitment")
 end
@@ -108,15 +119,16 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     end
     plan=prepare(knowledge,history,book,obs,commands,forecasts,route,
         control.remaining,groups,order.build)
-    Base.structdiff(order,(;competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
+    Base.structdiff(order,(;companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
         Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
     question=isempty(plan.offers) ? nothing : only(plan.offers).search_probe.question
     question==order.question && order.served==(question in ticket.arbitration.served) &&
+        order.ranked==(question in ticket.arbitration.ranking_ready) &&
         length(paid)==Int(order.served) &&
         (!order.served || (only(paid).search_probe==only(plan.offers).search_probe &&
-            order.selected==order.choice.command && order.ranked)) ||
+            order.selected==order.choice.command && (order.ranked || passive_search(order)))) ||
         error("Changed experimental service")
     true
 end
@@ -142,7 +154,7 @@ function measure(order,entry,resulting,groups)
     if order.served
         use=order.choice
         order.status=="proposal" && order.question==offer(order.before,use).search_probe.question &&
-            order.ranked && order.selected==use.command && G.admissible(use.command,entry.observation) &&
+            (order.ranked || passive_search(order)) && order.selected==use.command && G.admissible(use.command,entry.observation) &&
             issubset(use.sources,order.reads) && event ∉ order.reads &&
             order.origins==[T.confirmation_group(groups,s) for s in use.sources] ||
             error("Experimental role no longer matches its sources")

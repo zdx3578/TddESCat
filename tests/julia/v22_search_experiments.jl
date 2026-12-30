@@ -90,11 +90,14 @@ end
     @test length(trial(mode=:no_opportunity).offers)==1
 end
 
-function scenario(x=setup();base=arm,commands=[arm],mode=:full,frames=[UInt8[4 3 4 3]],carry=false,level=0)
+function scenario(x=setup();base=arm,commands=[arm],mode=:full,frames=[UInt8[4 3 4 3]],carry=false,level=0,companion=false)
     (;k,d,book,roots)=x
     (;obs,route,plan)=prepare(x;commands,mode)
     service=T.ServiceRound()
-    if carry
+    if companion
+        push!(service.remaining,T.service_question_key(:base,("coverage",base)))
+        service.number=2
+    elseif carry
         push!(service.remaining,only(plan.offers).search_probe.question)
         service.number=2
     end
@@ -106,7 +109,7 @@ function scenario(x=setup();base=arm,commands=[arm],mode=:full,frames=[UInt8[4 3
     record=Dict{String,Any}("search_experiment"=>order,"generated_route"=>G.freeze(route,ar;
         lookup=extra->D.forecasts(d,obs,d.before,extra)))
     ticket=(;decision_record=record,dispatch_scope=(;remaining=8),
-        decision=(;ranked=[(;action=G.action(c)) for c in commands]),arbitration=(;ar.served,contracts))
+        decision=(;ranked=[(;action=G.action(c)) for c in commands]),arbitration=(;ar.served,ar.ranking_ready,contracts))
     entry=(;observation=obs,event=Dict("event_id"=>d.before))
     after=publicview(last(frames),order.selected;frames,level)
     event="e"*string(length(d.samples)+1)
@@ -278,6 +281,21 @@ function test_receipt()
         @test settle!(lost).status=="not_issued"
         due=scenario(base=other,carry=true)
         @test due.order.served && due.order.changed && due.order.without==other
+        passive=scenario(companion=true)
+        @test !passive.order.ranked && passive.order.served && passive.order.companion
+        @test !passive.order.authority && passive.order.selected==arm==passive.order.without
+        @test passive.order.question ∉ passive.ar.ranking_ready && passive.ar.choice.question!=passive.order.question
+        @test passive.order.question in passive.ar.served && passive.order.question in passive.ar.ready
+        @test passive.ar.choice.question in passive.ar.ranking_ready
+        @test X.authorize(passive.k,passive.book,passive.d,passive.roots,restore(passive.ticket),
+            passive.obs,passive.d.before,passive.ar.choice.action)
+        vote=merge(passive.ticket.arbitration,(;ranking_ready=[passive.ar.ranking_ready;passive.order.question]))
+        @test_throws ErrorException X.authorize(passive.k,passive.book,passive.d,passive.roots,
+            merge(passive.ticket,(;arbitration=vote)),passive.obs,passive.d.before,passive.ar.choice.action)
+        @test settle!(passive).status in ("supported","refuted")
+        @test !hasproperty(due.order,:companion)
+        @test !hasproperty(lost.order,:companion)
+        @test !scenario(base=other,companion=true).order.served
         @test scenario(mode=:no_retention).order.choice.previous===nothing
         cut=scenario(level=1)
         @test settle!(cut).status=="unknown" && isempty(cut.book.stats)

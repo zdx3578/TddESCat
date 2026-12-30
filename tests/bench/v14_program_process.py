@@ -3528,6 +3528,14 @@ class Fairness:
             expected.update(companions)
         if decision.get("regulation_experiment_version") == 1:
             expected.update(p["question"] for p in offers if "regulation_probe" in p and p["action"] == event["action"])
+        search = decision.get("search_experiment") or {}
+        if "companion" in search:
+            from scripts.v22_search_experiments import passive_search
+            matches = [p for p in offers if "search_probe" in p and p["action"] == event["action"]]
+            verify(passive_search(search, arb) and len(matches) == 1
+                   and matches[0]["question"] == search["question"] and not matches[0]["control"]
+                   and search["question"] not in expected_ranked, "Invalid passive search receipt")
+            expected.add(search["question"])
         route = decision.get("generated_route") or {}
         if "companion" in route:
             from scripts.v22_generated_routes import companion

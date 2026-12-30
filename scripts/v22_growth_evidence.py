@@ -204,6 +204,10 @@ class Growth:
         prefix = "experiment_"+q["trigger"]+"_"
         for name in ("ranked","served","changed","changed_question"):
             self.counts[prefix+name] += int(q[name])
+        if q.get("companion"):
+            require(q["served"] and not q["ranked"] and not q["changed"] and not q["changed_question"],
+                    "unbound passive search contribution")
+            self.counts[prefix+"companion"] += 1
         if q["result"] in ("supported","refuted"):
             self.score(row,q)
         elif q["served"]:

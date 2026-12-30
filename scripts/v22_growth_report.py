@@ -117,6 +117,10 @@ def action_windows(rows):
             serving = bool(q["served"])
             local = Counter(bound=1, proposals=1, ranked=int(q["ranked"]),served=int(serving),
                             changed=int(q["changed"]),changed_question=int(q["changed_question"]))
+            if q.get("companion"):
+                require(serving and not q["ranked"] and not q["changed"] and not q["changed_question"],
+                        "passive search changed competition")
+                local["companion"] = 1
             if not serving:
                 local["not_served"] = 1
             elif q["result"] == "unknown":
@@ -311,13 +315,18 @@ def admission_at(row, arb, plan, offers, active):
     ranked = q in actual["eligible"]
     served = q in arb["served"]
     same = choice["command"] == list(row["action"])
+    passive = paid.get("companion", False)
+    if passive:
+        from scripts.v22_search_experiments import passive_search
+        require(passive_search(plan, arb), "unpaid passive search")
     sources = [o for o in offers if "search_probe" in o]
     require(plan["question"] == q and paid["seal"] == plan["seal"]
             and paid["offered"] == choice["command"]
             and all(paid[k]==choice[k] for k in ("binding","problem","trigger"))
             and len(sources)==1 and sources[0]["question"]==q and sources[0]["search_probe"]==key
             and list(action(sources[0]["action"]))==paid["offered"]
-            and paid["ranked"] is ranked and paid["served"] is served and (not served or ranked and same),
+            and passive is plan.get("companion", False) and passive is (served and not ranked)
+            and paid["ranked"] is ranked and paid["served"] is served and (not served or same),
             "unbound service round")
     original = replay(arb,offers,seeds,active,"actual",observed=actual)
     require(digest(original)==digest(actual) and actual["eligible"]==sorted(arb["ranking_ready"])
@@ -325,6 +334,8 @@ def admission_at(row, arb, plan, offers, active):
             "unreproduced ranking")
     hypothetical = None
     counts = Counter(proposals=1,ranked=int(ranked),served=int(served),coincident=int(same and not served))
+    if passive:
+        counts["companion"] += 1
     if not ranked:
         require(active and q not in seeds and q not in active, "unexplained deferral outside an active round")
         counts["deferred"] += 1
@@ -352,7 +363,7 @@ def admission_at(row, arb, plan, offers, active):
                         round=arb["round"],active=sorted(active),origin=digest(original),seed=q in seeds,
                         propagated=q in actual["propagated"],priority=q in actual["priority"],
                         reopened=q in actual["reopened"],ranked=ranked,served=served,same_command=same,
-                        winner=actual["choice"],hypothetical=hypothetical)
+                        winner=actual["choice"],hypothetical=hypothetical,**({"companion":True} if passive else {}))
 
 
 def round_windows(rows, public, *, removals=False):
@@ -413,7 +424,8 @@ def round_windows(rows, public, *, removals=False):
         periods.append(dict(first=offset+1,last=offset+counts["actions"],counts=dict(counts)))
         totals.update(counts)
     require(len(trials)==totals["proposals"]==totals["deferred"]+totals["ranked"]
-            and totals["ranked"]==totals["served"]+totals["ranked_unserved"],
+            and totals["companion"]<=totals["deferred"] and totals["companion"]<=totals["served"]
+            and totals["ranked"]+totals["companion"]==totals["served"]+totals["ranked_unserved"],
             "lost an admission stage")
     if replay:
         require(totals["deletion_verified"]+totals["deletion_unknown"]==len(trials),
