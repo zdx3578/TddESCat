@@ -198,33 +198,42 @@ function receipt!(knowledge,snapshot,event)
         snapshot.anchor==order.anchor && snapshot.catalog==order.catalog==catalog() &&
         snapshot.build==order.build && snapshot.menu==order.menu &&
         snapshot.permissions==(;control=false,order.mode) && snapshot.protection==order.protection &&
-        snapshot.generation==T.semantic_hash(order.reads) &&
-        measured==measure(order,entry,resulting,groups) || error("Detached experimental settlement")
+        snapshot.generation==T.semantic_hash(order.reads) || error("Detached experimental settlement")
+    observation=measure(order,entry,resulting,groups)
     previous=get(book.stats,HEAD,nothing)
     if !isnothing(previous) && previous.event==event.origin
-        previous.result==measured || error("Conflicting experimental payment")
+        get(previous,:observed,previous.result)==observation &&
+            (measured==observation || measured==previous.result) || error("Conflicting experimental payment")
         return previous.result
+    end
+    measured==observation || error("Detached experimental settlement")
+    # A confirmed screen is still an observation when either end loses
+    # authority. Preserve what was seen, but confer no price or permission.
+    live=event.origin ∉ knowledge.dependencies.invalid && isdisjoint(order.reads,knowledge.dependencies.invalid)
+    assessed=measured.status in ("supported","refuted")
+    paid=if assessed && !live
+        merge(measured,(;status="withdrawn",net=nothing,feedback=nothing,withdrawn=nothing,retained=nothing))
+    else
+        measured
     end
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
-        valid_reads=isdisjoint(order.reads,knowledge.dependencies.invalid)
-        assessed=measured.status in ("supported","refuted") && valid_reads
-        if assessed
+        if live && assessed
             p=order.choice
             key=ROLE*p.problem
             get(book.stats,key,nothing)==p.previous || error("Expired experimental feedback")
         end
         # Both the use and the opening it cites must still be current before
         # either can change the ledger, including after a restart.
-        valid_reads && event.origin ∉ knowledge.dependencies.invalid &&
-            settle_prerequisites!(book,order,event.origin)
-        if assessed
+        live && settle_prerequisites!(book,order,event.origin)
+        if live && assessed
             valid=!isnothing(measured.retained)
             book.stats[key]=(;event=event.origin,p.binding,port=measured.retained,
                 status=valid ? "retained" : "restricted",retired=measured.withdrawn)
         end
-        book.stats[HEAD]=(;event=event.origin,result=measured)
+        cursor=(;event=event.origin,result=paid)
+        book.stats[HEAD]=live || !assessed ? cursor : merge(cursor,(;observed=observation))
     end
-    measured
+    paid
 end

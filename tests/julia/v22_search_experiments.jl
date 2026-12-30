@@ -208,6 +208,28 @@ function prerequisites()
 end
 
 function test_receipt()
+    @testset "冻结后失效的实验依据不得交付学习结果" begin
+        for answer in (3,4), expired in (:prior,:current)
+            x=scenario(;frames=[UInt8[answer 3 4 3]])
+            (;k,book,order,entry,result,roots)=x
+            @test order.served
+            G.settle!(book,x.record["generated_route"],entry,result)
+            actual=X.measure(order,entry,result,roots)
+            @test actual.status==(answer==3 ? "supported" : "refuted") && !isnothing(actual.retained)
+            id=expired===:current ? actual.event : first(order.reads)
+            push!(k.dependencies.invalid,id)
+            paid=X.pay!(k,book,order,entry,result,roots,actual)
+            @test paid.status=="withdrawn" && paid.served && paid.actual==actual.actual && paid.errors==actual.errors
+            @test isnothing(paid.retained) && isnothing(paid.withdrawn) && isnothing(paid.net) && isnothing(paid.feedback)
+            @test !haskey(book.stats,X.ROLE*order.choice.problem)
+            @test X.pay!(k,book,order,entry,result,roots,actual)==paid
+            @test X.pay!(k,book,order,entry,result,roots,paid)==paid
+            @test X.pay!(k,restore(book),restore(order),entry,result,roots,actual)==paid
+            delete!(k.dependencies.invalid,id)
+            @test X.pay!(k,book,order,entry,result,roots,actual)==paid
+            @test !haskey(book.stats,X.ROLE*order.choice.problem)
+        end
+    end
     @testset "仲裁后的补算不能改写提案时的候选" begin
         a,b,c=(6,1,0),(6,2,0),(6,3,0)
         prefix="e"
