@@ -42,7 +42,24 @@ function search_step!(k,s,e::SearchBefore)
         throw(ArgumentError("Illegal search opportunity"))
     index=k.dependencies
     isdisjoint(e.reads,index.invalid) || throw(ArgumentError("Withdrawn observation prefix"))
-    previous=get(k.constructions.search_events,search_slot(e.origin),nothing)
+    (;plans,invalid,method)=search_bindings(k,s,e)
+    requests=hasproperty(s,:reader) ? observed_requests(k,s.reader) : NamedTuple[]
+    mode=String(search_mode())
+    body=(;version=UNIFIED_SEARCH_VERSION,s.anchor,s.prefix,s.catalog,s.build,e.command,e.sequence,
+        s.menu,s.protection,mode,plans=deepcopy(plans),invalid,requests,method,reads=e.reads)
+    (;body...,seal=semantic_hash(body))
+end
+
+function published_search(bank,prefix)
+    previous=get(bank.search_events,search_slot(prefix),nothing)
+    isnothing(previous) && return nothing
+    get(previous.record,:status,nothing)=="withdrawn" && return nothing
+    previous
+end
+
+function search_bindings(k,s,e)
+    index=k.dependencies
+    previous=published_search(k.constructions,e.origin)
     plans=NamedTuple[]
     invalid=String[]
     if !isnothing(previous) && previous.anchor==s.anchor
@@ -61,11 +78,30 @@ function search_step!(k,s,e::SearchBefore)
         end
     end
     method=sealed_search_method(k,!isnothing(previous) && previous.anchor==s.anchor ? previous : nothing,e,invalid)
-    requests=hasproperty(s,:reader) ? observed_requests(k,s.reader) : NamedTuple[]
-    mode=String(search_mode())
-    body=(;version=UNIFIED_SEARCH_VERSION,s.anchor,s.prefix,s.catalog,s.build,e.command,e.sequence,
-        s.menu,s.protection,mode,plans,invalid,requests,method,reads=e.reads)
-    (;body...,seal=semantic_hash(body))
+    # No generator can supply a result without a live input plan.
+    if isempty(plans) && !isnothing(method)
+        push!(invalid,method.id)
+        method=nothing
+    end
+    (;plans,invalid,method)
+end
+
+# The receipt can add facts, withdraw authority, and invalidate a waiting
+# consumer. It cannot retrospectively choose a different pre-action binding.
+function live_search_issue(k,s,issue)
+    event=SearchBefore(:before_use,issue.prefix,issue.command,issue.sequence,issue.reads)
+    active=search_bindings(k,s,event)
+    active.plans==issue.plans && active.method==issue.method && active.invalid==issue.invalid || return false
+    for request in issue.requests
+        id=request.old
+        isnothing(id) && continue
+        index=k.dependencies
+        owner=get(index.owners,id,nothing)
+        !isnothing(owner) && id ∉ index.invalid && haskey(k.constructions.search_frontiers,id) &&
+            owner.origin.kind==:search_wait && owner.origin.problem==request.problem &&
+            issubset(owner.reads,issue.reads) && isdisjoint(owner.reads,index.invalid) || return false
+    end
+    true
 end
 
 function freeze_search(k,obs,reader,sequence)
@@ -118,8 +154,7 @@ function direct_search_guard(e,trial)
     baseline
 end
 
-function refinement_requirement(e,s,parent,paid,trial)
-    conflict=trial.status==:conflict ? collect(trial.witness) : Int[]
+function refinement_requirement(e,s,parent,paid,conflict)
     role=(;arity=projection_arity(e.streams),domain=s.protection,anchor=s.anchor,
         equality="ordered_fibres",roles=("prior","observation"),phase="after")
     problem=semantic_hash(role)
@@ -192,7 +227,7 @@ end
 
 function search_step!(k,s,e::ObservedRefinement)
     issue=e.issue
-    e.kind==:receipt && issue.reads==s.permissions && issue.prefix==last(issue.reads) &&
+    e.kind==:receipt && issue.version==UNIFIED_SEARCH_VERSION && issue.reads==s.permissions && issue.prefix==last(issue.reads) &&
         first(issue.reads)==s.anchor && first(issue.command) in s.menu &&
         issue.anchor==s.anchor && issue.prefix!=s.prefix && issue.seal==semantic_hash(Base.structdiff(issue,(;seal=nothing))) &&
         issue.build==s.build && issue.catalog==s.catalog && issue.mode==String(search_mode()) &&
@@ -205,26 +240,41 @@ function search_step!(k,s,e::ObservedRefinement)
         throw(ArgumentError("Unaligned source streams"))
     isdisjoint(k.dependencies.invalid,(issue.reads...,e.origin)) ||
         throw(ArgumentError("Invalidated common occurrence"))
+    old=get(bank.search_events,slot,nothing)
     preparation=@timed begin
+        live=isnothing(old) && live_search_issue(k,s,issue)
         parent=search_parents(e.blocks,n)
         shared_parents=search_parents(e.shared,n)
         paid=Int[last(e.shared[i].answers) for i in shared_parents]
-        (;parent,paid)
+        (;parent,paid,live)
     end
-    (;parent,paid)=preparation.value
+    (;parent,paid,live)=preparation.value
+    if !isnothing(old)
+        # Idempotent replay compares original operands without invoking
+        # a programme which may have been retired by this very receipt.
+        root=refinement_requirement(e,s,parent,paid,old.root.origin.conflict)
+        old.issue==issue.seal && old.root==root && old.receipt==get(s,:receipt,nothing) ||
+            throw(ArgumentError("Changed search receipt"))
+        return (;groups=GeneratedReads.refine(e.blocks,e.actual),record=deepcopy(old.record))
+    end
+    if !live
+        # Keep the paid observation and direct result. No use, induction,
+        # price credit or dependent publication can come from this ticket.
+        groups=GeneratedReads.refine(e.blocks,e.actual)
+        root=refinement_requirement(e,s,parent,paid,Int[])
+        record=(;status="withdrawn",source=issue.seal)
+        bank.search_events[slot]=(;issue=issue.seal,root,s.anchor,s.catalog,s.build,issue.sequence,
+            receipt=get(s,:receipt,nothing),plans=NamedTuple[],record)
+        return (;groups,record)
+    end
     # The only candidate eligible for real use is one sealed BEFORE this
     # receipt. Trial keys found on this receipt first compete on the next.
     previous=isempty(issue.plans) ? nothing : first(issue.plans)
     fields=isnothing(previous) ? Int[] : previous.fields
     application=@timed apply_partition(e.blocks,parent,paid,e.streams,fields,e.actual)
     trial=application.value
-    observed=@timed refinement_requirement(e,s,parent,paid,trial)
+    observed=@timed refinement_requirement(e,s,parent,paid,trial.status==:conflict ? collect(trial.witness) : Int[])
     root=observed.value
-    old=get(bank.search_events,slot,nothing)
-    if !isnothing(old)
-        old.issue==issue.seal && old.root==root || throw(ArgumentError("Changed search receipt"))
-        return (;groups=GeneratedReads.refine(e.blocks,e.actual),record=deepcopy(old.record))
-    end
     real=!isnothing(previous) && trial.status==:verified && search_mode()!=:shadow
     baseline=@timed direct_search_guard(e,trial)
     comparison=@timed begin

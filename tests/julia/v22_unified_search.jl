@@ -62,7 +62,7 @@ function input(n,frames)
     (;event,observation)
 end
 
-function advance_test!(k,d,before,after,n)
+function advance_test!(k,d,before,after,n;after_seal=nothing)
     e=after.event
     prior=before.observation
     G.refresh!(d,k,prior,d.before)
@@ -75,6 +75,7 @@ function advance_test!(k,d,before,after,n)
     @test ticket.decision_record==full
     @test T.verify_search(k,prior,ticket.decision_record,n)
     @test_throws ErrorException T.verify_search(k,prior,merge(full,Dict(T.SEARCH_TICKET=>merge(issue,(;command=(5,-1,-1))))),n)
+    isnothing(after_seal) || after_seal(issue)
     facts=T.observed_effects(before,after)
     push!(k.trials,T.PublicTrial(T.motion_example(before,after),after.observation.action,facts))
     T.read_action_object!(k.dependencies,before,after,facts.pattern,"d$n",(),Dict())
@@ -138,6 +139,118 @@ end
     end
 end
 
+function method_inputs()
+    values=fill(UInt8(2),1,18)
+    e=[input(0,[copy(values)])]
+    for i in 1:10
+        first=copy(values)
+        if iseven(i) && i>=4
+            first[17]=iszero(i%4) ? 4 : 2
+            values=first
+        elseif i==1
+            first[1]=5
+            values=first
+        elseif i==2
+            first[2]=3
+        else
+            first[i]=3
+            first[i+1]=4
+        end
+        push!(e,input(i,[first,copy(values)]))
+    end
+    e
+end
+
+function test_outstanding(withdraw_at,kind)
+    d=G.History()
+    k=T.OnlineKnowledge()
+    e=method_inputs()
+    G.begin!(d,"e0",last(e[1].observation.frames))
+    retired=Ref("")
+    function retire(issue)
+        id=if kind===:method
+            @test issue.method.enabled
+            issue.method.id
+        elseif kind===:sibling
+            @test length(issue.plans)>1
+            last(issue.plans).id
+        else
+            first(issue.plans).id
+        end
+        retired[]=id
+        origin="e$withdraw_at"
+        after=(;prefix=origin,anchor=issue.anchor,phase=:after,menu=issue.menu,
+            generation=k.dependencies.generation,protection=issue.protection,permissions=issue.reads,
+            build=issue.build,catalog=issue.catalog)
+        revoke=T.SearchWithdrawal(:withdrawal,origin,[id])
+        effect=T.advance_search!(k,after,revoke)
+        @test id in k.dependencies.invalid && effect.status===:withdrawn
+        @test T.advance_search!(k,after,revoke)==effect
+        before=merge(after,(;phase=:before,prefix=issue.prefix,generation=k.dependencies.generation))
+        next=T.advance_search!(k,before,T.SearchBefore(:before_use,issue.prefix,issue.command,
+            issue.sequence,issue.reads))
+        @test id in next.invalid
+        @test isnothing(next.method) || next.method.id!=id
+        @test all(p->p.id!=id,next.plans)
+    end
+    Base.ScopedValues.with(T.SEARCH_HISTORY=>d,T.SEARCH_MODE=>:full) do
+        for i in 1:withdraw_at-1
+            advance_test!(k,d,e[i],e[i+1],i)
+        end
+        n=withdraw_at
+        stale=advance_test!(k,d,e[n],e[n+1],n;after_seal=retire)
+        @test stale.result==(;status="withdrawn",source=stale.issue.seal)
+        @test isempty(k.constructions.search_events[T.search_slot("e$n")].plans)
+        @test retired[] in k.dependencies.invalid
+        k=restore(k)
+        next=advance_test!(k,d,e[n+1],e[n+2],n+1)
+        @test isempty(next.issue.plans) && isnothing(next.issue.method)
+        @test !next.result.applied && !next.result.method.applied
+        @test next.result.method.revisions==0
+        @test retired[] in k.dependencies.invalid
+    end
+end
+
+@testset "发令后到实收前撤证不再采用、计功或继承原程序" begin
+    for (at,kind) in ((2,:primary),(3,:sibling),(7,:method))
+        @testset "$kind" begin
+            test_outstanding(at,kind)
+        end
+    end
+    N.with_backend(N.contract()) do
+        test_outstanding(7,:method)
+    end
+end
+
+@testset "等待的依据在发令后失去登记，不得把后继计成该等待项的支持" begin
+    k=T.OnlineKnowledge()
+    reader=(;anchor="e0",reads=["e0"],command=(1,-1,-1),rows=[(;prior=1,sites=[1],
+        conflict=nothing,status="missing_read")])
+    requests=T.observed_requests(k,reader)
+    open=T.settle_requests!(k,(;reader.anchor,reader.reads,reader.command,requests),reader,nothing,"e1")
+    id=only(open).id
+    reads=["e0","e1"]
+    next=merge(reader,(;reads))
+    snapshot=merge(snap("e1";phase=:before),(;reader=next,permissions=reads,protection=(1,2)))
+    issue=T.advance_search!(k,snapshot,T.SearchBefore(:before_use,"e1",next.command,2,reads))
+    @test only(issue.requests).old==id
+    obs=merge(snapshot,(;phase=:after,prefix="e2"))
+    @test T.live_search_issue(k,obs,issue)
+    T.forget_consumer!(k.dependencies,id)
+    @test !T.live_search_issue(k,obs,issue)
+    origin=G.Fiber([1,2],Int[])
+    shared=G.refine([origin],Dict(1=>G.token(1,2)))
+    streams=Dict(1=>G.Word([(1,1,2)]))
+    event=T.ObservedRefinement(:receipt,"e2",issue,[origin],shared,streams,Dict(1=>1))
+    refused=T.advance_search!(k,obs,event)
+    @test refused.record==(;status="withdrawn",source=issue.seal)
+    @test T.check_partition(refused.groups,G.refine([origin],event.actual))
+    @test haskey(k.constructions.search_frontiers,id)
+    @test T.advance_search!(k,obs,event).record==refused.record
+    event.actual[1]=2
+    @test_throws ArgumentError T.advance_search!(k,obs,event)
+end
+
 @testset "重复修订产生受保护的生成程序，必须先独立检验再用" begin
     @test T.UNIFIED_SEARCH_VERSION==2
     @test isdefined(T,:revise_search_method!)
@@ -146,24 +259,7 @@ end
             for mode in (:full,:shadow,:no_retention,:no_failure)
                 k=T.OnlineKnowledge()
                 d=G.History()
-                values=fill(UInt8(2),1,18)
-                e=[input(0,[copy(values)])]
-                for i in 1:10
-                    first=copy(values)
-                    if iseven(i) && i>=4
-                        first[17]=iszero(i%4) ? 4 : 2
-                        values=first
-                    elseif i==1
-                        first[1]=5
-                        values=first
-                    elseif i==2
-                        first[2]=3
-                    else
-                        first[i]=3
-                        first[i+1]=4
-                    end
-                    push!(e,input(i,[first,copy(values)]))
-                end
+                e=method_inputs()
                 G.begin!(d,"e0",last(e[1].observation.frames))
                 trial=Base.ScopedValues.with(T.SEARCH_HISTORY=>d,T.SEARCH_MODE=>mode) do
                     steps=NamedTuple[]

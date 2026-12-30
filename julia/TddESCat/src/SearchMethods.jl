@@ -88,7 +88,7 @@ end
 function revise_search_method!(k,s,e,root,trial,result,plans,probe,parent,paid,baseline)
     issue=e.issue
     old=issue.method
-    prior=get(k.constructions.search_events,search_slot(issue.prefix),nothing)
+    prior=published_search(k.constructions,issue.prefix)
     memory=if isnothing(prior) || prior.anchor!=s.anchor || !isempty(issue.invalid) ||
             search_mode() ∉ (:full,:shadow,:no_opportunity)
         nothing
