@@ -8,7 +8,8 @@ function qualified_effects(order,paid)
     length(s.rows)==length(paid.placements) || error("Incomplete placement settlement")
     refs=String[]
     for (p,r) in zip(s.rows,paid.placements)
-        if p.path in ("trial","reproof") && r.status=="supported" &&
+        if (p.path in ("trial","reproof") || ExperimentSearch.promote_replacement(order,p)) &&
+                r.status=="supported" &&
                 r.equal===true && r.separation=="separate"
             p.binding==r.binding && !isnothing(r.group) || error("Changed placement source")
             push!(refs,p.binding)

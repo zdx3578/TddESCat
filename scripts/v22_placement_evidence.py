@@ -1,5 +1,5 @@
 """Measure unsigned experiments and signed terminal grids separately."""
-from collections import Counter
+from collections import Counter, defaultdict
 
 import numpy as np
 from scripts import v22_experiment_placements as placement
@@ -10,10 +10,46 @@ from scripts.v22_operational import digest, require
 PEERS = ("original", "unchanged", "latest", "domain_last", "final")
 
 
+def verify_contrasts(issue, signed, out, changes=None, width=None):
+    # Recheck the whole public image, including ports already in use.
+    original = defaultdict(set)
+    occupied = defaultdict(set)
+    if changes is not None:
+        for x, y, prior, value in changes:
+            original[prior, value].add(1+x+width*y)
+            occupied[prior].add(1+x+width*y)
+    observed = defaultdict(set)
+    for row in issue["rows"]:
+        if row["final"] is not None:
+            observed[row["slot"]].update(row["final"])
+    for i, law in enumerate(issue["programs"], 1):
+        c, a, b = law["contrast"], law["prior"], law["value"]
+        actual = observed[i] - {b}
+        known = set(c["known"])
+        require(c["inputs"] == sorted(actual) and c["known"] == sorted(known)
+                and b not in known and c["unseen"] == sorted(actual-known), "altered endpoint challenge")
+        old, foreign = set(c["reference"]), set(c["foreign"])
+        if c["unseen"]:
+            targets = set(law["targets"])
+            require(c["reference"] == sorted(old) and c["foreign"] == sorted(foreign)
+                    and foreign <= targets and foreign.isdisjoint(old), "invalid endpoint partition")
+            if changes is not None:
+                require(old == original[a, b] and foreign == (targets & occupied[a]) - old, "wrong whole endpoint image")
+            state = "extension" if old and old < targets and not foreign else "challenge"
+        else:
+            require(not old and not foreign, "irrelevant endpoint extension")
+            state = "unsigned" if not signed else "same" if not actual else "proved"
+        require(c["state"] == state, "unearned endpoint replacement")
+        if out is not None:
+            out["placement_endpoint_"+state] += 1
+
+
 def grid(issue, forecast, prior, data, boundary):
     edits = endpoint(forecast, prior) if forecast else ()
     signed = bool(edits or forecast and forecast.get("expects_empty"))
     require(all((r["final"] is not None) == signed for r in issue["rows"]), "wrong placement coverage")
+    if issue["version"] >= 10:
+        verify_contrasts(issue, signed, None, edits, prior.shape[1])
     if not signed or boundary != "continuous":
         return dict(signed=signed, applied=None)
     base = np.asarray(prior).copy()
@@ -72,7 +108,7 @@ def conditional_counts(issue, j, p, r, law, out):
     if contact:
         gate = law["program"]["condition"]
         prior, value = law["prior"], law["value"]
-        require(issue["version"] in (6, 7, 8, 9) and len({prior, value, ctx["via"]}) == 3 and ctx["pivots"] and
+        require(issue["version"] in (6, 7, 8, 9, 10) and len({prior, value, ctx["via"]}) == 3 and ctx["pivots"] and
                 ctx["pivots"] == sorted(set(ctx["pivots"])) and ctx["hits"] and
                 ctx["hits"] == sorted(set(ctx["hits"])) and gate["eligible"] and gate["value"] == 1 and
                 set(ctx["covered"]) < set(law["targets"]) and set(p["sites"]).isdisjoint(ctx["covered"]),
@@ -81,7 +117,7 @@ def conditional_counts(issue, j, p, r, law, out):
     if successor:
         hits = ctx["hits"]
         gate = law["program"]["condition"]
-        require(issue["version"] in (3, 4, 5, 6, 7, 8, 9) and hits and ctx["period"] > 0 and
+        require(issue["version"] in (3, 4, 5, 6, 7, 8, 9, 10) and hits and ctx["period"] > 0 and
                 hits == list(range(hits[0], len(issue["origins"])+1, ctx["period"])) and
                 len(issue["origins"])+1-hits[-1] == ctx["period"] and gate["eligible"] and
                 gate["value"] == 1 and gate["deletions"][0], "unproved arrival schedule")
@@ -91,7 +127,7 @@ def conditional_counts(issue, j, p, r, law, out):
         hits, period, age = (timing[k] for k in ("hits", "period", "age"))
         gate = law["program"]["alternative"]
         count = len(issue["origins"])
-        require(issue["version"] in (5, 6, 7, 8, 9) and state == "consistent" and not p["use"] and
+        require(issue["version"] in (5, 6, 7, 8, 9, 10) and state == "consistent" and not p["use"] and
                 len(hits) > 1 and period > 0 and hits == list(range(hits[0], count+1, period)) and
                 0 < age == count+1-hits[-1] < period and set(hits[1:]).intersection(ctx["hits"]) and
                 all(g is not None for g in issue["origins"][hits[0]-1:]) and
@@ -101,12 +137,13 @@ def conditional_counts(issue, j, p, r, law, out):
     else:
         require("alternative" not in law["program"], "detached timing test")
     repaired = state == "repaired"
+    permitted = issue["version"] < 10 or law["contrast"]["state"] != "challenge"
     require(sorted(required-current) == ctx["missing"] and
             repaired == bool(ctx["misses"]) and (repaired or successor or contact) == bool(law["program"]["condition"])
             and state in ("consistent", "distinguish", "repaired", "successor", "contact", "reciprocal")
             and (state == "distinguish") == bool(ctx["missing"]) and
             p["use"] is (p["path"] == "reuse" and not ctx["missing"] and timing is None
-                             and ctx.get("guard", True)), "altered incident condition")
+                             and ctx.get("guard", True) and permitted), "altered incident condition")
     out["placement_context_"+state] += 1
     if issue["complete"]:
         out["placement_context_lost_permission"] += sum(not m["admitted"][j] for m in issue["masks"])
@@ -178,9 +215,11 @@ def counts(q):
             out["placement_forecast_"+projection["state"]] += 1
             out["placement_forecast_positions"] += len(projection["edits"])
     out["placement_"+issue["state"]] += 1
-    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4, 5, 6, 7, 8, 9) and len(issue["rows"]) == len(bill)
+    require(issue["control"] is False and issue["version"] in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10) and len(issue["rows"]) == len(bill)
             and len(issue["origins"])+1 == len(h["reads"]) and h["reads"][-1] == q["before"],
             "detached placement evidence")
+    if issue["version"] >= 10:
+        verify_contrasts(issue, whole["signed"], out)
     drives = placement_drives(issue, q["mode"], out) if issue["version"] >= 8 else None
     for label, value in issue["cost"].items():
         out["placement_"+label] += value
@@ -191,14 +230,14 @@ def counts(q):
             out["placement_successor_result_"+path["state"]] += 1
         if "contact" in obstacle:
             question = obstacle["contact"]
-            require(issue["version"] in (6, 7, 8, 9) and question["related"] > 0 and
+            require(issue["version"] in (6, 7, 8, 9, 10) and question["related"] > 0 and
                     0 <= question["verified"] <= question["tried"] and
                     question["state"] in ("defined", "unresolved", "ambiguous"), "invalid incidence search")
             out["placement_contact_from_"+question["parent"]] += 1
             out["placement_contact_result_"+question["state"]] += 1
         if "deferred" in obstacle:
             choice = obstacle["deferred"]
-            require(issue["version"] in (6, 7, 8, 9) and choice["reason"] == "same_endpoint" and choice["sites"] and
+            require(issue["version"] in (6, 7, 8, 9, 10) and choice["reason"] == "same_endpoint" and choice["sites"] and
                     ((obstacle["context"]["state"] == "reciprocal" and obstacle["context"]["guard"] and
                       issue["version"] >= 9) or (obstacle["contact"]["state"] == "defined" and
                                                not obstacle["context"]["covered"])),
@@ -348,6 +387,10 @@ class PlacementHistory:
             old = self.history.get(key)
             require(p["previous"] == (digest(old) if old else None), "changed relative authority")
             prior = None
+            if issue["version"] >= 10:
+                stored = old["rivals"] if p["path"] == "reuse" and old else []
+                require(issue["programs"][p["slot"]-1]["contrast"]["known"] == stored,
+                        "detached replacement authority")
             if p["path"] == "reuse":
                 require(old and old["authorized"] and old["event"] in h["reads"] and
                         old["binding"] == p["ancestor"] and old["offset"] == p["offset"],

@@ -769,7 +769,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test only(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[3,10]
         first=extra_issue(x,arm).placements
-        @test first.version==9
+        @test first.version==10
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -1097,6 +1097,61 @@ end
 
 include("v22_placement_drives.jl")
 
+function endpoint_consumers()
+    @testset "原签同答不授予首次改写，整像包含、独立重证、撤证分别检查" begin
+        image(n)=UInt8[i<=n ? 7 : 4 for row in 1:2, i in 1:7]
+        vote(edits=NTuple{5,Int}[])=(;command=arm,edits,expects_empty=isempty(edits))
+        d=D.begin!(D.History(),"e0",image(0))
+        for (i,n) in enumerate((1,1,2,2))
+            advance!(d,image(n),i==4 ? other : arm)
+        end
+        book=G.Memory()
+        G.align!(book,d.anchor)
+        x=(;d,book,roots=Dict("e$i"=>"e$i" for i in 1:14),k=T.OnlineKnowledge())
+        initial=extra_paid!(x,arm,image(3);forecast=vote([(0,2,0,4,7),(0,2,1,4,7)]))
+        key=X.placement_key(only(initial.order.placements.rows).problem)
+        @test only(initial.order.placements.programs).contrast.state=="same"
+        @test only(initial.paid.placements).status=="supported"
+        @test book.stats[key].authorized && isempty(book.stats[key].rivals)
+        extra_paid!(x,other,image(3))
+        current(f)=extra_issue(x,arm;forecast=f).placements
+        ext=current(vote([(0,3,1,4,7)]))
+        @test only(ext.programs).contrast.state=="extension"
+        @test ext.consumer.edits==[(4,4,7)]
+        outside=current(vote([(0,3,1,4,7),(0,5,0,4,7)]))
+        @test isnothing(outside.consumer) && only(outside.programs).contrast.reference==[6,11]
+        third=current(vote([(0,3,1,4,7),(0,3,0,4,6)]))
+        @test isnothing(third.consumer) && only(third.programs).contrast.foreign==[4]
+        old=book.stats[key]
+        for cause in (:no_opportunity,:overlap,:withdrawn)
+            z=deepcopy(x)
+            mode=cause==:no_opportunity ? cause : :full
+            cause==:overlap && (z.roots["e7"]="e1")
+            attempt=extra_paid!(z,arm,image(4);forecast=vote(),mode,withdraw=cause==:withdrawn)
+            @test !only(attempt.order.placements.rows).use
+            @test z.book.stats[key]==old
+            @test isempty(T.qualified_effects(attempt.order,attempt.paid))
+        end
+        probe=extra_paid!(x,arm,image(4);forecast=vote())
+        issue=probe.order.placements
+        p=only(issue.rows)
+        @test p.path=="reuse" && !p.use && isnothing(issue.consumer)
+        @test only(issue.programs).contrast.unseen==[4]
+        @test book.stats[key].rivals==[4] && book.stats[key].event=="e7"
+        @test T.qualified_effects(probe.order,probe.paid)==[p.binding]
+        unproved=merge(probe.order,(;placements=merge(issue,(;complete=false))))
+        @test !X.promote_replacement(unproved,p)
+        extra_paid!(x,other,image(4))
+        @test isnothing(extra_issue(x,arm;mode=:no_retention,forecast=vote()).placements.consumer)
+        retry=current(vote())
+        @test only(retry.programs).contrast.state=="proved" && only(retry.rows).ancestor==p.binding
+        @test retry.consumer.edits==[(5,4,7),(12,4,7)]
+        failed=extra_paid!(x,arm,image(4);forecast=vote())
+        @test !only(failed.paid.placements).equal
+        @test !book.stats[key].authorized && isempty(book.stats[key].rivals)
+    end
+end
+
 function reciprocal_consumers()
     @testset "失败的原像在实测双射上求逆，额外变化即撤销" begin
         d=D.begin!(D.History(),"e0",UInt8[1 0 0 2])
@@ -1140,6 +1195,7 @@ function reciprocal_consumers()
 end
 
 function finite_consumers()
+    endpoint_consumers()
     reciprocal_consumers()
     placement_drives()
     contact_consumers()

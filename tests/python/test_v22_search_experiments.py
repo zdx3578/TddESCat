@@ -119,6 +119,86 @@ class PlacementDrives(TestCase):
                     with self.assertRaises(ValueError):
                         audit.counts(altered)
 
+    def test_same_answer_does_not_license_first_contrary_use(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_placements as model, v22_effect_completion as use
+        from scripts import v22_placement_evidence as evidence
+
+        def frame(n):
+            return np.uint8([[7 if i < n else 4 for i in range(7)]]*2)
+
+        def sign(*ports):
+            self.forecast = dict(command=list(self.arm), expects_empty=not ports,
+                                 edits=[[0, x, y, 4, value] for x, y, value in ports])
+
+        self.step(frame(0))
+        for n, cmd in ((1, self.arm), (1, self.arm), (2, self.arm), (2, self.other)):
+            self.step(frame(n), cmd)
+        sign((2, 0, 7), (2, 1, 7))
+        trial = self.issue("full", version=10)
+        self.assertEqual(trial["placements"]["programs"][0]["contrast"]["state"], "same")
+        history, grants = {}, {}
+        self.step(frame(3), self.arm)
+        settled = model.measure(trial, "e5", "continuous", frame(2).ravel(), self.frame.ravel(), self.groups)
+        model.retain(history, trial, settled, "e5")
+        use.remember(grants, trial, dict(event="e5", placements=settled, boundary="continuous"))
+        key, = history
+        self.assertTrue(history[key]["authorized"])
+        self.assertFalse(history[key]["rivals"])
+        self.step(frame(3), self.other)
+
+        def current(mode="full"):
+            return self.issue(mode, history=history, version=10)
+
+        sign((3, 1, 7))
+        extension = current()["placements"]
+        self.assertEqual(extension["programs"][0]["contrast"]["state"], "extension")
+        self.assertEqual(extension["consumer"]["edits"], [[4, 4, 7]])
+        sign((3, 1, 7), (3, 0, 6))
+        self.assertIsNone(current()["placements"]["consumer"])
+        sign((3, 1, 7), (5, 0, 7))
+        contrary = current()["placements"]
+        self.assertIsNone(contrary["consumer"])
+        # A real change on another port prevents a fictitious subset.
+        altered = deepcopy(contrary)
+        altered["programs"][0]["contrast"].update(state="extension", reference=[11])
+        with self.assertRaisesRegex(ValueError, "whole endpoint"):
+            evidence.grid(altered, self.forecast, self.frame, dict(frame=[frame(4)]), "continuous")
+        sign()
+        question, masked = current(), current("no_opportunity")
+        issue = question["placements"]
+        row, = issue["rows"]
+        self.assertEqual((row["path"], row["use"]), ("reuse", False))
+        self.assertEqual(issue["programs"][0]["contrast"]["unseen"], [4])
+        self.assertIsNone(issue["consumer"])
+        self.step(frame(4), self.arm)
+        verified = model.measure(question, "e7", "continuous", frame(3).ravel(), self.frame.ravel(), self.groups)
+        self.assertEqual(verified[0]["status"], "supported")
+        for order, paid in ((masked, verified),
+                            (dict(question, placements=dict(issue, complete=False)), verified),
+                            (question, [dict(verified[0], status="unknown", separation="overlap")]),
+                            (question, [dict(verified[0], status="withdrawn")])):
+            book, blocked = deepcopy(history), {}
+            model.retain(book, order, paid, "e7")
+            use.remember(blocked, order, dict(event="e7", placements=paid, boundary="continuous"))
+            self.assertEqual(book, history)
+            self.assertFalse(blocked)
+        model.retain(history, question, verified, "e7")
+        use.remember(grants, question, dict(event="e7", placements=verified, boundary="continuous"))
+        self.assertEqual((history[key]["rivals"], history[key]["event"]), ([4], "e7"))
+        self.assertIn(row["binding"], grants)
+        self.step(frame(4), self.other)
+        later = current()
+        self.assertEqual(later["placements"]["programs"][0]["contrast"]["state"], "proved")
+        self.assertEqual(later["placements"]["consumer"]["edits"], [[5, 4, 7], [12, 4, 7]])
+        self.assertIsNone(current("no_retention")["placements"]["consumer"])
+        self.step(frame(4), self.arm)
+        miss = model.measure(later, "e9", "continuous", frame(4).ravel(), self.frame.ravel(), self.groups)
+        self.assertFalse(miss[0]["equal"])
+        model.retain(history, later, miss, "e9")
+        self.assertFalse(history[key]["authorized"])
+        self.assertEqual(history[key]["rivals"], [])
+
     def test_successor_keeps_verified_licence_when_opportunities_are_masked(self):
         from scripts import v22_experiment_placements as model, v22_effect_completion as use
 
@@ -203,8 +283,11 @@ class PlacementDrives(TestCase):
             return {k: (tree/k).read_bytes().replace(remove.encode(), b"removed") for k in paths}
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=snapshot):
-            self.assertEqual(placement_supplied("complete_drivers"), 9)
-            for marker in ("version=9,control=false", "function complete_reciprocals!(", "reciprocal.extend(",
+            self.assertEqual(placement_supplied("complete_drivers"), 10)
+            for marker in ("version=10,control=false", "ExperimentSearch.promote_replacement(",
+                           "contrast=endpoint_contrast(", "def endpoint_contrast(", "unearned endpoint replacement",
+                           "detached replacement authority", "not promote_replacement(order, p)",
+                           "or promote_replacement(order, p)", "function complete_reciprocals!(", "reciprocal.extend(",
                            "def extend(", "invert=version >= 9", "unsupported reciprocal image",
                            "ExperimentSearch.placement_permitted(",
                            "def placement_trigger(", "def placement_drives(", "masked=masked_trigger(",

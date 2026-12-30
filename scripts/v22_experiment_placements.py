@@ -71,6 +71,52 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program, 
     return data
 
 
+def endpoint_contrast(fit, parts, known, final, baseline, signed, changes, left, width):
+    """Determine whether a new answer strictly extends the original positive image."""
+    a, b = fit["prior"], fit["value"]
+    rivals = set()
+    if signed:
+        left[0] -= sum(map(len, parts.values()))
+        if left[0] < 0:
+            return None
+        rivals = {final.get(k, a) for sites in parts.values() for k in sites} - {b}
+    unresolved = rivals.difference(known)
+    state = "unsigned" if not signed else "same" if not rivals else "proved"
+    reference, foreign = [], []
+    if unresolved:
+        if not baseline:
+            left[0] -= len(final)
+            if left[0] < 0:
+                return None
+            images = defaultdict(set)
+            for x, y, old, value in changes:
+                images[old, value].add(1+x+width*y)
+            baseline.append(images)
+        targets = fit["targets"]
+        original = baseline[0].get((a, b), set())
+        left[0] -= len(targets)+len(original)
+        if left[0] < 0:
+            return None
+        reference = sorted(original)
+        foreign = [k for k in targets if final.get(k, a) not in (a, b)]
+        state = "extension" if original and original < set(targets) and not foreign else "challenge"
+    return dict(state=state, inputs=sorted(rivals), known=list(known), unseen=sorted(unresolved),
+                reference=reference, foreign=foreign)
+
+
+def replacement_grant(issue, law):
+    ctx, contest = law["context"], law["contrast"]
+    return (issue["complete"] and not ctx["missing"] and "timing" not in ctx and ctx.get("guard", True)
+            and set(contest["known"]) < set(contest["inputs"]))
+
+
+def promote_replacement(order, row):
+    s = order["placements"]
+    return (row["path"] == "reuse" and s.get("version", 0) >= 10
+            and order["mode"] not in ("no_opportunity", "shadow", "no_discovery", "no_retention")
+            and replacement_grant(s, s["programs"][row["slot"]-1]))
+
+
 def blocked(pool, prefix, plan, predictions, recursive):
     seen = set(plan["choice"]["sites"] if plan["choice"] else ())
     if pool.offer:
@@ -140,7 +186,8 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
     changes = endpoint(forecast, frame) if forecast else ()
     signed = bool(changes or forecast and forecast.get("expects_empty"))
     final = {1+x+prefix.width*y: a for x, y, _, a in changes}
-    require(version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "unknown incidence version")
+    baseline = []
+    require(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=version >= 8 or pool.mode != "no_failure", ordered=version >= 3,
                  groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7,
                  invert=version >= 9, endpoint=final if signed else None)
@@ -208,6 +255,14 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
         definition = dict(**identity, targets=fit["targets"], program=program)
         if version >= 2:
             definition["context"] = fit["context"]
+        if version >= 10:
+            known = history[problem]["rivals"] if status["path"] == "reuse" else []
+            contest = endpoint_contrast(fit, parts, known, final, baseline, signed, changes, left, prefix.width)
+            if contest is None:
+                return stop("incomplete")
+            definition["contrast"] = contest
+            if contest["state"] == "challenge":
+                status["use"] = False
         seal = digest([sources[-1], command, origins, definition])
         programs.append(dict(**definition, digest=seal))
         if version >= 8:
@@ -301,7 +356,7 @@ def retain(history, order, paid, event):
         require((digest(old) if old else None) == p["previous"], "expired placement")
         invalid = r["equal"] is False
         if r["status"] == "supported":
-            if p["path"] == "reuse":
+            if p["path"] == "reuse" and not promote_replacement(order, p):
                 continue
         elif r["status"] != "refuted" and not (invalid and old and old["authorized"]):
             continue
@@ -320,3 +375,6 @@ def retain(history, order, paid, event):
             else:
                 test = dict(body=condition["body"], required=ctx["required"]) if condition else None
             history[p["problem"]]["test"] = deepcopy(test)
+            if order["placements"]["version"] >= 10:
+                proved = not invalid and replacement_grant(order["placements"], law)
+                history[p["problem"]]["rivals"] = law["contrast"]["inputs"][:] if proved else []

@@ -3,7 +3,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 from scripts.v22_operational import digest, require
-from scripts.v22_experiment_placements import placement_permitted
+from scripts.v22_experiment_placements import placement_permitted, promote_replacement
 from scripts.v22_placement_contexts import forecast_edits
 from scripts.v22_step_readings import endpoint
 
@@ -53,7 +53,8 @@ def remember(grants, order, receipt):
             or not placement_permitted(order["mode"], issue)):
         return
     for p, r in zip(issue["rows"], receipt["placements"], strict=True):
-        if (p["path"] in ("trial", "reproof") and r["status"] == "supported" and r["equal"] is True
+        if ((p["path"] in ("trial", "reproof") or promote_replacement(order, p))
+                and r["status"] == "supported" and r["equal"] is True
                 and r["separation"] == "separate"):
             require(r["binding"] == p["binding"] and r["group"] is not None, "changed placement source")
             grants[p["binding"]] = dict(seal=order["seal"], event=receipt["event"], group=r["group"])

@@ -129,6 +129,60 @@ function placement_permitted(mode,s)
     all(p->!masked_trigger(Symbol(mode),placement_trigger(p)),s.programs)
 end
 
+# Computing the same answer as the original endpoint does not settle
+# which program to trust on the first disagreement. Compare whole images
+# before projecting onto free ports. The old endpoint may own other ports.
+function endpoint_contrast(d,f,parts,gate,known,index,budget)
+    (;prior,value,targets)=f
+    inputs=Int[]
+    if !isnothing(gate)
+        budget[]-=sum(length,values(parts))
+        budget[]<0 && return nothing
+        for k in Iterators.flatten(values(parts))
+            v=get(gate,k,prior)
+            v==value || push!(inputs,v)
+        end
+        sort!(unique!(inputs))
+    end
+    unseen=setdiff(inputs,known)
+    reference=foreign=Int[]
+    state=isnothing(gate) ? "unsigned" : isempty(inputs) ? "same" : "proved"
+    if !isempty(unseen)
+        if isnothing(index[])
+            budget[]-=length(gate)
+            budget[]<0 && return nothing
+            image=Dict{Tuple{Int,Int},Vector{Int}}()
+            for (k,v) in gate
+                push!(get!(Vector{Int},image,(D.ink(d.frame,k),v)),k)
+            end
+            index[]=image
+        end
+        reference=get(index[],(prior,value),Int[])
+        budget[]-=length(targets)+length(reference)
+        budget[]<0 && return nothing
+        reference=sort(reference)
+        foreign=Int[k for k in targets if get(gate,k,prior) ∉ (prior,value)]
+        grows=0<length(reference)<length(targets) && isempty(foreign) && issubset(reference,targets)
+        state=grows ? "extension" : "challenge"
+    end
+    (;state,inputs,known,unseen,reference,foreign)
+end
+
+# The full image must be independently confirmed. One receipt, including
+# its support and withdrawal identity, must cover every claimed distinction.
+function replacement_grant(order,law)
+    s=order.placements
+    x=law.contrast
+    s.complete && placement_supported(law.context) && !isempty(x.unseen) &&
+        issubset(x.known,x.inputs)
+end
+
+function promote_replacement(order,p)
+    p.path=="reuse" && get(order.placements,:version,0)>=10 &&
+        order.mode ∉ ("no_opportunity","no_retention","shadow","no_discovery") &&
+        replacement_grant(order,order.placements.programs[p.slot])
+end
+
 function placement_search(plan,c,pool,predictions,recursive,forecast)
     (;d,groups)=pool
     d.before==plan.before && D.source_ids(d)==plan.reads && d.anchor==pool.book.anchor ||
@@ -148,6 +202,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
     end
     signed=!isempty(endpoint) || (!isnothing(forecast) && get(forecast,:expects_empty,false)===true)
     gate=signed ? endpoint : nothing
+    image_index=Ref{Union{Nothing,Dict{Tuple{Int,Int},Vector{Int}}}}(nothing)
     status=position_solve(d,c,eachindex(d.samples),budget;ordered=true,origins,endpoint=gate)
     empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
         rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false,consumer=nothing)
@@ -208,7 +263,13 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         isnothing(permission) && return empty("incomplete")
         cold=program.proof.value-1
         value=isnothing(permission.execution) ? cold : permission.execution.value
-        definition=(;problem,prior,value,offset,targets,program,f.context)
+        known=permission.path=="reuse" ? copy(pool.book.stats[placement_key(problem)].rivals) : Int[]
+        contrast=endpoint_contrast(d,f,parts,gate,known,image_index,budget)
+        isnothing(contrast) && return empty("incomplete")
+        if contrast.state=="challenge"
+            permission=merge(permission,(;use=false))
+        end
+        definition=(;problem,prior,value,offset,targets,program,f.context,contrast)
         digest=T.semantic_hash((plan.before,c,origins,definition))
         push!(programs,(;definition...,digest))
         slot=length(programs)
@@ -246,13 +307,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=9,control=false,charge.value...,cost)
+    (;version=10,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===9 && s.control===false && event ∉ order.reads &&
+    origins==s.origins && s.version===10 && s.control===false && event ∉ order.reads &&
         placement_permitted(order.mode,s) ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
@@ -322,14 +383,15 @@ function update_placements!(updates,book,order,paid,event)
         p.previous==application_stamp(old) || error("Expired placement receipt")
         invalid=r.equal===false
         if r.status=="supported"
-            p.path=="reuse" && continue
+            p.path=="reuse" && !promote_replacement(order,p) && continue
         elseif r.status!="refuted" && !(invalid && !isnothing(old) && old.authorized)
             continue
         end
         law=order.placements.programs[p.slot]
         body=deepcopy(law.program.proof.body)
         test=placement_condition(law)
-        item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,test,authorized=!invalid,
+        rivals=!invalid && replacement_grant(order,law) ? copy(law.contrast.inputs) : Int[]
+        item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,test,rivals,authorized=!invalid,
             retired=invalid ? (isnothing(old) ? p.binding : old.binding) : nothing,
             support=T.semantic_hash(order.reads))
         push!(updates,key=>item)

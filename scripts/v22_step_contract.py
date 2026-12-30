@@ -311,7 +311,21 @@ def placement_supplied(commit):
                "scripts/v22_placement_evidence.py": b'in (3, 4, 5, 6, 7) and hits'}
     folded = snapshot(commit, indexed)
     shares = [tag in folded.get(path, b"") for path, tag in indexed.items()]
-    inverse = {current: b"version=9,control=false",
+    challenge = {current: b"version=10,control=false",
+                 SRC+"EffectCompletion.jl": b"ExperimentSearch.promote_replacement(",
+                 "scripts/v22_experiment_placements.py": b"def endpoint_contrast(",
+                 "scripts/v22_placement_evidence.py": b"unearned endpoint replacement",
+                 "scripts/v22_effect_completion.py": b"or promote_replacement(order, p)"}
+    vote = snapshot(commit, challenge)
+    promotions = [tag in vote.get(path, b"") for path, tag in challenge.items()]
+    if any(promotions):
+        require(all(promotions) and b"version=9,control=false" not in vote[current]
+                and b"contrast=endpoint_contrast(" in vote[current]
+                and b"p.path==\"reuse\" && !promote_replacement(" in vote[current]
+                and b"not promote_replacement(order, p)" in vote["scripts/v22_experiment_placements.py"]
+                and b"detached replacement authority" in vote["scripts/v22_placement_evidence.py"],
+                "partial endpoint challenge")
+    inverse = {current: challenge[current] if all(promotions) else b"version=9,control=false",
                SRC+"ReciprocalImages.jl": b"function complete_reciprocals!(",
                SRC+"PlacementImages.jl": b"complete_reciprocals!(",
                "scripts/v22_reciprocal_images.py": b"def extend(",
@@ -334,7 +348,8 @@ def placement_supplied(commit):
                 not shares[0] and not shares[-1] and all(shares[1:-1]) and
                 b"masked=masked_trigger(Symbol(plan.mode),trigger)" in sources[current] and
                 b"repair=version >= 8 or pool.mode" in sources["scripts/v22_experiment_placements.py"] and
-                (b"in (3, 4, 5, 6, 7, 8, 9) and hits" if all(inverses) else
+                (b"in (3, 4, 5, 6, 7, 8, 9, 10) and hits" if all(promotions) else
+                 b"in (3, 4, 5, 6, 7, 8, 9) and hits" if all(inverses) else
                  b"in (3, 4, 5, 6, 7, 8) and hits") in sources["scripts/v22_placement_evidence.py"],
                 "partial placement driver separation")
     elif any(shares):
@@ -357,6 +372,8 @@ def placement_supplied(commit):
                     all(tag in projection.get(path, b"") for path, tag in focused.items()
                         if path not in (current, "scripts/v22_placement_evidence.py")),
                     "partial arrival timing contrast")
+            if all(promotions):
+                return 10
             return 9 if all(inverses) else 8 if all(split) else 7 if all(shares) else 6 if any(linked) else 5
         if any(narrowed):
             require(all(narrowed) and continuation[current] not in data.get(current, b""),
