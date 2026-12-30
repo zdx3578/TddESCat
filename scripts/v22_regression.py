@@ -68,6 +68,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_joint_revision.", "test_v18_numeric_dispatch.",
           "test_v22_branch_search.", "test_v22_branch_transfer.",
           "test_v22_fibre_invention.", "test_v22_fibre_contract.", "test_v22_fibre_runtime.", "test_v22_fibre_controls.",
+          "test_v22_fibre_sdk.",
           "test_v22_rebind_public.", "test_v22_rebind_results.", "test_v22_branch_complete.",
           "test_v22_rebind_archive.", "test_v22_rebind_trials.", "test_v22_branch_dependency.",
           "test_v22_dispatch_continuations.", "test_v22_dispatch_meeting.", "test_v22_dispatch_paths.",
