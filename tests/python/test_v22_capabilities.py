@@ -408,6 +408,16 @@ class CapabilityEvidence(unittest.TestCase):
         from scripts.v22_fibre_contract import contract_at as method_protocol_at
         if method_protocol_at(self.older)==8:
             launch["fibre_invention_version"] = 1
+        from scripts import v22_step_contract, v22_unified_search
+        from scripts.v22_phase_contract import _source
+        if v22_step_contract.supplied(self.older):
+            launch["step_review_version"] = 1
+        if version := v22_unified_search.supplied(self.older):
+            source = _source(self.older, True)[-1]
+            launch.update(launch_build=dict(source_sha256=source), unified_search_version=version,
+                          unified_search_build=source, unified_search_mode="full")
+        if v22_step_contract.experiments_supplied(self.older):
+            launch.update(search_experiment_version=1, search_experiment_mode="full")
         if strict:
             launch["phase_region_version"] = 1
         if projected:

@@ -48,7 +48,10 @@ def implementation(root, *, complete=False):
         # checks and service loop. Other operations have separate consumers.
         key = str(PACKAGE/"bin/serve.g")
         service = raw.pop(key)
-        left = service.index(b'    if op="matches" then')
+        left = service.index(b'    if op=', service.index(b'ACRequest := function('))
+        # Protocol 24 also exposes the inventory. Locate the first branch
+        # structurally, keeping the common parser and the entire wire table.
+        service.index(b'op="matches" then', left)
         gain = service.index(b'    elif op="gain_select" then', left)
         end = service.index(b'    elif op=', gain+1)
         loop = service.index(b'    Error("unknown action operation");', end)
