@@ -6,6 +6,7 @@ import numpy as np
 
 from scripts.v22_generated_outcomes import assess_handoff, fulfilled_scope, verify_priority
 from scripts.v22_generated_reads import Prefix, points
+from scripts.v22_generated_value import ValueReview
 from scripts.v22_operational import action, digest, legal, require
 
 
@@ -48,7 +49,7 @@ def verify_service(decision, contract, event, check):
     issue, paid = decision["generated_route"], check["generated_route"]
     probe = probe_for(issue["before"], issue["offer"])
     companion(issue, decision["task_arbitration"])
-    require(issue["version"] in (1, 2, 3, 4) and issue["served"] is True and paid["served"] is True
+    require(issue["version"] in (1, 2, 3, 4, 5) and issue["served"] is True and paid["served"] is True
             and contract["source"] == "effect_discrimination" and contract["reason"] == "test_generated_route"
             and contract["subject"] == [probe["scope"]] and contract["queries"] == []
             and contract["before_ref"] == issue["before"] == paid["before"] == event["before_ref"]
@@ -402,6 +403,7 @@ class RouteReview:
         self.retired = {}
         self.returned = {}
         self.fulfilled = {}
+        self.values = ValueReview()
         self.paid = set()
         self.pending = {}
         self.opportunities = {}
@@ -519,16 +521,19 @@ class RouteReview:
                       closed=history["closed"], used=history["used"], events=history["events"])
         require(len(counts) >= 2 and trial == demand, "unearned expected information or reuse")
 
-    def validate(self, event, decision, check, frame, menu, samples):
+    def validate(self, event, decision, check, frame, menu, samples, *, level=None):
         issue = decision["generated_route"]
         arb = decision["task_arbitration"]
         before, selected = event["before_ref"], list(action(event["action"]))
         if self.version is None:
             self.version = issue["version"]
-        require(issue["version"] == self.version and self.version in (1, 2, 3, 4)
+        require(issue["version"] == self.version and self.version in (1, 2, 3, 4, 5)
                 and ("answered" in issue) == (self.version >= 2)
                 and ("rested" in issue) == (self.version >= 3)
-                and ("reconsidered" in issue) == (self.version == 4), "changed generated route journal")
+                and ("reconsidered" in issue) == (self.version == 4)
+                and ("valuation" in issue) == (self.version == 5)
+                and (self.version == 5) == (decision.get("step_review_version", 0) == 1),
+                "changed generated route journal")
         require(issue["before"] == before and issue["selected"] == selected
                 and selected[0] in range(1, 7) and legal(selected, frame, menu)
                 and list(action(arb["choice"]["action"])) == selected, "wrong route prefix or command")
@@ -581,6 +586,10 @@ class RouteReview:
             self.resolutions(issue, decision, frame, samples, projections, prefix, reads)
         if self.version == 4:
             verify_priority(self, decision, frame, menu, samples, projections, prefix, reads)
+        if self.version == 5:
+            require(type(level) is int and type(decision["step_review_version"]) is int,
+                    "missing review version or public level for valued route")
+            self.values.verify(self, decision, frame, menu, level, samples, projections, prefix, reads)
         if offer:
             p, = candidates
             probe = probe_for(before, offer)
@@ -738,7 +747,8 @@ class RouteReview:
             return None
         frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
         samples = self.align(samples, decision, event["before_ref"])
-        projections = self.validate(event, decision, check, frame, prior["available_actions"], samples)
+        projections = self.validate(event, decision, check, frame, prior["available_actions"], samples,
+                                    level=prior["levels_completed"])
         selected = issue["selected"]
         plan = paired_request(event, issue, frame, projections, step, prefix)
         if plan:
@@ -810,8 +820,6 @@ class RouteReview:
             self.retired[paid["scope"]] = dict(event=event_id, proof=withdrawn)
         elif paid and not cut:
             self.retired.pop(paid["scope"], None)
-        if cut:
-            self.reset()
         handoff = dict(status=status, opened=opened)
         if self.version == 4:
             handoff.update(outcome=outcome)
@@ -819,6 +827,10 @@ class RouteReview:
                       question=issue["question"], checks=checks, handoff=handoff,
                       damage=damage, outside=outside, error=error, progress=progress, boundary=boundary,
                       withdrawn=withdrawn, reused=reused, closed=closed, pending=len(self.pending))
+        if self.version == 5:
+            answer["valuation"] = self.values.settle(issue, answer, frame, frames, live)
+        if cut:
+            self.reset()
         require(digest(answer) == digest(check["generated_route"]), "fabricated generated verification")
         row = dict(event=event_id, before=issue["before"], selected=selected, without=issue["without"],
                    changed=issue["changed"], served=issue["served"], kind=(issue["offer"] or {}).get("kind"),
@@ -847,6 +859,9 @@ class RouteReview:
                        reconsidered_by_action={proof["command"][0]: 1} if proof else {},
                        transferred_by_action={issue["offer"]["command"][0]: 1} if moved else {},
                        handoff_net=outcome and outcome["net"])
+        if self.version == 5:
+            row["valuation"] = answer["valuation"]
+            row["priced_redirect"] = issue["valuation"]["alternative"] is not None
         self.issued.append(row)
         return row
 
@@ -908,6 +923,21 @@ def paired_request(event, issue, frame, projections, step, prefix):
     return dict(task, id=digest(task))
 
 
+def value_counts(row, owner):
+    """Attribute a later use to its paid opening, not the later reader's action."""
+    if row["priced_redirect"]:
+        owner(row["offered"][0]).update(value_redirect=1)
+    for unknown in row["valuation"]["unpriced"]:
+        owner(unknown["command"][0]).update(value_unpriced=1)
+    for settled in row["valuation"]["completed"]:
+        counts = owner(settled["command"][0])
+        counts.update(value_completed=1)
+        key = "value_"+settled["kind"]+"_"
+        counts.update({key+k: int(settled[k]) for k in
+                       ("members", "hits", "complete", "net", "actions", "displaced", "delay",
+                        "outside", "touched", "windows", "violations", "progress")})
+
+
 def summary(rows):
     rows = list(rows)
     observations = [r["generated_route"] for r in rows if r.get("generated_route")]
@@ -924,6 +954,8 @@ def summary(rows):
         if "reconsidered" in r:
             counts.update(reconsidered=r["reconsidered"], transferred=r["transferred"],
                           handoff_restored=int(r["handoff_net"] == 0), handoff_net=r["handoff_net"] or 0)
+        if "valuation" in r:
+            value_counts(r, lambda code: counts)
         if r["mode"]:
             counts["paired_"+r["mode"]] += 1
         if r["kind"]:
@@ -944,7 +976,7 @@ def by_action(rows):
                     and row["generated_route"]["selected"][0] == code]
         scores = summary(selected)
         for key in list(scores):
-            if key.startswith("offered_") or key in ("closed", "answered", "reconsidered", "transferred"):
+            if key.startswith(("offered_", "value_")) or key in ("closed", "answered", "reconsidered", "transferred"):
                 del scores[key]
         scores.update(menus=0, offers=0, issued=0, attempts=len(selected),
                       no_answer=0, incomparable=0, declined=0, excluded=0)
@@ -953,6 +985,8 @@ def by_action(rows):
         audit = row.get("generated_route")
         if not audit:
             continue
+        if "valuation" in audit:
+            value_counts(audit, results.__getitem__)
         for code in audit["menu"]:
             results[code].update(menus=1, excluded=int(code == 7))
         # A missing command can close a previous experiment. A confirmed

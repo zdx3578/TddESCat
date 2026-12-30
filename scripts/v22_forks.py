@@ -331,7 +331,7 @@ def select(folder, seal, row):
     ledger = Receipts(strict_regions=contract_for_launch(seal), strict_projection=projection_for_launch(seal),
                       strict_availability=availability_for_launch(seal))
     from scripts.v22_fibre_contract import contract_for_launch as method_contract, public_protocol
-    ledger.method_protocol = public_protocol(target,commit=seal["commit"])
+    ledger.method_protocol = public_protocol(target,commit=seal["commit"],ledger=ledger)
     require(ledger.method_protocol==method_contract(seal),"fork method differs from original launch")
     verified = audit(target, on_receipt=ledger)
     previous = folder/"checks"/game/"receipts"
@@ -342,7 +342,7 @@ def select(folder, seal, row):
     if ledger.route_review.issued:
         require(ledger.route_review.scheduled == read(previous/"generated-plans.json"),
                 "changed generated comparison or missing pre-action contrast")
-        if ledger.route_review.version in (2, 3, 4):
+        if ledger.route_review.version in (2, 3, 4, 5):
             from scripts.v22_generated_routes import summary
             counts = summary(ledger.rows)
             require(counts == row["receipts"]["generated_route"]

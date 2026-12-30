@@ -11,6 +11,7 @@ from scripts.v22_paid_chain import payment_evidence
 from scripts.v22_commitment import comparison_ticket
 from scripts.v22_operational import digest, legal, require
 from scripts.v22_timing import timing
+from scripts import v22_step_contract
 from scripts.v22_projection import ProjectionLedger
 from scripts.v22_generated_reads import GeneratedReadAudit
 from scripts.v22_finite_capabilities import FiniteAudit, finite_window
@@ -346,6 +347,9 @@ class Receipts:
         self.previous = None
         self.generated_methods = MethodReview()
         self.method_protocol = None
+        self.step_review = None
+        self.followup_seal = None
+        self.objects = None
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -364,11 +368,15 @@ class Receipts:
         self.prefix = digest([prefix, cmd, observation(data)])
         if not cmd[0]:
             self.generated_reads.reset()
+            if self.objects is not None:
+                self.objects.reset()
             self.route_review.reset()
             self.reset.append(dict(event=event_id, step=self.step, prefix=prefix, state=data["state"]))
             self.segment += 1
             return
         self.step += 1
+        self.followup_seal = v22_step_contract.verify(self.step_review, event, decision, check, prior,
+                                                      self.step, self.followup_seal)
         a = cmd[0]
         ticket = decision.get("adjacent_effect")
         boundary = classify(prior, event, data)
@@ -413,6 +421,10 @@ class Receipts:
                                          self.generated_reads.samples, self.step, prefix)
         if route is not None:
             row["generated_route"] = route
+        if self.objects is not None:
+            objects = self.objects.verify(self.generated_reads.samples, event, decision, check, prior, data, boundary)
+            if objects is not None:
+                row["generated_objects"] = objects
         discovery = self.generated_reads.verify(event, decision, check, prior, data, boundary)
         if discovery is not None:
             row["generated_reads"] = discovery
@@ -594,6 +606,7 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
                       strict_regions=strict_regions, strict_projection=strict_projection,
                       strict_availability=strict_availability)
     ledger.method_protocol = method_protocol
+    v22_step_contract.configure(ledger, producer["implementation_commit"])
 
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)

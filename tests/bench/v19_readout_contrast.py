@@ -10,6 +10,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from scripts.v22_ranking_attempts import expand_ranking_attempts
 from scripts.v14_public_prefix import (
     coverage_triples, effect_declaration_rows, expand_effect_verdicts, live_cognitive_progress,
 )
@@ -82,7 +83,7 @@ def count_domain(scope, indices):
 def projections(public, row, indices, *, on_refutation=None):
     ev = row["evidence"]
     name = row["command"] + ".json"
-    decision = json.loads(verified_bytes(public, Path("decisions") / name, ev["decision_sha256"]))
+    decision = expand_ranking_attempts(json.loads(verified_bytes(public, Path("decisions") / name, ev["decision_sha256"])))
     raw = json.loads(verified_bytes(public, Path("checks") / name, ev["check_sha256"]))
     check = expand_effect_verdicts(raw, effect_declaration_rows(public, decision, verdict_only=True),
                                    ev["decision_sha256"])

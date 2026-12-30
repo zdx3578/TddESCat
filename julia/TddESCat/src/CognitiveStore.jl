@@ -2117,6 +2117,12 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
         if verify_storage
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
+            for key in ("step_review_version","step_review","generated_objects")
+                haskey(record,key)==haskey(ticket.decision_record,key) &&
+                    (!haskey(record,key) || compute_digest(record[key])==
+                        response_digest(ticket.decision_record[key])) ||
+                    error("Changed step review: "*key)
+            end
             haskey(record,"generated_methods")==haskey(ticket.decision_record,"generated_methods") &&
                 get(record,"generated_methods",nothing)==parse_json(JSON.json(get(ticket.decision_record,"generated_methods",nothing))) ||
                 error("Changed frozen method applications")
@@ -2359,6 +2365,12 @@ function cognitive_run_protocol(session,frozen)
     factor===0 || (fields=merge(fields,(read_factor_version=factor,)))
     opportunity=read_opportunity_contract(session)
     opportunity===0 || (fields=merge(fields,(read_opportunity_version=opportunity,)))
+    if haskey(session,"step_review_version")
+        step=session["step_review_version"]
+        step===(frozen ? 0 : 1) && (frozen || get(session,"fibre_invention_version",0)===1 &&
+            get(session,"scoped_use_version",0)===6) || error("Incomplete step protocol")
+        fields=merge(fields,(step_review_version=step,))
+    end
     if haskey(session,"fibre_invention_version")
         v=session["fibre_invention_version"]
         v===(frozen ? 0 : 1) && (frozen || get(session,"common_action_version",0)===COMMON_ACTION_VERSION) ||
@@ -2467,6 +2479,17 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:step_review_version,nothing)===get(expected,:step_review_version,nothing) ||
+        error("Changed step review protocol")
+    reviewing=get(expected,:step_review_version,0)===1
+    hasproperty(run.state,:step_followup)==reviewing || error("Missing or unsolicited step history")
+    reviewing && StepFollowup.verify(run.state.step_followup)
+    ticket=get(run,:ticket,nothing)
+    if !isnothing(ticket) && hasproperty(ticket,:decision_record)
+        order=ticket.decision_record
+        haskey(order,"step_review")==reviewing && haskey(order,"step_review_version")==reviewing &&
+            (!reviewing || order["step_review_version"]===1) || error("Wrong restored step owner")
+    end
     get(run,:fibre_invention_version,nothing)===get(expected,:fibre_invention_version,nothing) ||
         error("Changed method generator on recovery")
     get(run,:self_forecast_version,nothing)===get(expected,:self_forecast_version,nothing) ||

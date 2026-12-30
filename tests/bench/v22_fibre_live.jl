@@ -50,11 +50,13 @@ end
 function main()
     k=history=obs=issued=nothing
     seq=0
+    review=false
     for line in eachline(stdin)
         q=T.parse_json(line)
         op=q["op"]
         exact(xs...)=Set(keys(q))==Set(("op",xs...))
-        if op=="start"
+        if op in ("start","start-policy")
+            review=op=="start-policy"
             exact("sequence","event","visible","teachers") && isnothing(k) || error("Repeated start")
             seq=q["sequence"]
             k=T.OnlineKnowledge()
@@ -79,6 +81,7 @@ function main()
             seq+=1
             N.begin_dispatch!()
             ticket=obligations(k,history,obs,cmd,seq)
+            review && (ticket["step_review_version"]=1)
             plan=T.freeze_generated_methods(k,last(obs.frames),history.before,cmd,seq;decision_record=ticket,version=8)
             T.check_method_permission(k.dependencies,plan,history.before,cmd)
             issued=(;ticket,plan)

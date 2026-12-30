@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from scripts.v22_ranking_attempts import expand_ranking_attempts
 from scripts.v14_public_prefix import (
     committed_action_verdicts, effect_declaration_rows, expand_effect_verdicts,
     inspect_ledger_work, ordered_event_paths, public_blob, read_public_file, receipt_boundary,
@@ -39,7 +40,7 @@ def selected_attempts(decision, *, session=None):
     if session is not None:
         require(decision["count_branch_demand_version"] == 1 and session.get("meter_activation_version") == 3,
                 "Unsupported count-demand scope")
-    votes = list(decision["scalar_work"]["competition"])
+    votes = list(expand_ranking_attempts(decision)["scalar_work"]["competition"])
     if decision.get("scalar_supplement"):
         votes.extend(decision["scalar_supplement"]["work"]["competition"])
     chosen = [v for v in votes if tuple(v["action"]) == action_key(decision["action"])]
@@ -934,7 +935,7 @@ def audit(public, *, after=0, through=None):
                 raw = read_public_file(public, Path("decisions") / (event["command_ref"] + ".json"))[0]
                 require(path.stem in closed and sha256(raw).hexdigest() == event["dispatch"]["decision_sha256"],
                         "Missing prefix for physical forecast")
-                decision = json.loads(raw)
+                decision = expand_ranking_attempts(json.loads(raw))
                 audit_count_history(history, decision)
                 if settle:
                     verify_count_settlement(settlement_state, decision)
@@ -954,7 +955,7 @@ def audit(public, *, after=0, through=None):
                 view = DispatchGraph(epoch["graph"], blob, indexed=True)
                 forecasts = view.forecasts(event, seal["decision_sha256"])
                 prior = json.loads(blob(previous["response_blob"]))
-                decision = json.loads(raw)
+                decision = expand_ranking_attempts(json.loads(raw))
                 row = audit_dispatch(view, event, decision, forecasts, prior["frame"][-1], public=public,
                                      earlier=earlier, previous=previous["action"]["id"], prior=prior, session=session)
                 if session.get("count_plan_version"):

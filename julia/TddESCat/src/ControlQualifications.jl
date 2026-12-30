@@ -7,7 +7,14 @@ function control_use_context(obs,state_history=nothing)
     return (;obs.game_id,obs.guid,scene=relation_context(obs),previous=action_key(obs.action),history)
 end
 
-function active_control_grant(index,scope)
+include("ControlRiskAdmission.jl")
+
+function active_control_grant(index,scope;cutoff=nothing)
+    live_owner=LIVE_AUTHORITY[]
+    if !isnothing(live_owner)
+        limit=live_owner.next_sequence-1
+        cutoff=min(something(cutoff,limit),limit)
+    end
     entry=get(index.owners,scope,nothing)
     isnothing(entry) && return nothing
     r=entry.origin
@@ -16,12 +23,21 @@ function active_control_grant(index,scope)
     # Check the sealed proof again on every ranking and dispatch. A missing
     # dependency posting or reader after restore cannot confer permission.
     g=r.grant
-    g.id in index.invalid && return nothing
+    (g.id in index.invalid || !(g.sequence isa Int) || g.sequence<=0 ||
+        !isnothing(cutoff) && g.sequence>cutoff) && return nothing
     e=get(r,:authorization,nothing)
     !isnothing(e) && g.scope==scope==e.scope && g.event==e.event && e.status==:supported &&
+        g.group==e.group && all(control_risk_ref,(g.event,g.before,g.response,g.group)) &&
         e.source_outside && !isempty(e.proof_paths) && g.proof==response_digest(e) &&
         g.id==response_digest(Base.structdiff(g,(id=nothing,))) &&
         r.proof_paths==[p.reads for p in e.proof_paths] || return nothing
+    if hasproperty(r,:risk_plan) || haskey(index.owners,CONTROL_RISK_PLAN)
+        risk=control_empirical_test(index,scope;cutoff)
+        if hasproperty(r,:risk_plan) || risk.status!==:undeclared
+            risk.numerical && get(r,:risk_plan,nothing)==risk.plan &&
+                control_risk_key(scope) in r.required_reads || return nothing
+        end
+    end
     function live(ref)
         scope in get(index.readers,ref,()) || return false
         startswith(ref,"action-object-read/") || return true
@@ -31,7 +47,8 @@ function active_control_grant(index,scope)
         return obj.kind==:action_object_interpretation_read && obj.event==g.event &&
             obj.response_blob==g.response && obj.result=="supported" && !hasproperty(obj,:withdrawn_at) &&
             ref=="action-object-read/"*semantic_hash([obj.event,obj.question,obj.unit,obj.version]) &&
-            obj.version in reader.reads && isdisjoint(reader.reads,index.invalid)
+            obj.version in reader.reads && isdisjoint(reader.reads,index.invalid) &&
+            all(source->ref in get(index.readers,source,()),reader.reads)
     end
     return dependency_proof_status(index,scope,entry,live)==:preserved ? g : nothing
 end
@@ -266,7 +283,12 @@ function freeze_control_use(use,choice,item,before_ref,cutoff,relation_task;stri
         refs=unique(String[q.query_ref for q in rows])
         return (kind=p.kind,query=length(refs)==1 ? only(refs) : nothing)
     end
-    return (;use...,choice.question,before_ref,cutoff,ports=collect(ports))
+    bound=(;use...,choice.question,before_ref,cutoff,ports=collect(ports))
+    if strict
+        complete_control_bindings(bound) || error("Incomplete control bindings")
+        !isnothing(use.grant) && use.grant.sequence>cutoff && error("Future control qualification")
+    end
+    return bound
 end
 
 function control_observation_forecasts(item,offers)
@@ -296,7 +318,7 @@ function freeze_control_uses(offers,item,before_ref,cutoff,relation_task)
         primary=offer.participation==:dispatch
         use=freeze_control_use(offer.use,p,item,before_ref,cutoff,relation_task;strict=primary)
         visible=!isnothing(use)
-        missing=visible && any(port->isnothing(port.query),use.ports)
+        missing=visible && !complete_control_bindings(use)
         reason=if isnothing(NativeActionCategory.CHANNEL[])
             isnothing(LIVE_AUTHORITY[]) || error("Live dispatch lost the control preflight owner")
             if primary && (!visible || missing)
@@ -552,6 +574,11 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
     admitted=rejection=withdrawal=nothing
     decision=control_evidence_decision(index,use,evidence,event,learn)
     if decision==1
+        risk=control_empirical_test(index,use.scope;cutoff=event["sequence"])
+        if risk.status!==:undeclared
+            risk.numerical && risk.latest==control_risk_event(use.scope,ref) ||
+                return (;evidence...,use.grant,admitted,rejection,withdrawal)
+        end
         admitted=control_grant_record(use,evidence,event)
         owner=(kind=:control_qualification,grant=admitted,withdrawal=nothing,authorization=deepcopy(evidence),
             proof_paths=[copy(p.reads) for p in evidence.proof_paths],
@@ -559,7 +586,12 @@ function apply_control_evidence!(index,use,evidence,event;changes,learn,aliases=
         isnothing(aliases) || (owner=merge(owner,(;representative=use.question,aliases=copy(aliases))))
         retained=retained_spatial_use(use)
         isnothing(retained) || (owner=merge(owner,(spatial_use=retained,)))
-        register_consumer!(index,use.scope,owner;reads=[admitted.id],watches=spatial_control_watches(d,retained,ref))
+        reads=[admitted.id]
+        if risk.numerical
+            owner=merge(owner,(risk_plan=risk.plan,))
+            push!(reads,control_risk_key(use.scope))
+        end
+        register_consumer!(index,use.scope,owner;reads,watches=spatial_control_watches(d,retained,ref))
         record_learning_change!(changes,ref,"control_qualification",use.question,use.scope,
             :unqualified,:qualified,admitted)
     elseif decision==2
@@ -723,8 +755,12 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         # A late withdrawal blocks future dispatches. It cannot change what
         # was frozen for an already issued command.
         issued=!isnothing(previous) && previous.grant==use.grant && !isnothing(use.grant)
-        (replay || issued || use.grant==active_control_grant(index,use.scope)) ||
+        recorded=haskey(index.owners,CONTROL_RISK_PLAN) &&
+            haskey(index.owners,control_risk_event(use.scope,ref))
+        (replay || issued || recorded || use.grant==active_control_grant(index,use.scope;cutoff=prior_sequence)) ||
             error("Control qualification changed after dispatch")
+        !isnothing(use.grant) && use.grant.sequence>prior_sequence && error("Future control qualification")
+        complete_control_bindings(use) || error("Incomplete control bindings")
         evidence=evaluate_control_use(use,before,after,event,prior_sequence,groups;options...)
         if hasproperty(use,:replication)
             evidence=merge(evidence,(replication_proof=isnothing(use.replication) ? nothing : response_digest(use.replication),))
@@ -744,6 +780,9 @@ function settle_control_uses!(index,uses,before,after,event,prior_sequence,group
         proof_paths=compatible ? control_proof_paths(index,rows,event,groups,stability) : NamedTuple[]
         outside=!isempty(proof_paths)
         evidence=merge(primary.evidence,(;source_outside=outside,proof_paths))
+        haskey(index.owners,CONTROL_RISK_PLAN) &&
+            record_control_risk!(index,rows,primary.use,evidence,event;compatible,learn,
+                joint=get(options,:strict_joint_receipt,true))
         change=if primary.replay
             previous=primary.previous
             # Reconstruct only the change made by this event. A subsequent
@@ -855,7 +894,7 @@ function native_control_preflight(use,p,item,origin,prefix,preview,index)
     endpoint=step===:preview ? preview(p.action) : nothing
     bound=freeze_control_use(use,p,item,prefix.before_ref,prefix.cutoff,endpoint;strict=false)
     visible=!isnothing(bound)
-    check=control_rule(3,visible,visible && any(port->isnothing(port.query),bound.ports),
+    check=control_rule(3,visible,visible && !complete_control_bindings(bound),
         adopted,visible && any(r->r.kind==:effect,bound.ports))
     check===:verify || return check
     refs=Set(r.query for r in bound.ports if r.kind==:effect)
@@ -871,6 +910,21 @@ function native_control_preflight(use,p,item,origin,prefix,preview,index)
 end
 
 function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
+    # Offline expression replays can supply a partial port query with no
+    # receipt context. Every actual control use carries sources and context.
+    if !isnothing(index) && (hasproperty(use,:training) || hasproperty(use.definition,:context) ||
+            !isnothing(LIVE_AUTHORITY[]))
+        (isempty(get(use,:training,())) || !isdisjoint(use.training,index.invalid)) && return :withdrawn_control_source
+        use.scope==response_digest(use.definition) && use.definition.action==p.action &&
+            use.definition.owner==p.source && p.control==!isnothing(use.grant) || return :changed_control_binding
+        if !isnothing(use.grant)
+            get(use.grant,:sequence,nothing) isa Int && use.grant.sequence<=prefix.cutoff ||
+                return :future_control_grant
+            use.grant==active_control_grant(index,use.scope;cutoff=prefix.cutoff) || return :withdrawn_control_grant
+            risk=get(index.owners,control_risk_key(use.scope),nothing)
+            !isnothing(risk) && risk.origin.claim.training!=response_digest(use.training) && return :changed_training
+        end
+    end
     if !isnothing(NativeActionCategory.CHANNEL[])
         return native_control_preflight(use,p,item,origin,prefix,preview,index)
     end
@@ -894,7 +948,7 @@ function control_preflight(use,p,item,origin,prefix,preview;index=nothing)
     endpoint=any(port->port.kind==:endpoint,d.ports) ? preview(p.action) : nothing
     bound=freeze_control_use(use,p,item,prefix.before_ref,prefix.cutoff,endpoint;strict=false)
     isnothing(bound) && return :successor_unbound
-    any(port->isnothing(port.query),bound.ports) && return :missing_required_port
+    complete_control_bindings(bound) || return :missing_required_port
     if !isnothing(index) && !isnothing(use.grant) && any(r->r.kind==:effect,bound.ports)
         refs=Set(r.query for r in bound.ports if r.kind==:effect)
         for f in get(item,:forecasts,()), q in f.claims

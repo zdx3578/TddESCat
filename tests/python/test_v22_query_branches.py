@@ -6,7 +6,7 @@ import unittest
 import zlib
 
 from scripts.v14_public_prefix import (
-    EFFECT_QUESTION_LIST_CODEC, QUERY_BRANCH_CODEC, decode_public_decision,
+    EFFECT_QUESTION_LIST_CODEC, QUERY_BRANCH_CODEC, QUERY_FIELD_CODEC, decode_public_decision,
     expand_query_branches, public_decision_matches,
 )
 
@@ -100,3 +100,93 @@ class QueryBranchInventory(unittest.TestCase):
         frozen["query_branch_storage"]["entries"][key]["payload"] = zlib.compress(raw).hex()
         with self.assertRaisesRegex(ValueError, "Changed query branches"):
             expand_query_branches(frozen)
+
+
+def rejection(record, index):
+    return record["query_batch"]["attempts"][0]["bindings"][index]["rejections"][1]
+
+
+def repeated_fields(*, probes_only=False):
+    logical, physical, _ = sample()
+    frozen = json.loads(physical)
+    if probes_only:
+        logical, frozen = dict(query_batch={}), dict(query_batch={})
+    entries = []
+
+    def save(field, value, positions):
+        body = json.dumps(value, ensure_ascii=False)
+        entries.append(dict(field=field, body=body, digest=hashlib.sha256(body.encode()).hexdigest(),
+                            positions=positions))
+        return dict(query_field_ref=len(entries))
+
+    if not probes_only:
+        condition = dict(version="源"*300)
+        condition_ref = save("condition", condition, [1, 3])
+        effects_ref = save("effects", rejection(frozen, 0)["evidence"]["effects"], [2, 4])
+        for i in range(2):
+            rejection(logical, i)["condition"] = condition
+            rejection(frozen, i)["condition"] = condition_ref
+            rejection(frozen, i)["evidence"]["effects"] = effects_ref
+    probe = dict(sample=[{"v": True}, {"v": 2**91}])
+    probe_ref = save("probe", probe, [1, 2] if probes_only else [5, 6])
+    for record, item in ((logical, probe), (frozen, probe_ref)):
+        record["query_batch"]["readers"] = [dict(id=i, probe=item) for i in range(2)]
+    frozen["query_field_storage"] = dict(codec=QUERY_FIELD_CODEC, entries=entries)
+    return logical, json.dumps(frozen).encode()
+
+
+class QueryFieldInventory(unittest.TestCase):
+    def test_repeated_fields_and_branch_material_are_independently_editable(self):
+        for probes_only in (True, False):
+            logical, data = repeated_fields(probes_only=probes_only)
+            raw = json.loads(data)
+            restored = expand_query_branches(raw)
+            self.assertEqual(restored, logical)
+            self.assertEqual(raw, json.loads(data))
+            self.assertTrue(public_decision_matches(None, data, raw))
+            self.assertTrue(public_decision_matches(None, data, restored))
+            self.assertEqual(decode_public_decision(None, data), logical)
+            readers = restored["query_batch"]["readers"]
+            self.assertIs(readers[0]["probe"]["sample"][0]["v"], True)
+            readers[0]["probe"]["sample"][0]["v"] = False
+            self.assertIs(readers[1]["probe"]["sample"][0]["v"], True)
+            if not probes_only:
+                rejection(restored, 0)["condition"]["version"] = "changed"
+                branches(restored, 0)[0]["reads"].append("different")
+                self.assertEqual(rejection(restored, 1), rejection(logical, 1))
+            self.assertFalse(public_decision_matches(None, data, restored))
+            self.assertEqual(expand_query_branches(raw), logical)
+
+    def test_unaccounted_for_entries_and_reordered_references_are_rejected(self):
+        _, data = repeated_fields()
+        for edit in (lambda r: r.pop("query_field_storage"),
+                     lambda r: r["query_field_storage"].update(codec="other"),
+                     lambda r: r["query_field_storage"].update(extra=0),
+                     lambda r: r["query_field_storage"]["entries"].append({}),
+                     lambda r: r["query_field_storage"]["entries"].pop(),
+                     lambda r: rejection(r, 0).pop("condition"),
+                     lambda r: rejection(r, 1)["condition"].update(query_field_ref=True),
+                     lambda r: rejection(r, 0)["condition"].update(query_field_ref=0),
+                     lambda r: rejection(r, 0)["condition"].update(query_field_ref=3),
+                     lambda r: rejection(r, 0)["condition"].update(extra=0),
+                     lambda r: r["query_batch"]["readers"][1].pop("probe")):
+            raw = json.loads(data)
+            edit(raw)
+            with self.assertRaises(ValueError):
+                expand_query_branches(raw)
+
+    def test_inventory_rejects_mutation_and_wrong_shape_with_updated_digest(self):
+        _, data = repeated_fields()
+        for edit in (dict(extra=1), dict(field="effects"), dict(digest="1"*64),
+                     dict(body="{}"), dict(positions=[True, 3]), dict(positions=[1]),
+                     dict(positions=[3, 1]), dict(positions=[1, 3, 7])):
+            raw = json.loads(data)
+            raw["query_field_storage"]["entries"][0].update(edit)
+            with self.assertRaises(ValueError):
+                expand_query_branches(raw)
+        for pos, body in ((0, "[]"), (0, "null"), (1, "{}"), (2, '{"query_field_ref":1}')):
+            raw = json.loads(data)
+            raw["query_field_storage"]["entries"][pos].update(
+                body=body, digest=hashlib.sha256(body.encode()).hexdigest())
+            with self.assertRaises(ValueError):
+                expand_query_branches(raw)

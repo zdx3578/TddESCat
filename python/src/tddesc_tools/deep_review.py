@@ -92,7 +92,8 @@ def inspect_settlement(public, task):
             or proof["check"] != sha256(check_raw).hexdigest()
             or proof["decision"] != seal or sha256(decision_raw).hexdigest() != seal):
         raise ValueError("Settlement changed the frozen decision, verdict or evidence")
-    check, decision = json.loads(check_raw), json.loads(decision_raw)
+    from scripts.v22_ranking_attempts import expand_ranking_attempts
+    check, decision = json.loads(check_raw), expand_ranking_attempts(json.loads(decision_raw))
     if check["event_ref"] != event["event_id"]:
         raise ValueError("Settlement changed its receipt")
     metrics = query_metrics(decision)

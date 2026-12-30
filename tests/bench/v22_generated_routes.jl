@@ -15,7 +15,7 @@ draw(n)=UInt8[n n 3;4 4 5]
 obs(frame,c)=T.PublicObservation("anonymous","epoch",[frame],"NOT_FINISHED",0,1,G.action(c),[1,2,3],false)
 original_view(o)=(;o.game_id,o.guid,frame=[[[Int(f[y,x]) for x in axes(f,2)] for y in axes(f,1)] for f in o.frames],
     o.state,o.levels_completed,o.available_actions,o.full_reset)
-function walkthrough(disruption;protected=false)
+function walkthrough(disruption;protected=false,valued=false)
     d=D.History()
     book=G.Memory()
     now=obs(draw(1),(0,-1,-1))
@@ -27,7 +27,7 @@ function walkthrough(disruption;protected=false)
         commands=k<3 ? [k==1 ? one : two] : menu
         predicted=T.discovery_forecasts(d,now,before,commands)
         requirements=T.discovery_requirements(d,now,before)
-        route=G.prepare(book,now,before,commands,predicted,requirements,3;observations=d.samples,assess_returns=true)
+        route=G.prepare(book,now,before,commands,predicted,requirements,3;observations=d.samples,assess_returns=!valued,assess_value=valued)
         # A fixed reference cannot choose an artificial opposite after seeing
         # the offer. Step four returns both the successful and disrupted worlds
         # to the same visible input and leaves any hidden difference unresolved.
@@ -73,6 +73,7 @@ function walkthrough(disruption;protected=false)
         decision=(;action=item.action,before_ref=before,generated_route=issue,
             candidates=[(;action=G.action(c)) for c in commands],
             task_arbitration=arb,generated_reads=(;reads=T.discovery_reads(d)))
+        valued && (decision=merge(decision,(;step_review_version=1)))
         check=(;generated_route=answer,read_events=issue.reads)
         if bound
             decision=merge(decision,(;source_route_version=1,question_contracts=paid))
@@ -86,6 +87,7 @@ function walkthrough(disruption;protected=false)
     rows
 end
 N.with_backend(N.contract()) do
-    T.atomic_json(ARGS[1],[walkthrough(5),walkthrough(3),walkthrough(3;protected=true)])
+    valued=length(ARGS)==2 && ARGS[2]=="value"
+    T.atomic_json(ARGS[1],[walkthrough(5;valued),walkthrough(3;valued),walkthrough(3;protected=true,valued)])
 end
 end

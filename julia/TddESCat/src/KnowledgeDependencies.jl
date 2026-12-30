@@ -161,6 +161,12 @@ can contradict a negative range read without retiring the underlying table.
 Interest postings are for scheduling only and never revoke a proof.
 """
 function revalidate_consumers!(index::DependencyIndex;withdrawn=(),updates=())
+    result=withdrawal_projection(index;withdrawn,updates)
+    union!(index.invalid,result.isolated)
+    result
+end
+
+function withdrawal_projection(index::DependencyIndex;withdrawn=(),updates=())
     forced=Set{String}(withdrawn)
     pending=Set{String}()
     preserved=Set{String}()
@@ -195,7 +201,6 @@ function revalidate_consumers!(index::DependencyIndex;withdrawn=(),updates=())
             id in grounded && push!(preserved,id)
         end
     end
-    union!(index.invalid,isolated)
     return (;isolated=sort!(collect(isolated)),preserved=sort!(collect(preserved)),recheck=sort!(collect(pending)))
 end
 

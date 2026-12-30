@@ -31,6 +31,8 @@ def prediction(public, event, decision, declarations):
 
 
 def arithmetic(decision, action):
+    from scripts.v22_ranking_attempts import expand_ranking_attempts
+    decision = expand_ranking_attempts(decision)
     """Only sampled calculations for the issued command can be linked to a signed port."""
     calls = defaultdict(list)
     work = Counter()

@@ -1,0 +1,99 @@
+"""Bind each step to the signed producer and the original observation."""
+from functools import lru_cache
+from hashlib import sha256
+
+import numpy as np
+
+from scripts.v22_operational import action, require
+from tests.bench.v14_computation_process import digest
+
+RUN = "scripts/run.jl"
+SRC = "julia/TddESCat/src/"
+ROUTES = {RUN: b'"step_review_version"=>(frozen ? 0 : 1)',
+          SRC+"OnlineDriver.jl": b'StepReview.bind!(',
+          SRC+"OnlineSession.jl": b'StepReview.settle!(',
+          SRC+"CognitiveStore.jl": b'StepFollowup.verify('}
+COMPONENTS = {SRC+"StepReview.jl": b'function authorize(',
+              SRC+"StepFollowup.jl": b'function settle!(',
+              SRC+"GeneratedObjects.jl": b'function permissions(',
+              "scripts/v22_generated_objects.py": b'class GeneratedObjectAudit:',
+              "scripts/v22_reader_semantics.py": b'class ReaderSemantics:'}
+
+
+def from_files(files):
+    if not any(term in files.get(k, b"") for k, term in ROUTES.items()):
+        return False
+    require(all(term in files.get(k, b"") for k, term in {**ROUTES, **COMPONENTS}.items()),
+            "incomplete step producer")
+    return True
+
+
+@lru_cache(maxsize=32)
+def supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    return from_files(snapshot(commit, {**ROUTES, **COMPONENTS}))
+
+
+def declaration(commit, record, frozen=False):
+    value = record.get("step_review_version")
+    if supplied(commit):
+        require(type(value) is int and value == int(not frozen), "wrong step protocol")
+    else:
+        require("step_review_version" not in record, "unsolicited step protocol")
+
+
+def configure(ledger, commit):
+    ledger.step_review = supplied(commit) and ledger.method_protocol != 0
+    if ledger.step_review:
+        from scripts.v22_generated_objects import GeneratedObjectAudit
+        from scripts.v22_reader_semantics import ReaderSemantics
+        require(ledger.method_protocol == 8, "wrong method protocol for reviewed step")
+        ledger.generated_reads.semantics = ReaderSemantics()
+        ledger.objects = GeneratedObjectAudit()
+
+
+def verify(enabled, event, decision, check, prior, ordinal, previous):
+    if enabled is None:
+        return None
+    for section in (decision, check):
+        require(("step_review" in section) == enabled and ("step_review_version" in section) == enabled,
+                "missing or unsolicited step review")
+        if enabled:
+            v = section["step_review_version"]
+            require(type(v) is int and v == 1, "wrong step version")
+        else:
+            require("generated_objects" not in section, "objects outside step protocol")
+    require(("step_followup" in check) == enabled, "missing or unsolicited follow-up")
+    if not enabled:
+        return None
+    order, paid, follow = decision["step_review"], check["step_review"], check["step_followup"]
+    frame = np.asarray(prior["frame"][-1], dtype=np.uint8)
+    command = list(action(event["action"]))
+    isolated = "isolated_probe" in decision
+    read = not isolated and 1 <= command[0] <= 6
+    scope = dict(before=event["before_ref"], sequence=event["sequence"], command=command,
+                 isolated=isolated, methods=not isolated, read=read, route=read, extent=list(frame.shape),
+                 image=sha256(frame.tobytes(order="F")).hexdigest())
+    require(command[0] in prior["available_actions"] and decision["command_id"] == event["command_ref"]
+            and decision["before_ref"] == scope["before"] and decision["action"] == event["action"]
+            and prior["state"] == "NOT_FINISHED" and digest(scope) == digest(order["scope"])
+            and all(type(v["version"]) is int and v["version"] == 1 for v in (order, paid, follow))
+            and order["seal"] == digest({k: v for k, v in order.items() if k != "seal"})
+            and paid["seal"] == order["seal"] and paid["event"] == event["event_id"],
+            "detached step or changed menu")
+    for key, name, due in (("capability", "capability", read), ("generated_reads", "reader", read),
+                           ("generated_objects", "objects", read), ("generated_methods", "methods", not isolated)):
+        require((key in decision) == due and (key in check) == due
+                and order[name] == (decision[key]["seal"] if due else None), "incomplete step obligation")
+    require(("generated_route" in decision) == read and ("generated_route" in check) == read
+            and (order["route"] is not None) == read and (order["read"] is not None) == read
+            and (paid["methods"] is not None) != isolated
+            and all((paid[k] is not None) == read for k in ("route", "finite", "read")),
+            "incomplete step settlement")
+    window = follow["window"]
+    require(follow["ordinal"] == ordinal and follow["event"] == event["event_id"]
+            and follow["sequence"] == scope["sequence"] and follow["before"] == scope["before"]
+            and follow["command"] == command and (previous is None or follow["previous"] == previous)
+            and window["start"] == (ordinal-1)//5*5 + 1 and window["stop"] == ordinal
+            and window["complete"] is (ordinal % 5 == 0), "noncontiguous step follow-up")
+    return follow["seal"]

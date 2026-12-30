@@ -81,6 +81,8 @@ function install_knowledge!(book,article)
     return article.id
 end
 
+include("DependencyImpact.jl")
+
 # Only the trusted local adapter supplies the premise checker and consumer.
 # Article data never supplies executable code. Validate the entire request
 # first, and check liveness again before making its result available.
@@ -99,21 +101,31 @@ function read_knowledge!(apply,book,article,definition,query;
     all(g->g isa String && !isempty(g),groups) && allunique(groups) || return denied(:missing_group)
     b.kind==:experience && (isempty(groups) || !isdisjoint(groups,b.groups)) && return denied(:shared_source)
     live=sort!(unique(String[article.id;collect(reads);collect(groups)]))
-    isdisjoint(live,index.invalid) || return denied(:withdrawn)
+    article.id=="knowledge-source/"*response_digest(b) &&
+        isdisjoint(live,index.invalid) && knowledge_authorized(index,article,at,live) ||
+        return denied(:withdrawn)
     argument=response_digest(query)
     witnesses=verify(query)
     witnesses isa NamedTuple && keys(witnesses)==b.premises && all(x->x===true,values(witnesses)) ||
         return denied(:missing_premise)
     response_digest(query)==argument || error("Premise check changed a frozen request")
-    current==get(book.latest,(b.kind,b.locator),nothing) && isdisjoint(live,index.invalid) ||
+    current==get(book.latest,(b.kind,b.locator),nothing) && isdisjoint(live,index.invalid) &&
+        knowledge_authorized(index,article,at,live) ||
         return denied(:withdrawn)
     result=apply(query)
     response_digest(query)==argument || error("Knowledge consumer changed a frozen request")
-    current==get(book.latest,(b.kind,b.locator),nothing) && isdisjoint(live,index.invalid) ||
+    current==get(book.latest,(b.kind,b.locator),nothing) && isdisjoint(live,index.invalid) &&
+        knowledge_authorized(index,article,at,live) ||
         return denied(:withdrawn)
     body=(;source=article.id,b.version,reader,at,purpose,argument,answer=response_digest(result),reads=live)
     id="knowledge-use/"*response_digest(body)
     id in index.invalid && return denied(:withdrawn)
-    register_consumer!(index,id,(;kind=:knowledge_use,body);reads=live)
-    return (;status=:read,value=result,receipt=(;body...,id))
+    if haskey(index.owners,id)
+        isnothing(knowledge_registration(index,id,at,nothing)) && return denied(:withdrawn)
+    else
+        register_consumer!(index,id,(;kind=:knowledge_use,body);reads=live)
+        id in index.invalid && return denied(:withdrawn)
+    end
+    # A caller must not be able to mutate the owner's dependency record.
+    return (;status=:read,value=result,receipt=(;body...,reads=copy(live),id))
 end

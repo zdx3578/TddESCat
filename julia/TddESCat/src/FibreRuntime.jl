@@ -22,7 +22,7 @@ end
 # When the grant is first proposed we use a private index. The actual
 # ledger receives the same grant and call at settlement, if still live.
 function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
-                       index=nothing,issued=Dict{String,NamedTuple}())
+                       index=nothing,issued=Dict{String,NamedTuple}(),reviewed=false)
     ledger=history.fibre
     source=fibre_root(ledger,invalid)
     calls=NamedTuple[]
@@ -110,11 +110,13 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
         end
     end
     !isnothing(bank) && (issued["bank"]=(;bank))
-    (;source,eligible,skipped,unserved,reads=sort!(unique!(reads)),probes,calls)
+    p=(;source,eligible,skipped,unserved,reads=sort!(unique!(reads)),probes,calls)
+    reviewed ? FibrePolicy.attach(history,plan,p,invalid) : p
 end
 
 function check_fibre_permission(index,plan)
     p=plan.fibre
+    haskey(p,:policy) && FibrePolicy.permission(index,p)
     ids=unique([c.source for c in p.calls])
     isnothing(p.source) || push!(ids,p.source)
     all(id->id ∉ index.invalid && haskey(index.owners,id) &&
@@ -196,8 +198,13 @@ function settle_fibres!(index,history,plan,frame,after,event,group,requests,prof
         all(c->c.id ∉ index.invalid && c.source ∉ index.invalid,p.calls) &&
         all(q->q.id ∉ index.invalid,p.probes)
     available=intact && eligible && event==group
+    reviewed=haskey(p,:policy)
+    if reviewed
+        FibrePolicy.propose(history,plan,p,index.invalid)==p.policy || !intact ||
+            error("Changed policy or frozen evidence")
+    end
     if intact && (!isempty(p.calls) || !isempty(p.probes))
-        preview=fibre_preview(history,plan,frame,requests,profile,index.invalid,true;index,issued)
+        preview=fibre_preview(history,plan,frame,requests,profile,index.invalid,true;index,issued,reviewed)
         preview==p || error("Changed instruction or input after issue")
         for (scope,grant) in unique((c.scope,c.grant) for c in p.calls)
             push!(get!(Vector{String},ledger.granted,scope),grant)
@@ -215,16 +222,23 @@ function settle_fibres!(index,history,plan,frame,after,event,group,requests,prof
             line.answer==actual ? :supported : :refuted
         push!(uses,(;line.call,line.source,line.generation,line.member,line.answer,actual,status))
         isnothing(actual) && continue
-        push!(get!(Vector{NamedTuple},paid,line.scope),fibre_payment(line,issued,actual))
+        row=fibre_payment(line,issued,actual)
+        reviewed && (row=merge(row,(;purpose=FibrePolicy.role(line))))
+        push!(get!(Vector{NamedTuple},paid,line.scope),row)
     end
     retired=Dict{Tuple,Vector{String}}()
     for scope in sort!(collect(keys(paid)))
         batch=(;event,plan.before,at=2plan.sequence+1,paid=paid[scope])
+        if reviewed
+            source=get(ledger.current,scope,p.source)
+            batch=FibrePolicy.observe!(index,batch,scope,p.policy.anchor,plan.command,source)
+        end
         any(x->x.expect!=x.actual,batch.paid) && (retired[scope]=sort!(unique(ledger.granted[scope])))
         change=fibre_refine!(ledger,issued["bank"].bank,scope,issued,batch)
         isnothing(change) || push!(revisions,change)
     end
     receipt=(;uses,revisions,publication)
+    reviewed && (receipt=merge(receipt,(;policy=FibrePolicy.settle(p,uses,available))))
     check_fibre_returns(index,history,plan,receipt,event,group,answers,available,retired)
     receipt
 end
@@ -253,6 +267,9 @@ function verify_fibres(index,ledger,at)
         through=ledger.sources[root].article.body.acquired
         for rec in batches
             through<rec.at<=at && rec.event ∉ support || error("Repeated or future payment")
+            all(x->haskey(x,:purpose)==haskey(rec,:review),rec.paid) ||
+                error("Missing method comparison evidence")
+            haskey(rec,:review) && FibrePolicy.verify(index,rec,scope,parent)
             p=fibre_issuer(ledger.sources[parent])
             for x in rec.paid
                 problem=fibre_reconstruct(x)

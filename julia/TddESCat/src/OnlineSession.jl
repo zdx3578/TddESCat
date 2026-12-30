@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("step_review", "generated_objects", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -548,6 +548,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         conditional_response,task) = ticket
     decision = ticket.decision
     entry,obs,event = before,before.observation,resulting.event
+    reviewing=hasproperty(state,:step_followup)
+    if reviewing
+        !frozen || error("Frozen step settlement")
+        StepReview.checked_order(ticket,event["before_ref"],event["action"],obs,event["sequence"])
+    else
+        StepReview.require_keys(decision_record,("step_review_version","step_review","generated_objects"),false)
+    end
     component_version=get(decision_record,"control_components_version",0)
     previous_goal=hasproperty(goal_pending,:link) ? goal_pending.link : nothing
     if component_version==2
@@ -1639,6 +1646,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         frozen && error("Generated reader in frozen evaluation")
         check_record["generated_reads"]=settle_generated_reads!(knowledge.dependencies,obs,resulting.observation,
             event,decision_record["generated_reads"])
+        if reviewing
+            check_record["generated_objects"]=GeneratedObjects.settle!(knowledge.dependencies,obs,
+                resulting.observation,event,decision_record["generated_reads"],decision_record["generated_objects"])
+        end
         mark_cognitive_write!(:knowledge)
         mark_cognitive_write!(:relations)
     end
@@ -1677,6 +1688,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             generated_reads=get(check_record,"generated_reads",nothing),
             generated_route=get(check_record,"generated_route",nothing))
     end
+    reviewing && StepReview.settle!(state,ticket,check_record,entry,resulting,confirmations.seen)
     execution_stage!("persist_check")
     if source_groups isa ReceiptSources
         source_groups.requests==length(query_checks) || error("Source coverage lost a claim")
@@ -2072,6 +2084,10 @@ function register_dispatch!(record,session,frozen;unfinished=nothing)
         get(session,key,value)===value || error("Unsupported dispatch contract: $key")
         record[key]=value
     end
+    if get(session,"step_review_version",0)===1
+        frozen && error("Frozen release cannot acquire step review rights")
+        record["step_review_version"]=1
+    end
     for key in (DISPATCH_SELECTORS...,LEARNING_SELECTORS...)
         version=frozen && key in LEARNING_SELECTORS ? 0 : get(session,key,0)
         version isa Int && version>=0 || error("Invalid dispatch selector: $key")
@@ -2163,6 +2179,9 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;session_c
     cancelled=unsent_revisions(rec)
     isempty(cancelled) || (record["unsent_revisions"]=cancelled)
     record_member_decision!(record;tentative=true)
+    if hasproperty(state,:step_followup)
+        StepReview.bind!(record,state.knowledge.dependencies,obs,rec.next_sequence,true)
+    end
     bind_self_forecast!(record,session_contract,rec.store,nothing,state,obs)
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
@@ -2260,6 +2279,14 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
             plan==expected || error("Portfolio changed before issue")
         end
     end
+    if !isnothing(context) && hasproperty(context,:step_review)
+        if context.step_review
+            supplied=haskey(record,"capability") && !isnothing(obs) && hasproperty(context,:knowledge)
+            StepReview.authorize(index,ticket,obs,before,action,context.sequence,supplied ? history : nothing)
+        else
+            StepReview.require_keys(record,("step_review_version","step_review","generated_objects"),false)
+        end
+    end
     check_exact_permissions(index,obs,before,action,record)
     check_operational_permissions(index,obs,before,action,record,arbitration;context,withdraw)
 end
@@ -2294,7 +2321,8 @@ function authorize_and_issue!(rec,entry,state,ticket,prediction,config;discovery
             rebound_refinement_version=get(ticket,:rebound_refinement_version,0)) &&
             error("An isolated action would interrupt a continuation")
     end
-    change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,context=(;state.knowledge,entry,discovery),
+    change=check_dispatch_permissions(state.knowledge.dependencies,ticket,action,entry.event["event_id"];withdraw=true,
+        context=(;state.knowledge,entry,discovery,step_review=hasproperty(state,:step_followup),sequence=rec.next_sequence),
         obs=entry.observation,known=keys(state.knowledge.role_language),
         withhold_priority=get(config.execution,"withhold_motion_priority_sequence",nothing))
     isnothing(change) || return archive_unissued!(rec,entry,ticket,change)

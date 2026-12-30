@@ -565,7 +565,7 @@ def matches_effect(probe, effect):
 
 
 def verify_batch(decision, check, event, prior, response, heads=None, local=None, *, service=None, slot_sources=None, receipt=None):
-    if "query_branch_storage" in decision:
+    if "query_branch_storage" in decision or "query_field_storage" in decision:
         from scripts.v14_public_prefix import expand_query_branches
         decision = expand_query_branches(decision)
     batch = decision["query_batch"]

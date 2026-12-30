@@ -399,12 +399,19 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         GeneratedReads.History() : nothing
     position_cache=Ref{Any}(nothing)
     generated_enabled=!isnothing(discovery)
+    step_review=get(session_contract,"step_review_version",0)===1
+    step_fields=if step_review
+        generated_enabled || error("Missing discovery on active step review")
+        (;step_followup=isnothing(restored) ? TddESCat.StepFollowup.book() : restored.state.step_followup)
+    else
+        (;)
+    end
     generated_routes=isnothing(restored) ? GeneratedRoutes.Memory() :
         get(restored.state,:generated_routes,GeneratedRoutes.Memory())
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
-    current_state() = (;knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;step_fields...,knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         common_control,generated_routes,numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
@@ -1153,7 +1160,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             forecasts=TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,commands)
             needs=remaining>1 ? TddESCat.discovery_requirements(discovery,obs,rec.before_ref) : ()
             GeneratedRoutes.prepare(generated_routes,obs,rec.before_ref,commands,forecasts,needs,remaining;
-                invalid=knowledge.dependencies.invalid,observations=discovery.samples)
+                invalid=knowledge.dependencies.invalid,observations=discovery.samples,assess_value=step_review)
         end
         generated_offers=isnothing(generated) ? () : generated.offers
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
@@ -1742,6 +1749,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if !isnothing(reader)
                 decision_record["generated_read_version"]=reader.version
                 decision_record["generated_reads"]=reader
+                if step_review
+                    decision_record["generated_objects"]=TddESCat.GeneratedObjects.freeze(
+                        discovery,knowledge.dependencies,obs,rec.before_ref,reader)
+                end
                 if get(session_contract,"scoped_use_version",0)==6
                     forecasts=generated_prediction_pair(discovery,rec.before_ref,item.action)
                     decision_record["capability"]=freeze_portfolio(knowledge,last(obs.frames),rec.before_ref,item.action,
@@ -2297,6 +2308,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 version=get(session_contract,"fibre_invention_version",0)==1 ? 8 : nothing)
             decision_record["generated_methods"]=methods
             isnothing(prediction) || union!(prediction.payload["event_reads"],methods.reads)
+        end
+        if step_review
+            route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
+                generated,generated_record,arbitration,contracts,obs,remaining;
+                reads=GeneratedReads.source_ids(discovery),book=generated_routes,needs,
+                lookup=extra->TddESCat.discovery_forecasts(discovery,obs,rec.before_ref,extra))
+            TddESCat.StepReview.bind!(decision_record,knowledge.dependencies,obs,rec.next_sequence,false;route,grants)
         end
         bind_self_forecast!(decision_record,session_contract,rec.store,epoch.parent,state,obs)
         execution_stage!("persist_decision")

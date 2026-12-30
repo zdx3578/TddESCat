@@ -142,6 +142,9 @@ function resume_session(config,public_dir)
             error("Cannot resume a different response operator protocol")
         get(session,"common_action_version",nothing)===(session["frozen"] ? 0 : TddESCat.COMMON_ACTION_VERSION) ||
             error("Cannot resume a different common action protocol")
+        !haskey(session,"step_review_version") ||
+            session["step_review_version"]===(session["frozen"] ? 0 : 1) ||
+            error("Changed step review protocol")
         !haskey(session,"fibre_invention_version") ||
             session["fibre_invention_version"]===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different method generator")
@@ -299,6 +302,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "response_operator_version"=>TddESCat.RESPONSE_OPERATOR_VERSION,
                 "common_action_version"=>(frozen ? 0 : TddESCat.COMMON_ACTION_VERSION),
                 "fibre_invention_version"=>(frozen ? 0 : 1),
+                "step_review_version"=>(frozen ? 0 : 1),
                 "controller_tasks_version"=>(frozen ? 0 : 2),
                 "window_carry_version"=>(frozen ? 0 : 3),
                 "self_forecast_version"=>(frozen ? 0 : TddESCat.SELF_FORECAST_VERSION),

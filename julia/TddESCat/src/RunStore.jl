@@ -309,11 +309,12 @@ function checked_effect_question_list_size(bytes,count)
 end
 
 include("QueryBranchStorage.jl")
+include("RankingAttemptStorage.jl")
 
 function write_public_decision(store, filename, record)
     path = store_path(store, "decisions", filename)
     haskey(record,"effect_question_storage") && error("A decision writer needs logical question lists")
-    saved, question_lists=pack_effect_question_lists(store,pack_query_branches(record))
+    saved, question_lists=pack_effect_question_lists(store,pack_query_branches(pack_ranking_attempts(record)))
     declarations = get(record, "effect_declarations", nothing)
     if !isnothing(declarations) && length(declarations) > EFFECT_DECLARATIONS_CHUNK_ROWS
         plans=Dict{Tuple,Bool}()
@@ -371,7 +372,7 @@ end
 
 function expand_public_decision!(store, record)
     decoded=Dict{String,Vector{String}}()
-    expanded=resolve_effect_question_lists(expand_query_branches(record)) do _,digest,count
+    expanded=resolve_effect_question_lists(expand_query_branches(expand_ranking_attempts(record))) do _,digest,count
         values=get!(decoded,digest) do
             bytes=read_blob(store,digest)
             checked_effect_question_list_size(length(bytes),count)

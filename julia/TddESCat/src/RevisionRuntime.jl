@@ -154,6 +154,10 @@ end
 function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         boundary=:continuous,generated_reads=nothing,generated_route=nothing,frames=(after,),decision_record=nothing,capability=nothing)
     history=revision_history(knowledge,plan.version)
+    reviewed=plan.version===8 && FibrePolicy.enabled(decision_record)
+    if plan.version===8
+        haskey(plan.fibre,:policy)==reviewed || error("Missing or unsolicited fibre selection")
+    end
     history.sequence<plan.sequence || error("Duplicate revision settlement")
     response_digest(Base.structdiff(plan,(;plan.seal)))==plan.seal ||
         error("Changed revision request")
@@ -241,6 +245,7 @@ function settle_generated_methods!(knowledge,plan,frame,after,event,group;
         end
         earlier=continuous ? prev.command : nothing
         previous=(;event,group=independent ? group : nothing,plan.before,plan.command,size=size(frame),delta,earlier,answers,profile)
+        reviewed && (previous=merge(previous,(;policy_anchor=plan.fibre.policy.anchor)))
     end
     if plan.version>=2
         kept=revision_source_ids(history)

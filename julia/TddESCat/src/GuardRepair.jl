@@ -417,6 +417,25 @@ function guard_clause_less(left,right)
     return false
 end
 
+# During this check the observed rows are fixed BitSets. They already
+# represent the exact sorted, duplicate-free exclusions. Do not specialize
+# Set construction and comparisons separately for every observed row width.
+same_guard_constraints(a,b)=Set(a)==Set(b)
+
+function order_guard_constraints!(clauses,priority)
+    if isnothing(priority) || all(iszero,priority)
+        return sort!(clauses;lt=guard_clause_less)
+    end
+    function preferred(left,right)
+        length(left)==length(right) || return length(left)<length(right)
+        a=-maximum((priority[i] for i in left);init=0.0)
+        b=-maximum((priority[i] for i in right);init=0.0)
+        isequal(a,b) || return isless(a,b)
+        return guard_clause_less(left,right)
+    end
+    sort!(clauses;lt=preferred)
+end
+
 function minimal_guard_clauses(rows)
     clauses=BitSet[]
     for row in sort!(unique(BitSet.(rows));lt=guard_clause_less)
@@ -569,7 +588,7 @@ function factored_guard_subsets(rows,literal_count;work)
     frontier = GuardFrontier("",1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
     visited = advance_guard_subsets!(frontier,clauses,class_rows,eachindex(class_rows);max_work=work)
     frontier.cursor>length(frontier.queue) || return nothing
-    covers = sort!(collect.(frontier.solutions);by=c->(length(c),Tuple(c)))
+    covers = sort!(collect.(frontier.solutions);lt=guard_clause_less)
     represented = sum((prod((big(length(factors[i])) for i in cover);init=big(1)) for cover in covers);init=big(0))
     return (;factors,covers,represented=string(represented),visited)
 end
@@ -638,7 +657,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
         # Repeated clauses impose exactly the same constraint for every future
         # literal subset. Independent event IDs and candidate identities survive.
         clauses = compression_choice(:search,"minimal-guard-clauses",[evidence],()->copy(observed_clauses),
-            ()->unique(observed_clauses),(a,b)->Set(Tuple.(a))==Set(Tuple.(b));
+            ()->unique(observed_clauses),same_guard_constraints;
             consumer="guard-hitting-set-frontier",objective=:stored_bytes,
             size_cost=(a,b)->(Base.summarysize(a),Base.summarysize(b))).value
     else
@@ -646,11 +665,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     end
     input_information=guard_input_information(input_population,literals,evaluate)
     priority=isnothing(input_information) ? nothing : [something(r.recovered,0.0) for r in input_information.entries]
-    if isnothing(priority) || all(iszero,priority)
-        sort!(clauses;by=c->(length(c),Tuple(c)))
-    else
-        sort!(clauses;by=c->(length(c),-maximum((priority[i] for i in c);init=0.0),Tuple(c)))
-    end
+    order_guard_constraints!(clauses,priority)
     signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),literal_keys,
         collect.(unique(clauses))]))
     isnothing(query_scope) || (signature=semantic_hash([query_scope,signature]))
@@ -676,7 +691,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     end
     visited = advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms,max_work,priority)
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
-        by=v->(length(v),Tuple(v)))
+        lt=guard_clause_less)
     complete = f.cursor>length(f.queue) && isempty(f.deferred)
     publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings;
         certificate,input_information)

@@ -152,6 +152,7 @@ class Context:
             launch.update(profile=data["profile"], budget=self.config["stages"][self.stage], window_storage=WINDOW_STORAGE,
                           budget_source=str(self.profile.relative_to(ROOT))+"#stages."+self.stage)
             launch["fibre_invention_version"] = 1
+            launch["step_review_version"] = 1
             launch["phase_region_version"] = 1
             launch["phase_projection_version"] = 1
             launch["phase_availability_version"] = 1
