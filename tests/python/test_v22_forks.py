@@ -39,7 +39,8 @@ class Forks(unittest.TestCase):
         with TemporaryDirectory() as root:
             folder, game = Path(root), "hidden"
             target = folder/"captures"/game/game/"public"
-            target.mkdir(parents=True)
+            (target/"learning").mkdir(parents=True)
+            (target/"learning/session.json").write_text(json.dumps(dict(frozen=False)))
             receipts = folder/"checks"/game/"receipts"
             receipts.mkdir(parents=True)
             for file, data in (("plans", []), ("generated-plans", ["link"])):
