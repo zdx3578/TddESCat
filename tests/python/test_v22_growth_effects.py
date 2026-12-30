@@ -5,6 +5,7 @@ from hashlib import sha256
 from itertools import product
 import json
 import unittest
+from unittest.mock import patch
 
 from scripts.v22_growth_effects import TASK_RATES, batch, program_use, summarize
 from scripts.v22_growth_readers import GapRetry, OWNERS, live_reader, measured, prerequisites
@@ -355,6 +356,17 @@ class Growth(unittest.TestCase):
         self.assertEqual(actual["tasks"]["56"]["counts"]["applications"], 1)
         with self.assertRaises(ValueError):
             batch([row, row])
+        # A future reader may return an independent copy of the list instead of its shared input.
+        # It must match every row even if the unchanged counts look plausible.
+        def copied(*args):
+            table = deepcopy(summarize(*args))
+            if table["events"]:
+                table["events"][0]["step"] += 1
+            return table
+
+        with patch("scripts.v22_growth_effects.summarize", side_effect=copied):
+            with self.assertRaises(ValueError):
+                batch([row])
         for fault in (lambda r: r.update(last_prefix="foreign"),
                       lambda r: r["steps"][0].update(command="c2"),
                       lambda r: r["tasks"]["56"]["first_error"].update(step=2),

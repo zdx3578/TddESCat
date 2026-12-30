@@ -77,3 +77,53 @@ end
         T.frozen_response_features("e",[(claims=raw,)],checks)
     @test collect(claims)==raw
 end
+
+@testset "重复引用只合并冻结来源，条件改绑和冲突仍按声明读取" begin
+    T=TddESCat
+    claims=T.ProjectedClaims()
+    push!(claims,(definition="base",channel="left",predicate="plain",guard=T.proven,reads=["first"]))
+    push!(claims,(definition="other",channel="right",guard=T.disproven,reads=["second"]))
+    shared=["shared","shared"]
+    alternative=copy(shared)
+    scope=T.AliasScope(T.SHA.SHA256_CTX(),"suffix")
+    function alias(name,slot,reads,branch=nothing)
+        a=T.DeclarationAlias(name,scope,scope,nothing,reads,String[],branch)
+        T.append_alias!(claims,slot,a)
+    end
+    alias("left",1,shared,(predicate="p",))
+    alias("right",2,shared,(predicate="p",))
+    alias("same",1,["same-source"],(predicate="p",))
+    alias("one",1,alternative,(predicate="q",))
+    alias("second",1,shared,(predicate="q",guard=T.disproven))
+    alias("again",1,("tuple-source",),(predicate="q",))
+    alias("flip",1,shared,(guard="disproven",))
+    alias("unknown",2,shared,(predicate="s",guard=nothing))
+    alias("plain-body",1,shared)
+    alias("default-a",2,shared)
+    alias("default-b",2,["extra"])
+    function compare(groups)
+        raw=[(;claims=collect(g.claims)) for g in groups]
+        for predicates in (nothing,Set(["q","s","default-b"]),Set{String}())
+            @test T.frozen_response_features("",groups,();predicates)==
+                  T.frozen_response_features("",raw,();predicates)
+        end
+        T.frozen_response_features("",groups,())
+    end
+    group=(;claims)
+    original=compare([group])
+    @test original.reads==["extra","first","same-source","second","shared","tuple-source"]
+    @test all(isnothing(original.pre[id]) for id in ("plain","p","q","s"))
+    @test original.pre["default-a"]==original.pre["default-b"]==0
+    push!(alternative,"new")
+    push!(shared,"history")
+    @test compare([group]).reads==sort([original.reads;"new";"history"])
+    @test "new" ∉ original.reads
+    # The same slot number in a different projection can have another guard.
+    replacement=T.ProjectedClaims()
+    push!(replacement,(definition="b",channel="left",predicate="b",guard=T.disproven,reads=String[]))
+    T.append_alias!(replacement,1,T.DeclarationAlias("a",scope,scope,nothing,shared,String[],(predicate="first-seen",)))
+    alias("a",1,shared,(predicate="first-seen",))
+    for rows in ([group,(claims=replacement,)],[(claims=replacement,),group])
+        @test isnothing(compare(rows).pre["first-seen"])
+    end
+end

@@ -696,7 +696,7 @@ end
 # and reference in storage order, then visit the old edges individually.
 const CheckedWireDictionary = Union{Dict{String,Any},Dict{String,NamedTuple},Dict{String,String}}
 const CheckedWireContainer = Union{CheckedWireDictionary,Dict{String,Int},Vector{Any},Vector{Dict{String,Any}},
-                                   Vector{NamedTuple},Set{String},RelationConstructionFrontier}
+                                   Vector{NamedTuple},Vector{Tuple},Set{String},RelationConstructionFrontier}
 
 # Only the immutable wire values are shared. Each mutable dictionary still
 # has its own graph slot, owner and dirty bit. This index lasts one traversal,
@@ -784,6 +784,31 @@ function same_wire_pairs(x,rows,edges,owners)
     end
     k==length(edges)
 end
+# Work rows may repeat or contain equal programs with different owners.
+# Retain the packed pairs only when each live operand still has the exact
+# published slot, in both the wire and the traversal order.  The common
+# revisit path must still inspect all reachable descendants.
+function same_wire_container(x::Vector{Tuple},entry,edges,owners)
+    length(entry)==2 && entry[1]=="scalar_work" && entry[2] isa Vector{ScalarWirePair} || return false
+    same_work_rows(x,entry[2],edges,owners)
+end
+
+# Select the concrete input layout once per row. Extracting both fields
+# through the abstract Tuple vector would box them on every comparison.
+same_work_operands(row::T,program,guard) where {T<:ScalarClaimKey} = row[1]===program && row[2]===guard
+same_work_operands(row,program,guard) = false
+
+function same_work_rows(x::Vector{Tuple},rows::Vector{ScalarWirePair},edges,owners)
+    length(rows)==length(x)>=32 && length(edges)==2length(x) || return false
+    for i in eachindex(x)
+        a,b=rows[i]
+        p,q=a.slot,b.slot
+        p==edges[2i-1] && q==edges[2i] && isassigned(owners,p) && isassigned(owners,q) &&
+            same_work_operands(x[i],owners[p],owners[q]) || return false
+    end
+    true
+end
+
 function same_wire_container(x::Vector,entry,edges,owners)
     entry[1]=="array" && same_wire_items(x,entry[4],edges,owners)
 end
@@ -1868,6 +1893,20 @@ function parent_checkpoint_timing(epoch,parent)
     return (;manifest=parent,total_before_publication_ns=total,stages_ns=stages,publish_and_sync_ns=sync)
 end
 
+function record_release_cost!(metrics,children,elapsed)
+    # Chunk compression, hashing and publication execute inside the release
+    # interval. Keep them separate from page costs, then charge its remainder.
+    remaining=elapsed
+    for (label,cost) in children
+        0<=cost<=remaining || error("Overlapping construction cursor timing")
+        key="construction_cursor_"*label
+        !haskey(metrics,key) || error("Duplicate construction cursor timing")
+        metrics[key]=cost
+        remaining-=cost
+    end
+    metrics["knowledge_release_ns"]=remaining
+end
+
 Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(value),build,response_refs,epoch,tx)
     started=time_ns()
     snapshot=Ref{Any}(value)
@@ -1960,13 +1999,14 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             metrics["manifest_fields_ns"]=Int(now-boundary)
             boundary=now
             release=isnothing(tx) ? nothing : knowledge_release(owners,tx,previous)
+            cursor_costs=Dict{String,Int}()
             if !isnothing(release)
-                stored=store_construction_cursors(store,release,previous;metrics)
+                stored=store_construction_cursors(store,release,previous;metrics=cursor_costs)
                 manifest=merge(manifest,(knowledge_release=stored,))
             end
             now=time_ns()
-            metrics["knowledge_release_ns"]=Int(now-boundary)
-            boundary=now
+            record_release_cost!(metrics,cursor_costs,Int(now-boundary))
+            boundary=time_ns()
             diagnosis=haskey(owners,:run) ? next_window_diagnosis(store,event,phase,progress,previous,parent,to_pack.run,release) : nothing
             isnothing(diagnosis) || (manifest=merge(manifest,(self_diagnosis=diagnosis,)))
             now=time_ns()
@@ -1977,6 +2017,8 @@ Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospeciali
             ref=(;manifest=digest)
             metrics["manifest_write_verify_ns"]=Int(time_ns()-boundary)
             timing=(;total_before_publication_ns=Int(time_ns()-started),stages_ns=copy(metrics))
+            all(>=(0),values(metrics)) && sum(values(metrics))<=timing.total_before_publication_ns ||
+                error("Invalid or overlapping checkpoint stage timing")
             cognitive_duration(metrics,"publish_and_sync_ns") do
                 atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),(;ref...,timing))
                 if !isnothing(progress)
@@ -2317,6 +2359,12 @@ function cognitive_run_protocol(session,frozen)
     factor===0 || (fields=merge(fields,(read_factor_version=factor,)))
     opportunity=read_opportunity_contract(session)
     opportunity===0 || (fields=merge(fields,(read_opportunity_version=opportunity,)))
+    if haskey(session,"fibre_invention_version")
+        v=session["fibre_invention_version"]
+        v===(frozen ? 0 : 1) && (frozen || get(session,"common_action_version",0)===COMMON_ACTION_VERSION) ||
+            error("Invalid method generation contract")
+        fields=merge(fields,(fibre_invention_version=v,))
+    end
     membership=get(session,"member_observer_version",0)
     membership===0 || (!frozen && membership===MEMBER_OBSERVER_VERSION &&
         confirmation===CONFIRMATION_SOURCE_VERSION) || error("Unknown membership observation protocol")
@@ -2419,6 +2467,8 @@ function checked_recovery_protocol(session,run,frozen)
         get(session,"unified_cognition_version",nothing)===1 || error("Missing unified cognition session")
     end
     expected=cognitive_run_protocol(session,frozen)
+    get(run,:fibre_invention_version,nothing)===get(expected,:fibre_invention_version,nothing) ||
+        error("Changed method generator on recovery")
     get(run,:self_forecast_version,nothing)===get(expected,:self_forecast_version,nothing) ||
         error("Missing or changed self-forecast protocol")
     get(run,:window_carry_version,0)===get(expected,:window_carry_version,0) ||
@@ -2427,6 +2477,9 @@ function checked_recovery_protocol(session,run,frozen)
         get(run,:withhold_motion_priority_sequence,nothing)===get(expected,:withhold_motion_priority_sequence,nothing) ||
         error("Missing or changed motion priority protocol")
     if hasproperty(run.state,:knowledge) && hasproperty(run.state.knowledge,:constructions)
+        history=get(run.state.knowledge.constructions.method_tasks,REVISION_HISTORY,nothing)
+        isnothing(history) || (revision_version(history)===8)==(get(expected,:fibre_invention_version,0)===1) ||
+            error("Method history belongs to a different protocol")
         verify_revision_tasks(run.state.knowledge)
     end
     journal=get(run.state,:read_generation,nothing)

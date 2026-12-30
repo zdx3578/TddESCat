@@ -52,6 +52,8 @@ DESIGN_METRICS = ("designs", "distinct_designs", "draws", "requested_draws", "re
 
 
 DESIGN_FIELDS = frozenset((*DESIGN_METRICS, "design_reports", "invalid_design_reports"))
+MASS_METRICS = ("mass_calls", "mass_blocks", "mass_values", "mass_padding")
+MASS_FIELDS = frozenset((*MASS_METRICS, "mass_reports"))
 
 
 def design_cost(calls):
@@ -60,7 +62,8 @@ def design_cost(calls):
     for row in calls:
         counts = row["counts"]
         if row["operation"] != "query_circuit":
-            require(DESIGN_FIELDS.isdisjoint(counts), "Design costs on another operation")
+            require(DESIGN_FIELDS.isdisjoint(counts) and MASS_FIELDS.isdisjoint(counts),
+                    "Design costs on another operation")
             continue
         require("invalid_design_reports" not in counts and type(counts.get("calls")) is int
                 and counts["calls"] > 0, "Malformed design cost")
@@ -76,6 +79,19 @@ def design_cost(calls):
                     and counts["circuit_calls"] <= counts["evaluated_masses"] <= counts["design_bindings"],
                     "Inconsistent circuit work")
             total.update({k: counts[k] for k in DESIGN_METRICS})
+        if not MASS_FIELDS.isdisjoint(counts):
+            require(all(type(counts.get(k)) is int and counts[k] >= 0 for k in MASS_FIELDS)
+                    and max(n, 1) <= counts["mass_reports"] <= counts["calls"],
+                    "Incomplete frozen circuit work")
+            calls, blocks, values, padding = (counts[k] for k in MASS_METRICS)
+            require(blocks <= calls <= values and padding <= 127 * blocks
+                    and values + padding == calls + 127 * blocks, "Inconsistent frozen circuit work")
+            if n:
+                require(calls >= counts["circuit_calls"] and values >= counts["evaluated_masses"]
+                        and (n < counts["mass_reports"] or
+                             (calls == counts["circuit_calls"] and values == counts["evaluated_masses"])),
+                        "Physical circuit work differs from the issued batch")
+            total.update({k: counts[k] for k in MASS_FIELDS})
     return total
 
 

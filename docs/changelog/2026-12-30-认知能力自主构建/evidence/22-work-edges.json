@@ -1,0 +1,257 @@
+{
+  "producer": "6e3a2dd3ceecc6bb60a0ed2c5c55347523a79a01",
+  "base": "3ba28e81c254b57412dadc41b9b978da7d5a2461",
+  "script": "18675ec13409ab2eb3aecc1dae7934ac86a165d981361ecdbd809b343c5382a4",
+  "source": "eacfb759af5e98b439027feb13ed40b658651437ad7997f6ce32a0df52a64600",
+  "test": "06850231742f7cc7110a7ea4d69404a27f57ae1ef55df0e6215730d05286d42a",
+  "tests": [
+    49,
+    16562
+  ],
+  "log": "0fd2edcba726ff7b52f38bc1736b6d3552eb70849d2c9fa0b1bc8665477291b4",
+  "measurements": {
+    "pair05": {
+      "log": "d69fcc8d162c3321669d3c361679a99ead9982192ccca0a877e6014110b694ac",
+      "opened": {
+        "digest": "d9f45f89651a07aa9eef96e5eb57741ee973af7c4651118a90630813f46402bc",
+        "mode": "slots",
+        "nodes": 903168,
+        "live": 597404,
+        "private": 372,
+        "time": 154.319021829,
+        "bytes": 28040473544,
+        "gctime": 47.013590941
+      },
+      "wire": {
+        "rows": 3889487,
+        "parts": 372,
+        "digest": "a4c07306d7fee9c08d1d59f8a3d18cddd5df738d01b39e68b9c0313eb0d8b60b"
+      },
+      "samples": [
+        {
+          "fast": false,
+          "i": 1,
+          "time": 59.056771201,
+          "bytes": 3565365384,
+          "gctime": 0.0,
+          "compile_time": 33.945370405,
+          "seen": 0,
+          "dirty": 245
+        },
+        {
+          "fast": true,
+          "i": 2,
+          "time": 11.232060932,
+          "bytes": 640037528,
+          "gctime": 0.0,
+          "compile_time": 0.217671879,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 3,
+          "time": 14.635695285,
+          "bytes": 1298413048,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 4,
+          "time": 9.381734219,
+          "bytes": 626802232,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 5,
+          "time": 9.140446907,
+          "bytes": 626802408,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 6,
+          "time": 11.64162362,
+          "bytes": 1298413272,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 7,
+          "time": 9.994733835,
+          "bytes": 626801400,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 8,
+          "time": 11.710069706,
+          "bytes": 1298413224,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        }
+      ],
+      "medians": {
+        "False": {
+          "time": 11.710069706,
+          "bytes": 1298413224,
+          "gctime": 0.0
+        },
+        "True": {
+          "time": 9.381734219,
+          "bytes": 626802232,
+          "gctime": 0.0
+        }
+      }
+    },
+    "pair06": {
+      "log": "104715a95dcad0697193d05718c3f87867ed2a7955fa4433980f71865ad79f26",
+      "opened": {
+        "digest": "d9f45f89651a07aa9eef96e5eb57741ee973af7c4651118a90630813f46402bc",
+        "mode": "json",
+        "nodes": 903168,
+        "live": 597404,
+        "private": 372,
+        "time": 156.123493137,
+        "bytes": 28040362024,
+        "gctime": 48.099803674
+      },
+      "wire": {
+        "rows": 3889487,
+        "parts": 372,
+        "digest": "5b3984d41b85563c73b810290c199550fc190fd6093062af8df69f293f5c517d"
+      },
+      "samples": [
+        {
+          "fast": false,
+          "i": 1,
+          "time": 58.411757871,
+          "bytes": 3565124600,
+          "gctime": 0.0,
+          "compile_time": 32.734924751,
+          "seen": 0,
+          "dirty": 245
+        },
+        {
+          "fast": true,
+          "i": 2,
+          "time": 8.37945446,
+          "bytes": 639992296,
+          "gctime": 0.0,
+          "compile_time": 0.201937629,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 3,
+          "time": 11.004860333,
+          "bytes": 1298368504,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 4,
+          "time": 8.057034492,
+          "bytes": 626759032,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 5,
+          "time": 7.970990972,
+          "bytes": 626758248,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 6,
+          "time": 11.533625291,
+          "bytes": 1298368424,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        },
+        {
+          "fast": true,
+          "i": 7,
+          "time": 7.833234288,
+          "bytes": 626759592,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 3889487,
+          "dirty": 0
+        },
+        {
+          "fast": false,
+          "i": 8,
+          "time": 10.825137921,
+          "bytes": 1298367848,
+          "gctime": 0.0,
+          "compile_time": 0.0,
+          "seen": 0,
+          "dirty": 0
+        }
+      ],
+      "medians": {
+        "False": {
+          "time": 11.004860333,
+          "bytes": 1298368424,
+          "gctime": 0.0
+        },
+        "True": {
+          "time": 7.970990972,
+          "bytes": 626759032,
+          "gctime": 0.0
+        }
+      }
+    }
+  },
+  "state": {
+    "examined": 242873,
+    "sealed": 1242581,
+    "reachable": 597407,
+    "unchanged_vectors": 26621,
+    "incremental": {
+      "new_slots": 0,
+      "changed_slots": 0,
+      "new_leaf_slots": 0,
+      "new_leaf_prior_matches": 0,
+      "unchanged_slots": 242873,
+      "full_walk": false,
+      "proof_references": 899254,
+      "proof_reuses": 899254,
+      "dispatch_forecasts": 0,
+      "retained_readers": 0,
+      "reader_actions": 0
+    }
+  }
+}

@@ -45,9 +45,9 @@ class CorrectedPayments(TestCase):
             with self.assertRaises(ValueError):
                 dropped_input(old, current, failure, 2, version=version)
         result = dropped_input(old, current, failure, 2, version=4)
-        for version in (5, 6, 7):
+        for version in (5, 6, 7, 8):
             self.assertEqual(dropped_input(old, current, failure, 2, version=version), result)
-        for version in (None, 6.0, True, 7.0, 8):
+        for version in (None, 6.0, True, 7.0, 8.0, 9):
             with self.assertRaises(ValueError):
                 dropped_input(old, current, failure, 2, version=version)
         self.assertIsNone(result["method"])

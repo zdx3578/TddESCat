@@ -1,0 +1,1951 @@
+{
+  "source": {
+    "archived": "6863a8f51db69f175b6e9803cd818c16ac7cc235",
+    "archive": "11d4281bc231792039f0c164f9133897b4f8859df0edd67fc4dc0a192f945eb7",
+    "old": "d36dada97ac02db4a92fd59c72ab674949bafc5d",
+    "worker": "47dfca8dadb75912148a015423250780a782d116",
+    "files": {
+      "python/compute/src/tddesc_compute/posterior.py": [
+        "e5e61110888950e9b200a4546c88eaf2f73d1bbf6c8ba6288a52257fffaa817f",
+        "14789c722ca42323b4ca6f4f43c88a9b6c2616e641dadd1764fed0731c5956fa"
+      ],
+      "python/compute/src/tddesc_compute/design_batch.py": [
+        "5439a4b09797e029b22c2bf3eb78a5aebc228535017851aa42847895953cbc5d",
+        "2eac4f88d88b5d690b37780b795a9749559e82bfbead7da2ca53466bfc038a19"
+      ],
+      "python/compute/src/tddesc_compute/circuit_adapter.py": [
+        "9024f5cf8f00fc3b26d3fc4b4f14be2d500a73b6022a88722ab6c61c48f1b2c0",
+        "70640442b5512b3d4b44c19c0607ad3801d006466b6095890b786668edf27fb7"
+      ],
+      "tests/bench/v22_circuit_grouping.py": [
+        null,
+        "8f20e7403d3b271d3b953b3576163328a2d37ad91f73ff8a8025e7489744085f"
+      ],
+      "tests/python/test_v22_circuit_grouping.py": [
+        null,
+        "59b65aee55fef93dbb769f200a85859d7838cc4e9fb3688433898ce37f4087a3"
+      ]
+    },
+    "checker": "61a06f14be7e5b083d5cfaeb8ca62b9c8488157042e516fdf0063b3a41813673",
+    "trial": "7f6ea281473877aacb33d0faa55e5e7be23cf1c7f1f9c9a31e16bec6cbc01fc7",
+    "corrected": "b1d061461e411af5c46927bc95741c2f51b665938263a41dbd32db24a0a9901d"
+  },
+  "prior": {
+    "command": "c000000027",
+    "conditions": 6,
+    "decision": "818ab6f6a20a6f68d93f4f1ab8db89db29d64f11ff705f37fc29d32898ed7ac8",
+    "members": {
+      "166e47b07dd32c169e79d2218e1832327c9163f0bf272f52dbcbcd7595722d3c": {
+        "changed": [
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 0,
+            "trial": "single-0"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 0,
+            "trial": "unprojected-0"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 1,
+            "trial": "single-1"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "probabilities"
+            ],
+            "position": 1,
+            "trial": "unprojected-1"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "single-2"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities"
+            ],
+            "position": 2,
+            "trial": "unprojected-2"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 3,
+            "trial": "single-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 3,
+            "trial": "unprojected-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "single-4"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 4,
+            "trial": "unprojected-4"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 5,
+            "trial": "single-5"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 5,
+            "trial": "unprojected-5"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 0,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 1,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 3,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 5,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "prefix-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "prefix-5"
+          }
+        ],
+        "issued": [],
+        "max_probability_delta": 4.163336342344337e-17,
+        "variants": {
+          "batch": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "94992b45cfc7a39515b0884592f324793a9bca041fcbf37d569d8b6cc6bbfa66",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "prefix-2": {
+            "ids": [
+              0,
+              1
+            ],
+            "wire": "cd2b54debc483e5ca9df1f8946e19667df3c9642568556e839f6d2211f9c6c55",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 4608,
+              "designs": 2,
+              "distinct_designs": 2,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 4608,
+              "requested_draws": 512,
+              "requested_outcomes": 4096
+            }
+          },
+          "prefix-3": {
+            "ids": [
+              0,
+              1,
+              2
+            ],
+            "wire": "dbf017decbd155a7dd6875076cb5af143ed16b6ec817b75ae9674e6b2e82f06f",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 6912,
+              "designs": 3,
+              "distinct_designs": 3,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 6912,
+              "requested_draws": 768,
+              "requested_outcomes": 6144
+            }
+          },
+          "prefix-4": {
+            "ids": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "wire": "1eca72f19ec1da83210d1625e7e6dfe945b22f83310e6a8dee397f2b1924b685",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 9216,
+              "designs": 4,
+              "distinct_designs": 4,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 9216,
+              "requested_draws": 1024,
+              "requested_outcomes": 8192
+            }
+          },
+          "prefix-5": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "wire": "07b32ee0368c4670aed8e2c778e08be59f2345e4d74e5a320df097eabab66d01",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 11520,
+              "designs": 5,
+              "distinct_designs": 5,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 11520,
+              "requested_draws": 1280,
+              "requested_outcomes": 10240
+            }
+          },
+          "repeated": {
+            "ids": [
+              2,
+              2,
+              2
+            ],
+            "wire": "803ff11485a2b0a2d38fa17069972be37886fd06919c15dc33e73018c9b155e5",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 2304,
+              "designs": 3,
+              "distinct_designs": 1,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 2304,
+              "requested_draws": 768,
+              "requested_outcomes": 6144
+            }
+          },
+          "reversed": {
+            "ids": [
+              5,
+              4,
+              3,
+              2,
+              1,
+              0
+            ],
+            "wire": "008346878382786cc6a2b336e7ef3e85baae006c4a06c4c0c87fd0b1e71ab78d",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "single-0": {
+            "ids": [
+              0
+            ],
+            "wire": "cbd5971e1971337b77bd0f060dd15dca6d671da557855b126313f18e978ab4e0",
+            "work": {}
+          },
+          "single-1": {
+            "ids": [
+              1
+            ],
+            "wire": "dd1b67b75ccf67f0eb87d7cfc00df99f57e905b8b79941333c6ac70e7126d2b7",
+            "work": {}
+          },
+          "single-2": {
+            "ids": [
+              2
+            ],
+            "wire": "2e2d873dbd9ae0ddcf6d49b2dc34931f6ee6ee0f4c9b5116e096e229a02e1799",
+            "work": {}
+          },
+          "single-3": {
+            "ids": [
+              3
+            ],
+            "wire": "a6773750ef799a5f93eb5ec5688ace2dc71e8a4739d5d93fa75e10fec196e260",
+            "work": {}
+          },
+          "single-4": {
+            "ids": [
+              4
+            ],
+            "wire": "9f0e19e1b11f40c841043fde4ad6d9edccf9948b2056e2eef38df23a7f243d7f",
+            "work": {}
+          },
+          "single-5": {
+            "ids": [
+              5
+            ],
+            "wire": "73e2fecab3fad34b1f2a2282207747c64add3015e34449492d63be83327c626f",
+            "work": {}
+          },
+          "split": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "c5d077324bc1e1a55209a1b9a9064e6de051b3247ef8fff603d995f444b6e763",
+            "work": {
+              "batch_groups": 6,
+              "circuit_calls": 3072,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 1536,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "unprojected-0": {
+            "ids": [
+              0
+            ],
+            "wire": "898d30c5d5c35450f509ef1fa56bdeb34250eb12171c7924137c39a0c0079a9e",
+            "work": {}
+          },
+          "unprojected-1": {
+            "ids": [
+              1
+            ],
+            "wire": "a8e4f525cd6c1a7582374d5edb5e01cf29f7320be9d8928f9eabf30a645a2614",
+            "work": {}
+          },
+          "unprojected-2": {
+            "ids": [
+              2
+            ],
+            "wire": "4348b2a76f70d7f9e09655eb6f84e6678b88857cc57e6540c018ffaa77e45c63",
+            "work": {}
+          },
+          "unprojected-3": {
+            "ids": [
+              3
+            ],
+            "wire": "3f8cf4bded2fbc2d3937098c2818c0be14e2ce4c840a32807a932a3480cb36f0",
+            "work": {}
+          },
+          "unprojected-4": {
+            "ids": [
+              4
+            ],
+            "wire": "e56a9bf09211030cd5defdc93e1b5583b508cd5d39d1755d13ca6ce43f83178b",
+            "work": {}
+          },
+          "unprojected-5": {
+            "ids": [
+              5
+            ],
+            "wire": "7162f171e4460c86d04eac465fdcfb1595b99778c9a90e96b68ee7a801a2dea2",
+            "work": {}
+          },
+          "without": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "acf9ecf9bbb2530c64e88888f869ddde927ddbdae4bea59bef2c51801b33d18c",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          }
+        },
+        "verified_rows": 47,
+        "work": {
+          "batch_groups": 14,
+          "circuit_calls": 7168,
+          "design_bindings": 89856,
+          "designs": 41,
+          "distinct_designs": 39,
+          "draw_updates": 3584,
+          "draws": 2304,
+          "evaluated_masses": 89856,
+          "requested_draws": 10496,
+          "requested_outcomes": 83968
+        }
+      },
+      "73a9ad0d1d07ef57aa7f9636de59aad52c25dce0beeb5c7b13087e9639a94508": {
+        "changed": [
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 0,
+            "trial": "single-0"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 0,
+            "trial": "unprojected-0"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 1,
+            "trial": "single-1"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 1,
+            "trial": "unprojected-1"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "single-2"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 2,
+            "trial": "unprojected-2"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 3,
+            "trial": "single-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 3,
+            "trial": "unprojected-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "parameter_information",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "single-4"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "parameter_information"
+            ],
+            "position": 4,
+            "trial": "unprojected-4"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 5,
+            "trial": "single-5"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities"
+            ],
+            "position": 5,
+            "trial": "unprojected-5"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "repeated"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 0,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 1,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 3,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "parameter_information",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 5,
+            "trial": "split"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "log_probabilities",
+              "parameter_information",
+              "probabilities",
+              "projections"
+            ],
+            "position": 2,
+            "trial": "prefix-3"
+          },
+          {
+            "fields": [
+              "conditional_parameter_updates",
+              "diagnostics",
+              "parameter_information",
+              "projections"
+            ],
+            "position": 4,
+            "trial": "prefix-5"
+          }
+        ],
+        "issued": [],
+        "max_probability_delta": 2.0816681711721685e-17,
+        "variants": {
+          "batch": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "a231c0196bd6272b386a6b63492da4419abbd7f3a36a345f91990246333ede93",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "prefix-2": {
+            "ids": [
+              0,
+              1
+            ],
+            "wire": "25360c88bbacf0dc5ed457d7db990dc4c1a51f8b543070620801e6e1e47b4bb5",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 1152,
+              "designs": 2,
+              "distinct_designs": 2,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 1152,
+              "requested_draws": 128,
+              "requested_outcomes": 1024
+            }
+          },
+          "prefix-3": {
+            "ids": [
+              0,
+              1,
+              2
+            ],
+            "wire": "07b00be25f9ff3cc2b5fda0f69510c6e4d5d3e4b57333d115e9c7eefae66c6ef",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 1728,
+              "designs": 3,
+              "distinct_designs": 3,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 1728,
+              "requested_draws": 192,
+              "requested_outcomes": 1536
+            }
+          },
+          "prefix-4": {
+            "ids": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "wire": "7443816074b02ca115128180b4f1b2859b8551829b896b237fac88c20d2c061a",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 2304,
+              "designs": 4,
+              "distinct_designs": 4,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 2304,
+              "requested_draws": 256,
+              "requested_outcomes": 2048
+            }
+          },
+          "prefix-5": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "wire": "56a73afc12b9ac4b886bb578134d07c0a1cf8b65185c8833ac20de92c416f9b3",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 2880,
+              "designs": 5,
+              "distinct_designs": 5,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 2880,
+              "requested_draws": 320,
+              "requested_outcomes": 2560
+            }
+          },
+          "repeated": {
+            "ids": [
+              2,
+              2,
+              2
+            ],
+            "wire": "6d9c6f461b2d822d162b5820ea4de31221131e052350dd0e8eeedb864a7a7d7e",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 576,
+              "designs": 3,
+              "distinct_designs": 1,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 576,
+              "requested_draws": 192,
+              "requested_outcomes": 1536
+            }
+          },
+          "reversed": {
+            "ids": [
+              5,
+              4,
+              3,
+              2,
+              1,
+              0
+            ],
+            "wire": "1acf170798819644bb731703051bdba9d2e616b26b1591fb28f0e401cf2cd586",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "single-0": {
+            "ids": [
+              0
+            ],
+            "wire": "1d42594842f3267029c1fac39ab6dc37cb77e42bdcede5757c049840587b6581",
+            "work": {}
+          },
+          "single-1": {
+            "ids": [
+              1
+            ],
+            "wire": "e1601e44b2354f04494b7c322211426163f01bd67f60f79c77970df227d2299a",
+            "work": {}
+          },
+          "single-2": {
+            "ids": [
+              2
+            ],
+            "wire": "4f4c24589235f4644ea532be8b68e4a84c0496506a92b20083300013cc07976b",
+            "work": {}
+          },
+          "single-3": {
+            "ids": [
+              3
+            ],
+            "wire": "ed6e5676ad3acfd43bf4fe59da7a40cff46b78300807b7df002c456b715cca30",
+            "work": {}
+          },
+          "single-4": {
+            "ids": [
+              4
+            ],
+            "wire": "ae808a0ca6671810e3b6d88330964f7728a9a870d3306ec17fc432e76c4a2930",
+            "work": {}
+          },
+          "single-5": {
+            "ids": [
+              5
+            ],
+            "wire": "2ab3939261512bbcaed5c5f8ea8e09db3ee24d22548dac099034cdf935200daa",
+            "work": {}
+          },
+          "split": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "2d6f6fcc42b193e636258090c14bda0f38101202c3a888b78f5563e44ebaa9dd",
+            "work": {
+              "batch_groups": 6,
+              "circuit_calls": 768,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 384,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "unprojected-0": {
+            "ids": [
+              0
+            ],
+            "wire": "bc0dfe8fb716485f7c4cd924568e0a850cde648e404b6cfc7764cea339ee8c93",
+            "work": {}
+          },
+          "unprojected-1": {
+            "ids": [
+              1
+            ],
+            "wire": "aa759a708f06f188df3ea8c7ef2be695c6c67f9c2f21278cb4049bb4f9153ae1",
+            "work": {}
+          },
+          "unprojected-2": {
+            "ids": [
+              2
+            ],
+            "wire": "2d408f361999362891310f5b4681ace97c10ad6522276600069d22f4dd1536db",
+            "work": {}
+          },
+          "unprojected-3": {
+            "ids": [
+              3
+            ],
+            "wire": "31ddcb0b4eead33f9b2faa51eb7151dd503f34ce96855686e5079b522e494c23",
+            "work": {}
+          },
+          "unprojected-4": {
+            "ids": [
+              4
+            ],
+            "wire": "1706d74d0faa60333ca764ed8d56fea0fd2228e4b1af7f2bfc4c852858efc290",
+            "work": {}
+          },
+          "unprojected-5": {
+            "ids": [
+              5
+            ],
+            "wire": "f813612b3d2520a3a809c2f636cef2209e9b73253c7b61d6d41326040deaacbd",
+            "work": {}
+          },
+          "without": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "c3f63773a7ec57b24544d4d67e3d949eeb96266591fbcf208f41aaa8b3563b36",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          }
+        },
+        "verified_rows": 47,
+        "work": {
+          "batch_groups": 14,
+          "circuit_calls": 1792,
+          "design_bindings": 22464,
+          "designs": 41,
+          "distinct_designs": 39,
+          "draw_updates": 896,
+          "draws": 576,
+          "evaluated_masses": 22464,
+          "requested_draws": 2624,
+          "requested_outcomes": 20992
+        }
+      }
+    },
+    "model": "d00e3aa1c6316d8a65e071059d9a5fc6f6231f39f08a11dfe1252c4da6f6cb37",
+    "scope": "990cdd56e40fb6f973c9691903d9b58477c3978996980210294bc6ff9589518b",
+    "selected_index": 2,
+    "stable": false,
+    "unsupported": [
+      "7c4db6304fd0d18f431c56a5871bc1914ac9777f80786e42ab1bd38aed3619a9"
+    ]
+  },
+  "corrected": {
+    "command": "c000000027",
+    "conditions": 6,
+    "decision": "818ab6f6a20a6f68d93f4f1ab8db89db29d64f11ff705f37fc29d32898ed7ac8",
+    "members": {
+      "166e47b07dd32c169e79d2218e1832327c9163f0bf272f52dbcbcd7595722d3c": {
+        "changed": [],
+        "issued": [],
+        "max_probability_delta": 0.0,
+        "variants": {
+          "batch": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "94992b45cfc7a39515b0884592f324793a9bca041fcbf37d569d8b6cc6bbfa66",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 51712,
+              "mass_values": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "prefix-2": {
+            "ids": [
+              0,
+              1
+            ],
+            "wire": "cd2b54debc483e5ca9df1f8946e19667df3c9642568556e839f6d2211f9c6c55",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 4608,
+              "designs": 2,
+              "distinct_designs": 2,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 4608,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 60928,
+              "mass_values": 4608,
+              "requested_draws": 512,
+              "requested_outcomes": 4096
+            }
+          },
+          "prefix-3": {
+            "ids": [
+              0,
+              1,
+              2
+            ],
+            "wire": "4771d7ab5613300e365759b62a78673fd09a339b300876a12158388d506e7e12",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 6912,
+              "designs": 3,
+              "distinct_designs": 3,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 6912,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 58624,
+              "mass_values": 6912,
+              "requested_draws": 768,
+              "requested_outcomes": 6144
+            }
+          },
+          "prefix-4": {
+            "ids": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "wire": "1eca72f19ec1da83210d1625e7e6dfe945b22f83310e6a8dee397f2b1924b685",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 9216,
+              "designs": 4,
+              "distinct_designs": 4,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 9216,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 56320,
+              "mass_values": 9216,
+              "requested_draws": 1024,
+              "requested_outcomes": 8192
+            }
+          },
+          "prefix-5": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "wire": "0dc6167fb46df0084f597b61dbae55eb6d5cb7d548ade697722a786ce9a1e363",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 11520,
+              "designs": 5,
+              "distinct_designs": 5,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 11520,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 54016,
+              "mass_values": 11520,
+              "requested_draws": 1280,
+              "requested_outcomes": 10240
+            }
+          },
+          "repeated": {
+            "ids": [
+              2,
+              2,
+              2
+            ],
+            "wire": "fc2a983f616d098b70bd598a4022b43c8b2d1fffc28169e77a8e2366b5c1877e",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 2304,
+              "designs": 3,
+              "distinct_designs": 1,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 2304,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304,
+              "requested_draws": 768,
+              "requested_outcomes": 6144
+            }
+          },
+          "reversed": {
+            "ids": [
+              5,
+              4,
+              3,
+              2,
+              1,
+              0
+            ],
+            "wire": "008346878382786cc6a2b336e7ef3e85baae006c4a06c4c0c87fd0b1e71ab78d",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 51712,
+              "mass_values": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "single-0": {
+            "ids": [
+              0
+            ],
+            "wire": "e90fcc0d8d316c53f8e7daf89a6a3441247710a53088720213e8917ff61b14d4",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "single-1": {
+            "ids": [
+              1
+            ],
+            "wire": "a59a777f2d52343f4232849f5e86757f81004ef340e2deb9b933b816ce9aced0",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "single-2": {
+            "ids": [
+              2
+            ],
+            "wire": "d8b34c28cc5246ccf62915e4a1981c3c9f045569934e45b56247adc595d58b5d",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "single-3": {
+            "ids": [
+              3
+            ],
+            "wire": "b08a182444698568ee9774f340920f95362da427e6820c9e4c0551f1683e0345",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "single-4": {
+            "ids": [
+              4
+            ],
+            "wire": "4562b60f91536296c428580d808b46020c63640fd41fcd12c90a0406b4d34f00",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "single-5": {
+            "ids": [
+              5
+            ],
+            "wire": "63570a225568f90d563bf6a38c612c0e8f7370bab38ef3b9badc6ca756e5705b",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "split": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "94992b45cfc7a39515b0884592f324793a9bca041fcbf37d569d8b6cc6bbfa66",
+            "work": {
+              "batch_groups": 6,
+              "circuit_calls": 3072,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 1536,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "mass_blocks": 3072,
+              "mass_calls": 3072,
+              "mass_padding": 379392,
+              "mass_values": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          },
+          "unprojected-0": {
+            "ids": [
+              0
+            ],
+            "wire": "fdb888571ba12f63cc441a595779a04f85940c1aaa746589a8290cda6144ceb3",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "unprojected-1": {
+            "ids": [
+              1
+            ],
+            "wire": "f4f7e31e5e5c3828ace9cc9236f9baa2c96d6b4867ff272c381eb7aa5dfc9339",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "unprojected-2": {
+            "ids": [
+              2
+            ],
+            "wire": "7299d4d6077d59c9417b5b1411b80540761ea0ad88428cccebc113561cf4921c",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "unprojected-3": {
+            "ids": [
+              3
+            ],
+            "wire": "bd360d826a1e2a8a2f8f62f1a62060373bca29829b04b6f512b61f8beab774eb",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "unprojected-4": {
+            "ids": [
+              4
+            ],
+            "wire": "32ba21e525f5e642574548bc4d416f46ff6569212c699881867cb4d92872e473",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "unprojected-5": {
+            "ids": [
+              5
+            ],
+            "wire": "7c7b3b110ceca515687d8bae93ba82e807a5e4f6a604f743ebb9314dbc7ed772",
+            "work": {
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 63232,
+              "mass_values": 2304
+            }
+          },
+          "without": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "acf9ecf9bbb2530c64e88888f869ddde927ddbdae4bea59bef2c51801b33d18c",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 512,
+              "design_bindings": 13824,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 256,
+              "draws": 256,
+              "evaluated_masses": 13824,
+              "mass_blocks": 512,
+              "mass_calls": 512,
+              "mass_padding": 51712,
+              "mass_values": 13824,
+              "requested_draws": 1536,
+              "requested_outcomes": 12288
+            }
+          }
+        },
+        "verified_rows": 47,
+        "work": {
+          "batch_groups": 14,
+          "circuit_calls": 7168,
+          "design_bindings": 89856,
+          "designs": 41,
+          "distinct_designs": 39,
+          "draw_updates": 3584,
+          "draws": 2304,
+          "evaluated_masses": 89856,
+          "mass_blocks": 13312,
+          "mass_calls": 13312,
+          "mass_padding": 1586432,
+          "mass_values": 117504,
+          "requested_draws": 10496,
+          "requested_outcomes": 83968
+        }
+      },
+      "73a9ad0d1d07ef57aa7f9636de59aad52c25dce0beeb5c7b13087e9639a94508": {
+        "changed": [],
+        "issued": [],
+        "max_probability_delta": 0.0,
+        "variants": {
+          "batch": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "a231c0196bd6272b386a6b63492da4419abbd7f3a36a345f91990246333ede93",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 12928,
+              "mass_values": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "prefix-2": {
+            "ids": [
+              0,
+              1
+            ],
+            "wire": "25360c88bbacf0dc5ed457d7db990dc4c1a51f8b543070620801e6e1e47b4bb5",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 1152,
+              "designs": 2,
+              "distinct_designs": 2,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 1152,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15232,
+              "mass_values": 1152,
+              "requested_draws": 128,
+              "requested_outcomes": 1024
+            }
+          },
+          "prefix-3": {
+            "ids": [
+              0,
+              1,
+              2
+            ],
+            "wire": "15afe9da218bb2299ad4050a2b25aada85d2ab2f73f3fb61e814e26149694d21",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 1728,
+              "designs": 3,
+              "distinct_designs": 3,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 1728,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 14656,
+              "mass_values": 1728,
+              "requested_draws": 192,
+              "requested_outcomes": 1536
+            }
+          },
+          "prefix-4": {
+            "ids": [
+              0,
+              1,
+              2,
+              3
+            ],
+            "wire": "7443816074b02ca115128180b4f1b2859b8551829b896b237fac88c20d2c061a",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 2304,
+              "designs": 4,
+              "distinct_designs": 4,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 2304,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 14080,
+              "mass_values": 2304,
+              "requested_draws": 256,
+              "requested_outcomes": 2048
+            }
+          },
+          "prefix-5": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "wire": "8e6cac4bdea23ea97aef26878d12ef73693aa22e087ee5300f857f14a77a9d1a",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 2880,
+              "designs": 5,
+              "distinct_designs": 5,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 2880,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 13504,
+              "mass_values": 2880,
+              "requested_draws": 320,
+              "requested_outcomes": 2560
+            }
+          },
+          "repeated": {
+            "ids": [
+              2,
+              2,
+              2
+            ],
+            "wire": "e4674f80aadfd41f25c3245e582d6fc3618c7a2eafd13efeb2d9a0ec9f87de4c",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 576,
+              "designs": 3,
+              "distinct_designs": 1,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 576,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576,
+              "requested_draws": 192,
+              "requested_outcomes": 1536
+            }
+          },
+          "reversed": {
+            "ids": [
+              5,
+              4,
+              3,
+              2,
+              1,
+              0
+            ],
+            "wire": "1acf170798819644bb731703051bdba9d2e616b26b1591fb28f0e401cf2cd586",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 12928,
+              "mass_values": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "single-0": {
+            "ids": [
+              0
+            ],
+            "wire": "8558d3e4cabd807384b3145068e1ea7c54696215d7bff6ec9d31b83523b27292",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "single-1": {
+            "ids": [
+              1
+            ],
+            "wire": "409f57401ff2dbfc5b862568fc76f8dc3ff0695f1616bfe58ef2b7b1f4335d45",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "single-2": {
+            "ids": [
+              2
+            ],
+            "wire": "3e9b70a41c983e7b576924a6dbc4a410c6ceca9e33a5982afd89ad9ea656ec5d",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "single-3": {
+            "ids": [
+              3
+            ],
+            "wire": "870283408351f557dfbe32d742a87e4382836bddb78a91fc6ee330d77057862d",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "single-4": {
+            "ids": [
+              4
+            ],
+            "wire": "097467a105f44b372e8b3f64b16280ae496fac889f405166f7aa0d5779a0bfc4",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "single-5": {
+            "ids": [
+              5
+            ],
+            "wire": "8e7e73e0f0f616a18ef2f5d7d918d53a4a48aa48f7d71029b9ce751c455e8173",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "split": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "a231c0196bd6272b386a6b63492da4419abbd7f3a36a345f91990246333ede93",
+            "work": {
+              "batch_groups": 6,
+              "circuit_calls": 768,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 384,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "mass_blocks": 768,
+              "mass_calls": 768,
+              "mass_padding": 94848,
+              "mass_values": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          },
+          "unprojected-0": {
+            "ids": [
+              0
+            ],
+            "wire": "d9c6609eb78a47edc4af258d08369820d0bf913a866a48b1658fbd5f5f35915e",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "unprojected-1": {
+            "ids": [
+              1
+            ],
+            "wire": "fc9202658e47aaa792841648b1600abf71999778066b80dfb438312ad1dd643b",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "unprojected-2": {
+            "ids": [
+              2
+            ],
+            "wire": "0a794bcac6035403f1943d7d7b5e82d5a07969cc9944c186fe7c3c483bbb7f31",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "unprojected-3": {
+            "ids": [
+              3
+            ],
+            "wire": "f8d5cfc66eb6dbb0c65b99c3607666d8e9ede7fc17ef7b355fc5178ab91f36d0",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "unprojected-4": {
+            "ids": [
+              4
+            ],
+            "wire": "0f1fb0cee2b8dc91fb03a70f8532efc1cc04e7a3338c77b7ab5843aa82d6f431",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "unprojected-5": {
+            "ids": [
+              5
+            ],
+            "wire": "17f2572a19f89286e9ca8b3dfde10aa598ff50ff68318002f03a827404e64556",
+            "work": {
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 15808,
+              "mass_values": 576
+            }
+          },
+          "without": {
+            "ids": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "wire": "c3f63773a7ec57b24544d4d67e3d949eeb96266591fbcf208f41aaa8b3563b36",
+            "work": {
+              "batch_groups": 1,
+              "circuit_calls": 128,
+              "design_bindings": 3456,
+              "designs": 6,
+              "distinct_designs": 6,
+              "draw_updates": 64,
+              "draws": 64,
+              "evaluated_masses": 3456,
+              "mass_blocks": 128,
+              "mass_calls": 128,
+              "mass_padding": 12928,
+              "mass_values": 3456,
+              "requested_draws": 384,
+              "requested_outcomes": 3072
+            }
+          }
+        },
+        "verified_rows": 47,
+        "work": {
+          "batch_groups": 14,
+          "circuit_calls": 1792,
+          "design_bindings": 22464,
+          "designs": 41,
+          "distinct_designs": 39,
+          "draw_updates": 896,
+          "draws": 576,
+          "evaluated_masses": 22464,
+          "mass_blocks": 3328,
+          "mass_calls": 3328,
+          "mass_padding": 396608,
+          "mass_values": 29376,
+          "requested_draws": 2624,
+          "requested_outcomes": 20992
+        }
+      }
+    },
+    "model": "d00e3aa1c6316d8a65e071059d9a5fc6f6231f39f08a11dfe1252c4da6f6cb37",
+    "scope": "990cdd56e40fb6f973c9691903d9b58477c3978996980210294bc6ff9589518b",
+    "selected_index": 2,
+    "stable": true,
+    "unsupported": [
+      "7c4db6304fd0d18f431c56a5871bc1914ac9777f80786e42ab1bd38aed3619a9"
+    ]
+  }
+}

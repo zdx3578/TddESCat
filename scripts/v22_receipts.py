@@ -345,6 +345,7 @@ class Receipts:
         self.route_review = RouteReview()
         self.previous = None
         self.generated_methods = MethodReview()
+        self.method_protocol = None
         self.deletions = {}
         self.open = defaultdict(list)
         self.prefix = None
@@ -419,6 +420,8 @@ class Receipts:
         if capability is not None:
             row["capability"] = capability
         recovered = position_recovery(decision, event["before_ref"], prior, previous, self.position_events)
+        from scripts.v22_fibre_contract import require_payment_version
+        require_payment_version(self.method_protocol,decision,check)
         methods = review_method_payment(self.generated_methods, event, decision, check, prior, data, cmd, valid_history)
         if methods is not None:
             row["generated_methods"] = methods
@@ -576,12 +579,22 @@ def receipt_evidence(directory):
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
             health_review=None, review_times=None, strict_regions=True, strict_projection=True,
             strict_availability=True):
-    directory.mkdir(parents=True, exist_ok=False)
     from scripts.v22_authority import AuthorityAudit
+    from scripts.v22_fibre_contract import public_protocol
+    from scripts.v22_phase_contract import producer_availability, producer_contract, producer_projection, supervision
+    # Use the same signed producer for every obligation before opening any result.
+    producer = supervision(public)
+    require(strict_regions is producer_contract(producer) and strict_projection is producer_projection(producer)
+            and strict_availability is producer_availability(producer),
+            "reader contract differs from the original production build")
+    method_protocol = public_protocol(public, pin=producer)
+    directory.mkdir(parents=True, exist_ok=False)
     authority = AuthorityAudit(public) if require_native else None
     ledger = Receipts(ProjectionLedger(public, require_projections), native=require_native, authority=authority,
                       strict_regions=strict_regions, strict_projection=strict_projection,
                       strict_availability=strict_availability)
+    ledger.method_protocol = method_protocol
+
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
         if health_review is not None:

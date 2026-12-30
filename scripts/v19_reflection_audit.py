@@ -658,19 +658,41 @@ def delivery_format(commit, computed):
     return published_delivery(computed, producer)
 
 
+def physical_readers(commit, expected_checker):
+    """A pre-consumer worker cannot gain first-read credit through a rewritten log header."""
+    require(re.fullmatch("[0-9a-f]{40}", commit), "Missing consumer producer")
+
+    def blob(name):
+        return subprocess.check_output(["git", "cat-file", "blob", commit+":"+name],
+                                       cwd=Path(__file__).resolve().parents[1])
+
+    checker = blob("python/src/tddesc_tools/deep_review.py")
+    pressure = blob("python/src/tddesc_tools/execution_pressure.py")
+    require(digest(checker) == expected_checker and b"REVIEW_DELIVERY_VERSION = 1\n" in pressure
+            and b"REVIEW_OUTCOMES_VERSION = 1\n" in pressure, "Different delivery producer")
+    if b"REVIEW_FOLLOWUPS_VERSION = 1\n" in checker:
+        return True
+    require(digest(blob("scripts/v21_review_delivery.py")) ==
+            "d5bc39ec55daef22e7a9adeec9cb9e71c480f96056c18e91acf2070bbf180d28",
+            "Unknown pre-consumer delivery protocol")
+    return False
+
+
 def reopen_consumers(public, report, events):
     """Rebuild both physical consumers without altering a frozen producer's receipt."""
     public = Path(public).resolve(strict=True)
     state = original_run_status(public)
     rows, seal = ledger(public, state["introspection_log"], "introspection", "elapsed_seconds")
     head = rows[0]
-    require(seal == report["ledger_sha256"] and
+    require(state.get("launch_identity") == "verified" and state.get("state") in ("FINISHED", "FAILED")
+            and seal == report["ledger_sha256"] and
             head["implementation"] == state["implementation_commit"] == report["implementation"] and
             head["build"] == state["solver_source_sha256"] == report["source_sha256"] and
             head["config"] == state["config_sha256"] == report["config"] and
             head["checker"] == report["checker"], "Different review ledger or consumer source")
-    actual = audit_delivery(rows, True, outcomes=True, followups=True, public=public)
-    expected = delivery_format(head["implementation"], actual)
+    supported = physical_readers(head["implementation"], head["checker"])
+    actual = audit_delivery(rows, True, outcomes=True, followups=supported, public=public)
+    expected = delivery_format(head["implementation"], actual) if supported else dict(actual)
     resets = {"dispatch/"+r["event"] for r in events if not r["action"][0]}
     require(len(resets) == report["resets"] and len(events) == report["ordinary"]+len(resets),
             "Different diagnostic population")
@@ -679,7 +701,8 @@ def reopen_consumers(public, report, events):
     require(json.dumps(expected, sort_keys=True, allow_nan=False) ==
             json.dumps(report["review_delivery"], sort_keys=True, allow_nan=False),
             "Changed physical consumer, first use or delivery disposition")
-    return dict(ledger_sha256=seal, published="consumer_reads" in expected, reads=actual["consumer_reads"])
+    return dict(ledger_sha256=seal, supported=supported, published="consumer_reads" in expected,
+                reads=actual.get("consumer_reads"))
 
 
 def reflection_report(public, terminal=None):

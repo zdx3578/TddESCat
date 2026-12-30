@@ -13,6 +13,7 @@ from tddesc_compute.worker import digest as wire_digest
 
 WORK = ("designs", "distinct_designs", "draws", "requested_draws", "requested_outcomes",
         "batch_groups", "design_bindings", "evaluated_masses", "circuit_calls", "draw_updates")
+MASS_WORK = ("mass_calls", "mass_blocks", "mass_values", "mass_padding")
 
 
 def require(condition, message):
@@ -105,6 +106,10 @@ def recorded_work(public, command, before):
 
 
 def verify_work(expected, actual, queries):
+    if "mass_reports" in expected or any(k in actual or k in expected for k in MASS_WORK):
+        require(type(expected.get("mass_reports")) is int and expected["mass_reports"] == queries
+                and all(type(expected.get(k)) is int and type(actual.get(k)) is int and actual[k] == expected[k]
+                        for k in MASS_WORK), "Recomputed physical circuit work differs from the issued batch")
     require(expected["calls"] == expected["design_reports"] == queries
             and all(type(expected.get(k)) is int and type(actual.get(k)) is int and actual[k] == expected[k]
                     for k in WORK), "Recomputed work differs from the issued circuit batch")

@@ -172,6 +172,28 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 design_cost([item])
 
+    def test_frozen_physical_work_is_separate_from_logical_designs(self):
+        mass = dict(calls=1, mass_reports=1, mass_calls=2, mass_blocks=1, mass_values=4, mass_padding=125)
+        batch = dict(mass, design_reports=1, designs=2, distinct_designs=2, draws=1, requested_draws=2,
+                     requested_outcomes=4, batch_groups=1, design_bindings=4, evaluated_masses=4,
+                     circuit_calls=2, draw_updates=1)
+
+        def read(counts, operation="query_circuit"):
+            return design_cost([dict(operation=operation, counts=counts)])
+
+        self.assertEqual((read(mass)["batched"], read(batch)["batched"]), (0, 1))
+        self.assertEqual(read(batch)["mass_padding"], 125)
+        for wrong in (dict(mass, mass_padding=124), dict(mass, mass_values=True),
+                      dict(mass, mass_reports=2), dict(mass, mass_blocks=-1), dict(mass, mass_reports=0),
+                      dict(batch, circuit_calls=1), dict(batch, evaluated_masses=3)):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                read(wrong)
+        for field in mass.keys() - {"calls"}:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                read({k: v for k, v in mass.items() if k != field})
+        with self.assertRaises(ValueError):
+            read(mass, "solve")
+
     def test_empty_change_with_ordered_restoration(self):
         initial = dict(frame=[[[0, 1]]])
         current = dict(frame=[[[0, 1]], [[2, 1]], [[0, 1]]])

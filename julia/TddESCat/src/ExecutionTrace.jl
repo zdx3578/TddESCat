@@ -157,6 +157,34 @@ end
 
 const DESIGN_WORK=("designs","distinct_designs","draws","requested_draws","requested_outcomes",
     "batch_groups","design_bindings","evaluated_masses","circuit_calls","draw_updates")
+const MASS_WORK=("mass_calls","mass_blocks","mass_values","mass_padding")
+
+function record_query_work!(counts,op,report)
+    op=="query_circuit" && report isa AbstractDict || return false
+    design=haskey(report,"designs")
+    mass=haskey(report,"mass_calls")
+    # Old workers report the logical batch alone. Frozen scalar and receipt
+    # queries have physical calls but no batched design counters.
+    fields=design ? (mass ? (DESIGN_WORK...,MASS_WORK...) : DESIGN_WORK) : MASS_WORK
+    length(report)==length(fields) && all(fields) do key
+        v=get(report,key,nothing)
+        v isa Integer && !(v isa Bool) && 0<=v<=typemax(Int)-get(counts,key,0)
+    end || return false
+    if mass
+        calls,blocks,values,padding=(Int128(report[key]) for key in MASS_WORK)
+        blocks<=calls<=values && padding<=127blocks &&
+            values+padding==calls+127blocks || return false
+        if design
+            calls==report["circuit_calls"] && values==report["evaluated_masses"] || return false
+        end
+    end
+    for key in fields
+        counts[key]=get(counts,key,0)+Int(report[key])
+    end
+    design && (counts["design_reports"]=get(counts,"design_reports",0)+1)
+    mass && (counts["mass_reports"]=get(counts,"mass_reports",0)+1)
+    true
+end
 
 function bridge_work!(trace,generation,op,status,id,marks,service_ns,service_work=nothing)
     lock(trace.gate) do
@@ -188,19 +216,8 @@ function bridge_work!(trace,generation,op,status,id,marks,service_ns,service_wor
             counts["service_ns"]=get(counts,"service_ns",0)+Int(service_ns)
             counts["service_reports"]=get(counts,"service_reports",0)+1
         end
-        if !isnothing(service_work)
-            valid=op=="query_circuit" && service_work isa AbstractDict && length(service_work)==length(DESIGN_WORK) &&
-                all(DESIGN_WORK) do k
-                    v=get(service_work,k,nothing)
-                    v isa Integer && !(v isa Bool) && 0<=v<=typemax(Int)-get(counts,k,0)
-                end
-            if valid
-                for key in DESIGN_WORK
-                    counts[key]=get(counts,key,0)+Int(service_work[key])
-                end
-            end
-            name=valid ? "design_reports" : "invalid_design_reports"
-            counts[name]=get(counts,name,0)+1
+        if !isnothing(service_work) && !record_query_work!(counts,op,service_work)
+            counts["invalid_design_reports"]=get(counts,"invalid_design_reports",0)+1
         end
         counts["caller_ns"]=get(counts,"caller_ns",0)+Int(time_ns()-marks[1])
     end

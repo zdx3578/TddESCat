@@ -1,6 +1,7 @@
 """Bounded-memory publication and verification of the four original V22 collection documents."""
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
 import re
 
@@ -9,6 +10,7 @@ from scripts.v14_public_prefix import open_public_file, read_public_file
 CHUNK = 1 << 20
 ESCAPED = re.compile(r"[^\x00-\x7e]+")
 MARKER = b'\n  "collection_rows": '
+HEALTH_MEMBER = b',\n  "'
 
 
 def require(ok, reason):
@@ -48,6 +50,37 @@ def _unique(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), "Repeated native summary field")
     return result
+
+
+def table_digest(value, *, depth):
+    """Hash the same sorted compact JSON as v22_health.identity without materializing the whole table."""
+    require(type(depth) is int and depth >= 0, "Invalid table depth")
+    digest = sha256()
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode
+
+    def emit(item, remaining):
+        if remaining and isinstance(item, list):
+            digest.update(b"[")
+            for index, child in enumerate(item):
+                if index:
+                    digest.update(b",")
+                emit(child, remaining-1)
+            digest.update(b"]")
+        elif remaining and isinstance(item, dict) and all(type(key) is str for key in item):
+            digest.update(b"{")
+            for index, key in enumerate(sorted(item)):
+                if index:
+                    digest.update(b",")
+                digest.update(encode(key).encode())
+                digest.update(b":")
+                emit(item[key], remaining-1)
+            digest.update(b"}")
+        else:
+            # Non-string keys must use the standard encoder's conversion and ordering.
+            digest.update(encode(item).encode())
+
+    emit(value, depth)
+    return digest.hexdigest()
 
 
 def save_large(path, data, *, ascii_only=False):
@@ -138,6 +171,45 @@ def save_health(path, row, seal):
     return reference
 
 
+def _health_members(stream):
+    """Verify original bytes once. Decode each top-level field of the two-space writer separately."""
+    digest, size = sha256(), 0
+    report = {}
+    page = bytearray()
+
+    def number(literal):
+        value = float(literal)
+        require(isfinite(value), "Non-finite game health measurement")
+        return value
+
+    decoder = json.JSONDecoder(object_pairs_hook=_unique, parse_constant=number, parse_float=number)
+
+    def merge():
+        text = page.decode("utf-8")
+        page.clear()
+        fragment = decoder.decode(text)
+        require(type(fragment) is dict and report.keys().isdisjoint(fragment), "Repeated game health field")
+        report.update(fragment)
+
+    # Raw newlines cannot occur inside JSON strings. Only the root has exactly two spaces
+    # before a key. Preserve every original comma and line break in the physical digest.
+    while block := stream.read(CHUNK):
+        digest.update(block)
+        size += len(block)
+        offset = max(0, len(page)-len(HEALTH_MEMBER)+1)
+        page.extend(block)
+        while (end := page.find(HEALTH_MEMBER, offset)) >= 0:
+            tail = page[end+1:]
+            del page[end:]
+            page.append(ord("}"))
+            merge()
+            page.append(ord("{"))
+            page.extend(tail)
+            offset = 0
+    merge()
+    return report, size, digest.hexdigest()
+
+
 def read_health(root, row, seal):
     """Reopen the one permitted original and validate the full binding for this attempt."""
     game = row["game"]
@@ -145,16 +217,18 @@ def read_health(root, row, seal):
     require(game and Path(game).name == game, reason)
     link = referenced(seal)
     require(("health_reference" in row) == link and ("health" in row) != link, reason)
-    raw, info = read_public_file(root, f"checks/{game}/health.json")
+    filename = f"checks/{game}/health.json"
     if link:
         reference = row["health_reference"]
         require(isinstance(reference, dict) and all(type(reference.get(k)) is int
-                for k in ("version", "health_version", "actions", "bytes"))
-                and reference["bytes"] == info.st_size == len(raw)
-                and reference.get("sha256") == sha256(raw).hexdigest(), reason)
-        report = json.loads(raw, object_pairs_hook=_unique)
-        require(reference == _health_reference(row, seal, report, len(raw), reference["sha256"]), reason)
+                for k in ("version", "health_version", "actions", "bytes")), reason)
+        with open_public_file(root, filename) as (stream, info):
+            require(reference["bytes"] == info.st_size, reason)
+            report, size, digest = _health_members(stream)
+        require(size == reference["bytes"] and digest == reference.get("sha256") and
+                reference == _health_reference(row, seal, report, size, digest), reason)
     else:
+        raw, _ = read_public_file(root, filename)
         report = json.loads(raw)
         require(row["health"] == report, reason)
     return report

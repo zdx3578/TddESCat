@@ -76,6 +76,37 @@ def continuations(folder, draft, result, known):
                 prior = digest([prior, visit["action"], last(wire)])
 
 
+def alternatives(folder, draft, result, known):
+    require(draft["authority"] == "isolated_measurement" and not draft["credit"]
+            and not draft["command_control"], "not a diagnostic activation")
+    for case, row in zip(draft["cases"], result["results"], strict=True):
+        game, origin = case["game"], case["prefix"]
+        require(row["game"] == game and row["prefix"] == origin and row["step"] == case["step"],
+                "different previous activation")
+        for target, original in zip(case["offers"], row["arms"], strict=True):
+            action = target["action"]
+            label = branch_key(game, origin, action)
+            require(label == target["key"] and original["action"] == action, "changed first alternative")
+            if not target["prior"]:
+                yield label, (filename(folder, label), result["seal"], original["evidence"])
+            if label not in known:
+                continue
+            require(known[label][2] == original["evidence"], "changed diagnostic opening")
+            forecast = folder/(label+".json")
+            context = read(forecast)
+            stamp = file_digest(forecast)
+            require(stamp == original["forecast"] and context["seal"] == result["seal"]
+                    and context["evidence"] == original["evidence"], "wrong prior service")
+            for req, payment in zip(target["callers"], original["follow"], strict=True):
+                if req["prior"] or not payment["evidence"]:
+                    continue
+                cmd = req["action"]
+                require(cmd == payment["caller"] and req["key"] == digest([game, origin, action, cmd]),
+                        "changed prior diagnostic caller")
+                key = consumer(game, origin, action, last(known[label]), cmd)
+                yield key, (filename(folder, req["key"]), stamp, payment["evidence"])
+
+
 def archived(folder, draft, result, known):
     if draft.get("authority") == "dispatch_probe":
         return openings(folder, draft, result)
@@ -83,4 +114,6 @@ def archived(folder, draft, result, known):
         return callers(folder, draft, result, known)
     if draft.get("rule") == "first_paid_same_members_else_same_command_else_none":
         return continuations(folder, draft, result, known)
+    if draft.get("rule") == "all_changed_or_repurposed_common_callers_if_legal":
+        return alternatives(folder, draft, result, known)
     raise ValueError("unsupported legacy schedule")

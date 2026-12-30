@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from tddesc_compute import design_batch, posterior, worker
-from tddesc_compute.circuit_adapter import Mixture, stable_bytes
+from tddesc_compute.circuit_adapter import Mixture, QUERY_WIDTH, QueryMass, stable_bytes
 from tddesc_compute.service_work import measured_work
 
 
@@ -45,6 +45,66 @@ def isolated(payload):
 
 
 class ProspectiveBatch(unittest.TestCase):
+    def test_fixed_shapes_cover_boundaries_and_charge_each_physical_lane(self):
+        def probe(inputs):
+            self.assertEqual(tuple(inputs.shape), (QUERY_WIDTH, 1))
+            return inputs
+
+        for size in (1, QUERY_WIDTH-1, QUERY_WIDTH, QUERY_WIDTH+1, 2*QUERY_WIDTH+1):
+            data = torch.arange(size).reshape(-1, 1)
+            counts = {}
+            token = measured_work.set(counts)
+            try:
+                output = QueryMass(probe, data)()
+                constant = QueryMass(lambda: torch.tensor(3.), None)()
+            finally:
+                measured_work.reset(token)
+            self.assertTrue(torch.equal(output, data[:, 0]))
+            self.assertEqual(constant.item(), 3.)
+            blocks = (size + QUERY_WIDTH - 1) // QUERY_WIDTH
+            self.assertEqual(counts, dict(mass_calls=blocks+1, mass_blocks=blocks,
+                                          mass_values=size+1, mass_padding=blocks*QUERY_WIDTH-size))
+
+    def test_wide_products_keep_the_exact_frozen_distribution_and_receipt(self):
+        # The batch axis changes a Torch sum's numerical path for a wide
+        # product, even when the queried row, parameters and targets agree.
+        for units in (1, 2):
+            policy = request()["posterior"]["policy"]
+            torch.manual_seed(124)
+            model = Mixture([6]+[2]*27+[4], units)
+            contract = dict(version=posterior.CONTRACT, missing=posterior.MISSING,
+                            before=list(range(27)), receipt=[27, 28])
+            common = dict(artifact=model.artifact(), contract=contract, schema_sha256="e"*64)
+            samples = [dict(event=str(i), values=[i]+[None]*26+[i%2, i%4]) for i in range(6)]
+            state = posterior.sample(dict(common, policy=policy, threads=1, samples=samples))
+            self.assertEqual(state["status"], "qualified")
+            rows = [[i]+[None]*28 for i in range(6)]
+            query = dict(common, posterior=state, target=[27, 28], evidence=rows)
+            sealed = stable_bytes(query)
+            issued = posterior.query(query)["rows"]
+            self.assertTrue(all(a["status"] == "supported" for a in issued))
+            projection = [dict(classes=[0, 1]*4)]
+            single = dict(query, evidence=[rows[2]], projections=projection)
+            check = posterior.query(single)["rows"][0]
+            projected = check.pop("projections")
+            self.assertEqual(stable_bytes(check), stable_bytes(issued[2]))
+            for limit in (1, 1 << 20):
+                order = [5, 2, 4, 3, 2, 0, 1]
+                with patch.object(design_batch, "MASS_CELLS", limit):
+                    mixed = posterior.query(dict(query, projections=projection,
+                                                evidence=[rows[i] for i in order]))["rows"]
+                self.assertEqual(mixed[1]["projections"], projected)
+                for row, i in zip(mixed, order, strict=True):
+                    row.pop("projections")
+                    self.assertEqual(stable_bytes(row), stable_bytes(issued[i]))
+            for update in (False, True):
+                receipt = dict(query, outcome_evidence=[[None, 1]]*6, predict_after_outcome=update)
+                paid = posterior.query(receipt)["rows"][2]
+                frozen = posterior.query(dict(receipt, outcome_evidence=[[None, 1]], evidence=[rows[2]]))
+                self.assertEqual(stable_bytes(paid), stable_bytes(frozen["rows"][0]))
+                self.assertIn("receipt_prediction" if update else "event_probability", paid)
+            self.assertEqual(stable_bytes(query), sealed)
+
     def test_fresh_query_process_reapplies_the_checkpoint_thread_count(self):
         query = request()
         encoded = stable_bytes(query)

@@ -268,7 +268,9 @@ function finite_synthesis(sig,rows;work=128,cursor=nothing)
     end
     slice=finite_slice(nodes,roots)
     observed=sort!(unique(projection))
-    program=(;sig,language,domain,observed,slice.code,slice.roots)
+    # Input vectors belong to the proposer. Published code must survive
+    # the proposer reusing its operation tables for a different question.
+    program=(;sig=deepcopy(sig),language,domain,observed,slice.code,slice.roots)
     all(r->execute_finite(program,r[1:p])==r[p+1:end],rows) || error("Finite program failed original observations")
     status=covered==total ? :complete : :partial
     (;status,program,nodes,derivations,matches,projection,covered,examined,attempts)
@@ -341,6 +343,16 @@ function typed_requirement!(knowledge,scope,inputs,outputs,phase;key=nothing)
     request
 end
 
+# These seals are internal to the knowledge graph. The immutable call id
+# and the external proof of a payment continue to use their original inputs.
+finite_receipt_stamp(r)=content_hash(JSON.json(Vector{UInt8},(r.at,r.before,r.event,r.rows)))
+
+function checked_finite_receipt(event,r)
+    !isnothing(r) && r.event==event && get(r,:stamp,nothing)==finite_receipt_stamp(r) ||
+        error("Changed finite observation")
+    r
+end
+
 function register_finite_requirement!(knowledge,sig,scope,sources)
     !isempty(sources) || throw(ArgumentError("No observed demand"))
     domain=[sig.inputs;sig.outputs]
@@ -351,10 +363,12 @@ function register_finite_requirement!(knowledge,sig,scope,sources)
             before!=event && !isempty(rows) || throw(ArgumentError("Unbound finite evidence"))
         foreach(r->finite_arguments(sig,r,domain),rows)
         evidence=(;at,before,event,rows=sort!(unique([collect(Int,r) for r in rows])))
+        evidence=(;evidence...,stamp=finite_receipt_stamp(evidence))
         get!(batch,event,evidence)==evidence || error("Rewritten finite receipt")
     end
     # Reject a rewritten receipt before changing any of the stored evidence.
-    request=typed_requirement!(knowledge,scope,(;sig.inputs,sig.sizes,sig.operations,sig.available),sig.outputs,sig.phase)
+    request=typed_requirement!(knowledge,deepcopy(scope),deepcopy((;sig.inputs,sig.sizes,sig.operations,sig.available)),
+        copy(sig.outputs),sig.phase)
     for (event,evidence) in batch
         get(request.evidence,event,evidence)==evidence || error("Rewritten finite receipt")
     end
@@ -366,14 +380,29 @@ end
 # from raw samples to each supported shape has alternative proofs for that
 # shape. All required shapes are conjunctive, so no product of proofs is
 # ever materialized.
-function finite_proofs!(knowledge,definition,program,witnesses)
+function finite_path_stamp(request,definition,k,paths)
+    stamps=String[]
+    for path in paths
+        length(path)==2 || error("Invalid finite proof arity")
+        before,event=path
+        r=get(request.evidence,event,nothing)
+        !isnothing(r) && r.event==event && r.before==before && haskey(r,:stamp) ||
+            error("Detached finite proof")
+        push!(stamps,r.stamp)
+    end
+    content_hash(JSON.json(Vector{UInt8},(definition,k,stamps)))
+end
+
+function finite_proofs!(knowledge,request,definition,program,witnesses)
     index=knowledge.dependencies
     dependencies=String[]
     for k in program.observed
         id="capability-shape/"*definition*"/"*string(k)
         paths=get(witnesses,program.domain[k],nothing)
         isnothing(paths) && throw(ArgumentError("No live root for a required fibre"))
-        register_consumer!(index,id,(;kind=:finite_shape,definition,shape=k,proof_paths=sort!(paths)))
+        sort!(paths)
+        stamp=finite_path_stamp(request,definition,k,paths)
+        register_consumer!(index,id,(;kind=:finite_shape,definition,shape=k,proof_paths=paths,stamp))
         id ∉ index.invalid || throw(ArgumentError("Withdrawn finite proof"))
         push!(dependencies,id)
     end
@@ -384,7 +413,8 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     work isa Int && work>0 || throw(ArgumentError("Missing finite work"))
     request=register_finite_requirement!(knowledge,sig,scope,sources)
     index=knowledge.dependencies
-    live=sort!([r for r in values(request.evidence) if r.before ∉ index.invalid && r.event ∉ index.invalid];
+    live=sort!([checked_finite_receipt(event,r) for (event,r) in request.evidence
+        if r.before ∉ index.invalid && event ∉ index.invalid];
         by=r->(r.at,r.event))
     isempty(live) && return (;status=:withdrawn)
     bank=knowledge.constructions
@@ -440,7 +470,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
         (prior.support in index.invalid || prior.article.id in index.invalid) && continue
         prior.article.body.definition==response_digest(prior.program) || error("Changed finite program during reuse")
         all(r->execute_finite(prior.program,r[1:p])==r[p+1:end],rows) || continue
-        finite_proofs!(knowledge,id,prior.program,witnesses)
+        finite_proofs!(knowledge,request,id,prior.program,witnesses)
         return (;status=:reused,definition=id,question=request.question)
     end
     # An older checkpoint with only a process-local token is restarted
@@ -460,7 +490,7 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     end
     program=result.program
     definition=program_digest((request.question,program))
-    dependencies=finite_proofs!(knowledge,definition,program,witnesses)
+    dependencies=finite_proofs!(knowledge,request,definition,program,witnesses)
     at=maximum(r.at for r in live)
     # A rebuilt proof may implement the same function. Give the release
     # a new identity so no past permission or paid call can revive.
@@ -478,6 +508,17 @@ function construct_finite!(knowledge,sig,scope,sources;work=128)
     (;result.status,definition,request.question)
 end
 
+# A correct value alone is not authority to issue another call. A missing
+# reverse posting would make a future withdrawal skip a live consumer.
+function check_finite_edges(index,id,refs)
+    owner=index.owners[id]
+    inputs=sort!(unique!(String[ref for ref in refs]))
+    owner.reads==inputs && isempty(owner.watches) && isempty(owner.proofs) &&
+        all(ref->haskey(index.readers,ref) && id in index.readers[ref],inputs) ||
+        error("Detached finite dependency")
+    owner.origin
+end
+
 function live_finite(k,definition,scope,at)
     cap=get(k.constructions.capabilities,definition,nothing)
     isnothing(cap) && return :missing
@@ -486,18 +527,41 @@ function live_finite(k,definition,scope,at)
     cap.article.body.acquired<at || return :future_source
     index=k.dependencies
     any(id->id in index.invalid || !haskey(index.owners,id),(cap.support,cap.article.id)) && return :withdrawn
-    # A late alternative must not retroactively license an earlier use
-    # when the original witness is withdrawn.
-    for id in cap.dependencies
+    installed=index.owners[cap.article.id].origin
+    installed.kind==:knowledge_source && installed.article===cap.article &&
+        cap.article.body.locator==cap.support && cap.article.id=="knowledge-source/"*response_digest(cap.article.body) ||
+        error("Changed finite declaration")
+    authorization=check_finite_edges(index,cap.support,cap.dependencies)
+    authorization==(;kind=:finite_program,definition,cap.question) || error("Changed finite release")
+    cap.article.body.definition==response_digest(cap.program) &&
+        program_digest((cap.question,cap.program))==definition &&
+        program_digest(req.body)==req.question==cap.question || error("Changed finite definition")
+    # Validate the entire conjunction and the binding of each alternative.
+    # Evidence is checked once per selected event, including after restore.
+    # A later alternative never licenses a call made before its observation.
+    observed=cap.program.observed
+    length(cap.dependencies)==length(observed) || error("Incomplete finite proof")
+    checked=Set{String}()
+    for (id,shape) in zip(cap.dependencies,observed)
+        id=="capability-shape/"*definition*"/"*string(shape) || error("Changed finite dependency")
         (id in index.invalid || !haskey(index.owners,id)) && return :withdrawn
-        paths=index.owners[id].origin.proof_paths
+        origin=index.owners[id].origin
+        origin.kind==:finite_shape && origin.definition==definition && origin.shape==shape && isempty(origin.required_reads) ||
+            error("Wrong finite proof owner")
+        paths=origin.proof_paths
+        check_finite_edges(index,id,Iterators.flatten(paths))
+        get(origin,:stamp,nothing)==finite_path_stamp(req,definition,shape,paths) ||
+            error("Changed finite proof alternatives")
         any(paths) do path
-            before,event=path
-            source=get(req.evidence,event,nothing)
-            !isnothing(source) && source.before==before && source.at<at && isdisjoint(path,index.invalid)
+            isdisjoint(path,index.invalid) || return false
+            event=last(path)
+            source=req.evidence[event]
+            if event ∉ checked
+                checked_finite_receipt(event,source)
+                push!(checked,event)
+            end
+            source.at<at
         end || return :future_source
     end
-    cap.article.body.definition==response_digest(cap.program) &&
-        program_digest((cap.question,cap.program))==definition || error("Changed finite definition")
     :live
 end

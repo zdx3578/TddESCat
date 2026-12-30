@@ -97,9 +97,11 @@ class ReviewConsumers(TestCase):
 
     def test_reopen_legacy_without_backfill_and_reject_downgrade_or_forged_first_read(self):
         rows = self.pair()
+        self.enterContext(patch.object(reflection, "physical_readers", return_value=True))
         rows[0].update(review_outcomes_version=1, implementation="c"*40, checker="checker",
                        config="cfg", build="source")
-        origin = dict(implementation_commit="c"*40, config_sha256="cfg", solver_source_sha256="source",
+        origin = dict(launch_identity="verified", state="FINISHED",
+                      implementation_commit="c"*40, config_sha256="cfg", solver_source_sha256="source",
                       introspection_log="ledger")
         self.enterContext(patch.object(reflection, "original_run_status", return_value=origin))
         self.enterContext(patch.object(reflection, "ledger", return_value=(rows, "seal")))
@@ -123,6 +125,40 @@ class ReviewConsumers(TestCase):
                     self.assertEqual(saved, submitted)
                     submitted["review_delivery"]["first_reads"] += 1
                     self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, submitted, events)
+
+    def test_pre_consumer_worker_retains_unread_reset_and_no_physical_column(self):
+        older = "7f4304fcf2ca8d086c218b899600d016155d06ae"
+        original = "8cc4a44bb25c5615eb8e249f7117aef1907999d8212f0af4c87b991932ac7dc4"
+        newer = "6863a8f51db69f175b6e9803cd818c16ac7cc235"
+        worker = "afc1373f71cd449a4dc33f79f21ed5331ef856f1045cd81f2a9e5d80efcc501a"
+        self.assertTrue(reflection.physical_readers(newer, worker))
+        self.assertFalse(reflection.physical_readers(older, original))
+        self.assertRaises(ValueError, reflection.physical_readers, newer, original)
+        self.assertRaises(ValueError, reflection.physical_readers, older, worker)
+        rows = [r for r in self.pair() if r["kind"] not in ("reset_boundary", "review_read")]
+        rows[0].pop("review_followups_version")
+        rows[0].update(review_outcomes_version=1, implementation=older, checker=original, config="cfg", build="src")
+        origin = dict(launch_identity="verified", state="FINISHED",
+                      implementation_commit=older, config_sha256="cfg", solver_source_sha256="src",
+                      introspection_log="ledger")
+        self.enterContext(patch.object(reflection, "original_run_status", return_value=origin))
+        self.enterContext(patch.object(reflection, "ledger", return_value=(rows, "seal")))
+        events = [dict(event="reset", action=[0, -1, -1]), dict(event="after", action=[2, -1, -1])]
+        actual = audit_delivery(rows, True, outcomes=True)
+        submitted = dict(implementation=older, source_sha256="src", checker=original, config="cfg", ledger_sha256="seal",
+                         ordinary=1, resets=1, review_delivery=dict(actual, unread_reset_dispatches=[1]))
+        replay = reflection.reopen_consumers(self.review.public, submitted, events)
+        self.assertFalse(replay["supported"])
+        self.assertFalse(replay["published"])
+        self.assertIsNone(replay["reads"])
+        self.assertEqual(actual["currently_unread"], [1, 2])
+        forged = dict(submitted, review_delivery=dict(submitted["review_delivery"], consumer_reads=[]))
+        self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, forged, events)
+        origin["launch_identity"] = "unsealed_origin"
+        self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, submitted, events)
+        origin["launch_identity"] = "verified"
+        rows[0]["review_followups_version"] = 1
+        self.assertRaises(ValueError, reflection.reopen_consumers, self.review.public, submitted, events)
 
     def test_shared_tuple_requires_two_distinct_mutable_maps(self):
         rows = self.owner(True)

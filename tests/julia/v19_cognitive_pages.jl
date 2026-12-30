@@ -224,9 +224,20 @@ end
         bank.evaluations[first(bank.queue)]=(;image=(program="active",),source="source",run=nothing)
         original=raw(T.release_descriptor(state,Dict()))
         function checkpoint(s,i,epoch)
-            T.with_knowledge_run(directory) do owner
+            ref=T.with_knowledge_run(directory) do owner
                 T.checkpoint_cognition!(owner,events[i].event,(run=(state=s,ticket=nothing),),build;epoch)
             end
+            journal=T.read_json(T.store_path(store,"learning","cognitive-journal","e$i-settled.json"))
+            timer=journal["timing"]
+            @test journal["manifest"]==ref
+            @test merge(timer,Dict("manifest"=>ref,"publish_and_sync_ns"=>epoch.metrics["publish_and_sync_ns"]))==
+                raw(T.parent_checkpoint_timing(epoch,ref))
+            stages=timer["stages_ns"]
+            @test all(>=(0),values(stages)) && sum(values(stages))<=timer["total_before_publication_ns"]
+            # A verified reuse must not claim a fresh compression or hash.
+            @test haskey(stages,"construction_cursor_codec_ns")==(i!=2)
+            @test haskey(stages,"construction_cursor_raw_hash_ns")==(i!=2)
+            return ref
         end
         reopen()=T.recover_cognition(T.RunStore(directory),events;build,reuse_epoch=true)
         first_ref=checkpoint(state,1,T.CognitiveEpoch())
@@ -312,4 +323,18 @@ end
         T.atomic_json(T.store_path(store,"learning","cognitive-current.json"),(;manifest=changed))
         @test_throws ErrorException reopen()
     end
+end
+
+@testset "同一检查点的页面和游标分别计费，拒绝负余量和重复计费" begin
+    T=TddESCat
+    stages=Dict("codec_ns"=>5,"raw_hash_ns"=>3)
+    children=Dict("codec_ns"=>11,"raw_hash_ns"=>7,"compression_verification_and_receipts_ns"=>23)
+    T.record_release_cost!(stages,children,53)
+    @test stages["knowledge_release_ns"]==12
+    @test (stages["codec_ns"],stages["raw_hash_ns"])==(5,3)
+    @test all(stages["construction_cursor_"*k]==v for (k,v) in children)
+    @test sum(values(stages))==5+3+53
+    @test_throws ErrorException T.record_release_cost!(stages,children,53)
+    @test_throws ErrorException T.record_release_cost!(Dict{String,Int}(),children,40)
+    @test_throws ErrorException T.record_release_cost!(Dict{String,Int}(),Dict("codec_ns"=>-1),200)
 end

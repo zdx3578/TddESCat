@@ -7,7 +7,7 @@ import math
 import numpy as np
 import torch
 
-from .circuit_adapter import conditioned_values, supported_assignment
+from .circuit_adapter import QueryMass, conditioned_values, supported_assignment
 from .service_work import measured_work
 
 
@@ -82,17 +82,17 @@ class Marginals:
             selector = np.array([slot for _, slot in cases])
             inputs = None if len(missing) == len(self.model.active) else torch.tensor(
                 [[0 if v is None else v for v in key] for key, _ in cases], dtype=torch.long)
-            batches.append((selector, self.model.integrated(missing), inputs))
+            batches.append((selector, QueryMass(self.model.integrated(missing), inputs)))
         n = len(draws)
         work.update(batch_groups=1, design_bindings=n*self.requests, evaluated_masses=n*len(self.index),
-                    circuit_calls=n*len(groups), draw_updates=n if groups else 0)
+                    circuit_calls=n*sum(mass.calls for _, mass in batches), draw_updates=n if groups else 0)
         result = np.empty((n, len(self.index)), dtype=np.float64)
         if not groups:
             return result
         for i, draw in enumerate(draws):
             target.set_position(draw)
-            for selector, circuit, inputs in batches:
-                values = circuit() if inputs is None else circuit(inputs)
+            for selector, mass in batches:
+                values = mass()
                 result[i, selector] = values.reshape(len(selector)).double().numpy()
         return result
 
@@ -155,5 +155,8 @@ def design_batch(target, posterior, targets, rows, random, dimensions, projectio
         del values
     report = measured_work.get()
     if report is not None:
+        # An entirely unsupported menu still declares its zero physical work.
+        for key in ("mass_calls", "mass_blocks", "mass_values", "mass_padding"):
+            report.setdefault(key, 0)
         report.update(work)
     return [answers[slot] if slot == i else deepcopy(answers[slot]) for i, slot in enumerate(slots)]

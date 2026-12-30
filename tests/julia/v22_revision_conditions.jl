@@ -116,6 +116,65 @@ end
     end
 end
 
+@testset "同一冻结画面中的版本读取逐个复核来源和条件" begin
+    count=T.EffectModel(:count,T.ColorCell[(0,0,0x03)],nothing,[1,2],T.ColorCell[],false,
+        nothing,T.CountDomain(),[(before=1,after=2,event="training")])
+    T.advance_numeric!(count.numeric,4)
+    key=(T.ScalarProgram(big(91),("new",)),(("visible",1),))
+    count.numeric.claims[key]=(;answers=Dict("training"=>:positive))
+    plain=T.EffectModel(:translation,T.ColorCell[(0,0,0x03)],nothing,[1,2],T.ColorCell[],false)
+    function build(effects)
+        rule=T.JointMechanism("same",1,effects,["lib"],"training",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+        choices=T.CompetingGuards([T.MotionPredicate[T.RecentAction(1)],T.MotionPredicate[T.TransientColor(0x05)]])
+        guard=T.GuardSearch(T.MotionPredicate[choices],["training"],String[],String[],true,true,1)
+        T.ActiveMechanism(rule,guard,String[],String[])
+    end
+    base=build([count,plain])
+    reader=T.relation_version_inputs()
+    unmeasured=build([plain])
+    @test T.relation_version!(reader,unmeasured)==T.active_id(unmeasured)
+    @test isnothing(reader[])
+    original=T.active_id(base)
+    @test T.relation_version!(reader,base)==original
+    @test T.relation_version!(reader,deepcopy(base))==original
+    @test reader[].columns==2
+    @test isempty(reader[].histories) && isempty(reader[].groups) && isempty(reader[].ordered_ids)
+    @test isempty(reader[].version_text) && !isempty(reader[].term_text)
+    models=T.ActiveMechanism[base]
+    for change in ((m,f)->reverse!(only(m.condition.atoms).alternatives),
+                   (m,f)->(f.claims[key].answers["training"]=:counterexample),
+                   (m,f)->push!(f.rows["training"].reads,"later"),
+                   (m,f)->(f.rows["training"]=merge(f.rows["training"],(;capacity=18))),
+                   (m,f)->push!(m.meter_scopes,("other",1)))
+        m=deepcopy(base)
+        change(m,first(m.rule.effects).numeric)
+        @test original!=T.active_id(m)
+        @test T.relation_version!(reader,m)==T.active_id(m)
+        push!(models,m)
+    end
+    function observation()
+        receipt=(;event="before",frames=[nothing],transients=Set{UInt8}())
+        knowledge=(;active=models,observed_conditions=Dict(),receipt)
+        rec=(;confirmed_refs=["training","before"],before_ref="before")
+        T.relation_condition_view(knowledge,rec,Int[],nothing)
+    end
+    initial=observation()
+    for m in [models;reverse(models)]
+        @test initial.version(m)==T.active_id(m)
+        @test T.binding_role(m.condition,initial.guard_leaves_cache)===T.role_boundary_condition(m.condition)
+        @test T.binding_role(m.condition,nothing)===T.role_boundary_condition(m.condition)
+    end
+    push!(count.numeric.rows["training"].reads,"after")
+    role=T.RoleBoundary([((1,0),UInt8(2))],UInt8[1],["training"])
+    push!(base.condition.atoms,role)
+    next=observation()
+    @test next.guard_leaves_cache!==initial.guard_leaves_cache
+    @test next.version(base)==T.active_id(base)!=original
+    @test T.binding_role(base.condition,next.guard_leaves_cache)===role
+    push!(base.condition.atoms,role)
+    @test isnothing(T.binding_role(base.condition,observation().guard_leaves_cache))
+end
+
 @testset "只共享完全相同的数值表达式集合" begin
     function observed(order,excluded,origin="event")
         frontier=T.ScalarFrontier()

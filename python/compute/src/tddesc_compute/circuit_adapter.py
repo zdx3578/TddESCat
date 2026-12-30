@@ -17,6 +17,43 @@ from cirkit.symbolic.layers import CategoricalLayer, HadamardLayer, SumLayer
 from cirkit.symbolic.parameters import ConstantParameter, Parameter, SoftmaxParameter, TensorParameter
 from cirkit.utils.scope import Scope
 
+from .service_work import measured_work
+
+
+# The Torch reduction used by CirKit's log-space products can change its
+# addition order with the number of rows. All requests against a frozen
+# posterior must use the same shape, including one-row effects and receipts.
+QUERY_WIDTH = 128
+
+
+class QueryMass:
+    """Plan physical CirKit calls without adding evidence or posterior draws."""
+
+    def __init__(self, circuit, inputs):
+        self.circuit = circuit
+        if inputs is None:  # All variables integrated. No row axis.
+            self.size, self.padding, self.blocks = 1, 0, ()
+        else:
+            self.size = len(inputs)
+            self.padding = -self.size % QUERY_WIDTH
+            if self.padding:
+                inputs = torch.cat((inputs, inputs[-1:].expand(self.padding, -1)))
+            self.blocks = inputs.split(QUERY_WIDTH)
+        self.calls = len(self.blocks) or 1
+
+    def __call__(self):
+        work = measured_work.get()
+        if work is not None:
+            work["mass_calls"] = work.get("mass_calls", 0) + self.calls
+            work["mass_blocks"] = work.get("mass_blocks", 0) + len(self.blocks)
+            work["mass_values"] = work.get("mass_values", 0) + self.size
+            work["mass_padding"] = work.get("mass_padding", 0) + self.padding
+        if not self.blocks:
+            return self.circuit().reshape(1)
+        if len(self.blocks) == 1:
+            return self.circuit(self.blocks[0]).reshape(QUERY_WIDTH)[:self.size]
+        return torch.cat([self.circuit(block).reshape(QUERY_WIDTH) for block in self.blocks])[:self.size]
+
 
 def normalized(shape):
     return Parameter.from_unary(
@@ -40,6 +77,7 @@ def mixture_structure(dimensions, units):
 
 class Mixture:
     def __init__(self, dimensions, units, structure=None):
+        self.frozen_query = False
         validate_shape(dimensions, units)
         self.dimensions = tuple(dimensions)
         self.units = units
@@ -142,16 +180,15 @@ class Mixture:
         result = [None] * len(rows)
         for missing, indexes in groups.items():
             circuit = self.integrated(missing)
-            if len(missing) == len(self.active):
+            inputs = None if len(missing) == len(self.active) else torch.tensor(
+                [[0 if value is None else value for value in rows[index]] for index in indexes],
+                dtype=torch.long,
+            )
+            if self.frozen_query:
+                values = QueryMass(circuit, inputs)().expand(len(indexes))
+            elif inputs is None:
                 values = circuit().reshape(1).expand(len(indexes))
             else:
-                inputs = torch.tensor(
-                    [
-                        [0 if value is None else value for value in rows[index]]
-                        for index in indexes
-                    ],
-                    dtype=torch.long,
-                )
                 values = circuit(inputs).reshape(-1)
             for index, value in zip(indexes, values, strict=True):
                 result[index] = value

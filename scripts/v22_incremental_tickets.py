@@ -41,7 +41,7 @@ def first_difference(expected, actual):
 def source_ticket(public, step, event, check, before, seen):
     """Follow a single changed view, never scan or deserialize unrelated cognitive owners."""
     from scripts.v22_evidence_effects import checkpoint
-    from tests.bench.v18_checkpoint_costs import checked_pages, measured_time
+    from tests.bench.v18_checkpoint_costs import public_cursor_clock, checked_cursor_clock, checked_pages, measured_time
 
     raw, _ = read_public_file(public, "predictions/"+step["command"]+".json")
     require(sha256(raw).hexdigest() == event["dispatch"]["prediction_sha256"], "58 prediction changed")
@@ -90,6 +90,7 @@ def source_ticket(public, step, event, check, before, seen):
         require(fit["event"] == step["event"] and fit["changes"]["phase"] == "event_fit",
                 "58 foreign continuation cursor")
     timer, _ = measured_time(None, source, fit.get("parent_timing"))
+    checked_cursor_clock(timer, child, parent, lambda: public_cursor_clock(public, child))
     elapsed = timer["total_before_publication_ns"] + timer["publish_and_sync_ns"] if timer else None
     return dict(status="fallback" if inc["full_walk"] else "incremental", dispatch=dispatch, source=source,
                 expected=identity(expected), rows=len(expected), unique=len(set(expected)),
