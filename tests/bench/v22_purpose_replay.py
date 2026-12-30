@@ -75,10 +75,11 @@ def baseline(decision, claim):
 
 
 class Comparison(Deliveries):
-    def __init__(self, source, public, exchange):
+    def __init__(self, source, public, exchange, *, conditional=False):
         super().__init__(source["regions"], source["projection"])
         self.clock = CompareMenus(public)
         self.exchange = exchange
+        self.conditional = conditional
         self.open = False
         self.rows = []
 
@@ -99,18 +100,21 @@ class Comparison(Deliveries):
             commands = [list(action(t["action"])) for t in decision["candidates"]]
             request = dict(commands=commands, remaining=decision["task_arbitration"]["remaining_actions"],
                            version=issue["version"], protected=[])
+            if self.conditional:
+                request["conditional"] = True
             claim = self.exchange(request)
             baseline(decision, claim)
             alt = claim["alternate"]
             if alt:
                 samples = self.routes.align(self.reads.samples, decision, row["before"])
-                proof = review(decision, prior, self.routes, samples, self.events, alt)
+                proof = review(decision, prior, self.routes, samples, self.events, alt, conditional=self.conditional)
                 if proof["binding"]:
                     for case in denials(proof["binding"], self.events):
                         lost = case["exclude"]
                         admitted = {k: (v if k not in lost else dict(v, group=None)) for k, v in self.events.items()}
                         next_offer = self.exchange(dict(exclude=lost))
-                        revised = review(decision, prior, self.routes, samples, admitted, next_offer)
+                        revised = review(decision, prior, self.routes, samples, admitted, next_offer,
+                                         conditional=self.conditional)
                         require(lost or (next_offer == alt and revised == proof), "failed to restore the proposal")
                         changes.append(dict(case, alternate=next_offer, audit=revised))
                 vote = OneRound(alt, changes)
@@ -143,7 +147,7 @@ def summary(rows):
     return dict(counts)
 
 
-def inspect(root, build, folder, *, julia=None):
+def inspect(root, build, folder, *, julia=None, conditional=False):
     source, _, _ = screen(root, build, preview=True)
     if julia:
         folder.mkdir()
@@ -151,7 +155,7 @@ def inspect(root, build, folder, *, julia=None):
     with transcript(folder, julia) as exchange:
         for game in source["games"]:
             public = root/"captures"/game/game/"public"
-            observer = Comparison(source, public, exchange)
+            observer = Comparison(source, public, exchange, conditional=conditional)
             result = rounds(public, build, observer=observer)
             observer.reset()
             require(len(result["rows"]) == len(observer.rows) == source["budget"], "partial compared game")
@@ -162,6 +166,8 @@ def inspect(root, build, folder, *, julia=None):
     program = ROOT/"julia/TddESCat/src"/"GeneratedPurposes.jl"
     report = dict(schema=1, source=source, authority=False, public_credit=False, games=games,
                   verified=True, proposal=file_digest(program), transcript=file_digest(folder/"observations.jsonl"))
+    if conditional:
+        report["conditional"] = file_digest(program.parent/"GeneratedConditional.jl")
     return report
 
 
@@ -171,8 +177,9 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--build", required=True)
     parser.add_argument("--julia", type=Path)
+    parser.add_argument("--conditional", action="store_true")
     args = parser.parse_args()
-    result = inspect(args.source, args.build, args.folder, julia=args.julia)
+    result = inspect(args.source, args.build, args.folder, julia=args.julia, conditional=args.conditional)
     seal = args.folder/"summary.json"
     if args.julia:
         save(seal, result)

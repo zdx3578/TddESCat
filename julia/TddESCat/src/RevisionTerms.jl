@@ -142,13 +142,17 @@ function revision_version_column!(work,terms)
     get!(work.version_text,terms) do
         ids=get(work.ordered_ids,terms,nothing)
         isnothing(ids) && return JSON.JSONText(JSON.json(terms))
-        # A term can occur in many different columns. Lower its syntax
-        # once in this receipt, independent of eligibility and row evidence.
-        while length(work.term_text)<length(work.expressions)
-            push!(work.term_text,JSON.json(work.expressions[length(work.term_text)+1]))
-        end
-        RevisionVersionColumn(work.term_text[ids])
+        ordered_version_column!(work,ids)
     end
+end
+
+# A term can occur in many different columns. Lower its syntax once in
+# this receipt, independently of eligibility and the owner's row evidence.
+function ordered_version_column!(work,ids)
+    while length(work.term_text)<length(work.expressions)
+        push!(work.term_text,JSON.json(work.expressions[length(work.term_text)+1]))
+    end
+    RevisionVersionColumn(work.term_text[ids])
 end
 
 # Assign local ranks to the language once, independently of the order
@@ -316,14 +320,20 @@ function record_revision_slot!(ids,work,frontier,key,claim)
     true
 end
 
-function revision_reading!(work,frontier)
+function revision_claim_slots!(work,frontier)
     ids=Int[]
     sizehint!(ids,length(frontier.claims))
     for (key,claim) in frontier.claims
-        record_revision_slot!(ids,work,frontier,key,claim)::Bool || return numeric_meaning(frontier)
+        record_revision_slot!(ids,work,frontier,key,claim)::Bool || return nothing
     end
     work.columns+=1
     work.claims+=length(ids)
+    return ids
+end
+
+function revision_reading!(work,frontier)
+    ids=revision_claim_slots!(work,frontier)
+    isnothing(ids) && return numeric_meaning(frontier)
     sort!(ids)
     return get!(work.groups,ids) do
         rank=rank_revision_terms!(work)
@@ -356,14 +366,47 @@ function revision_guard_text!(work,atoms)
     work.guards[width]=RevisionGuardText(deepcopy(atoms),version,nothing)
 end
 
-function revision_side!(work,model)
-    numeric=revision_readings!(work,model)
+function revision_version_and_guard!(work,model,numeric)
     atoms=model.condition.atoms
     guard=revision_guard_text!(work,atoms)
     records=isnothing(guard) ? predicate_records(atoms) : guard.version
     fields=mechanism_version_prefix(model,records)
     version=finish_mechanism_version!(fields,model,numeric,work)
+    return version,guard
+end
+
+function revision_side!(work,model)
+    numeric=revision_readings!(work,model)
+    version,guard=revision_version_and_guard!(work,model,numeric)
     (;version,model,numeric,guard)
+end
+
+# A relation test asks for a version only. Keep the term order and text
+# local to this observation. Each model still admits its own claims before
+# sorting, and no complete expression list needs to survive the digest.
+function relation_version_inputs()
+    Ref{Union{Nothing,RevisionReadings}}(nothing)
+end
+
+function relation_version_column!(work,frontier)
+    ids=revision_claim_slots!(work,frontier)
+    isnothing(ids) && return JSON.JSONText(JSON.json(numeric_meaning(frontier)))
+    rank=rank_revision_terms!(work)
+    sort!(ids;by=i->rank[i])
+    ordered_version_column!(work,ids)
+end
+
+function relation_version!(reader,model)
+    any(e->!isnothing(e.numeric),model.rule.effects) || return active_id(model)
+    work=reader[]
+    isnothing(work) && (work=reader[]=RevisionReadings())
+    try
+        columns=[relation_version_column!(work,e.numeric) for e in model.rule.effects if !isnothing(e.numeric)]
+        return first(revision_version_and_guard!(work,model,columns))
+    finally
+        # A later owner must verify even a shared table against its own rows.
+        empty!(work.histories)
+    end
 end
 
 function revision_term_slot!(syntax,term)

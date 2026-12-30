@@ -194,7 +194,8 @@ function prepare(book,obs,before,commands,forecasts,requirements,remaining;inval
     audit=nothing
     if !isnothing(purpose)
         assess_returns && error("Independent diagnostic selectors cannot share one vote")
-        winner,audit=repurpose(book,winner,offered,frame,domain,purpose,predictions,observations,rested)
+        selector=get(purpose,:conditional,false) ? conditional_purpose : repurpose
+        winner,audit=selector(book,winner,offered,frame,domain,purpose,predictions,observations,rested)
     end
     offer=isnothing(winner) ? nothing : merge(winner,(fresh=winner.kind=="continue" ||
         !haskey(book.attempted,winner.scope),))

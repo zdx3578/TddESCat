@@ -6,6 +6,7 @@ import json
 from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group
 from scripts.v14_public_prefix import public_blob, public_library_head, read_public_file
 from scripts.v21_common_actions import binding
+from scripts.v22_collection_io import table_digest
 from scripts.v22_growth_readers import GapRetry, Gaps, OWNERS, Patterns, live_reader, prerequisites, programs
 from scripts.v22_growth_routes import information
 from scripts.v22_health import History, identity, rate, require
@@ -145,7 +146,7 @@ class Effects:
             tasks = {k: summarize(k, rows, self.steps, self.width) for k, rows in self.rows.items()}
             self.result = dict(version=1, width=self.width, game=self.game, actions=len(self.steps),
                                last_prefix=self.prefix, commitments=summary["commitments"], steps=self.steps,
-                               tasks=tasks, evidence=identity([self.steps, self.rows]), control_gain=None)
+                               tasks=tasks, evidence=table_digest([self.steps, self.rows], depth=3), control_gain=None)
         return self.result
 
 
@@ -573,7 +574,7 @@ def batch(rows):
                 require(all(origin[k] == step[k] for k in ("step", "event", "command", "before", "decision")),
                         "foreign growth commitment")
         detail = {k: t["events"] for k, t in tasks.items()}
-        require(identity([steps, detail]) == report["evidence"], "changed growth evidence")
+        require(table_digest([steps, detail], depth=3) == report["evidence"], "changed growth evidence")
         anchors = {ref for r in detail["56"] for use in r["uses"] for ref in use.get("reset_reads", [])}
         if anchors:
             public = health.get("evidence", {}).get("events", [])
@@ -582,7 +583,14 @@ def batch(rows):
                     == [(s["event"], s["before"]) for s in steps], "missing original reset for growth")
         for k, table in tasks.items():
             rebuilt = summarize(k, detail[k], steps, report["width"])
-            require(identity(table) == identity(rebuilt), "changed growth count, trend or outcome " + k)
+            # summarize returns the exact event list just hashed above. Its reconstructed
+            # counts, errors, history and all other fields still need independent comparison.
+            if table["events"] is rebuilt["events"]:
+                saved = {field: value for field, value in table.items() if field != "events"}
+                computed = {field: value for field, value in rebuilt.items() if field != "events"}
+            else:
+                saved, computed = table, rebuilt
+            require(identity(saved) == identity(computed), "changed growth count, trend or outcome " + k)
             totals[k].update(rebuilt["counts"])
             if k == "57":
                 net.update(rebuilt["signed"])

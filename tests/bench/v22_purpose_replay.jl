@@ -6,6 +6,7 @@ const N=T.NativeActionCategory
 const G=T.GeneratedRoutes
 const D=T.GeneratedReads
 const A=T.AdjacentEffects
+include("v22_conditional_ballot.jl")
 
 function observation(row)
     frames=[permutedims(reshape(hex2bytes(frame),64,64)) for frame in row["frames"]]
@@ -55,21 +56,26 @@ function episode(initial)
         old=build()
         alternate=nothing
         if !isnothing(old.offer) && old.offer.kind=="prepare"
-            context=G.purpose_context(groups,[Tuple(Int.(h)) for h in request["protected"]])
+            mode=get(request,"conditional",false) ? G.conditional_context : G.purpose_context
+            context=mode(groups,[Tuple(Int.(h)) for h in request["protected"]])
             trial=build(;purpose=context)
             trial.reads==old.reads || error("Used a different prefix")
             alternate=(;trial.purpose,trial.offer,row=ballot_row(trial,commands))
         end
-        emit((;before,anchor=d.anchor,old.offer,old.rebind,old.joins,old.reads,
-              plans=length(old.plans),experiments=length(old.experiments),alternate,
-              row=ballot_row(old,commands)))
+        output=(;before,anchor=d.anchor,old.offer,old.rebind,old.joins,old.reads,
+                 plans=length(old.plans),experiments=length(old.experiments),alternate,
+                 row=ballot_row(old,commands))
+        if get(request,"coverage",false)
+            output=merge(output,(;ballot=coverage_ballot(old,commands,remaining)))
+        end
+        emit(output)
         payment=T.parse_json(readline())
         while haskey(payment,"exclude")
             !isnothing(alternate) && !isnothing(alternate.offer) || error("No qualification to withdraw")
             removed=Set{String}(payment["exclude"])
             issubset(removed,keys(groups)) || error("Future or unrelated qualification")
             admitted=Dict(k=>v for (k,v) in groups if k ∉ removed)
-            revised=build(;purpose=G.purpose_context(admitted,context.holds))
+            revised=build(;purpose=mode(admitted,context.holds))
             old.reads==revised.reads || error("Withdrawal changed M2's prefix")
             emit((;revised.purpose,revised.offer,row=ballot_row(revised,commands)))
             payment=T.parse_json(readline())

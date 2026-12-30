@@ -1094,12 +1094,13 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
     previous = agenda.previous
     tests = NamedTuple[]
     numeric_cache = isnothing(condition_view) ? nothing : get(condition_view,:numeric_cache,nothing)
+    guard_leaves_cache = isnothing(condition_view) ? nothing : get(condition_view,:guard_leaves_cache,nothing)
     condition_key = isnothing(condition_view) ? relation_condition_key : get(condition_view,:condition_key,relation_condition_key)
     version = isnothing(condition_view) ? active_id : get(condition_view,:version,active_id)
     for key in ids
         producer = agenda.producers[key]
         models = isnothing(condition_view) ? () : get(condition_view.models,condition_key(producer.rule),())
-        if competing_only && !any(m->!isnothing(role_boundary_condition(m.condition)),models)
+        if competing_only && !any(m->!isnothing(binding_role(m.condition,guard_leaves_cache)),models)
             targets = [role.target for role in enclosure]
             ambiguous(effect) = effect.family == :translation &&
                 length(model_candidates(effect,groups,targets,role_index)) > 1
@@ -1131,7 +1132,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
-                    meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
+                    meters,numeric_cache,guard_leaves_cache,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
                     components=get(condition_view,:components,nothing))
                 if !assessable_binding(known)
                     isnothing(rejections) || reject(known.reason;result=known,rule=model.rule,
@@ -1144,7 +1145,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                     known
                 else
                     candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;rule,
-                        meters,numeric_cache,transients=condition_view.transients,role_index,relative_transfer=true,
+                        meters,numeric_cache,guard_leaves_cache,transients=condition_view.transients,role_index,relative_transfer=true,
                         source=get(condition_view,:source,nothing),components=get(condition_view,:components,nothing))
                 end
                 if !assessable_binding(bound) || plan_channels(bound.fragments) != plan_channels(known.fragments)

@@ -24,6 +24,7 @@ from scripts.v18_resume_settlement import settled_counts
 from scripts.v21_scoped_claims import receipt_root
 from scripts.v22_authority import AuthorityAudit
 from scripts.v22_case_review import review_cases
+from scripts.v22_collection_io import table_digest
 from scripts.v22_commitment import audit_unsent, failure_rows
 from scripts.v22_effect_metrics import EVIDENCE as METRICS
 from scripts.v22_health import History, identity, rate, require
@@ -787,7 +788,7 @@ def _evidence_state(row):
                          report.get("duty_revisions"))
     require(not expected["blocked"] and all(report[k] == v for k, v in expected.items()),
             "75 missing consumption or changed audit rates "+game)
-    return dict(game=game, proof=identity(report), actions=report["actions"], resets=report["resets"],
+    return dict(game=game, proof=table_digest(report, depth=2), actions=report["actions"], resets=report["resets"],
                 last_prefix=report["last_prefix"], stamps=stamps,
                 counts={task: reading["counts"] for task, reading in expected["tasks"].items()})
 
