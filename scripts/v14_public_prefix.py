@@ -672,8 +672,60 @@ def _branch_bytes(key, data):
     return raw
 
 
+QUERY_FIELD_CODEC = "public-query-fields/json-v1"
+
+
+class _QueryFields:
+    """Resolve only the actual ordered occurrences in this signed dispatch."""
+
+    def __init__(self, record):
+        self.entries = []
+        if "query_field_storage" in record:
+            storage = record["query_field_storage"]
+            if (not isinstance(storage, dict) or storage.keys() != {"codec", "entries"}
+                    or storage["codec"] != QUERY_FIELD_CODEC or not isinstance(storage["entries"], list)
+                    or not storage["entries"]):
+                raise ValueError("Invalid query field storage")
+            self.entries = storage["entries"]
+        self.position = 0
+        self.seen = [0]*len(self.entries)
+
+    def restore(self, row, field):
+        value = row.get(field)
+        if value is None:
+            return row
+        self.position += 1
+        if not isinstance(value, dict) or "query_field_ref" not in value:
+            return row
+        ref = value["query_field_ref"]
+        if len(value) != 1 or type(ref) is not int or not 1 <= ref <= len(self.entries):
+            raise ValueError("Invalid query field reference")
+        entry = self.entries[ref-1]
+        offset = self.seen[ref-1]
+        if not offset and (not isinstance(entry, dict) or entry.keys() != {"field", "positions", "body", "digest"}
+                           or not isinstance(entry["positions"], list) or len(entry["positions"]) < 2
+                           or type(entry["body"]) is not str
+                           or hashlib.sha256(entry["body"].encode()).hexdigest() != entry["digest"]):
+            raise ValueError("Invalid query field material")
+        if (entry["field"] != field or offset >= len(entry["positions"])
+                or type(entry["positions"][offset]) is not int or entry["positions"][offset] != self.position):
+            raise ValueError("Misplaced query field")
+        self.seen[ref-1] += 1
+        item = json.loads(entry["body"])
+        if (not isinstance(item, list if field == "effects" else dict)
+                or isinstance(item, dict) and "query_field_ref" in item):
+            raise ValueError("Invalid query field shape")
+        return {**row, field: item}
+
+    def check(self):
+        for count, entry in zip(self.seen, self.entries, strict=True):
+            if not count or count != len(entry["positions"]):
+                raise ValueError("Unreferenced query fields")
+
+
 def expand_query_branches(record):
     """Restore the semantic version of every binding without editing the signed tree."""
+    fields = _QueryFields(record)
     entries = {}
     if "query_branch_storage" in record:
         storage = record["query_branch_storage"]
@@ -705,10 +757,11 @@ def expand_query_branches(record):
         return row if modified is None else {**row, field: modified}
 
     def rejection(row):
+        row = fields.restore(row, "condition")
         previous = row.get("evidence")
         if not previous:
             return row
-        value = update(previous, "effects", effect)
+        value = update(fields.restore(previous, "effects"), "effects", effect)
         return row if value is previous else dict(row, evidence=value)
 
     def binding(row):
@@ -718,6 +771,8 @@ def expand_query_branches(record):
         return update(row, "bindings", binding)
 
     batch = update(record.get("query_batch") or {}, "attempts", attempt)
+    batch = update(batch, "readers", lambda row: fields.restore(row, "probe"))
+    fields.check()
     if targets.keys() != entries.keys():
         raise ValueError("Unreferenced query branches")
     for key, calls in targets.items():
@@ -735,10 +790,11 @@ def expand_query_branches(record):
                       if len(group) > 1 else [json.loads(raw)])
             for call, rows in zip(group, copies, strict=True):
                 call["branches"] = rows
-    if not entries:
+    if not entries and not fields.entries:
         return record
     expanded = dict(record, query_batch=batch)
-    del expanded["query_branch_storage"]
+    expanded.pop("query_branch_storage", None)
+    expanded.pop("query_field_storage", None)
     return expanded
 
 
@@ -793,7 +849,7 @@ def public_decision_matches(public, contents, decision):
     record = json.loads(contents)
     # Readers can have restored either list family independently. Compare
     # each at the same representation without opening unrelated blobs.
-    if "query_branch_storage" not in decision:
+    if "query_branch_storage" not in decision and "query_field_storage" not in decision:
         record = expand_query_branches(record)
     if "effect_question_storage" not in decision:
         record = _expand_question_lists(public, record)

@@ -1,26 +1,15 @@
-# Only the ordered numeric alternatives of a rejected query can be shared.
+# The ordered numeric alternatives of a rejected query are stored first.
 # The binding, action, rejection, provenance and plan remain local. The
 # dispatch signs the physical record. Readers restore the original tree
 # before checking any semantic hash (including the version of each query).
 const QUERY_BRANCH_CODEC="public-query-branches/zlib-hex-v1"
+include("QueryFieldStorage.jl")
 
 function map_query_branches(rewrite,record)
     batch=get(record,"query_batch",nothing)
     isnothing(batch) && return record
     # Keep the original vector if no child changed. Payloads can be live
     # named tuples or dictionaries from an older decision.
-    function update(f,row,key)
-        values=response_field(row,key)
-        isnothing(values) && return row
-        out=nothing
-        for (i,value) in enumerate(values)
-            next=f(value)
-            next===value && continue
-            isnothing(out) && (out=collect(Any,values))
-            out[i]=next
-        end
-        isnothing(out) ? row : decision_field(row,key,out)
-    end
     function effect(port)
         rows=response_field(port,:branches)
         isnothing(rows) && return port
@@ -30,16 +19,19 @@ function map_query_branches(rewrite,record)
     function rejection(row)
         evidence=response_field(row,:evidence)
         isnothing(evidence) && return row
-        next=update(effect,evidence,:effects)
+        next=map_query_children(effect,evidence,:effects)
         next===evidence ? row : decision_field(row,:evidence,next)
     end
-    binding(row)=update(rejection,row,:rejections)
-    attempt(row)=update(binding,row,:bindings)
-    saved=update(attempt,batch,:attempts)
+    binding(row)=map_query_children(rejection,row,:rejections)
+    attempt(row)=map_query_children(binding,row,:bindings)
+    saved=map_query_children(attempt,batch,:attempts)
     saved===batch ? record : decision_field(record,:query_batch,saved)
 end
 
-function pack_query_branches(record)
+pack_query_branches(record)=pack_query_fields(pack_query_alternatives(record))
+
+function pack_query_alternatives(record)
+    haskey(record,"query_field_storage") && error("Expected logical query fields")
     haskey(record,"query_branch_storage") && error("Expected logical query branches")
     entries=Dict{String,NamedTuple}()
     # Identity only avoids repeating a serialization inside a single write.
@@ -65,7 +57,9 @@ function pack_query_branches(record)
     return decision_field(saved,:query_branch_storage,(;codec=QUERY_BRANCH_CODEC,entries))
 end
 
-function expand_query_branches(record)
+expand_query_branches(record)=expand_query_alternatives(expand_query_fields(record))
+
+function expand_query_alternatives(record)
     entries=if haskey(record,"query_branch_storage")
         storage=record["query_branch_storage"]
         storage isa AbstractDict && length(storage)==2 && get(storage,"codec",nothing)==QUERY_BRANCH_CODEC &&
