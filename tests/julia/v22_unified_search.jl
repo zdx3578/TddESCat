@@ -360,6 +360,66 @@ end
     addition_grid()
 end
 
+function test_origin_consumer()
+    groups=Dict("e1"=>"c1","e0"=>"c0","e2"=>nothing,"a"=>"c1")
+    direct(g,e,s)=T.assess_source_independence(T.read_confirmation_origins(g,e,s),e,s)
+    function verify(v,g,e,s)
+        raw=Dict{String,Union{Nothing,String}}(e=>T.confirmation_group(g,e))
+        for ref in s
+            raw[ref]=T.confirmation_group(g,ref)
+        end
+        T.check_independence_witness(v,raw,e,s)
+    end
+    function reader(name,run,check)
+        book=T.compute_capabilities(;retained=true)
+        T.register_capability!(book,name,:source_independence,(:groups,:event,:sources),
+            run,check;meaning=T.INDEPENDENCE_MEANING)
+        T.receipt_sources(groups,"e1";routing=true,catalog=book)
+    end
+    for label in (:a_direct,:z_direct)
+        s=reader(label,direct,verify)
+        for refs in (["e0"],["a","e0","e1","e2","z"],["e2"],String[])
+            T.consume_source_declaration!(s,refs)
+            expected=T.assess_source_independence(groups,"e1",refs)
+            @test last(s.proofs)==(;reads=refs,expected...)
+        end
+        route=s.routing
+        @test first(route.calls).active.frozen.path===:base
+        @test all(c->c.active.frozen.path===:reuse && c.comparison.status===:same_witness,route.calls[2:end])
+        @test route.calls[2].active.checked==[1,2,3,1,4,5]
+        @test route.calls[2].active.by_slot==[1,0,1,0,0]
+        @test length(route.retained)==5
+        selected=label===:a_direct
+        @test any(c->c.name==label,route.published[1].readers)==selected
+        @test any(c->c.name==label,route.published[2].steps)==selected
+        T.withdraw_capability!(route.catalog,label,1)
+        if selected
+            @test_throws "withdrawn" T.outside_confirmation_sources(s,"e1",["e0"])
+            @test_throws "withdrawn" T.outside_confirmation_sources(s,"e1",["e2"])
+        else
+            @test T.outside_confirmation_sources(s,"e1",["e0"])
+        end
+    end
+    # A checker accepting a wrong verdict or skipping the second event
+    # read cannot obtain a reusable slot even when the types agree.
+    bad(g,e,s)=merge(direct(g,e,s),(;status=:overlap))
+    trust(v,g,e,s)=(T.read_confirmation_origins(g,e,s);true)
+    for (run,check,refs,reason) in ((bad,trust,["e0"],"origin witness"),
+                                    (direct,trust,["e1"],"Missing source access"))
+        s=reader(:a_direct,run,check)
+        @test_throws reason T.consume_source_declaration!(s,refs)
+        @test isempty(s.proofs) && isempty(s.routing.retained) && isempty(s.routing.calls)
+        @test isnothing(s.routing.base)
+    end
+end
+
+@testset "独立读数可以由融合实现提供，逐槽复核后才允许下游使用" begin
+    test_origin_consumer()
+    N.with_backend(N.contract()) do
+        test_origin_consumer()
+    end
+end
+
 @testset "非专用消费者只能按契约调用有根复合" begin
     purpose=T.CapabilityMeaning(:map,:count,:finite,:all,:reject,:check,:cardinality)
     alien=T.CapabilityMeaning(:map,:distance,:finite,:all,:reject,:check,:cardinality)

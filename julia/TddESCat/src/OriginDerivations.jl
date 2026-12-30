@@ -42,9 +42,13 @@ end
 function origin_definition(plan)
     owner=Dict(c.output=>c for c in plan.steps)
     readers=capability_steps!(ComputeCapability[],owner,:origins)
-    isempty(readers) && error("Missing origin reader")
+    # A single operation can implement the entire contract without
+    # exporting an :origins port. In that case the ordered reads are
+    # inseparable from its full dependency slice. Retain only those reads.
+    fused=isempty(readers)
+    fused && (readers=plan.steps)
     material=(;frontier=capability_derivations(plan),steps=map(capability_description,plan.steps))
-    merge(plan,(;readers,material))
+    merge(plan,(;readers,material,fused))
 end
 
 mutable struct OriginDerivations
@@ -196,6 +200,14 @@ function origin_arm(request,sealed,event,sources,retained)
     for ref in sources
         ref==event || (next+=1)
         push!(checked,ref==event ? 1 : next)
+    end
+    if request.plan.fused
+        # Validate the verdict again from the independently observed raw
+        # projection. A fused provider's own boolean checker is insufficient.
+        origins=Dict{String,Union{String,Nothing}}(ref=>value for (ref,_,value) in produced)
+        all(t->origins[first(t)]==last(t),verified) &&
+            check_independence_witness(result,origins,event,sources) ||
+            error("Invalid fused origin witness")
     end
     return (;result,produced,log=(;request.frozen,by_slot,checked))
 end
