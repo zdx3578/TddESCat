@@ -23,6 +23,87 @@ def example():
 
 
 class GrowthReport(TestCase):
+    def test_paid_round_and_hypothetical_admission_have_separate_ledgers(self):
+        from hashlib import sha256
+        import json
+        from scripts.v22_search_experiments import probe_for
+
+        action = {"id":6,"x":0,"y":2}
+        choice = dict(problem="p",command=[6,0,2],binding="b",trigger="failure")
+        probe = probe_for("before",choice)
+        q = probe["question"]
+        supply = lambda k: dict(question=k,action=action,ready=True)
+        winner = dict(action=action,question="a")
+        observed = dict(seeds=["a"],propagated=[],reopened=[],priority=[],eligible=["a"],choice=winner)
+        offers = [supply("a"),dict(supply(q),search_probe=probe)]
+        first = dict(service_index=1,candidates=[supply("a"),supply("left")],round=1,ready=["a","left"],
+                     served=["left"],choice=dict(action=action,question="left"))
+        arb = dict(service_index=2,candidates=offers,round=1,ready=["a"],served=["a"],choice=winner,
+                   ranking_ready=["a"],source_replay=dict(actual=observed))
+        plan = dict(status="proposal",choice=choice,seal="bound",question=q)
+        paid = dict(binding="b",offered=choice["command"],problem="p",status="proposal",trigger="failure",
+                    seal="bound",ranked=False,served=False)
+
+        def run(first=first,arb=arb,paid=paid,alter=False):
+            rows = []
+            for i,a in enumerate([first,arb],1):
+                data = dict(command_id=str(i),task_arbitration=a,action=action)
+                item = dict(step=i,command=str(i),event="e"+str(i),before="before",action=[6,0,2])
+                if i==2:
+                    item["search_experiment"] = paid
+                    data["search_experiment"] = plan
+                raw = json.dumps(data).encode()
+                item["decision"] = sha256(raw).hexdigest()
+                (target/(str(i)+".json")).write_bytes(raw + (b" " if alter else b""))
+                rows.append(item)
+            return reader.round_windows(rows,Path(tmp))
+
+        def vote(arb,offers,seeds,active,tag,**kwargs):
+            self.assertEqual(active, {"a"})
+            self.assertEqual(tag, "actual")
+            if q not in seeds:
+                return observed
+            self.assertTrue(kwargs["require_new_visit"])
+            return dict(observed,eligible=sorted(seeds),choice=dict(winner,question=q))
+
+        with TemporaryDirectory() as tmp, patch("scripts.v21_permutation_routes.replay",side_effect=vote):
+            target = Path(tmp)/"decisions"
+            target.mkdir()
+            report = run()
+            counts = report["counts"]
+            self.assertEqual((counts["new_round"],counts["deferred"],counts["coincident"]), (1,1,1))
+            self.assertEqual((counts["hypothetical_win"],counts.get("hypothetical_change",0)),(1,0))
+            self.assertEqual(counts.get("served",0),0)
+            self.assertEqual(report["windows"][0]["last"],2)
+            self.assertIsNone(report["trials"][0]["hypothetical"]["outcome"])
+            self.assertEqual((report["unique_questions"],report["unique_problems"]), (1,1))
+            self.assertEqual(report["trials"][0]["offered"], [6,0,2])
+            opened = dict(observed,seeds=sorted(["a",q]),eligible=sorted(["a",q]))
+            joined = dict(arb,ready=["a",q],served=["a",q],ranking_ready=opened["eligible"],
+                          source_replay=dict(actual=opened))
+            with patch("scripts.v21_permutation_routes.replay",return_value=opened) as votes:
+                actual = run(arb=joined,paid=dict(paid,ranked=True,served=True))
+                self.assertEqual(actual["counts"]["served"],1)
+                self.assertEqual(votes.call_count,1)
+                self.assertIsNone(actual["trials"][0]["hypothetical"])
+                waiting = run(arb=dict(joined,served=["a"]),paid=dict(paid,ranked=True))
+                self.assertEqual(waiting["counts"]["ranked_unserved"],1)
+            phase = dict(question="phase",source="relation",reason="test_phase_response",action=action)
+            extra = dict(arb,ready=["a","phase"],served=["a","phase"],phase_companion=phase)
+            self.assertEqual(run(arb=extra)["counts"]["phase_companion"],1)
+            for swap in [dict(first=dict(first,served=["a","left"])),dict(arb=dict(arb,round=2)),
+                         dict(arb=dict(extra,phase_companion=None)),dict(arb=dict(extra,served=["a"])),
+                         dict(arb=dict(extra,phase_companion=dict(phase,action={"id":1}))),
+                         dict(paid=dict(paid,served=True)),dict(alter=True),
+                         dict(arb=dict(arb,ranking_ready=["a",q])),
+                         dict(paid=dict(paid,offered=[6,2,0]))]:
+                with self.assertRaises(ValueError):
+                    run(**swap)
+            with patch("scripts.v21_permutation_routes.replay",side_effect=[observed,dict(observed,eligible=["a",q],choice=None)]):
+                unknown = run()
+                self.assertEqual(unknown["counts"]["hypothetical_unknown"],1)
+                self.assertIsNone(unknown["trials"][0]["hypothetical"]["changed"])
+
     def test_cluster_and_removing_a_game(self):
         self.assertIsNone(reader.interval({})["mean"])
         self.assertIsNone(reader.interval({"a":.5})["interval95"])

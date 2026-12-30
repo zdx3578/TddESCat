@@ -174,7 +174,7 @@ def receive(public, game):
     return rows,segment
 
 
-def growth_prefix(ledger, game, public):
+def growth_prefix(ledger, game, public, *, ballots=False):
     """只在已确认且已独立复算的连续前缀上结算。保留逐步输入供重查。"""
     observer = ledger.unified_search
     if not observer or observer.version != 2:
@@ -186,7 +186,7 @@ def growth_prefix(ledger, game, public):
                 and isinstance(row["unified_search"],dict) for row in ledger.rows),
             "incomplete search receipt")
     evidence = [{k:row[k] for k in (*fields,"search_experiment") if k in row} for row in ledger.rows]
-    result = v22_growth_report.analyze(evidence,game,public)
+    result = v22_growth_report.analyze(evidence,game,public,ballots=ballots)
     return dict(status="checked_prefix",result=result,evidence=evidence)
 
 
@@ -238,7 +238,7 @@ def settle(public, build, game, rows):
         for old, paid in zip(rows,ledger.rows,strict=True):
             require(all(old[k]==paid[k] for k in ("event","command","prefix","decision","before","progress"))
                     and old["action"]==list(paid["action"]), "different value occurrence")
-    return v22_value_continuity.analyze(ledger.rows,public), growth_prefix(ledger,game,public)
+    return v22_value_continuity.analyze(ledger.rows,public), growth_prefix(ledger,game,public,ballots=True)
 
 
 def inspect(public, build, game, issued):

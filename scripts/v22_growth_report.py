@@ -291,7 +291,123 @@ def valuation_summary(reports):
     return dict(states=states,counts=totals,first=first,after_unpriced=followup,longest_unrecovered=longest)
 
 
-def analyze(rows, game, public, earlier=0, *, prices=False):
+def admission_at(row, arb, plan, offers, active):
+    """Re-rank one sealed round, holding the other seed questions fixed. Never pay a simulated vote."""
+    from scripts.v21_permutation_routes import replay
+    from scripts.v22_operational import action, digest
+    from scripts.v22_search_experiments import probe_for
+
+    paid = row["search_experiment"]
+    choice = plan["choice"]
+    key = probe_for(row["before"],choice)
+    q = key["question"]
+    actual = arb["source_replay"]["actual"]
+    seeds = set(actual["seeds"])
+    ranked = q in actual["eligible"]
+    served = q in arb["served"]
+    same = choice["command"] == list(row["action"])
+    sources = [o for o in offers if "search_probe" in o]
+    require(plan["question"] == q and paid["seal"] == plan["seal"]
+            and paid["offered"] == choice["command"]
+            and all(paid[k]==choice[k] for k in ("binding","problem","trigger"))
+            and len(sources)==1 and sources[0]["question"]==q and sources[0]["search_probe"]==key
+            and list(action(sources[0]["action"]))==paid["offered"]
+            and paid["ranked"] is ranked and paid["served"] is served and (not served or ranked and same),
+            "unbound service round")
+    original = replay(arb,offers,seeds,active,"actual",observed=actual)
+    require(digest(original)==digest(actual) and actual["eligible"]==sorted(arb["ranking_ready"])
+            and actual["choice"]=={k:arb["choice"][k] for k in ("question","action")},
+            "unreproduced ranking")
+    hypothetical = None
+    counts = Counter(proposals=1,ranked=int(ranked),served=int(served),coincident=int(same and not served))
+    if not ranked:
+        require(active and q not in seeds and q not in active, "unexplained deferral outside an active round")
+        counts["deferred"] += 1
+        # Only a new legal visit could answer a changed permutation branch.
+        altered = replay(arb,offers,seeds | {q},active,"actual",require_new_visit=True)
+        require(q in altered["eligible"], "comparison did not admit the question")
+        alternative = altered["choice"]
+        changed = different = won = matching = None
+        if alternative is None:
+            counts["hypothetical_unknown"] += 1
+        else:
+            changed = alternative["action"] != original["choice"]["action"]
+            different = alternative["question"] != original["choice"]["question"]
+            won = alternative["question"] == q
+            matching = list(action(alternative["action"])) == choice["command"]
+            counts.update(hypothetical_change=int(changed),hypothetical_question=int(different),
+                          hypothetical_win=int(won),hypothetical_matching=int(matching))
+        hypothetical = dict(replay=digest(altered),choice=alternative,changed=changed,
+                            changed_question=different,won=won,matching=matching,outcome=None)
+    elif not served:
+        counts["ranked_unserved"] += 1
+    return counts, dict(step=row["step"],event=row["event"],command=row["command"],decision=row["decision"],
+                        problem=paid["problem"],trigger=paid["trigger"],question=q,binding=paid["binding"],
+                        offered=choice["command"],
+                        round=arb["round"],active=sorted(active),origin=digest(original),seed=q in seeds,
+                        propagated=q in actual["propagated"],priority=q in actual["priority"],
+                        reopened=q in actual["reopened"],ranked=ranked,served=served,same_command=same,
+                        winner=actual["choice"],hypothetical=hypothetical)
+
+
+def round_windows(rows, public):
+    """Follow outstanding questions across paid decisions, including steps without search trials."""
+    from scripts.v22_operational import action
+
+    pending, number = set(), 0
+    totals, directions, trials, periods = Counter(), {}, [], []
+    for offset in range(0,len(rows),5):
+        counts = Counter()
+        for i,row in enumerate(rows[offset:offset+5],offset+1):
+            raw,_ = read_public_file(public,"decisions/"+row["command"]+".json")
+            require(row["step"]==i and sha256(raw).hexdigest()==row["decision"], "changed round decision")
+            data = json.loads(raw)
+            arb = data.get("task_arbitration") or {}
+            plan = data.get("search_experiment") or {}
+            paid = row.get("search_experiment") or {}
+            require(data["command_id"]==row["command"] and list(action(data["action"]))==list(row["action"])
+                    and plan.get("status")==paid.get("status"), "different round dispatch")
+            counts["actions"] += 1
+            if "service_index" not in arb:
+                require(plan.get("status")!="proposal", "missing round for proposal")
+                counts["outside_round"] += 1
+                continue
+            offers = [o for o in arb["candidates"] if o["ready"]]
+            questions = {o["question"] for o in offers}
+            active = pending & questions
+            number += int(not active)
+            ready, served = set(arb["ready"]), set(arb["served"])
+            pending = ready - served
+            if phase := arb.get("phase_companion"):
+                require(phase["source"]=="relation" and phase["reason"]=="test_phase_response"
+                        and phase["action"]==data["action"] and phase["question"] in served
+                        and phase["question"] not in arb["ranking_ready"], "invalid phase companion")
+                questions.add(phase["question"])
+                counts["phase_companion"] += 1
+            require(arb["round"]==number and arb["choice"]["action"]==data["action"]
+                    and served<=ready<=questions,
+                    "different paid round or outstanding question")
+            counts["continued_round" if active else "new_round"] += 1
+            if plan.get("status")!="proposal":
+                require(not any("search_probe" in o for o in arb["candidates"]), "unreported search proposal")
+                counts["shadow" if plan.get("status")=="shadow" else "no_proposal"] += 1
+                continue
+            items, trial = admission_at(row,arb,plan,offers,active)
+            directions.setdefault(trial["trigger"],Counter()).update(items)
+            trials.append(trial)
+            counts.update(items)
+        periods.append(dict(first=offset+1,last=offset+counts["actions"],counts=dict(counts)))
+        totals.update(counts)
+    require(len(trials)==totals["proposals"]==totals["deferred"]+totals["ranked"]
+            and totals["ranked"]==totals["served"]+totals["ranked_unserved"],
+            "lost an admission stage")
+    return dict(scope="verified_rounds_conditional_on_other_seeds",trials=trials,counts=dict(totals),
+                directions={k:dict(v) for k,v in directions.items()},windows=periods,
+                unique_questions=len({t["question"] for t in trials}),
+                unique_problems=len({t["problem"] for t in trials}),control_gain=None)
+
+
+def analyze(rows, game, public, earlier=0, *, prices=False, ballots=False):
     account = evidence.Growth()
     periods = []
     for row in rows:
@@ -309,12 +425,16 @@ def analyze(rows, game, public, earlier=0, *, prices=False):
     require(all(accounting["counts"].get(k,0) == activity.get("all_"+v,0) for k,v in
                 (("proposals","proposed"),("bound","verified"),("ranked","ranked"),("served","served"))),
             "different proposal and arbiter denominators")
+    rounds = round_windows(rows,public) if ballots else None
+    if rounds is not None:
+        require(all(rounds["counts"].get(k,0)==accounting["counts"].get(k,0)
+                    for k in ("proposals","ranked","served")), "changed paid service denominator")
     costs = count_chains(rows)
     peers = {k:score(growth["counts"],k) for k in evidence.PEERS}
     primary = {k:score(growth["counts"],k,first=True) for k in evidence.PEERS}
     return dict(game=game,public=str(public),selected=len(rows),earlier=earlier,
                 charged=earlier+len(rows),windows=periods,growth=growth,search=costs,
-                experiments=activity,single=peers,first_port=primary,
+                experiments=activity,rounds=rounds,single=peers,first_port=primary,
                 demands=requests_for_review(rows,account.states.values()),recoveries=list(account.recoveries.values()),
                 by_issued_action=issued,served=accounting,
                 by_problem_direction=directional_chains(rows,account),
@@ -327,6 +447,12 @@ def pool(reports):
     games = {}
     issues = {key:{} for key in ("by_trigger","by_previous_trigger","by_issued_action")}
     paid, problem_directions = Counter(), Counter()
+    covered = [r["rounds"] for r in reports if r.get("rounds") is not None]
+    require(not covered or len(covered)==len(reports),"partial round comparison")
+    ballot_counts = Counter()
+    for group in covered:
+        ballot_counts.update(group["counts"])
+        ballot_counts.update(unique_questions=group["unique_questions"],unique_problems=group["unique_problems"])
     for r in reports:
         g = r["game"]
         require(g not in games,"repeated game in a comparison group")
@@ -352,7 +478,7 @@ def pool(reports):
         peer[track] = {name:dict(pooled=score(counts,name,first=track=="first_port"),
                     by_game=interval({g:report[track][name]["difference"] for g,report in games.items()}))
                        for name in evidence.PEERS}
-    return dict(games=games,counts=dict(counts),directions=dict(directions),recoveries=dict(recovered),
+    return dict(games=games,counts=dict(counts),rounds=dict(ballot_counts) if covered else None,directions=dict(directions),recoveries=dict(recovered),
                 service=dict(counts=dict(paid),**issues),problem_directions=dict(problem_directions),
                 valuation=valuation_summary(reports),
                 distribution=interval({g:game["growth"]["local_chains"] for g,game in games.items()}),
@@ -415,7 +541,7 @@ def group_case(path, seal, game):
             require(cap.digest(recorded.get(name))==cap.digest(raw.get(name)), "search history changed in "+name)
     del prior
     paid = sum(q["charged_actions"] for q in row["original"]["attempts"] if not q["selected"])
-    review = analyze(ledger.rows,game,public,paid,prices=True)
+    review = analyze(ledger.rows,game,public,paid,prices=True,ballots=True)
     verify_summary(review,receipt)
     verify_receipt_files(case,seal,receipt)
     require(file_digest(case/"status.json")==status, "case changed during recheck")
@@ -588,7 +714,7 @@ def diagnostic(public, out):
             and session["search_experiment_mode"] == session["unified_search_mode"], "not a live diagnostic")
     receipt = inspect(public, out/"rechecked", require_projections=True, require_native=True)
     _, rows = chain.read(out/"rechecked","steps.json")
-    review = analyze(rows,receipt["game"],public,prices=True)
+    review = analyze(rows,receipt["game"],public,prices=True,ballots=True)
     verify_summary(review,receipt)
     require(read_public_file(public,"learning/session.json")[0] == before, "changed session")
     return dict(stage="diagnostic",mode=session["unified_search_mode"],session=sha256(before).hexdigest(),
