@@ -60,8 +60,7 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     history=guard_input(history,action["id"])
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
         parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
-    role_condition = isnothing(guard_leaves_cache) ? role_boundary_condition(active.condition) :
-        ranking_guard_leaves!(guard_leaves_cache,active.condition.atoms).role
+    role_condition = binding_role(active.condition,guard_leaves_cache)
     if source isa GuardQueryFrame
         source.frame === before || error("Open prediction belongs to another before frame")
     end
@@ -1922,6 +1921,11 @@ end
 const RankingGuardLeaves=@NamedTuple{role::Union{Nothing,RoleBoundary},relations::Vector{MotionPredicate}}
 relation_leaf_cache()=IdDict{Vector{MotionPredicate},RankingGuardLeaves}()
 
+function binding_role(condition,cache)
+    isnothing(cache) && return role_boundary_condition(condition)
+    ranking_guard_leaves!(cache,condition.atoms).role
+end
+
 function ranking_guard_leaves!(cache,terms)
     get!(cache,terms) do
         relations=MotionPredicate[]
@@ -2332,10 +2336,12 @@ function relation_condition_view(knowledge,rec,history,obs)
     keys = IdDict{JointMechanism,String}()
     versions = IdDict{ActiveMechanism,String}()
     condition_key(rule) = get!(() -> relation_condition_key(rule),keys,rule)
-    version(model) = get!(() -> active_id(model),versions,model)
+    reader=relation_version_inputs()
+    version(model) = get!(() -> relation_version!(reader,model),versions,model)
     numeric_cache = RelationNumericInputs()
     components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
-    return (;models,history,reads,condition_key,version,numeric_cache,source=rec.before_ref,components,
+    return (;models,history,reads,condition_key,version,numeric_cache,guard_leaves_cache=relation_leaf_cache(),
+        source=rec.before_ref,components,
         transients=isnothing(knowledge.receipt) ?
         receipt_transient_colors(obs.frames) : knowledge.receipt.transients)
 end
