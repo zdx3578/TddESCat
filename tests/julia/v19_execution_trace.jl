@@ -139,4 +139,21 @@ end
     values_=only(values(trace.calls))
     @test values_["design_reports"]==2 && values_["invalid_design_reports"]==3
     @test all(k->values_[k]==2,t.DESIGN_WORK)
+
+    trace=t.ExecutionTrace("","worker",ReentrantLock(),"","",0,0,Dict(),Dict())
+    mass=Dict("mass_calls"=>2,"mass_blocks"=>1,"mass_values"=>4,"mass_padding"=>125)
+    batch=merge(sample,mass,Dict("circuit_calls"=>2,"evaluated_masses"=>4,"design_bindings"=>4))
+    reports=Any[mass,batch,merge(mass,Dict("mass_padding"=>124)),
+        merge(mass,Dict("mass_blocks"=>2)),merge(batch,Dict("circuit_calls"=>1)),
+        merge(batch,Dict("evaluated_masses"=>3)),merge(mass,Dict("foreign"=>0)),
+        merge(Dict{String,Any}(mass),Dict("mass_padding"=>false)),
+        merge(mass,Dict("mass_calls"=>typemax(Int)))]
+    for (id,report) in enumerate(reports)
+        t.bridge_work!(trace,"circuit","query_circuit","completed",id,fill(time_ns(),7),1,report)
+    end
+    values_=only(values(trace.calls))
+    @test values_["design_reports"]==1 && values_["mass_reports"]==2
+    @test values_["invalid_design_reports"]==length(reports)-2
+    @test all(k->values_[k]==2mass[k],t.MASS_WORK)
+    @test all(k->values_[k]==batch[k],t.DESIGN_WORK)
 end

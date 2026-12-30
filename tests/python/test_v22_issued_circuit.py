@@ -105,6 +105,19 @@ class IssuedCircuit(unittest.TestCase):
                 verify_work(expected, actual, 2)
         with self.assertRaises(ValueError):
             verify_work(expected, work, 1)
+        fields = dict(mass_calls=12, mass_blocks=12, mass_padding=12*127, mass_values=12)
+        charged = dict(expected, mass_reports=2, **fields)
+        measured = dict(work, **fields)
+        verify_work(charged, measured, 2)
+        for key in fields:
+            wrong = dict(measured)
+            wrong[key] -= 1
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                verify_work(charged, wrong, 2)
+        with self.assertRaises(ValueError):
+            verify_work(expected, measured, 2)
+        with self.assertRaises(ValueError):
+            verify_work(charged, work, 2)
 
     def test_only_the_next_record_pays_for_arbitration(self):
         a = dict(command="c000000017", before="e16", stage="arbitration", sequence=2, generation="source")
