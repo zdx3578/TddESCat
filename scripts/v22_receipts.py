@@ -437,6 +437,7 @@ class Receipts:
         if self.unified_search:
             row["unified_search"] = self.unified_search.verify(event, decision, check, prior,
                                                                 self.generated_reads.samples)
+            row["after_prefix"] = self.prefix
         elif self.unified_search is False:
             require(all("unified_search" not in entry for entry in (decision, check)), "unlicensed search")
         capability = self.finite.verify(event, decision, check, prior, data, boundary, self.generated_reads.predictions)
@@ -577,6 +578,13 @@ class Receipts:
                 windows[-1]["search_experiment"] = v22_search_experiments.summary(part)
         extra = {} if self.route_review.experiments is None else {
             "search_experiment": v22_search_experiments.totals(w["search_experiment"] for w in windows)}
+        if self.unified_search and self.unified_search.version == 2:
+            from scripts.v22_growth_evidence import summarize
+            periods, extra["growth"] = summarize(self.rows)
+            for window,period in zip(windows,periods,strict=True):
+                require((window["first"],window["last"]) == (period["first"],period["last"]),
+                        "shifted growth accounting")
+                window["growth"] = period
         return dict(game=audited["game"], peak=audited["peak"], actions=self.step, resets=len(self.reset),
                     **({"unified_search": count_chains(self.rows)} if self.unified_search else {}),
                     **extra,

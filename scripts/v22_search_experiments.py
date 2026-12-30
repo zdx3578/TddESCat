@@ -23,7 +23,7 @@ def representatives(samples, frame, commands):
     return list(groups.values())
 
 
-def discover(samples, frame, commands, history, mode, remaining, offer, *, projections=None, available=True):
+def discover(samples, frame, commands, history, mode, remaining, offer, *, projections=None, available=True, audit=None):
     """A forward interpreter. The learning process uses the reverse input index instead."""
     from scripts.v22_generated_routes import frozen_effects
 
@@ -89,6 +89,10 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
                     break
             if not ports:
                 counters["waiting"] += 1
+                if audit is not None:
+                    audit.append(dict(problem=problem, trigger="failure" if conflict else "prerequisite",
+                                      command_class=button, prior=prior, site=k, members=len(sites), conflict=conflict,
+                                      options=0, masked=0, aliases=0, status="missing_input"))
                 if conflict:
                     counters["failures"] += 1
                     if waiting is None:
@@ -103,6 +107,7 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
             if accepted:
                 ports.remove(old["port"])
                 ports.insert(0, old["port"])
+            query = None
             for c in options:
                 readings = {}
                 for p in ports:
@@ -112,13 +117,24 @@ def discover(samples, frame, commands, history, mode, remaining, offer, *, proje
                     continue
                 trigger = "failure" if conflict else "opportunity"
                 counters["failures" if conflict else "opportunities"] += 1
+                if audit is not None:
+                    if query is None:
+                        query = dict(problem=problem, trigger=trigger, command_class=button, prior=prior, site=k,
+                                     members=len(sites), conflict=conflict, options=0, masked=0, aliases=0,
+                                     status="matched")
+                        audit.append(query)
+                    query["options"] += 1
                 if mode in ("no_discovery", "no_"+trigger):
                     counters["masked"] += 1
+                    if query:
+                        query["masked"] += 1
                     continue
                 if (offer and offer["kind"] == "experiment" and offer["command"] == list(c)
                         and offer["effect"]["phase"] == 0 and offer["effect"]["members"] == points(width, sites)
                         and set(readings).issubset(offer["trial"]["answers"])):
                     counters["aliases"] += 1
+                    if query:
+                        query["aliases"] += 1
                     continue
                 rank = (bool(old), bool(conflict), len(sites), len(readings))
                 if best is not None and rank <= best:
@@ -268,8 +284,17 @@ class ExperimentReview:
         remaining = decision["step_review"]["route"]["remaining"]
         require(remaining == arb.get("remaining_actions", remaining), "changed experiment budget")
         route = decision["generated_route"]
+        candidates = []
         explored = discover(samples, frame, commands, self.history, self.mode, remaining, route["offer"],
-                            projections=projections, available=route["rebind"] != {"status": "withdrawn"})
+                            projections=projections, available=route["rebind"] != {"status": "withdrawn"},
+                            audit=candidates)
+        counts = explored["counts"]
+        require(len({q["problem"] for q in candidates}) == len(candidates)
+                and sum(q["status"] == "missing_input" for q in candidates) == counts["waiting"]
+                and all(sum(q[k] for q in candidates) == counts[k] for k in ("aliases", "masked"))
+                and all(sum(max(q["options"], 1) for q in candidates if q["trigger"] == t) == counts[name]
+                        for t, name in (("failure", "failures"), ("opportunity", "opportunities"))),
+                "unobserved or duplicated candidate relation")
         choice = explored["choice"]
         anchor = samples[0].before if samples else before
         reads = [anchor] + [s.event for s in samples]
@@ -280,6 +305,9 @@ class ExperimentReview:
         order = admission(arb, plan, selected)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
+        # Freeze the peers before looking at the response. Exact commands include both click axes.
+        peer = next((s for s in reversed(samples) if choice and list(s.command) == choice["command"]), None)
+        latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
         # The response enters only after the complete contract has been reproduced.
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups)
@@ -290,8 +318,19 @@ class ExperimentReview:
             self.history[choice["problem"]] = dict(event=received, binding=choice["binding"], port=result["retained"],
                                                     status="retained" if result["retained"] is not None else "restricted",
                                                     retired=result["withdrawn"])
+        reference = None
+        if choice:
+            actual = result["actual"]
+            reference = dict(original=result["reference"],
+                             unchanged=sum(v != choice["prior"] for v in actual) if actual else None,
+                             latest=(sum(a != b for a,b in zip(actual, latest, strict=True))
+                                     if actual and latest is not None else None),
+                             latest_event=None if peer is None else peer.event)
         return dict(event=received, before=before, mode=self.mode, status=plan["status"], seal=order["seal"],
-                    **({k: choice[k] for k in ("sites", "values", "prior", "reference")} if choice else {}),
+                    candidates=candidates, missing=plan["unresolved"], confirmation=self.groups[received],
+                    origins=origins, errors=result["errors"], actual=result["actual"], peers=reference,
+                    **({k: choice[k] for k in ("sites", "values", "prior", "reference", "conflict", "ports",
+                                               "sources", "fallback", "verification")} if choice else {}),
                     counts=plan["counts"], trigger=choice and choice["trigger"], path=choice and choice["path"],
                     problem=choice and choice["problem"], binding=choice and choice["binding"],
                     previous=choice and choice["previous"], implementations=0 if not choice else len(choice["ports"]),

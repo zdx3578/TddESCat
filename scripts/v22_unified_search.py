@@ -323,6 +323,18 @@ class Observer:
             chain = dict(origin=birth["event"], cause=birth["occurrence"], trigger=birth["trigger"],
                          receiver=sample.event, binding=previous["id"], valid_sibling=sibling,
                          prior_valid=counter, used=applied, conditional_gain=effective, saved_coordinates=saved)
+        conditions = {q["problem"]:q for q in issue.get("requests", [])}
+        settled = {r["problem"]:r for r in evidence}
+        requests = [dict(conditions[key], resolution=settled.get(key)) for key in conditions]
+        paths = Counter()
+        for word in sample.words.values():
+            paths["returned" if word[0][1] == word[-1][2] else "different"] += 1
+            paths["multiple"] += int(len(word) > 1)
+            paths["edits"] += len(word)
+        paths["untouched"] = len(old)-len(sample.words)
         return dict(status="checked", occurrence=root["occurrence"], problem=origin["problem"],
-                    witness=conflict, trigger=trigger, chain=chain, counts=dict(counts),
+                    witness=conflict, trigger=trigger, chain=chain, counts=dict(counts), paths=dict(paths),
+                    sign=issue["seal"], tested=tested, published=plans, revoked=revoked, alternatives=alternatives,
+                    prior_method=issue.get("method"), queries=requests, result=result["status"], reason=result["reason"],
+                    source=issue["anchor"], catalog=issue["catalog"],
                     **({"method": expected["method"]} if self.version == 2 else {}))

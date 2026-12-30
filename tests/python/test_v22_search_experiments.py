@@ -72,6 +72,10 @@ class SearchExperiments(TestCase):
 
         row = verify()
         self.assertEqual(row["result"], "refuted")
+        self.assertEqual(["origin"],row["origins"])
+        self.assertEqual((row["confirmation"], row["actual"], row["errors"][0]),("e3",[2],1))
+        self.assertEqual(row["peers"],dict(unchanged=1,original=0,latest=0,latest_event="e1"))
+        self.assertIn(row["problem"],[q["problem"] for q in row["candidates"]])
         counts = summary([{"search_experiment": row}])
         self.assertEqual(totals([counts, counts])["all_net_member_hits"], -2)
         with self.assertRaises(ValueError):
