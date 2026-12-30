@@ -19,9 +19,10 @@ from tddesc_tools.run import julia_command,julia_environment,runtime_paths
 
 
 @contextmanager
-def worker(folder):
+def worker(folder, *, driver="v22_fibre_live.jl"):
+    require(driver in ("v22_fibre_live.jl", "v22_fibre_reproof.jl"), "wrong native experiment")
     runtime = runtime_paths(ROOT)
-    command = julia_command(ROOT,runtime,"-O0",str(Path(__file__).with_name("v22_fibre_live.jl")))
+    command = julia_command(ROOT,runtime,"-O0",str(Path(__file__).with_name(driver)))
     (folder/"command.json").write_text(encode(command)+"\n")
     counts = Counter()
     with (folder/"native.log").open("xb") as log, subprocess.Popen(
