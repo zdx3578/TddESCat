@@ -2,7 +2,8 @@
 # Restrict the public order to its nonempty fibres, then ask whether one
 # translation commutes with BOTH endpoints and the order differences.
 # No command, colour, displacement, period or target is specified here.
-arrival_gap(f)=f.status in ("missing","conflict","ambiguous","conditional_ambiguity")
+arrival_gap(f)=arrival_gap(f.status)
+arrival_gap(state::AbstractString)=state in ("missing","conflict","ambiguous","conditional_ambiguity")
 function relative_shape(points,width)
     origin=D.point(width,first(points))
     [D.point(width,k).-origin for k in points]

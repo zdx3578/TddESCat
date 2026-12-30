@@ -498,7 +498,7 @@ function reading_tape(button=arm)
     (;d,book,roots=Dict("e$i"=>"e$i" for i in 1:18),k=T.OnlineKnowledge())
 end
 
-function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full)
+function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full,forecast=nothing)
     (;d,k,book,roots)=x
     obs=publicview(d.frame,last(d.samples).command)
     forecasts=D.forecasts(d,obs,d.before,[c])
@@ -509,15 +509,16 @@ function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full)
         program=false,conditional=false,continuing_contact=false,object_probes=false,
         open_questions=plan.offers,compatible_service_votes=true,source_routes=true)
     contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action),d.before,(),nothing)
-    order=X.freeze(plan,ar,contracts;readers=capture[])
+    order=X.freeze(plan,ar,contracts;readers=capture[],forecast)
     @test order.selected==c && !order.authority && !hasproperty(order,:readers)
     if !isnothing(blocked)
         alt=merge(capture[],(;offer=(;effect=(;members=blocked))))
         isolated=X.freeze(plan,ar,contracts;readers=alt)
         @test !hasproperty(isolated,:predictions)
     end
-    if mode==:full
+    if mode==T.search_mode()
         record=Dict{String,Any}("search_experiment"=>order,"generated_route"=>route)
+        isnothing(forecast) || (record["adjacent_effect"]=(;forecast))
         ticket=(;decision_record=record,dispatch_scope=(;remaining,),
             decision=(;ranked=[(;action=G.action(c))]),arbitration=(;ar.served,ar.ranking_ready,contracts))
         @test X.authorize(k,book,d,roots,restore(ticket),obs,d.before,G.action(c))
@@ -541,8 +542,8 @@ function extra_issue(x,c;blocked=nothing,remaining=8,mode=:full)
     order
 end
 
-function extra_paid!(x,c,frame;withdraw=false)
-    order=extra_issue(x,c)
+function extra_paid!(x,c,frame;withdraw=false,mode=:full,forecast=nothing)
+    order=extra_issue(x,c;mode,forecast)
     (;d,roots,k,book)=x
     entry=(;event=Dict("event_id"=>d.before),observation=publicview(d.frame,last(d.samples).command))
     after=publicview(frame,c)
@@ -729,7 +730,7 @@ function timed_disagreement()
         @test all(m->only(m.contrast).slot==1,prior.masks)
         @test any(m->only(m.contrast).retained===false && only(m.admitted),prior.masks)
         @test !only(extra_issue(y,arm;mode=:no_failure).placements.rows).use
-        @test !hasproperty(extra_issue(y,arm;mode=:no_opportunity),:placements)
+        @test isempty(extra_issue(y,arm;mode=:no_opportunity).placements.rows)
         incomplete=X.position_solve(y.d,arm,1:5,Ref(65536);
             ordered=true,origins=["a","b","c",nothing,"e"])
         @test !hasproperty(only(incomplete.fits).context,:timing)
@@ -766,9 +767,9 @@ function successor_consumers()
         @test solve(1:4;origins=["a","b","c",nothing]).continuation.state=="unassigned"
         @test solve(1:4).targets==[3,10]
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
-        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        @test only(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[3,10]
         first=extra_issue(x,arm).placements
-        @test first.version==7
+        @test first.version==8
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2
@@ -840,6 +841,7 @@ function conditional_placements()
         @test any(o->o.prior==0 && o.status=="excluded",extra_issue(x,arm).placements.obstacles)
         extra_paid!(x,other,frame(4,7))
         @test !any(p->p.prior==0,extra_issue(x,arm;mode=:no_failure).placements.rows)
+        @test any(p->p.prior==0,extra_issue(x,arm;mode=:no_opportunity).placements.rows)
         again=extra_paid!(x,arm,frame(5,8))
         q,nextlaw,s=issued(again)
         @test s.status=="supported" && q.path=="trial" && !q.use && q.problem!=p.problem
@@ -879,7 +881,7 @@ function placement_consumers()
         function placement(order)
             only(p for p in order.placements.rows if p.prior==0)
         end
-        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        @test isempty(extra_issue(x,arm;mode=:no_opportunity).placements.rows)
         @test !hasproperty(extra_issue(x,arm;mode=:no_discovery),:placements)
         @test !hasproperty(extra_issue(x,arm;remaining=1),:placements)
         @test !hasproperty(extra_issue(x,other),:placements)
@@ -1032,7 +1034,7 @@ function contact_consumers()
         @test target(raw.fits).status=="conflict"
         @test isnothing(X.position_solve(x.d,arm,rows,Ref(2);ordered=true))
         @test !any(p->p.prior==0 && p.value==2,extra_issue(x,arm;mode=:no_failure).placements.rows)
-        @test !hasproperty(extra_issue(x,arm;mode=:no_opportunity),:placements)
+        @test target(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[6]
         trial=extra_paid!(x,arm,scene(5))
         issued=trial.order.placements
         p,law,r=claim(trial)
@@ -1076,7 +1078,10 @@ function contact_consumers()
     end
 end
 
+include("v22_placement_drives.jl")
+
 function finite_consumers()
+    placement_drives()
     contact_consumers()
     placement_consumers()
     conditional_placements()

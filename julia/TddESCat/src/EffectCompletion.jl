@@ -4,6 +4,7 @@
 function qualified_effects(order,paid)
     s=get(order,:placements,nothing)
     (isnothing(s) || !s.complete || s.control || s.state!="checked") && return String[]
+    ExperimentSearch.placement_permitted(order.mode,s) || return String[]
     length(s.rows)==length(paid.placements) || error("Incomplete placement settlement")
     refs=String[]
     for (p,r) in zip(s.rows,paid.placements)
@@ -34,8 +35,9 @@ end
 
 function effect_candidate(order)
     s=get(order,:placements,nothing)
-    !order.authority && order.mode ∉ ("shadow","no_discovery","no_opportunity","no_retention") &&
+    !order.authority && order.mode ∉ ("shadow","no_discovery","no_retention") &&
         !isnothing(s) && !s.control && s.complete && s.state=="checked" &&
+        ExperimentSearch.placement_permitted(order.mode,s) &&
         !isnothing(s.consumer) && s.consumer.state=="changed"
 end
 

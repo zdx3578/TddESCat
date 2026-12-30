@@ -3,6 +3,7 @@ from collections import defaultdict
 from functools import lru_cache
 
 from scripts.v22_operational import digest, require
+from scripts.v22_experiment_placements import placement_permitted
 from scripts.v22_placement_contexts import forecast_edits
 from scripts.v22_step_readings import endpoint
 
@@ -48,7 +49,8 @@ def remember(grants, order, receipt):
         return
     issue = order.get("placements")
     if (not issue or not issue["complete"] or issue["control"] or issue["state"] != "checked"
-            or not order["frontier"]["eligible"] or order["mode"] in ("no_retention", "shadow", "no_discovery")):
+            or not order["frontier"]["eligible"] or order["mode"] in ("no_retention", "shadow", "no_discovery")
+            or not placement_permitted(order["mode"], issue)):
         return
     for p, r in zip(issue["rows"], receipt["placements"], strict=True):
         if (p["path"] in ("trial", "reproof") and r["status"] == "supported" and r["equal"] is True
@@ -66,8 +68,9 @@ def complete(task, order, forecast, frame, grants):
                         writes=[], holds=[], proofs=[], conflicts=[]):
         return task
     issue = order.get("placements")
-    if (order["authority"] or order["mode"] in ("shadow", "no_retention", "no_discovery", "no_opportunity")
+    if (order["authority"] or order["mode"] in ("shadow", "no_retention", "no_discovery")
             or not issue or issue["state"] != "checked" or not issue["complete"] or issue["control"]
+            or not placement_permitted(order["mode"], issue)
             or (issue.get("consumer") or {}).get("state") != "changed"):
         return task
     command, scope = order["selected"], task["scope"]

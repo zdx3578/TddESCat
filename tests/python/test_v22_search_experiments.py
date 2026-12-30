@@ -6,6 +6,212 @@ from scripts.v22_generated_reads import original
 from scripts.v22_search_experiments import discover
 
 
+class PlacementDrives(TestCase):
+    arm, other = (2, -1, -1), (1, -1, -1)
+
+    def setUp(self):
+        self.samples = []
+        self.groups = {}
+        self.forecast = dict(command=list(self.arm), edits=[], expects_empty=True)
+
+    def step(self, frame, command=None):
+        if command:
+            i = len(self.samples)
+            event = f"e{i+1}"
+            self.samples.append(original(dict(before_ref=f"e{i}", event_id=event), command,
+                                         self.frame.ravel(), [frame.ravel()]))
+            self.groups[event] = event
+        self.frame = frame
+
+    def issue(self, mode, *, version=8, history=None, corrupt=False):
+        from scripts import v22_experiment_readers as ext, v22_experiment_placements as model
+        from scripts.v22_operational import digest
+        pool = ext.Readers(self.samples, self.arm, {}, self.groups, None, mode)
+        args = (pool, history or {}, self.frame, dict(choice=None, status="waiting"),
+                None, None, self.forecast)
+        issue = model.discover(*args, version=version)
+        if issue is None:
+            return None
+        sealed = dict(version=version, control=False, cost=dict(elapsed_ns=1, allocated=1, compile_ns=0), **issue)
+        if corrupt:
+            parent = next(o for o in sealed["obstacles"] if o.get("slot") == 1)
+            parent["trigger"] = "failure" if parent["trigger"] != "failure" else "opportunity"
+        verified = model.commitment(*args, sealed, version=version)
+        reads = ["e0"]+[s.event for s in self.samples]
+        step = dict(mode=mode, placements=verified, reads=reads, before=reads[-1], selected=list(self.arm),
+                    frontier=dict(eligible=[1]), authority=False)
+        return dict(step, seal=digest(step))
+
+    def test_masking_a_driver_must_not_manufacture_a_unique_answer(self):
+        # Two different candidates reach the fifth port.
+        self.step(np.uint8([[1, 0, 0, 0, 0, 0, 0]]))
+        for row, cmd in zip(("0100002", "0010002", "0001022", "0001022"),
+                            (self.arm, self.arm, self.arm, self.other)):
+            self.step(np.uint8([list(map(int, row))]), cmd)
+        for v in range(1, 8):
+            self.assertIsNone(self.issue("no_opportunity", version=v))
+        self.assertEqual(self.issue("no_failure", version=7)["placements"]["rows"][0]["sites"], [5])
+        self.assertIsNone(self.issue("no_discovery"))
+        for mode in ("full", "no_failure", "no_opportunity", "no_retention", "shadow"):
+            item = self.issue(mode)["placements"]
+            self.assertEqual(item["rows"], [])
+            self.assertEqual({x["trigger"] for x in item["obstacles"] if "trigger" in x},
+                             {"failure", "opportunity"})
+            self.assertTrue(item["complete"])
+            self.assertGreater(item["spent"], 0)
+
+    def test_two_contacts_have_different_parents_and_disjoint_members(self):
+        from copy import deepcopy
+        from scripts import v22_experiment_placements as model, v22_placement_evidence as audit
+
+        def scene(n, distractor=True):
+            frame = np.zeros((2, 9), dtype=np.uint8)
+            frame[0, n-1:n+1] = [7, 2]
+            frame[1, 3] = 2
+            frame[0, n+3:n+5] = [5, 4]
+            if distractor:
+                frame[1, 5] = 4
+            return frame
+
+        self.step(scene(1, False))
+        self.step(scene(1), self.other)
+        self.step(scene(2), self.arm)
+        self.step(scene(3), self.arm)
+        with self.assertRaises(ValueError):
+            self.issue("full", corrupt=True)
+        tickets = {mode: self.issue(mode) for mode in
+                   ("full", "no_failure", "no_opportunity", "no_retention", "shadow")}
+        full = tickets["full"]["placements"]
+        frozen = self.issue("full", version=7)["placements"]
+        self.assertEqual({k: v for k, v in full.items() if k not in ("version", "obstacles")},
+                         {k: v for k, v in frozen.items() if k not in ("version", "obstacles")})
+        self.assertIsNone(self.issue("no_discovery"))
+        before = self.frame
+        received = scene(4)
+        received[1, 4] = 2
+        self.step(received, self.arm)
+        for mode, ticket in tickets.items():
+            issue = ticket["placements"]
+            rows = issue["rows"]
+            expected = ({7} if mode == "no_opportunity" else {4, 5, 8, 14} if mode == "no_failure"
+                        else {4, 5, 7, 8, 14})
+            self.assertCountEqual([k for r in rows for k in r["sites"]], expected)
+            payments = model.measure(ticket, "e4", "continuous", before.ravel(), received.ravel(), self.groups)
+            grid = audit.grid(issue, self.forecast, before, dict(frame=[received]), "continuous")
+            body = dict(issue=issue, reads=ticket["reads"], payments=payments, grid=grid)
+            record = dict(before="e3", event="e4", selected=list(self.arm), mode=mode, confirmation="e4",
+                          placements=body, boundary="continuous")
+            counts = audit.counts(record)
+            self.assertEqual(counts["placement_failure_rows"], int(7 in expected))
+            self.assertEqual(counts["placement_opportunity_rows"], len(expected-{7}))
+            if mode != "shadow":
+                self.assertEqual(counts["placement_failure_trial_supported"], int(7 in expected))
+                self.assertEqual(counts["placement_opportunity_trial_refuted"], int(5 in expected))
+            history = {}
+            model.retain(history, ticket, payments, "e4")
+            self.assertEqual(len(history), 0 if mode in ("shadow", "no_retention") else len(rows))
+            for p, payment in zip(rows, payments, strict=True):
+                self.assertEqual(payment["equal"], p["sites"] != [5])
+            if mode == "full":
+                for field, value in (("masked", True), ("slot", 2), ("trigger", "unearned")):
+                    altered = deepcopy(record)
+                    altered["placements"]["issue"]["obstacles"][0][field] = value
+                    with self.assertRaises(ValueError):
+                        audit.counts(altered)
+
+    def test_successor_keeps_verified_licence_when_opportunities_are_masked(self):
+        from scripts import v22_experiment_placements as model, v22_effect_completion as use
+
+        def pattern(n):
+            return np.uint8([[7 if i < n else 4 for i in range(5)]])
+
+        self.step(pattern(0))
+        for n, cmd in ((1, self.arm), (1, self.arm), (2, self.arm), (2, self.other)):
+            self.step(pattern(n), cmd)
+        mode = "no_opportunity"
+        self.assertFalse(self.issue("no_failure")["placements"]["rows"])
+        t = self.issue(mode)
+        p, = t["placements"]["rows"]
+        self.assertEqual(p["sites"], [3])
+        self.assertEqual(t["placements"]["obstacles"][0]["trigger"], "failure")
+        self.step(pattern(3), self.arm)
+        paid = model.measure(t, "e5", "continuous", pattern(2).ravel(), self.frame.ravel(), self.groups)
+        grants, history = {}, {}
+        use.remember(grants, t, dict(event="e5", placements=paid, boundary="continuous"))
+        model.retain(history, t, paid, "e5")
+        self.step(pattern(3), self.other)
+        current = self.issue(mode, history=history)
+        reused, = current["placements"]["rows"]
+        self.assertTrue(reused["use"])
+        self.assertEqual(reused["ancestor"], p["binding"])
+        rel = dict(phase=dict(kind="final", index=None), closed=True, full=False,
+                   writes=[], holds=[], proofs=[], conflicts=[])
+        scope = dict(before="e6", command=list(self.arm), extent=list(self.frame.shape))
+        task = use.sealed(dict(scope=scope, end_count=None, relations=[rel], trace=dict(reason="observational")))
+        completed = use.complete(task, current, self.forecast, self.frame, grants)
+        self.assertEqual(completed["relations"][0]["writes"], [[3, 0, 4, 7]])
+        self.assertEqual(use.complete(task, current, self.forecast, self.frame, {}), task)
+        self.assertEqual(use.complete(task, dict(current, mode="no_failure"), self.forecast, self.frame, grants), task)
+        self.assertEqual(use.complete(task, dict(current, placements=dict(current["placements"], version=7)),
+                                      self.forecast, self.frame, grants), task)
+        self.step(pattern(4), self.arm)
+        result = model.measure(current, "e7", "continuous", pattern(3).ravel(), self.frame.ravel(), self.groups)
+        payout = use.payment(completed, current, dict(placements=result, boundary="continuous"))
+        self.assertEqual((payout["status"], payout["delta"]["final"], payout["delta"]["cold"]),
+                         ("supported", 1, 0))
+
+    def test_working_timing_and_real_repair_belong_to_separate_drivers(self):
+        from scripts import v22_experiment_placements as model
+
+        def image(n):
+            return np.uint8([[7 if j < n else 4 for j in range(5)]])
+
+        self.step(image(0))
+        for n, cmd in ((1, self.other), (1, self.other), (2, self.arm), (2, self.other), (3, self.arm)):
+            self.step(image(n), cmd)
+        open_test = self.issue("no_failure")
+        law, = open_test["placements"]["programs"]
+        self.assertIn("timing", law["context"])
+        self.assertEqual(model.placement_trigger(law), "opportunity")
+        self.assertFalse(self.issue("no_opportunity")["placements"]["rows"])
+
+        def frame(i, j):
+            return np.uint8([[2 if k in (i, j) else 0 if k < 7 else 3 for k in range(1, 13)]])
+
+        self.samples.clear()
+        self.groups.clear()
+        self.step(frame(1, 7))
+        for i, j, cmd in ((2, 8, self.arm), (2, 10, self.other), (3, 11, self.arm),
+                          (3, 7, self.other), (4, 8, self.arm), (4, 0, self.other)):
+            self.step(frame(i, j), cmd)
+        self.assertTrue(any(p["context"]["state"] == "distinguish"
+                            for p in self.issue("no_failure")["placements"]["programs"]))
+        self.step(frame(4, 0), self.arm)
+        self.step(frame(4, 7), self.other)
+        corrected = self.issue("no_opportunity")["placements"]
+        law, = (p for p in corrected["programs"] if p["prior"] == 0)
+        self.assertEqual((model.placement_trigger(law), law["context"]["misses"]), ("failure", [7]))
+        self.assertFalse(any(p["prior"] == 0 for p in self.issue("no_failure")["placements"]["rows"]))
+
+    def test_only_complete_source_switches_the_frozen_contract(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts.v22_step_contract import placement_supplied
+        tree = Path(__file__).resolve().parents[2]
+
+        def snapshot(remove, paths):
+            return {k: (tree/k).read_bytes().replace(remove.encode(), b"removed") for k in paths}
+
+        with patch("scripts.v22_capabilities.snapshot", side_effect=snapshot):
+            self.assertEqual(placement_supplied("complete_drivers"), 8)
+            for marker in ("version=8,control=false", "ExperimentSearch.placement_permitted(",
+                           "def placement_trigger(", "def placement_drives(", "masked=masked_trigger(",
+                           "repair=version >= 8 or pool.mode", "def overpredicts(",
+                           'placement_permitted(order["mode"], issue)'):
+                with self.subTest(marker=marker), self.assertRaises(ValueError):
+                    placement_supplied(marker)
+
+
 class SearchExperiments(TestCase):
     def test_mask_projection_all_colours_and_unchanged_sites(self):
         from itertools import product
@@ -136,6 +342,12 @@ class SearchExperiments(TestCase):
         self.assertEqual(p["sites"], [6])
         self.assertEqual([m["answers"][0] for m in sealed["masks"]], [2, None, None])
         self.assertEqual(sealed["masks"][0]["contacts"], [dict(slot=p["slot"], retained=False, alternative=True)])
+        restricted = issue(8, mode="no_opportunity")["placements"]
+        self.assertEqual(restricted["rows"][0]["sites"], [6])
+        # Deleting the interfering input restores a direct alternative,
+        # although that alternative cannot request a trial on this arm.
+        self.assertEqual(restricted["masks"][0]["contacts"], [dict(slot=1, retained=False, alternative=True)])
+        self.assertEqual([m["answers"][0] for m in restricted["masks"]], [2, None, None])
         agreed = issue(same=True)["placements"]
         self.assertEqual(agreed["obstacles"][0]["deferred"], dict(reason="same_endpoint", sites=[6]))
         self.assertFalse(any(r["prior"] == 0 for r in agreed["rows"]))

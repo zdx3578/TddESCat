@@ -94,14 +94,47 @@ function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_
     (;path,previous=application_stamp(old),ancestor,execution,use,revision)
 end
 
+# The cause belongs to a particular equation, before it has a trial or
+# any outcome. A competing time test is an extension of a working map.
+# The same contact construction can instead start from a failed equation.
+function placement_trigger(f)
+    c=f.context
+    if c.state=="contact"
+        extension=!isempty(c.covered)
+        if hasproperty(f,:contact)
+            f.contact.state=="defined" &&
+                (extension ? f.contact.parent=="defined" : arrival_gap(f.contact.parent)) ||
+                error("Detached contact parent")
+        end
+        return extension ? "opportunity" : "failure"
+    elseif c.state=="successor"
+        arrival_gap(c.parent) || error("Missing predecessor failure")
+        return "failure"
+    elseif c.state=="repaired"
+        isempty(c.misses) && error("Repair without a counterexample")
+        return "failure"
+    end
+    c.state in ("consistent","distinguish") && isempty(c.misses) ||
+        error("Unknown placement parent")
+    "opportunity"
+end
+
+function placement_permitted(mode,s)
+    mode=="no_discovery" && return false
+    get(s,:version,0)<8 && return mode!="no_opportunity"
+    all(p->!masked_trigger(Symbol(mode),placement_trigger(p)),s.programs)
+end
+
 function placement_search(plan,c,pool,predictions,recursive,forecast)
     (;d,groups)=pool
     d.before==plan.before && D.source_ids(d)==plan.reads && d.anchor==pool.book.anchor ||
         error("Detached placement request")
     origins=[T.confirmation_group(groups,s.event) for s in d.samples]
     budget=Ref(COMMAND_BUDGET)
-    repair=plan.mode!="no_failure"
-    status=position_solve(d,c,eachindex(d.samples),budget;repair,ordered=true,origins)
+    # Suppressing a question must never suppress a competing answer.
+    # Reconstruct the same candidate set in every discovery arm, including
+    # every deletion world. Gate only its service on the chosen command.
+    status=position_solve(d,c,eachindex(d.samples),budget;ordered=true,origins)
     empty(state)=(;state,origins,spent=COMMAND_BUDGET-max(budget[],0),obstacles=NamedTuple[],
         rows=NamedTuple[],programs=NamedTuple[],masks=NamedTuple[],mask_cost=0,complete=false,consumer=nothing)
     isnothing(status) && return empty("incomplete")
@@ -134,6 +167,10 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         (;prior,value,offset,targets)=f
         push!(obstacles,(;Base.structdiff(f,(;targets=nothing))...,size=length(targets)))
         f.status=="defined" || continue
+        trigger=placement_trigger(f)
+        masked=masked_trigger(Symbol(plan.mode),trigger)
+        obstacles[end]=merge(obstacles[end],(;trigger,masked))
+        masked && continue
         # Freeze the pullback of the new image with each prior role.
         # A previously unseen site belongs to the empty-history fibre.
         parts=Dict{Int,Vector{Int}}()
@@ -170,6 +207,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         digest=T.semantic_hash((plan.before,c,origins,definition))
         push!(programs,(;definition...,digest))
         slot=length(programs)
+        obstacles[end]=merge(obstacles[end],(;slot))
         for block in sort!(collect(keys(parts)))
             sites=parts[block]
             firstsite=first(sites)
@@ -186,14 +224,14 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         end
     end
     contrast=isempty(rows) ? (;masks=NamedTuple[],spent=0,complete=true) :
-        placement_masks(d,c,origins,rows;repair,ordered=true,basis=graph,programs)
+        placement_masks(d,c,origins,rows;ordered=true,basis=graph,programs)
     (;state="checked",origins,spent=COMMAND_BUDGET-budget[],obstacles,rows,programs,contrast.masks,
         mask_cost=contrast.spent,contrast.complete,consumer=placement_forecast(plan.before,c,signed,rows))
 end
 
 function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=nothing)
     (isnothing(pool) || c ∉ plan.proposal_inventory || !haskey(pool.tables,c) ||
-        plan.protection.remaining<=1 || plan.mode in ("no_opportunity","no_discovery") ||
+        plan.protection.remaining<=1 || plan.mode=="no_discovery" ||
         plan.status=="withdrawn" || !any(s->s.command==c && !isempty(s.writes),pool.d.samples)) && return nothing
     k=pool.knowledge
     snap=(;pool.snapshot...,generation=k.dependencies.generation)
@@ -203,13 +241,14 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=7,control=false,charge.value...,cost)
+    (;version=8,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===7 && s.control===false && event ∉ order.reads ||
+    origins==s.origins && s.version===8 && s.control===false && event ∉ order.reads &&
+        placement_permitted(order.mode,s) ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)
     continuous=boundary=="continuous"

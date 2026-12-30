@@ -79,9 +79,42 @@ def blocked(pool, prefix, plan, predictions, recursive):
     return seen
 
 
+def placement_trigger(fit):
+    """Classify the pre-observation equation, independently of its later success."""
+    ctx = fit["context"]
+    state = ctx["state"]
+    gaps = ("missing", "conflict", "ambiguous", "conditional_ambiguity")
+    if state == "contact":
+        # Only an extension of a live equation must leave previously
+        # claimed ports in place. Its parent can be checked on the trace.
+        extended = bool(ctx["covered"])
+        if "contact" in fit:
+            trace = fit["contact"]
+            require(trace["state"] == "defined" and
+                    (trace["parent"] == "defined" if extended else trace["parent"] in gaps),
+                    "unbound equivalent contact parent")
+        return "opportunity" if extended else "failure"
+    if state == "successor":
+        require(ctx["parent"] in gaps, "ordered extension with no failed input")
+        return "failure"
+    if state == "repaired":
+        require(ctx["misses"], "conditional repair with no counterexample")
+        return "failure"
+    require(state in ("consistent", "distinguish") and not ctx["misses"], "unknown placement input")
+    return "opportunity"
+
+
+def placement_permitted(mode, issue):
+    if mode == "no_discovery":
+        return False
+    if issue.get("version", 0) < 8:
+        return mode != "no_opportunity"
+    return all(mode != "no_"+placement_trigger(law) for law in issue["programs"])
+
+
 def discover(pool, history, frame, plan, predictions, recursive, forecast, *, version=1):
     from scripts.v22_generated_routes import frozen_effects
-    if (pool is None or pool.mode in ("no_discovery", "no_opportunity") or
+    if (pool is None or pool.mode == "no_discovery" or (version < 8 and pool.mode == "no_opportunity") or
             plan["status"] in ("withdrawn", "deadline") or
             not any(list(s.command) == pool.command and s.edits for s in pool.samples)):
         return None
@@ -98,8 +131,8 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             result["consumer"] = None
         return result
 
-    require(version in (1, 2, 3, 4, 5, 6, 7), "unknown incidence version")
-    flags = dict(contextual=version >= 2, repair=pool.mode != "no_failure", ordered=version >= 3,
+    require(version in (1, 2, 3, 4, 5, 6, 7, 8), "unknown incidence version")
+    flags = dict(contextual=version >= 2, repair=version >= 8 or pool.mode != "no_failure", ordered=version >= 3,
                  groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7)
     solution = images.solve(prefix, command, range(len(h)), left, publish=version >= 4, **flags)
     if solution is None:
@@ -125,6 +158,12 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
         obstacles.append(dict(**{k: v for k, v in fit.items() if k != "targets"}, size=len(fit["targets"])))
         if fit["status"] != "defined":
             continue
+        if version >= 8:
+            trigger = placement_trigger(fit)
+            masked = pool.mode == "no_"+trigger
+            obstacles[-1].update(trigger=trigger, masked=masked)
+            if masked:
+                continue
         parts = defaultdict(list)
         covered = set((fit.get("context") or {}).get("covered", []))
         for k in fit["targets"]:
@@ -163,6 +202,8 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             definition["context"] = fit["context"]
         seal = digest([sources[-1], command, origins, definition])
         programs.append(dict(**definition, digest=seal))
+        if version >= 8:
+            obstacles[-1]["slot"] = len(programs)
         for k, sites in sorted(parts.items()):
             j = sites[0]-1
             past = next((s for s in reversed(h) if s.command[0] == command[0] and s.prior[j] == prior), None)
@@ -197,6 +238,7 @@ def commitment(pool, history, frame, plan, predictions, recursive, forecast, sig
 
 def measure(order, event, boundary, prior, actual, groups):
     issue = order["placements"]
+    require(placement_permitted(order["mode"], issue), "unauthorized placement in comparison arm")
     group = groups.get(event)
     origins = [groups.get(e) for e in order["reads"][1:]]
     require(origins == issue["origins"] and event not in order["reads"], "changed placement origins")
