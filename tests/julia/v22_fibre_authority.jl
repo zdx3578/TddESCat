@@ -52,7 +52,28 @@ N.with_backend(N.contract()) do
         @test_throws ArgumentError A.read!(book,trial,cold,"first",14,"e")
         @test child.body.generation==2
         @test any(a->a.arity==2,child.body.changes.added)
+        # A preview must carry the genuine source edges but may not publish
+        # a grant into the issuing index before a command is paid.
+        issued=book.book.index
+        preview=T.DependencyIndex()
+        union!(preview.invalid,issued.invalid)
+        empty_bank=A.Bank(T.KnowledgeAdmissions(preview),book.base,book.current)
+        @test A.compile!(empty_bank,history,events,"new",14).status===:withdrawn
+        n=length(issued.owners)
+        T.copy_fibre_proof!(preview,issued,child.article.id,14)
+        @test Set(keys(preview.owners))==Set([child.article.id,book.base.article.id])
+        signed=A.compile!(empty_bank,history,events,"new",14)
+        @test signed.status===:read && !haskey(issued.owners,signed.receipt.id) && length(issued.owners)==n
+        @test_throws ErrorException T.copy_fibre_proof!(T.DependencyIndex(),issued,child.article.id,12)
+        @test_throws ArgumentError T.copy_fibre_proof!(issued,issued,child.article.id,14)
+        stale=deepcopy(issued)
+        delete!(stale.readers["a"],book.base.article.id)
+        @test_throws ErrorException T.copy_fibre_proof!(T.DependencyIndex(),stale,child.article.id,14)
+        stale=deepcopy(issued)
+        T.invalidate_dependents!(stale,["paid"])
+        @test_throws ErrorException T.copy_fibre_proof!(T.DependencyIndex(),stale,child.article.id,14)
         next=A.compile!(book,history,events,"new",14)
+        @test next.receipt==signed.receipt && next.value==signed.value
         @test next.status===:read
         result=A.read!(book,next,cold,"later",14,"other_event")
         @test result.answer==60

@@ -19,10 +19,30 @@ function fibre_problem(history,t,raw,image)
     FibreInvention.target(t.rows,t.target,t.failure.ports,t.events,raw,image)
 end
 
+# Preview owns its temporary grants and calls. Copy only the verified source
+# lineage, including each posted reverse edge. Never infer a grant from a term.
+function copy_fibre_proof!(temporary,live,id,at)
+    temporary===live && throw(ArgumentError("Preview requires a private index"))
+    todo=Tuple{String,Int}[(id,at)]
+    while !isempty(todo)
+        ref,limit=pop!(todo)
+        haskey(temporary.owners,ref) && continue
+        node=knowledge_registration(live,ref,limit,nothing)
+        isnothing(node) && error("Missing or unregistered fibre source")
+        entry=live.owners[ref]
+        temporary.owners[ref]=entry
+        post_reads!(temporary,ref,entry.reads)
+        for parent in node.parents
+            knowledge_reference(parent) && push!(todo,(parent,node.time))
+        end
+    end
+    temporary
+end
+
 # When the grant is first proposed we use a private index. The actual
 # ledger receives the same grant and call at settlement, if still live.
 function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
-                       index=nothing,issued=Dict{String,NamedTuple}(),reviewed=false)
+                       index=nothing,issued=Dict{String,NamedTuple}(),reviewed=false,evidence=nothing)
     ledger=history.fibre
     source=fibre_root(ledger,invalid)
     calls=NamedTuple[]
@@ -36,6 +56,7 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
     terminal=Set(n for c in plan.calls if c.purpose===:terminal for n in c.members)
     selected=Set{Tuple{Symbol,Int,Int}}()
     bank=nothing
+    preview=isnothing(index)
     image=nothing
     for t in sort!(collect(values(history.active));by=t->t.order)
         continuous || break
@@ -95,6 +116,10 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
                 union!(index.invalid,invalid)
             end
             bank=fibre_bank(index,ledger,source)
+        end
+        if preview
+            isnothing(evidence) && error("Missing reader source index")
+            copy_fibre_proof!(index,evidence,sid,2plan.sequence)
         end
         reader=response_digest((;t.id,needed,plan.sequence))
         g=FibreAuthority.compile!(bank,history_shapes,t.events,reader,2plan.sequence;clients=[t.id])
