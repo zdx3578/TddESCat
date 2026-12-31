@@ -24,29 +24,38 @@ function tick!(history,r,epoch)
     roots=r["source_origins"]
     frame=reduce(vcat,[permutedims(Int.(row)) for row in r["frame"]])
     extent=Tuple(Int.(r["extent"]))
-    active=D.latest(history)
+    newest=D.latest(history)
+    active=D.selected(history,blocks;parent,roots,epoch)
+    previous=D.predecessor(history,active)
     function issue(method)
         D.propose(blocks;parent,roots,epoch,method,frame,extent)
     end
     lock()=D.freeze!(history,blocks;parent,roots,epoch,frame,extent)
     # Alternate execution order within the same publicly visible prefix.
-    first=time_ns()
+    started=time_ns()
     a=isodd(epoch) ? lock() : issue(nothing)
     middle=time_ns()
     b=isodd(epoch) ? issue(nothing) : lock()
     last=time_ns()
     packet,ordinary=isodd(epoch) ? (a,b) : (b,a)
-    generated_ns,ordinary_ns=isodd(epoch) ? (middle-first,last-middle) : (last-middle,middle-first)
+    generated_ns,ordinary_ns=isodd(epoch) ? (middle-started,last-middle) : (last-middle,middle-started)
     compare(packet.answer,ordinary.answer)
     prior=nothing
     repeated=nothing
     disabled=nothing
-    if !isempty(history.methods)
-        root=history.methods[1]
+    blocked=nothing
+    if !isnothing(active)
+        if active.seal!=newest.seal
+            blocked=issue(newest)
+            blocked.state=="overlap" && blocked.answer==ordinary.answer &&
+                active.seal in newest.lineage && packet.used==active.seal && packet.state=="bound" ||
+                error("Rechecked method was not independently eligible")
+        end
+        root=first(m for m in history.methods if m.seal in active.lineage || m.seal==active.seal)
         disabled=D.propose(blocks;parent,roots,epoch,method=active,frame,extent,invalid=[root.seal])
         disabled.answer==ordinary.answer || error("An invalid descendant survived")
-        if length(history.methods)>1
-            prior=issue(history.methods[end-1])
+        if !isnothing(previous)
+            prior=issue(previous)
             compare(prior.answer,ordinary.answer)
             unmodified=D.without_upgrade(active)
             if !isnothing(unmodified)
@@ -67,7 +76,7 @@ function tick!(history,r,epoch)
             baseline.value==ordinary && derived.value==packet || error("Unstable issue")
             timing=(;baseline=costs(baseline),derived=costs(derived))
             if !isnothing(repeated)
-                old=history.methods[end-1]
+                old=previous
                 step_a=@timed issue(swap ? old : unmodified)
                 step_b=@timed issue(swap ? unmodified : old)
                 first_pass,repetition=swap ? (step_a,step_b) : (step_b,step_a)
@@ -87,12 +96,15 @@ function tick!(history,r,epoch)
     (;id=(batch,game,r["tick"]),packet,ordinary=ordinary.seal,
         previous=isnothing(prior) ? nothing : prior.seal,
         repeated=isnothing(repeated) ? nothing : repeated.seal,
+        blocked=isnothing(blocked) ? nothing : blocked.seal,
         retired=isnothing(disabled) ? nothing : disabled.seal,result,elapsed)
 end
 
 function run(source,out,mode="typed")
-    mode in ("typed","--parent-only","--legacy") || error("Unknown method mode")
-    history=D.MethodHistory(;refine=mode!="--legacy",typed=mode=="typed")
+    mode in ("typed","--latest-only","--parent-rebind","--parent-only","--legacy") ||
+        error("Unknown method mode")
+    history=D.MethodHistory(;refine=mode!="--legacy",typed=mode in ("typed","--latest-only"),
+        reconsider=mode in ("typed","--parent-rebind"))
     seen=Set{Tuple{Int,String,Int}}()
     open(out,"w") do stream
         for (epoch,line) in enumerate(eachline(source))

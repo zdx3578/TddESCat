@@ -2,7 +2,7 @@ from itertools import product
 import unittest
 
 from scripts.v22_finite_discovery import OPERATORS, application, rebuild
-from scripts.v22_finite_methods import covers_lesson, induce, propose, settle, upgrade, without_upgrade
+from scripts.v22_finite_methods import covers_lesson, induce, propose, selected, settle, upgrade, without_upgrade
 from scripts.v22_operational import digest
 from scripts.v22_program_bounds import inequalities, recipes, restrict
 
@@ -65,6 +65,17 @@ class FiniteMethodTests(unittest.TestCase):
         repeated = induce(left, right, ancestor=first)
         next_method = upgrade(repeated, left, right, c["counts"], d["counts"])
         self.assertEqual(without_upgrade(next_method), repeated)
+        def pick(parent="x", roots=None, **kwargs):
+            blocks = data(d["counts"])
+            return selected([first, next_method], blocks, parent=parent, epoch=5,
+                            roots=d["trial"]["roots"] if roots is None else roots, **kwargs)
+        self.assertEqual(pick(), first)
+        self.assertEqual(pick("parent/4"), first)
+        self.assertEqual(pick("parent/1"), next_method)
+        self.assertEqual(pick(reconsider=False), next_method)
+        self.assertEqual(pick(roots=[]), next_method)
+        self.assertEqual(pick(invalid=[next_method["seal"]]), first)
+        self.assertIsNone(pick(invalid=[first["seal"]]))
         self.assertEqual(next_method["program"]["eliminate"], dict(slot=3, left=2, right=1))
         with self.assertRaises(ValueError):
             upgrade(repeated, left, right, d["counts"], c["counts"])
@@ -105,6 +116,21 @@ class FiniteMethodTests(unittest.TestCase):
         self.assertFalse(covers_lesson(dict(new, used="other"), new))
         for revoked in (new["issue"], new["seal"], new["roots"][0]):
             self.assertFalse(covers_lesson(new, new, invalid=[revoked]))
+
+    def test_compare_only_paid_work(self):
+        from copy import deepcopy
+        from tests.bench.v22_method_arms import observation
+        attempt = solve([1, 1, 2, 1, 1, 1], 5)
+        row = dict(id=[1, "new", 2], ordinary=attempt["trial"]["seal"], packet=attempt["trial"],
+                   result=dict(outcome=attempt["receipt"], first=True))
+        changed = deepcopy(row)
+        changed["packet"]["answer"]["certificate"]["charged"] += 1
+        self.assertEqual(observation(row), observation(changed))
+        changed["packet"]["answer"]["certificate"]["terms"].clear()
+        self.assertNotEqual(observation(row), observation(changed))
+        changed = deepcopy(row)
+        changed["packet"]["roots"].pop()
+        self.assertNotEqual(observation(row), observation(changed))
 
     def test_every_recipe(self):
         for depth in range(1, 4):

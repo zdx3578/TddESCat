@@ -102,6 +102,30 @@ function learner_obstruction(;typed)
     @test !D.covers_lesson(h,inactive,later) && D.covers_lesson(h,later,inactive)
     @test !D.covers_lesson(h,merge(later,(;used="new-build")),later)
     method=last(h.methods)
+    # A new occurrence in a teaching segment is ineligible for the
+    # descendant. A prior method may still have its own licence.
+    earlier=first(h.methods)
+    @test D.predecessor(h,method)==earlier && isnothing(D.predecessor(h,earlier))
+    extended=data([1,1,2,1,1,2,1,1,1,2])
+    support=string.("d/",eachindex(extended))
+    function try_issue(parent,roots;reconsider=true,withdrawn=String[])
+        branch=deepcopy(h)
+        branch.reconsider=reconsider
+        union!(branch.withdrawn,withdrawn)
+        D.freeze!(branch,extended;parent,roots,epoch=6)
+    end
+    held=try_issue("d",support;reconsider=false)
+    chosen=try_issue("d",support)
+    @test held.state=="overlap" && isnothing(held.used)
+    @test chosen.used==earlier.seal && chosen.state=="bound"
+    @test !in(method.seal,chosen.dependencies) && chosen.answer.edits==held.answer.edits
+    @test try_issue("new",support).used==earlier.seal
+    @test try_issue("a",support).state=="overlap"
+    @test try_issue("new",[earlier.roots[1];support[2:end]]).state=="overlap"
+    @test try_issue("d",support[2:end]).state=="missing"
+    @test try_issue("d",fill("same",length(support))).state=="missing"
+    @test try_issue("d",support;withdrawn=["d"]).state=="withdrawn"
+    @test isnothing(try_issue("d",support;withdrawn=[earlier.seal]).used)
     @test allunique(method.parents) && allunique(method.roots)
     @test !in(early.issue,method.lineage) && later.issue in method.lineage
     values=[2,1,1,1,2]

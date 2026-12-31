@@ -192,3 +192,20 @@ def covers_lesson(prior, lesson, *, typed=True, invalid=()):
     if not lesson["used"]:
         return True
     return bool(prior["usage"]["contracted"]) or not lesson["usage"]["contracted"]
+
+
+def selected(methods, blocks, *, parent, roots, epoch, invalid=(), reconsider=True):
+    """Re-evaluate only the signed predecessors of an overlapping method."""
+    invalid = set(invalid)
+    current = next((m for m in reversed(methods)
+                    if invalid.isdisjoint([m["seal"], *m["lineage"], *m["roots"]])), None)
+    if (not reconsider or not current or not roots or len(blocks) != len(roots)
+            or not all(isinstance(v, str) and v for v in roots)
+            or len(set(roots)) != len(roots) or not invalid.isdisjoint(roots)):
+        return current
+    if usable(current, parent, roots, epoch, invalid) != "overlap":
+        return current
+    for earlier in reversed(methods):
+        if earlier["seal"] in current["lineage"] and usable(earlier, parent, roots, epoch, invalid) == "bound":
+            return earlier
+    return current
