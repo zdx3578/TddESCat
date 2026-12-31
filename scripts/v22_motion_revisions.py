@@ -10,7 +10,7 @@ from itertools import combinations, product
 import numpy as np
 
 from scripts.v22_operational import digest, require
-from scripts import v22_motion_composition as images, v22_part_coordinates as relative
+from scripts import v22_motion_composition as images, v22_part_coordinates as relative, v22_guard_choices as guards
 from scripts.v22_generated_reads import Sample
 from scripts.v22_motion_equations import member_equations, member_issuer
 
@@ -433,7 +433,8 @@ def identifier(seed):
 
 
 class MotionReview:
-    def __init__(self, *, refine_parts=True):
+    def __init__(self, *, refine_parts=True, rank_guards=True):
+        self.rank_guards = rank_guards
         self.refine_parts = refine_parts
         self.models = {}
         self.history = []
@@ -532,6 +533,8 @@ class MotionReview:
                               mode, clock, rebuild)
             models.append(dict(id=key, born=born, roots=roots, evidence=evidence, seed=seed, state=state, slots=slots,
                                coupling=coupling, predictions=predictions))
+        if self.rank_guards:
+            trial = guards.refine_trial(trial, models, anchor, before, invalid)
         return dict(version=2, control=False, models=models, trial=trial)
 
 

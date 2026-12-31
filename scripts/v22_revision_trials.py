@@ -45,7 +45,14 @@ def supplied(commit):
               "scripts/v22_part_coordinates.py": b"def refine(",
               "scripts/v22_motion_revisions.py": b"relative.refine(",
               "scripts/v22_search_experiments.py": b"refine_parts=self.revision_protocol"}
-    files = snapshot(commit, tags.keys() | bridge.keys() | relations.keys() | coords.keys())
+    chooser = {src+"MotionPrograms.jl": b"trial=refine_guard_trial(",
+               src+"GuardChoices.jl": b"function guard_choices(",
+               src+"RevisionReceipts.jl": b"trial.choice.branches[",
+               "scripts/v22_motion_revisions.py": b"trial = guards.refine_trial(",
+               "scripts/v22_guard_choices.py": b"def choices(",
+               "scripts/v22_revision_trials.py": b'result["residual"] = residual',
+               "scripts/v22_search_experiments.py": b"rank_guards=self.revision_protocol"}
+    files = snapshot(commit, tags.keys() | bridge.keys() | relations.keys() | coords.keys() | chooser.keys())
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial revision consumer")
     support = [tag in files.get(key, b"") for key, tag in bridge.items()]
@@ -54,6 +61,10 @@ def supplied(commit):
     require(not any(links) or (all(links) and all(support) and all(evidence)), "partial relation consumer")
     extra = [tag in files.get(key, b"") for key, tag in coords.items()]
     require(not any(extra) or (all(extra) and all(links)), "partial part coordinates consumer")
+    ranking = [tag in files.get(key, b"") for key, tag in chooser.items()]
+    require(not any(ranking) or (all(ranking) and all(extra)), "partial guard chooser")
+    if all(ranking):
+        return 5
     if all(extra):
         return 4
     if all(links):
@@ -328,6 +339,12 @@ def compare_alternatives(trial, call, row):
         excluded, distinct = len(known)-len(matched), classes-int(bool(matched))
         require(excluded >= distinct >= trial["guaranteed"], "guaranteed exclusions not met")
         result.update(matched=matched, excluded=excluded, excluded_classes=distinct)
+        if "choice" in trial:
+            require(kind == "moves", "different guard purpose")
+            bound = trial["choice"]
+            residual = bound["branches"][int(step != motion.ZERO)]
+            require(tuple(residual) <= tuple(bound["worst"]) <= tuple(bound["initial"]), "invalid guard bound")
+            result["residual"] = residual
     return result
 
 

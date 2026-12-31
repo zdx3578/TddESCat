@@ -197,6 +197,7 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false,
         compose_calls!(predictions,d,model,rows,source,roots,invalid,mode,clock,rebuild)
         push!(models,(;id,born,roots,evidence,seed,state,slots,coupling,predictions))
     end
+    trial=refine_guard_trial(trial,models,d.anchor,before,invalid)
     (;version=VERSION,control=false,models,trial)
 end
 

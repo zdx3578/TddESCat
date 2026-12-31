@@ -522,7 +522,7 @@ class ExperimentReview:
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
         self.whole_protocol = whole_protocol
-        self.revision_protocol = 4 if revision_protocol is True else revision_protocol
+        self.revision_protocol = 5 if revision_protocol is True else revision_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -531,7 +531,8 @@ class ExperimentReview:
         self.factors = factor_uses.Review(self.factor_protocol) if self.factor_protocol else None
         self.wholes = {}
         self.revisions = {}
-        self.motion = (revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4)
+        self.motion = (revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4,
+                                                         rank_guards=self.revision_protocol >= 5)
                        if self.revision_protocol else None)
         self.last = None
         self.cursors = []
@@ -652,7 +653,8 @@ class ExperimentReview:
         if self.revision_protocol:
             revision_trials.retain(self.revisions, order, result)
             if boundary != "continuous":
-                self.motion = revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4)
+                self.motion = revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4,
+                                                                rank_guards=self.revision_protocol >= 5)
         if self.factor_protocol:
             factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
             if boundary != "continuous":

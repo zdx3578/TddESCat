@@ -51,7 +51,14 @@ function compare_alternatives(trial,p,row)
     excluded=length(known)-length(matched)
     excluded_classes=classes-!isempty(matched)
     excluded>=excluded_classes>=trial.guaranteed || error("Unjustified revision guarantee")
-    (;domain,known,unknown,classes,matched,excluded,excluded_classes)
+    result=(;domain,known,unknown,classes,matched,excluded,excluded_classes)
+    if hasproperty(trial,:choice)
+        trial.kind=="moves" || error("Different guard purpose")
+        residual=trial.choice.branches[actual==M.ZERO ? 1 : 2]
+        residual<=trial.choice.worst<=trial.choice.initial || error("Invalid guard bound")
+        return merge(result,(;residual))
+    end
+    result
 end
 
 function observe_trial(order,event,before,frames,groups,boundary)

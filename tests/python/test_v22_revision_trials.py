@@ -262,6 +262,7 @@ class RevisionTrials(unittest.TestCase):
         self.assertEqual(r.supplied("8e0d423c4e86bde5e46ae173e903f7ec0d63c886"), 1)
         self.assertEqual(r.supplied("d984105df45406e9927705255222189230ac3273"), 2)
         self.assertEqual(r.supplied("8fcae35e25e3bcda1cf1a83f50aac04d8fc83bef"), 3)
+        self.assertEqual(r.supplied("02e0322d33b2ddc2173d61c0df35d230bb5c20a2"), 4)
         root = Path(__file__).resolve().parents[2]
         sources = {}
 
@@ -271,7 +272,10 @@ class RevisionTrials(unittest.TestCase):
             return sources
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=read):
-            self.assertEqual(r.supplied("with-incidence"), 4)
+            self.assertEqual(r.supplied("with-incidence"), 5)
+            with patch.dict(sources, {"julia/TddESCat/src/GuardChoices.jl": b""}):
+                with self.assertRaisesRegex(ValueError, "partial guard chooser"):
+                    r.supplied("missing-worst-case")
             with patch.dict(sources, {"julia/TddESCat/src/PartCoordinates.jl": b""}):
                 with self.assertRaisesRegex(ValueError, "partial part coordinates"):
                     r.supplied("missing-position-evidence")
