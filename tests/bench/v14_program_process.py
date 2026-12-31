@@ -3529,6 +3529,15 @@ class Fairness:
         if decision.get("regulation_experiment_version") == 1:
             expected.update(p["question"] for p in offers if "regulation_probe" in p and p["action"] == event["action"])
         search = decision.get("search_experiment") or {}
+        revision = search.get("revision") or {}
+        if (revision.get("admission") or {}).get("companion"):
+            from scripts.v22_revision_trials import companion as revision_companion
+            matches = [p for p in offers if "revision_probe" in p and p["action"] == event["action"]]
+            question = revision["admission"]["question"]
+            verify(revision_companion(revision, arb) and len(matches) == 1 and
+                   matches[0]["question"] == question and not matches[0]["control"] and
+                   question not in expected_ranked, "Invalid passive revision receipt")
+            expected.add(question)
         if "companion" in search:
             from scripts.v22_search_experiments import passive_search
             matches = [p for p in offers if "search_probe" in p and p["action"] == event["action"]]

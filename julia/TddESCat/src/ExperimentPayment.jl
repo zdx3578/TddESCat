@@ -70,12 +70,14 @@ function freeze(plan,ar,contracts;readers=nothing,forecast=nothing)
             error("Detached experimental comparison")
     end
     competition=competition_stamp(plan.proposal_inventory,selected)
-    body=(;Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing))...,competition,
+    body=(;Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing,revision_preview=nothing))...,competition,
           selected,question,ranked,served,without,
           changed,changed_question,authority=false)
     served && !ranked && (body=merge(body,(;companion=true)))
     whole=T.RecursiveWholes.admission(plan,ar,contracts)
     isnothing(whole) || (body=merge(body,(;whole_admission=whole)))
+    revision=T.RevisionTrials.freeze(plan,ar,contracts)
+    isnothing(revision) || (body=merge(body,(;revision)))
     factor=T.FactorUses.admission(plan,ar,contracts)
     isnothing(factor) || (body=merge(body,(;factor_admission=factor)))
     predictions=extra_predictions(plan,selected,readers)
@@ -145,11 +147,12 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     placements=get(order,:placements,nothing)
     placements==place_predictions(plan,order.selected,readers[],signed,recursive,forecast;
         recorded=isnothing(placements) ? nothing : placements.cost) || error("Detached placement program")
-    Base.structdiff(order,(;whole_admission=nothing,factor_admission=nothing,placements=nothing,predictions=nothing,recursive=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
+    Base.structdiff(order,(;revision=nothing,whole_admission=nothing,factor_admission=nothing,placements=nothing,predictions=nothing,recursive=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
-        Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
+        Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing,revision_preview=nothing)) || error("Experimental binding changed before issue")
     T.FactorUses.check_admission(order,ticket.arbitration)
     T.RecursiveWholes.check_admission(order,ticket.arbitration)
+    T.RevisionTrials.authorize(plan,order,ticket.arbitration)
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
     question=isempty(plan.offers) ? nothing : only(plan.offers).search_probe.question
     question==order.question && order.served==(question in ticket.arbitration.served) &&
@@ -206,6 +209,10 @@ function measure(order,entry,resulting,groups)
     if hasproperty(order,:whole_trial)
         trial=T.RecursiveWholes.payment(order,event,last(entry.observation.frames),after,groups,boundary)
         payment=merge(payment,(;whole_trial=trial))
+    end
+    if hasproperty(order,:revision)
+        revision=T.RevisionTrials.payment(order,event,last(entry.observation.frames),after,groups,boundary)
+        payment=merge(payment,(;revision))
     end
     if hasproperty(order,:factor_trial)
         trial=T.FactorUses.payment(order,event,after,groups,boundary)
@@ -281,6 +288,10 @@ function receipt!(knowledge,snapshot,event)
     else
         measured
     end
+    if hasproperty(order,:revision)
+        revision=T.RevisionTrials.allowed(order,measured.revision,knowledge.dependencies.invalid)
+        paid=merge(paid,(;revision))
+    end
     if hasproperty(order,:predictions)
         predictions=permitted_predictions(order,measured,live,knowledge.dependencies.invalid)
         paid=merge(paid,(;predictions))
@@ -298,6 +309,7 @@ function receipt!(knowledge,snapshot,event)
             error("Discontinuous experimental payment")
         live && hasproperty(paid,:factor_trial) && T.FactorUses.settle_trial!(book,order,paid,knowledge.dependencies.invalid)
         live && hasproperty(paid,:whole_trial) && T.RecursiveWholes.retain!(knowledge.dependencies,book,order,paid)
+        hasproperty(paid,:revision) && T.RevisionTrials.retain!(knowledge.dependencies,book,order,paid)
         if permitted && assessed
             p=order.choice
             key=ROLE*p.problem

@@ -463,10 +463,20 @@ def declaration(commit, record, frozen=False):
         require("step_review_version" not in record, "unsolicited step protocol")
 
 
+@lru_cache(maxsize=64)
+def issued_operations(commit):
+    from scripts.v22_capabilities import snapshot
+    from scripts.v22_protocol import parse
+    path = "gap/ActionCognition/protocol.tsv"
+    spec = parse(snapshot(commit, (path,))[path].decode())
+    return spec.version, spec.operations
+
+
 def configure(ledger, commit, *, session=None, build=None):
     from scripts.v22_effect_completion import supplied as effect_completion_supplied
     from scripts.v22_factor_uses import supplied as factor_supplied
     from scripts.v22_recursive_trials import supplied as whole_supplied
+    from scripts.v22_revision_trials import supplied as revision_supplied
     ledger.revision_inputs = revision_inputs(commit)
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
@@ -476,6 +486,11 @@ def configure(ledger, commit, *, session=None, build=None):
         ledger.generated_reads.semantics = ReaderSemantics()
         ledger.objects = GeneratedObjectAudit()
     if session is not None:
+        if session.get("common_action_version") == 57 and "unified_search_version" in session:
+            native = session.get("native_action_category")
+            protocol, operations = issued_operations(commit)
+            require(isinstance(native, dict) and native.get("protocol") == protocol
+                    and native.get("operations") == list(operations), "native operations changed since issue")
         mode = experiment_declaration(commit, session, session["frozen"])
         if mode is not None:
             from scripts.v22_search_experiments import ExperimentReview
@@ -498,6 +513,7 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                fill_effects=effect_completion_supplied(commit),
                                                                factor_protocol=factor_supplied(commit),
                                                                whole_protocol=whole_supplied(commit),
+                                                               revision_protocol=revision_supplied(commit),
                                                                placements=placement_supplied(commit))
 
 

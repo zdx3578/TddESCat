@@ -26,7 +26,9 @@ def replay(events, sink=None):
     def capture(tables, proof):
         sink.extend(wire(tables, proof))
 
-    review = Review(observe_binding=capture if sink is not None else None)
+    version = events[0]["record"]["factor_uses"]["version"]
+    require(version in (6, 7, 8), "no exact binding protocol")
+    review = Review(version=version, observe_binding=capture if sink is not None else None)
     counts = Counter()
     for e in events:
         record = e["record"]

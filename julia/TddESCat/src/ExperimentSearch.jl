@@ -416,8 +416,11 @@ function before_use(knowledge,snapshot,event)
         isnothing(trial) || (result=merge(result,(;factor_trial=trial)))
     end
     if !isempty(d.latest)
-        whole=T.RecursiveWholes.proposal(book,d,representatives(d,commands,obs),route,groups,snapshot,index.invalid)
+        admissible=representatives(d,commands,obs)
+        whole=T.RecursiveWholes.proposal(book,d,admissible,route,groups,snapshot,index.invalid)
         isnothing(whole) || (result=merge(result,(;whole_trial=whole)))
+        preview=T.RevisionTrials.proposal(book,d,admissible,route,groups,snapshot,index.invalid)
+        isnothing(preview) || (result=merge(result,(;revision_preview=preview)))
     end
     isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()

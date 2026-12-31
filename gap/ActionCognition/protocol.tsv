@@ -1,4 +1,4 @@
-version	25
+version	26
 authority	11,14,7,8,11,10,7,4,5,3,2,9,13,9,3,9,3,17,6,8,9,14,7,3,10,11,13,6,4,3,5
 id	name	minimum	maximum	first_line
 1	matches	1	*	2
@@ -78,3 +78,4 @@ id	name	minimum	maximum	first_line
 75	public_domain	1	7	7
 76	finite_terms	1	*	6
 77	search_inventory	1	1	-
+78	member_quotients	1	*	3

@@ -3,22 +3,23 @@
 # can be rebound without the two parents, their addresses or answers.
 include("FactorBindingChecks.jl")
 include("FactorDistinctions.jl")
+include("FactorReadObligations.jl")
 
 const BINDINGS=SPACE*"bindings"
 binding_jobs(book)=get(book.stats,BINDINGS,(;jobs=NamedTuple[])).jobs
 
 function binding_seal(j)
     version=isnothing(j.ancestor) ? nothing : last(j.ancestor.chain).id
-    T.semantic_hash((j.id,j.a,j.b,j.schema,j.portable,version,j.roots,j.support,j.ports))
+    T.semantic_hash((j.id,j.a,j.b,j.schema,j.portable,version,j.roots,j.support,j.ports,j.role))
 end
 
-function missing_binding!(book,a,b,schema,portable,ancestor,support)
+function missing_binding!(book,a,b,schema,portable,ancestor,support;role=nothing)
     roots=sort!(unique([T.relation_teaching(a);T.relation_teaching(b)]))
     version=isnothing(ancestor) ? nothing : last(ancestor.chain).id
     id=T.semantic_hash((schema,version,a.parent,b.parent,a.settled,b.settled,roots))
     jobs=binding_jobs(book)
     any(j->j.id==id,jobs) && error("Repeated binding obligation")
-    body=(;id,a,b,schema,portable,ancestor,roots,support,ports=Int[],pending=nothing)
+    body=(;id,a,b,schema,portable,ancestor,roots,support,ports=Int[],pending=nothing,role)
     item=merge(body,(;seal=binding_seal(body)))
     book.stats[BINDINGS]=(;jobs=NamedTuple[jobs;item])
     id
@@ -74,7 +75,7 @@ function binding_step!(k,book,snap;budget=4096)
             next=merge(expanded,(;seal=binding_seal(expanded)))
             book.stats[BINDINGS]=(;jobs=NamedTuple[binding_jobs(book);next])
         else
-            book.stats[SPACE*"reading/"*proof.key]=(;id,schema,core,current.roots,support,ports)
+            suspend_binding!(book,current,proof)
         end
         return report("reading";core,proof)
     end

@@ -86,3 +86,52 @@ class BindingProofs(TestCase):
         self.assertIsNone(extension_for(blocked, rows, witness, right, None, order=order, index=2)["proof"])
         order["build"] = "new"
         self.assertIsNotNone(extension_for(blocked, rows, witness, right, None, order=order, index=2)["proof"])
+
+
+class PortableImplementation(TestCase):
+    @staticmethod
+    def proposal(port):
+        import numpy as np
+        from types import SimpleNamespace
+        from scripts.v22_factor_edits import induction
+        from scripts.v22_factor_uses import Review
+        from scripts.v22_factor_implementations import link_for, portable_program
+        from scripts.v22_factor_trials import propose
+        review = Review()
+        groups = {f"e{i}": f"g{i}" for i in range(1, 21)}
+        source = dict(images=[[1, 1], [3, 4], [2, 2], [9, 9], [3, 5]], extra=[[True, False]])
+
+        def lesson(tag, at):
+            for stamp in (at, at+2):
+                review.witnesses[tag][stamp] = dict(x=source)
+            roots = [f"e{(i+1)//2}" for i in (at, at+2)]
+            return dict(parent=tag, training=[at], issued=at+1, settled=at+2, ancestor=None,
+                        old=[dict(symbol="input//1/0", port=1, args=[])],
+                        replacement=[dict(symbol="input//1/0", port=8, args=[])],
+                        roots=roots+[groups[i] for i in roots])
+        a, b = lesson("a0", 5), lesson("b0", 9)
+        rule = induction(a, b, 8, [])
+        step = dict(index=3, extension=dict(ports=[port]))
+        program = portable_program(review, step, b, 8)
+        review.port_programs[rule["id"]] = program
+        review.published["X"] = rule
+        command = (6, 2, 0)
+        events = [f"e{i}" for i in range(1, 13)]
+        samples = []
+        for i in range(2, 13):
+            prior = [1, 8, 8] if i == 12 else [1, 9, 9] if i == 10 else [9, 9, 9]
+            sample = SimpleNamespace(event=f"e{i}", before=f"e{i-1}", command=command, prior=prior,
+                                     windows=[[8, 8, 8] if i == 12 else prior])
+            samples.append(sample)
+        plan = dict(before="e12", anchor="e1", mode="full", reads=events, protection=dict(remaining=2))
+        projections = {command: {"x": dict(phase=0, members=[[1, 0], [2, 0]], value=6)}}
+        trial = propose(review, plan, samples, np.uint8([[1, 1, 1]]), [command], projections, None, groups)
+        return link_for(review, "X", program, rule), trial
+
+    def test_extension_has_no_teacher_addresses(self):
+        for port in ([2, 5], [2, -1]):
+            link, trial = self.proposal(port)
+            self.assertEqual(trial["extension"]["program"], link["proof"]["portable"])
+            self.assertEqual(link["proof"]["portable"]["ports"], [[3, port[1]]])
+            self.assertEqual(trial["extension"]["events"], ["e11", "e12"] if port[1] < 0 else [])
+            self.assertEqual((trial["sites"], trial["predicted"], trial["removed"]), ([2, 3], [6, 6], [8, 8]))

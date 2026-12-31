@@ -19,9 +19,10 @@ def partition(values):
     return tuple(names.setdefault(v, len(names) + 1) for v in values)
 
 
-def project(rows, answers, query):
+def project(rows, answers, query, *, limit=4096):
     """Index complete columns only. Replay obstructions and issue a deletion
     witness for every coordinate. The lifted factor is unique on its image."""
+    require(type(limit) is int and limit > 0, "invalid joint work allowance")
     require(rows and len(rows) == len(answers) and all(len(r) == len(query) for r in rows),
             "misaligned motion comparison")
     groups, omitted, checked = {}, [], 0
@@ -58,29 +59,28 @@ def project(rows, answers, query):
         checked += 1
         alternatives.append(dict(key=[], answer=answers[0], support=list(range(1, len(rows) + 1)), deletions=[]))
         return certificate("defined", answers[0])
-    singles = [(i,) for i in range(len(columns))]
-    minimal = [k for k in singles if obstruction(k) is None]
-    checked += len(singles)
-    if not minimal:
-        queue = [()]
-        seen = set(queue)
-        for key in queue:
-            if any(set(sub) <= set(key) for sub in minimal):
-                continue
-            checked += 1
-            pair = obstruction(key, earliest=True)
-            if pair is None:
-                minimal.append(key)
-                continue
-            i, j = pair
-            splitters = [k for k, column in enumerate(columns) if column[i - 1] != column[j - 1]]
-            if not splitters:
-                return certificate("missing_read" if omitted else "inseparable", conflict=pair)
-            for k in splitters:
-                new = tuple(sorted((*key, k)))
-                if new not in seen:
-                    seen.add(new)
-                    queue.append(new)
+    queue = [()]
+    minimal, seen, first = [], set(queue), None
+    for key in queue:
+        if any(set(sub) <= set(key) for sub in minimal):
+            continue
+        if checked >= limit:
+            return certificate("limited", conflict=first)
+        checked += 1
+        pair = obstruction(key, earliest=True)
+        if pair is None:
+            minimal.append(key)
+            continue
+        first = first or pair
+        i, j = pair
+        splitters = [k for k, column in enumerate(columns) if column[i - 1] != column[j - 1]]
+        if not splitters:
+            return certificate("missing_read" if omitted else "inseparable", conflict=pair)
+        for k in splitters:
+            new = tuple(sorted((*key, k)))
+            if new not in seen and not any(set(sub) <= set(new) for sub in minimal):
+                seen.add(new)
+                queue.append(new)
 
     for key in sorted(minimal, key=lambda k: (len(k), k)):
         target = lookup(key, -1)
@@ -91,10 +91,10 @@ def project(rows, answers, query):
         alternatives.append(dict(key=[i + 1 for i in key], support=support, deletions=deletions,
                                  answer=answers[support[0] - 1] if support else None))
     options = {p["answer"] for p in alternatives}
+    if len(options - {None}) > 1:
+        return certificate("disagreement")
     if None in options:
         return certificate("outside_image")
-    if len(options) > 1:
-        return certificate("disagreement")
     return certificate("defined", options.pop()) if options else certificate("unresolved")
 
 
@@ -478,18 +478,53 @@ class MotionReview:
                     predictions.append(call)
                     if (not call["guaranteed"] or protected or remaining <= 1 or mode in
                             ("shadow", "no_retention", "no_discovery",
-                             "no_failure" if call["failure"] else "no_opportunity") or
-                            not all(groups.get(r["event"]) is not None for r in rows)):
+                             "no_failure" if call["failure"] else "no_opportunity")):
+                        continue
+                    sources = [r["event"] for r in rows]
+                    origins = {groups.get(e) for e in sources}
+                    if None in origins or len(origins) < 2:
                         continue
                     score = -call["guaranteed"], len(seed["offsets"]), j, key
                     if best is None or score < best:
                         best = score
                         problem = digest([anchor, key, c])
-                        trial = dict(problem=problem, binding=digest([before, problem, slots, call]),
-                                     id=key, command=c, guaranteed=call["guaranteed"])
+                        trial = dict(problem=problem, binding=digest([before, problem, slots, sources, call]),
+                                     id=key, command=c, guaranteed=call["guaranteed"], kind=call["purpose"],
+                                     sources=sources, proof_paths=[sources.copy()], forecast=[])
             models.append(dict(id=key, born=born, roots=roots, seed=seed, state=state, slots=slots,
                                coupling=coupling, predictions=predictions))
-        return dict(version=1, control=False, models=models, trial=trial)
+        return dict(version=2, control=False, models=models, trial=trial)
+
+
+def commitment(plan, command):
+    command = tuple(command)
+    require(plan["version"] == 2 and plan["control"] is False and
+            ((1 <= command[0] <= 5 and command[1:] == (-1, -1)) or
+             (command[0] == 6 and len(command) == 3 and min(command[1:]) >= 0 and max(command[1:]) < 64)),
+            "invalid image request")
+    options, paths = [], []
+    for model in plan["models"]:
+        for call in model["predictions"]:
+            c = call.get("composition")
+            if tuple(call["command"]) != command or c is None:
+                continue
+            if c["status"] == "disagreement":
+                return None
+            if c["status"] != "defined" or not c["sources"]:
+                continue
+            if options and options[0][2] != c["forecast"]:
+                return None
+            options.append((model["id"], c["ref"], c["forecast"], c["sources"]))
+            if c["sources"] not in paths:
+                paths.append(c["sources"].copy())
+    if not options:
+        return None
+    sources = list(dict.fromkeys(e for path in paths for e in path))
+    forecast = options[0][2].copy()
+    binding = digest([command, [o[:2] for o in options], forecast, paths])
+    witnesses = [dict(id=o[0], ref=o[1], sources=o[3].copy()) for o in options]
+    return dict(id=options[0][0], binding=binding, kind="composition",
+                sources=sources, proof_paths=paths, forecast=forecast, witnesses=witnesses)
 
 
 def bridges(before, frames):
@@ -593,7 +628,7 @@ def assess(row, command, before, after, left, right):
 
 
 def measure(plan, command, before, frames):
-    require(plan["version"] == 1 and plan["control"] is False and len(frames) and
+    require(plan["version"] == 2 and plan["control"] is False and len(frames) and
             all(f.shape == before.shape for f in frames), "bad movement commitment")
     after = frames[-1]
     details = []

@@ -81,6 +81,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v21_preparation_omission.", "test_v21_restart_contracts.", "test_v22_revision_input.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_effect_completion.",
           "test_v22_read_requirements.", "test_v22_factor_uses.", "test_v22_binding_semantics.", "test_v22_motion_revisions.",
+          "test_v22_member_quotients.", "test_v22_revision_trials.RevisionTrials.",
           "test_v22_recursive_wholes.", "test_v22_whole_trials.WholeTrials.", "test_v22_residual_processes.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
@@ -163,7 +164,8 @@ class Checks:
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS", "TDDE_LIFT_CASE",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
-                                                "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY", "TDDE_WHOLE_CASES") if key in env]
+                                                "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY", "TDDE_WHOLE_CASES",
+                                                "TDDE_REVISION_CASES") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
         save(path, item)
         with log.open("xb") as stream:
@@ -197,12 +199,16 @@ class Checks:
 
     def jl(self, name, *args):
         source = self.base["julia"]/(name+".jl")
-        argv = julia_command(ROOT, self.native, "-O0", str(source), *map(str, args))
+        # Independent workers share a depot. Never queue all test processes
+        # behind a writer recompiling the project for another worktree.
+        argv = julia_command(ROOT, self.native, "-O0", "--compiled-modules=existing", str(source), *map(str, args))
         env = julia_environment(self.native)
         if name == "v21_process_conditions":
             env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
         elif name == "v21_unclaimed":
             env["TDDE_OBSERVATION_CASE"] = str(self.root/"observation-service.json")
+        elif name == "v22_revision_trials":
+            env["TDDE_REVISION_CASES"] = str(self.root/"revision-orders.json")
         elif name == "v22_whole_trials":
             env["TDDE_WHOLE_CASES"] = str(self.root/"whole-orders.json")
         elif name == "v21_role_rebinding":
@@ -298,8 +304,10 @@ class Checks:
             ("v22_dependency_impact",), ("v22_control_risk_admission",),
             ("v22_fibre_policy",), ("v22_generated_value",), ("v22_ranking_attempts",), ("v22_decision_json",),
             ("v22_step_review",), ("v22_unified_search",), ("v22_joint_factors",), ("v22_relation_editors",),
-            ("v22_motion_revisions",), ("v22_motion_prefix",),
-            ("v22_binding_semantics",), ("v22_binding_contracts",), ("v22_factor_uses",),
+            ("v22_motion_revisions",), ("v22_motion_prefix",), ("v22_member_quotients",), ("v22_revision_trials",),
+            ("v22_binding_semantics",), ("v22_binding_contracts",),
+            ("v22_factor_implementations",), ("v22_factor_uses",),
+            ("v22_binding_wake", out/"binding-wake.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_recursive_wholes",), ("v22_whole_trials",), ("v22_residual_processes",),
@@ -379,6 +387,9 @@ class Checks:
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
         from scripts.v22_capabilities import paired_receipts
+        self.run("revision-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_revision_trials.NativeRevisions"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_REVISION_CASES=str(out/"revision-orders.json")))
+        paired_receipts(out, "revision-receipts", self.results["revision-receipts"], (out/"revision-receipts.log").read_bytes())
         self.run("whole-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_whole_trials.NativeWholes"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_WHOLE_CASES=str(out/"whole-orders.json")))
         paired_receipts(out, "whole-receipts", self.results["whole-receipts"], (out/"whole-receipts.log").read_bytes())
@@ -410,6 +421,7 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         self.bench("v22_generated_routes", out/"generated_routes.json")
+        self.bench("v22_binding_wake", "--issued", out/"binding-wake.jsonl")
         self.bench("v22_phase_branches", out/"phase_branches.json")
         self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")

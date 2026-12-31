@@ -22,7 +22,9 @@ def supplied(commit):
     require(all(evidence) or not any(evidence), "partial factor consumer")
     if not all(evidence):
         return 0
-    exact = b"version=6,control=false" in files[src+"FactorUses.jl"]
+    waking = b"version=8,control=false" in files[src+"FactorUses.jl"]
+    portable = waking or b"version=7,control=false" in files[src+"FactorUses.jl"]
+    exact = portable or b"version=6,control=false" in files[src+"FactorUses.jl"]
     binding = exact or b"version=5,control=false" in files[src+"FactorUses.jl"]
     if binding or b"version=4,control=false" in files[src+"FactorUses.jl"]:
         programs = {src+"FactorSelection.jl": b"function settle_selection!(",
@@ -37,10 +39,17 @@ def supplied(commit):
                              src+"FactorFibreChecks.jl": b"function fibre_check(",
                              "scripts/v22_binding_frontier.py": b"class Frontier:",
                              "scripts/v22_binding_semantics.py": b"def verify_certificate("})
+        if portable:
+            programs.update({src+"FactorImplementations.jl": b"function editor_publication!(",
+                             src+"FactorPortRebinding.jl": b"function transfer_columns(",
+                             "scripts/v22_factor_implementations.py": b"def portable_program("})
+        if waking:
+            programs.update({src+"FactorReadObligations.jl": b"function settle_read!(",
+                             "scripts/v22_binding_obligations.py": b"def open_read("})
         observed = snapshot(commit, programs)
         require(all(tag in observed.get(path, b"") for path, tag in programs.items()) and
                 b"selection=settle_selection!(" in files[src+"FactorUses.jl"], "missing selection consumer")
-        return 6 if exact else 5 if binding else 4
+        return 8 if waking else 7 if portable else 6 if exact else 5 if binding else 4
     if b"version=3,control=false" in files[src+"FactorUses.jl"]:
         return 3
     return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
@@ -449,7 +458,7 @@ def extension_for(previous, rows, witness, current, prefix, *, order=None, index
 
 
 class Review:
-    def __init__(self, version=6, *, observe_binding=None):
+    def __init__(self, version=8, *, observe_binding=None):
         self.version = version
         self.observe_binding = observe_binding
         self.language = {}
@@ -464,6 +473,9 @@ class Review:
         self.rules = {}
         self.live = {}
         self.published = {}
+        self.editor_paths = {}
+        self.port_programs = {}
+        self.portability = {}
         self.examined = set()
         self.comparisons = []
         self.parents = {}
@@ -471,6 +483,8 @@ class Review:
         self.binding_ports = {}
         self.binding_frontiers = {}
         self.disputes = {}
+        self.waiting_reads = []
+        self.generated_columns = {}
         self.latest = {}
         self.retired = set()
 
@@ -548,6 +562,11 @@ class Review:
                                        order["before"], plan["at"])
                     require(digest(trials) == digest(p["distinctions"]), "unreachable binding question")
             pairs.append((x, use))
+        if self.version >= 8 and state == "signed":
+            from scripts.v22_binding_obligations import open_read
+            enabled = order["mode"] not in ("no_retention", "shadow", "no_failure")
+            expected = open_read(self, order, prefix) if enabled else None
+            require(digest(plan["wake"]) == digest(expected), "detached reader issue")
         if self.version >= 4 and state == "signed":
             from scripts.v22_factor_selection import audit
             audit(self.comparisons, order, pairs, base, signed, plan["selection"])
@@ -636,6 +655,10 @@ class Review:
                     resolve(self, pairs, paid["distinctions"], actual, event, group, plan["at"]+1, out)
                 else:
                     require(not paid["distinctions"], "unconfirmed discrimination")
+            if self.version >= 8:
+                from scripts.v22_binding_obligations import settle_read
+                issued = plan["wake"] if retain and order["mode"] != "no_failure" else None
+                settle_read(self, issued, paid["wake"], out)
             verify_binding(self, paid["binding"], plan["at"]+1, retain and order["mode"] != "no_failure", out, order)
         if separate == "separate" and any(p["generated"] for _, u in pairs for p in u["edits"]):
             a, b = surface["proposed"], surface["removed"]

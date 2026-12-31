@@ -107,10 +107,11 @@ function candidate_columns(input,query)
     (;columns,lookup,aliases,omitted)
 end
 
-# First try the one-read language. Only open joint search when no single
-# reader works. Every offered alternative must cover the query; a failed
-# one is a request for an observation, never a vote for the other side.
+# Branch on one witnessed conflict at a time. A working singleton
+# removes only its own supersets. Other minimal keys can disagree at
+# the same query, including keys with two or more columns.
 function project(input,answers,query,events;limit=4096)
+    limit isa Int && limit>0 || throw(ArgumentError("Invalid joint work allowance"))
     n=length(answers)
     length(events)==n && allunique(events) && all(!isempty,events) &&
         all(col->length(col)==n,input) || throw(ArgumentError("Misaligned revision rows"))
@@ -132,33 +133,26 @@ function project(input,answers,query,events;limit=4096)
         push!(alternatives,(;key=Int[],answer=proof.value,support=proof.support,deletions=proof.deletions))
         return result("defined";answer=proof.value)
     end
-    requests=[(;columns=[c],answers,query=[lookup[i]]) for (i,c) in pairs(columns)]
-    singleton=N.structure_factors!(N.CHANNEL[],requests)
-    checked+=length(singleton)
-    indices=findall(p->isnothing(p.conflict),singleton)
-    proofs=singleton[indices]
-    keys=[Int[i] for i in indices]
-    if isempty(indices)
-        choices=[Set([v]) for v in answers]
-        proof=T.witnessed_joint_refinements(columns,choices;bindings=events,limit)
-        checked+=proof.checked
-        if proof.status!="complete"
-            conflict=isnothing(proof.first) ? nothing : proof.first.core
-            return result(!isempty(omitted) && proof.status=="inseparable" ?
-                "missing_read" : proof.status;conflict)
-        end
-        keys=sort(proof.minimal;by=k->(length(k),k))
-        proofs=N.structure_factors!(N.CHANNEL[],
-            [(;columns=columns[key],answers,query=lookup[key]) for key in keys])
+    choices=[Set([v]) for v in answers]
+    proof=T.witnessed_joint_refinements(columns,choices;bindings=events,limit)
+    checked+=proof.checked
+    if proof.status!="complete"
+        conflict=isnothing(proof.first) ? nothing : proof.first.core
+        return result(!isempty(omitted) && proof.status=="inseparable" ?
+            "missing_read" : proof.status;conflict)
     end
+    keys=sort(proof.minimal;by=k->(length(k),k))
+    proofs=N.structure_factors!(N.CHANNEL[],
+        [(;columns=columns[key],answers,query=lookup[key]) for key in keys])
     for (key,p) in zip(keys,proofs)
         isnothing(p.conflict) && p.factor[p.projection]==answers &&
             all(!isnothing,p.deletions) || error("Unverified projection or redundant read")
         push!(alternatives,(;key,answer=p.value,support=p.support,deletions=p.deletions))
     end
     isempty(alternatives) && return result("unresolved")
+    # A missing fibre cannot disguise a disagreement between two answers.
+    allequal(r.answer for r in alternatives if !isnothing(r.answer)) || return result("disagreement")
     any(r->isnothing(r.answer),alternatives) && return result("outside_image")
-    allequal(r.answer for r in alternatives) || return result("disagreement")
     result("defined";answer=first(alternatives).answer)
 end
 

@@ -54,10 +54,20 @@ function cases()
                 @test prediction.guard.basis==(3,6)
                 @test detail.moves && d.samples[6].command!=c
             elseif i==9
-                @test !prediction.moves && detail.correct
-                @test prediction.step==M.ZERO && prediction.guaranteed==0
-                @test prediction.guard.ops[only(only(prediction.guard.alternatives).key)]=="histogram(enter(turn0))"
-                @test only(prediction.guard.alternatives).support==[6]
+                # The front-only reader really predicts the observed stop.
+                # An incomparable historic explanation predicts a move.
+                # Neither the unsupported rows nor the receipt may break the tie.
+                @test detail.actual==M.ZERO && isnothing(detail.correct)
+                @test isnothing(prediction.moves) && isnothing(prediction.step)
+                @test prediction.guaranteed==1 && prediction.guard.status=="disagreement"
+                rivals=prediction.guard.alternatives
+                @test [x.key for x in rivals]==[[3],[1,2],[1,6],[2,4],[4,5,6]]
+                @test [x.answer for x in rivals]==[1,nothing,2,nothing,1]
+                @test prediction.guard.ops[only(first(rivals).key)]=="histogram(enter(turn0))"
+                @test first(rivals).support==[6] && rivals[3].support==[2,7]
+                groups=Dict(s.event=>s.event for s in d.samples)
+                trial=M.plan(d,[c],groups,Set{String}()).trial
+                @test trial.kind=="moves" && trial.guaranteed==1 && isempty(trial.forecast)
                 @test isnothing(only(only(M.plan(d,[c],Dict(),Set(["6"])).models).predictions).guard)
                 nofailure=M.plan(d,[c],Dict(),Set{String}();mode="no_failure")
                 @test only(only(nofailure.models).predictions).moves

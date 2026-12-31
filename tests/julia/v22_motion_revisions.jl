@@ -73,12 +73,62 @@ end
     @test isempty(M.bridges(initial,[fill(UInt8(7),3,3),initial]))
 end
 
+@testset "事前同答与竞争试验只读已绑定的前缀" begin
+    function imageAt(y,top)
+        f=zeros(UInt8,16,16)
+        f[y:y+3,7:10].=2
+        f[y+(top ? 0 : 3),7:10].=1
+        f
+    end
+    h=T.GeneratedReads.History()
+    c=(1,-1,-1)
+    T.GeneratedReads.begin!(h,"reset",imageAt(9,true))
+    for (i,frame) in enumerate([imageAt(5,true),imageAt(9,false)])
+        T.GeneratedReads.advance!(h,T.AdjacentEffects.action_frame_diff("e$i",h.before,(i,-1,-1),h.frame,[frame]))
+    end
+    groups=Dict("e1"=>"a","e2"=>"b")
+    offer(origins=groups;opts...)=M.plan(h,[c],origins,Set{String}();opts...)
+    issued=offer()
+    @test !isnothing(issued.trial)
+    @test isnothing(M.commitment(issued,c))
+    profiles=[(;id="m$i",predictions=[(;command=c,composition=(;ref="r$i",status="defined",
+        sources=["e$i"],forecast=NTuple{5,Int}[]))]) for i in 1:2]
+    together=(;version=2,control=false,models=profiles)
+    verdict=M.commitment(together,c)
+    @test verdict.proof_paths==[["e1"],["e2"]]
+    @test last(verdict.witnesses)==(;id="m2",ref="r2",sources=["e2"])
+    push!(profiles[2].predictions[1].composition.forecast,(0,4,8,1,2))
+    @test isnothing(M.commitment(together,c)) && isempty(verdict.forecast)
+    if !isnothing(issued.trial)
+        trial=issued.trial
+        @test trial.guaranteed>0 && trial.command==c && trial.kind=="assignment"
+        @test trial.sources==["e1","e2"] && trial.proof_paths==[trial.sources] && isempty(trial.forecast)
+        @test M.reissue(issued,h,[c],groups,Set{String}())
+    end
+    @test all(isnothing,(offer(Dict()).trial,offer(Dict("e1"=>"a","e2"=>"a")).trial,
+        offer(;remaining=1).trial,offer(;protected=true).trial,offer(;mode="shadow").trial))
+end
+
 function joint()
     events=["p","q","r","s"]
     x=[2,2,9,9]
     y=[1,4,1,4]
     actual=[1,2,2,1]
     proof=M.project([x,y,x],actual,[2,4,2],events)
+    # A single perfect historic label and an independent two-read XOR.
+    conflict=M.project([actual,x,y],actual,[1,2,4],events)
+    @test conflict.status=="disagreement" && isnothing(conflict.answer)
+    @test [r.key for r in conflict.alternatives]==[[1],[2,3]]
+    @test [r.answer for r in conflict.alternatives]==[1,2]
+    @test all(r->all(!isnothing,r.deletions),conflict.alternatives)
+    limited=M.project([actual,x,y],actual,[1,2,4],events;limit=2)
+    @test limited.status=="limited" && isnothing(limited.answer) && limited.checked==2
+    @test M.project([actual,x,y],actual,[2,2,4],events).answer==2
+    # Neither column can split rows 1 and 2, even at the root.
+    stuck=M.project([x,x],actual,[2,2],events;limit=1)
+    @test stuck.status=="inseparable" && stuck.conflict==[1,2]
+    @test M.project([fill(1,4)],actual,[1],events).status=="inseparable"
+    @test_throws ArgumentError M.project([actual],actual,[1],events;limit=0)
     constant=M.project([x,y],fill(2,length(x)),[33,42],events)
     @test constant.answer==2 && only(constant.alternatives).key==Int[]
     @test proof.status=="defined" && proof.answer==2 && proof.aliases==[[1,3],[2]]

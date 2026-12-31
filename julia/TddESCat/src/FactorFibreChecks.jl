@@ -39,6 +39,11 @@ function fibre_check(examples)
     (;checked=length(labels),conflicts)
 end
 
+# Refinement never merges two fibres. If an old contradictory pair
+# remains together it is still the earliest witness in its new fibre.
+# Splitting unrelated rows cannot discharge a request.
+split_core(before,after)=after.checked>before.checked && !issubset(before.conflicts,after.conflicts)
+
 # A read may be blocked only on the same visible data, source version
 # and exact set of obligations. A new paid example changes the key.
 function observation_key(s,sites,examples,ports)

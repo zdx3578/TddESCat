@@ -11,7 +11,7 @@ const G=T.GeneratedRoutes
 const Point=NTuple{2,Int}
 const Command=NTuple{3,Int}
 const ZERO=(0,0)
-const VERSION=1
+const VERSION=2
 
 include("RevisionConstraints.jl")
 include("MotionDomains.jl")
