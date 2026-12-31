@@ -68,11 +68,38 @@ def member_equations(before, after, event=""):
     return records
 
 
+def member_issuer(r):
+    """Recompute the partition once. Derivation labels are not caller assertions."""
+    alphabet, req = r["alphabet"], r["request"]
+    width = len(alphabet) + 1
+    require(sorted(set(alphabet)) == alphabet and req["width"] == width and req["excluded"] == [width]
+            and len(req["pairs"]) == len(r["occurrences"]), "changed member alphabet")
+    q = solve(width, req["pairs"], req["excluded"])
+    cells = {k: {c for c, v in zip(alphabet, q["projection"][:-1], strict=True) if v == k} for k in q["allowed"]}
+    require(digest(q) == digest(r["proof"]) and [sorted(v) for v in cells.values()] == r["classes"],
+            "unproved member partition")
+
+    def issue(method, colors):
+        require(colors and all(type(c) is int for c in colors) and len(set(colors)) == len(colors),
+                "unbound or repeated colour")
+        selected = set(colors)
+        classes = [k for k, group in cells.items() if group <= selected]
+        require(set().union(*(cells[k] for k in classes)) == selected, "incomplete or blocked member support")
+        if method == "anchor":
+            require(len(colors) == 1, "not a singleton marker")
+        elif method == "parallel":
+            require(len(colors) > 1 and all(len(cells[k]) == 1 for k in classes), "not independent singletons")
+        else:
+            require(method == "minimal" and len(colors) > 1 and len(classes) == 1, "not a required union")
+        tree = [(i, *r["occurrences"][i - 1]) for i in q["forest"]
+                if q["projection"][req["pairs"][i - 1][0] - 1] in classes]
+        require(len(colors) == len(tree) + len(classes) and all(
+            len(edge) == 4 and all(type(x) is int and x > 0 for x in edge) for edge in tree),
+            "absent generating path")
+        return dict(method=method, step=r["step"], ref=r["ref"], classes=classes, tree=tree)
+
+    return issue
+
+
 def member_origin(r, method, colors):
-    q = r["proof"]
-    classes = sorted({q["projection"][r["alphabet"].index(c)] for c in colors})
-    require(set(classes) <= set(q["allowed"]), "selected excluded class")
-    tree = [(i, *r["occurrences"][i - 1]) for i in q["forest"]
-            if q["projection"][r["request"]["pairs"][i - 1][0] - 1] in classes]
-    require(len(colors) == len(tree) + len(classes), "absent generating path")
-    return dict(method=method, step=r["step"], ref=r["ref"], classes=classes, tree=tree)
+    return member_issuer(r)(method, colors)

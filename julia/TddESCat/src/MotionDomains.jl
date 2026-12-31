@@ -67,6 +67,8 @@ function discover(before,after;left=layers(before),right=layers(after),event="",
     isnothing(audit) || push!(audit,solution)
     seeds=NamedTuple[]
     for r in solution.records
+        isempty(r.classes) && continue
+        issue=member_issuer(r)
         step=r.step
         # A singleton solution is exactly a colour translating on its
         # own. Reuse it for anchors and same-shift unions. A larger
@@ -83,7 +85,7 @@ function discover(before,after;left=layers(before),right=layers(after),event="",
                 offsets=Point[p.-marker.origin for p in parts[j]]
                 paint=Int[ink(before,p) for p in parts[j]]
                 push!(seeds,(;kind="anchor",colors=[color],marker=marker.offsets,offsets,paint))
-                push!(evidence,member_origin(r,"anchor",[color]))
+                push!(evidence,issue("anchor",[color]))
             end
         end
         function joint(group,method)
@@ -92,7 +94,7 @@ function discover(before,after;left=layers(before),right=layers(after),event="",
             !isnothing(source) && !isnothing(target) && source.offsets==target.offsets &&
                 target.origin.-source.origin==step || error("Membership does not translate")
             push!(seeds,(;kind="union",colors=group,marker=Point[],source.offsets,source.paint))
-            push!(evidence,member_origin(r,method,group))
+            push!(evidence,issue(method,group))
         end
         for i in eachindex(colors), j in i+1:length(colors)
             joint([colors[i],colors[j]],"parallel")

@@ -187,3 +187,87 @@ theorem checked_minimal {E F : List (Edge n)} {q : Fin n → Fin k} {r : Fin k �
   exact ⟨one_fibre (checked ok), fun m => m.1.2⟩
 
 end MemberQuotient
+
+namespace MemberQuotient
+
+variable {X C : Type} {E : List (X × X)} {q : X → C} {r : C → X}
+  {B : List X} {p : X → Prop}
+
+/-- At least one element is required. An empty support is never an atom. -/
+theorem minimal_iff_same (h : Certificate E q r) (hp : Solution E B p) (some : ∃ x, p x) :
+    Minimal E B p ↔ ∀ x y, p x → p y → q x = q y := by
+  constructor
+  · intro m x y hx hy
+    obtain ⟨_, _, single⟩ := all_minimal h m
+    exact ((single x).mp hx).trans ((single y).mp hy).symm
+  · intro same
+    refine ⟨hp, some, ?_⟩
+    rintro s hs ⟨x, hx⟩ sub y hy
+    exact (((kernel h x y).mp (same x y (sub x hx) hy)).equal hs.1).mp hx
+
+/-- Every subset of the selected members can be chosen independently.
+    This statement is about one set of equations only. -/
+def FreeSubsets (edges : List (X × X)) (ban : List X) (select : X → Prop) : Prop :=
+  ∀ s : X → Prop, (∀ x, s x → select x) → Solution edges ban s
+
+theorem free_iff_separate (h : Certificate E q r) (hp : Solution E B p) :
+    FreeSubsets E B p ↔ ∀ x y, p x → p y → q x = q y → x = y := by
+  constructor
+  · intro free x y hx _ eq
+    have one := free (fun z => x = z) (fun _ he => he ▸ hx)
+    exact (((kernel h x y).mp eq).equal one.1).mp rfl
+  · intro separate s sub
+    refine ⟨?_, fun x hx sx => hp.2 x hx (sub x sx)⟩
+    intro e he
+    have pe := hp.1 e he
+    apply propext
+    constructor
+    · intro sx
+      have hx := sub _ sx
+      exact (congrArg s (separate _ _ hx (pe.mp hx) (h.commute e he))).mp sx
+    · intro sy
+      have hy := sub _ sy
+      exact (congrArg s (separate _ _ (pe.mpr hy) hy (h.commute e he))).mpr sy
+
+theorem distinct_roles (h : Certificate E q r) (hp : Solution E B p)
+    {x y : X} (hx : p x) (hy : p y) (ne : x ≠ y) :
+    Minimal E B p → ¬ FreeSubsets E B p := by
+  intro m free
+  exact ne ((free_iff_separate h hp).mp free x y hx hy
+    ((minimal_iff_same h hp ⟨x, hx⟩).mp m x y hx hy))
+
+/-- Removing any one member of a multi-element atom destroys solvability. -/
+theorem deletion_impossible (m : Minimal E B p) {x y : X} (hx : p x) (hy : p y) (ne : x ≠ y) :
+    ¬ Solution E B (fun z => p z ∧ x ≠ z) := by
+  intro drop
+  exact (m.2.2 _ drop ⟨y, hy, ne⟩ (fun _ hz => hz.1) x hx).2 rfl
+
+end MemberQuotient
+
+namespace MemberQuotient
+
+-- Two disjoint pairs. Every one-point deletion fails, although either
+-- pair is an admissible nonempty proper subset of the full support.
+theorem paired_deletions :
+    let edges : List (Fin 4 × Fin 4) := [(0, 1), (2, 3)]
+    Solution edges [] (fun _ => True) ∧
+    (∀ x, ¬ Solution edges [] (fun z => x ≠ z)) ∧
+    ¬ Minimal edges [] (fun _ => True) := by
+  dsimp only
+  refine ⟨by simp [Solution, Respects], ?_, ?_⟩
+  · intro x h
+    have a : x ≠ 0 ↔ x ≠ 1 := Iff.of_eq (h.1 (0, 1) (by simp))
+    have b : x ≠ 2 ↔ x ≠ 3 := Iff.of_eq (h.1 (2, 3) (by simp))
+    have cases : ∀ v : Fin 4, v = 0 ∨ v = 1 ∨ v = 2 ∨ v = 3 := by decide
+    rcases cases x with rfl | rfl | rfl | rfl
+    · exact (a.mpr (by decide)) rfl
+    · exact (a.mp (by decide)) rfl
+    · exact (b.mpr (by decide)) rfl
+    · exact (b.mp (by decide)) rfl
+  · intro m
+    have partialPair : Solution ([(0, 1), (2, 3)] : List (Fin 4 × Fin 4)) []
+        (fun z => z = 0 ∨ z = 1) := by simp [Solution, Respects]
+    have bad := m.2.2 _ partialPair ⟨0, Or.inl rfl⟩ (fun _ _ => trivial) 2 trivial
+    simp at bad
+
+end MemberQuotient

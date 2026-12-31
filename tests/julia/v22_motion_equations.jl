@@ -34,6 +34,45 @@ end
     @test isempty(M.member_equations(zeros(UInt8,1,3),zeros(UInt8,1,3)).records)
 end
 
+@testset "来源签发区分单元锚点、可独选并与必要联合" begin
+    a=UInt8[1 2 3 4 0 0 0 0 0]
+    function alignment_for(t)
+        b=permutedims(UInt8[0,0,0,0,t...,0])
+        only(filter(r->r.step==(4,0),M.member_equations(a,b;event="aligned").records))
+    end
+    atom=alignment_for([2,3,4,1])
+    free=alignment_for([1,2,3,4])
+    mixed=alignment_for([2,1,3,4])
+    # Removing any one colour from these two independent pairs fails.
+    # The entire union is still not an atom.
+    twins=alignment_for([2,1,4,3])
+    for (record,accepted) in ((atom,"minimal"),(free,"parallel"),(mixed,""),(twins,""))
+        for m in ("anchor","parallel","minimal","other")
+            if accepted==m
+                @test M.member_origin(record,m,[4,2,3,1]).method==m
+            else
+                @test_throws ErrorException M.member_origin(record,m,[1,2,3,4])
+            end
+        end
+    end
+    @test M.member_origin(twins,"minimal",[4,3]).method=="minimal"
+    @test M.member_origin(mixed,"parallel",[4,3]).method=="parallel"
+    @test M.member_origin(mixed,"anchor",[3]).method=="anchor"
+    for bad in ([],[1,1,3,4],[1,2,3],[0,1,2,3],[1,2,3,5],Any[true,2,3,4])
+        @test_throws ErrorException M.member_origin(atom,"minimal",bad)
+    end
+    @test_throws ErrorException M.member_origin(mixed,"minimal",[3])
+    @test_throws ErrorException M.member_origin(free,"anchor",[0])
+    @test_throws ErrorException M.member_origin(atom,"minimal",[1,2,3,4,0])
+    altered=deepcopy(atom)
+    pop!(altered.proof.forest)
+    @test_throws ErrorException M.member_origin(altered,"minimal",[1,2,3,4])
+    altered=deepcopy(atom)
+    active=first(first(M.member_origin(atom,"minimal",[1,2,3,4]).tree))
+    altered.occurrences[active]=(0,1,1)
+    @test_throws ErrorException M.member_origin(altered,"minimal",[1,2,3,4])
+end
+
 function native()
     a=UInt8[1 2 3 0 0 0 0]
     b=UInt8[0 0 0 2 3 1 0]

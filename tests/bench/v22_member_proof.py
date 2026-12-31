@@ -98,7 +98,12 @@ def check(exe, out, batches):
     sources = ["lean/MemberQuotient.lean", "tests/lean/MemberQuotient.lean", "lean/MemberCheck.lean"]
     lean("-o", out.resolve()/"MemberQuotient.olean", sources[0])
     axioms = lean(sources[1])
-    require(len(axioms.splitlines()) == 14 and "sorry" not in axioms, "incomplete Lean audit")
+    required = ("Path.equal kernel universal union_of_fibres select_classes one_fibre all_minimal "
+                "forest_sound checked forced reject_split accept_one exact_exclusion checked_minimal "
+                "minimal_iff_same free_iff_separate distinct_roles deletion_impossible paired_deletions").split()
+    names = [line.partition(" ")[0] for line in axioms.splitlines()]
+    require(names == [f"'MemberQuotient.{name}'" for name in required] and "sorry" not in axioms,
+            "incomplete Lean audit")
     (out/"axioms.txt").write_text(axioms)
     entries = dict(examples())
     controls = Counter(entries.values())

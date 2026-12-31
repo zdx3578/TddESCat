@@ -16,6 +16,11 @@ open MemberQuotient
 #print axioms accept_one
 #print axioms exact_exclusion
 #print axioms checked_minimal
+#print axioms minimal_iff_same
+#print axioms free_iff_separate
+#print axioms distinct_roles
+#print axioms deletion_impossible
+#print axioms paired_deletions
 
 -- Even if all the supplied pairs commute, gratuitous identifications fail.
 example : check (n := 3) [(0, 1)] [(0, 1)] (fun _ => (0 : Fin 1)) (fun _ => 0)

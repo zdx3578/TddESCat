@@ -104,17 +104,48 @@ function member_equations(before,after;left=layers(before),right=layers(after),
     (;records,stats=merge(stats,(;submitted=length(pending),hits=length(steps)-length(pending))))
 end
 
-function member_origin(r,method,colors)
-    q=r.proof
-    indices=Int[findfirst(==(c),r.alphabet) for c in colors]
-    classes=sort!(unique(q.projection[indices]))
-    all(k->k in q.allowed,classes) || error("Excluded member entered support")
-    tree=NTuple{4,Int}[]
-    for row in q.forest
-        x,y=r.request.pairs[row]
-        q.projection[x] in classes || continue
-        push!(tree,(row,r.occurrences[row]...))
+# Grant a role to exactly the selected fibres of an already aligned
+# record. Cardinality alone admits repeated labels and can mistake a
+# freely chosen union for a necessary one. Never infer joint control.
+function member_issuer(r)
+    alphabet=r.alphabet
+    request=r.request
+    outer=length(alphabet)+1
+    issorted(alphabet) && allunique(alphabet) && request.width==outer &&
+        request.excluded==[outer] && length(request.pairs)==length(r.occurrences) ||
+        error("Invalid membership alphabet")
+    # Recheck once per productive alignment, not once per union. The
+    # returned closure is local to this record and has no lasting rights.
+    q=N.member_reference(request)
+    r.proof==q || error("Detached member proof")
+    fibres=[Int[] for _ in 1:maximum(q.projection)]
+    for (i,c) in pairs(alphabet)
+        push!(fibres[q.projection[i]],c)
     end
-    length(tree)==length(colors)-length(classes) || error("Missing membership evidence")
-    (;method,r.step,r.ref,classes,tree)
+    [fibres[j] for j in q.allowed]==r.classes || error("Changed member classes")
+    classof=Dict(c=>q.projection[i] for (i,c) in pairs(alphabet))
+    function issue(method,colors)
+        !isempty(colors) && allunique(colors) &&
+            all(c->c isa Integer && !(c isa Bool) && haskey(classof,c),colors) ||
+            error("Missing or repeated member")
+        classes=sort!(unique(Int[classof[c] for c in colors]))
+        all(j->j in q.allowed,classes) && sum(j->length(fibres[j]),classes)==length(colors) ||
+            error("Excluded or partial member class")
+        single=length(colors)==1
+        role=single ? "anchor" : length(classes)==1 ? "minimal" :
+            length(classes)==length(colors) ? "parallel" : nothing
+        !isnothing(role) && method==role || error("Unproved member role")
+        tree=NTuple{4,Int}[]
+        for row in q.forest
+            x,y=request.pairs[row]
+            q.projection[x] in classes || continue
+            a,b,n=r.occurrences[row]
+            a>0 && b>0 && n>0 || error("Missing member occurrence")
+            push!(tree,(row,a,b,n))
+        end
+        length(tree)==length(colors)-length(classes) || error("Missing membership evidence")
+        (;method,r.step,r.ref,classes,tree)
+    end
 end
+
+member_origin(r,method,colors)=member_issuer(r)(method,colors)

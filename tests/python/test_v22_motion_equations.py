@@ -39,6 +39,42 @@ class MemberSupport(unittest.TestCase):
                     self.assertEqual(sum(n for _, _, n in row["occurrences"]),
                                      2 * w * h - (h - abs(y)) * (w - abs(x)))
 
+    def test_protected_source_roles(self):
+        from copy import deepcopy
+        from scripts.v22_motion_equations import member_origin
+        a = np.array([[1, 2, 3, 4, 0, 0, 0, 0, 0]], dtype=np.uint8)
+
+        def aligned(values):
+            frame = np.array([[0, 0, 0, 0, *values, 0]], dtype=np.uint8)
+            return next(r for r in member_equations(a, frame) if r["step"] == (4, 0))
+
+        atom = aligned([2, 3, 4, 1])
+        free = aligned([1, 2, 3, 4])
+        twins = aligned([2, 1, 4, 3])
+        mixed = aligned([2, 1, 3, 4])
+        for row, valid in ((atom, "minimal"), (free, "parallel"), (twins, ""), (mixed, "")):
+            for method in ("minimal", "parallel", "anchor", "other"):
+                if valid == method:
+                    self.assertEqual(member_origin(row, method, [4, 2, 1, 3])["method"], method)
+                else:
+                    with self.assertRaises(ValueError):
+                        member_origin(row, method, [1, 2, 3, 4])
+        for values in ([], [1, 1, 3, 4], [1, 2, 3], [True, 2, 3, 4], [1, 2, 3, 5], [0, 1, 2, 3, 4]):
+            with self.assertRaises(ValueError):
+                member_origin(atom, "minimal", values)
+        self.assertEqual(member_origin(mixed, "anchor", [4])["tree"], [])
+        self.assertEqual(member_origin(twins, "minimal", [4, 3])["method"], "minimal")
+        self.assertEqual(member_origin(mixed, "parallel", [4, 3])["method"], "parallel")
+        cloned = deepcopy(atom)
+        cloned["proof"]["projection"][1] = 1
+        with self.assertRaises(ValueError):
+            member_origin(cloned, "minimal", [1, 2, 3, 4])
+        cloned = deepcopy(atom)
+        active = member_origin(atom, "minimal", [1, 2, 3, 4])["tree"][0][0]
+        cloned["occurrences"][active-1] = [0, 1, 1]
+        with self.assertRaises(ValueError):
+            member_origin(cloned, "minimal", [1, 2, 3, 4])
+
     def test_cyclic_reassignment_without_singletons(self):
         before = np.asarray([[1, 2, 3, 0, 0, 0, 0]], np.uint8)
         after = np.asarray([[0, 0, 0, 2, 3, 1, 0]], np.uint8)

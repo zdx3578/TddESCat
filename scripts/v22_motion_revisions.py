@@ -12,7 +12,7 @@ import numpy as np
 from scripts.v22_operational import digest, require
 from scripts import v22_motion_composition as images
 from scripts.v22_generated_reads import Sample
-from scripts.v22_motion_equations import member_equations, member_origin
+from scripts.v22_motion_equations import member_equations, member_issuer
 
 ZERO = (0, 0)
 
@@ -162,6 +162,9 @@ def discover(before, after, left, right, *, event="", evidence=None, audit=None)
         audit.extend(records)
     changed = None
     for result in records:
+        if not result["classes"]:
+            continue
+        issue = member_issuer(result)
         step = result["step"]
         colors = [cs[0] for cs in result["classes"] if len(cs) == 1]
         if colors:
@@ -175,7 +178,7 @@ def discover(before, after, left, right, *, event="", evidence=None, audit=None)
                 part = members.get(support[0])
                 if part and all(members.get(p) is part for p in support):
                     marker = footprint(before, left, [c])
-                    evidence.append(member_origin(result, "anchor", [c]))
+                    evidence.append(issue("anchor", [c]))
                     yield dict(kind="anchor", colors=[c], marker=marker["offsets"],
                                offsets=[delta(p, marker["origin"]) for p in part],
                                paint=[int(before[y, x]) for x, y in part])
@@ -188,7 +191,7 @@ def discover(before, after, left, right, *, event="", evidence=None, audit=None)
             target = footprint(after, right, group)
             require(shape and target and shape["offsets"] == target["offsets"] and
                     delta(target["origin"], shape["origin"]) == step, "member support does not translate")
-            evidence.append(member_origin(result, method, group))
+            evidence.append(issue(method, group))
             yield dict(kind="union", colors=group, marker=[], offsets=shape["offsets"], paint=shape["paint"])
 
 
