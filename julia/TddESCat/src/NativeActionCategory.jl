@@ -74,6 +74,7 @@ Ledger()=Ledger(ntuple(i->fieldtype(Ledger,i)(),Val(fieldcount(Ledger)))...)
 # are cached, so a later observation can bind a previously unknown port.
 const ScalarTemplate=Tuple{BigInt,BigInt,Union{Nothing,Vector{BigInt}}}
 
+include("NativeMembers.jl")
 mutable struct Worker
     kernel::AdjacentEffects.ActionKernel
     identity::Dict{String,Any}
@@ -85,6 +86,7 @@ mutable struct Worker
     scalar_templates::Dict{BigInt,ScalarTemplate}
     role_spans::Dict{RoleSpanKey,Vector{Int}}
     generalizations::Dict{Tuple{Int,Int,Vector{Vector{Int}}},Vector{Int}}
+    members::MemberCache
     ordered_lengths::Set{Int}
     finite_leases::Dict{Int,String}
     wire_schedules::Dict{Tuple{Int,Vector{NTuple{4,Int}},Vector{NTuple{4,Int}},Vector{Int}},Vector{Int}}
@@ -94,7 +96,6 @@ include("NativeSections.jl")
 import ..AdjacentEffects: goal_block, goal_fiber
 include("NativeProjection.jl")
 include("NativeStructure.jl")
-include("NativeMembers.jl")
 
 function exchange(w,request,tag,::Type{T}=Int) where T<:Integer
     start=time_ns()
@@ -118,7 +119,7 @@ function with_backend(f,expected;frozen=false,path=backend_file())
     end
     started=time_ns()
     return AdjacentEffects.with_action_kernel(gap,roots,identity["versions"]) do kernel
-        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,nothing,Dict(),Dict(),Dict(),Set{Int}(),Dict(),Dict())
+        w=Worker(kernel,identity,kernel.versions,Ledger(),zeros(Int,8),0,nothing,Dict(),Dict(),Dict(),MemberCache(),Set{Int}(),Dict(),Dict())
         startup=time_ns()-started
         result=Base.ScopedValues.with(f,CHANNEL=>w,AdjacentEffects.ACTIVE_QUOTIENT=>kernel)
         println(stderr,"action_cap versions=",join(w.versions,',')," covers=",w.counts[1],
