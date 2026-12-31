@@ -12,6 +12,7 @@
 
 - [第 16 篇论文与 Agda 核验](16-论文逐节解读与Agda接线证明实核.md)补入局部条件反推、逐图合成、整机证明与规格遗漏的反例。
 - [第 17 篇原生实证](17-公开动作差分的原生范畴求解与Lean定理复验.md)及[完整可提取复核程序](17附-公开回放和证明生成的完整复核程序.md)从首笔公开回执出发，在给定回放语义下自动寻找区分输入、修订关系图、生成归纳不变量。独立 Lean 核验通过，三类破坏对照均被拒绝。该结论限于文中声明的程序片段。
+- [第 19 篇前沿研究与双修正绑定判等](19-从规格发现到验证器生成与递归方法核验的前沿研究.md)另核对 [31f2231b](https://github.com/zdx3578/TddESCat/tree/31f2231bcea7d0100d4fd548c9a085cd3814901b) 的新增接线。交付一可先证明单成员轴、双布尔端口的 15 张规范表覆盖 32 种局部情形，核对执行实现与证明模型。交付二把候选分歧映回可达的公开前缀，分别核验真实消费、撤销和重用。只允许共享同义的纯结果，继续保留语法、来源与权限。该文完成了数学推导和独立 Python 枚举，实际接入和 Lean 核验待实施。
 - 现有 [联合搜索](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/UnifiedSearch.jl#L55-L100) 已区分前缀、相位、代际和用途，[局部因子](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/JointFactors.jl#L53-L91)已区分全域和当前查询。[递归编辑器](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/RelationEditors.jl#L281-L405)有独立纠正、祖先重建和撤回。直接复用。原有 [ACTION6 联合角色入口](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/JointRoleMethods.jl#L153-L201) 已能在满足资格后参加仲裁。还要提供其他方法在实际消费时取得正确证明、独立收益与再次使用的完整链。
 
 ### 三层认知共用一套构造的落地检查
