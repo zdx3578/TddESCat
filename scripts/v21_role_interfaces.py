@@ -134,7 +134,31 @@ def role_questions(evidence, event, prior=None, response=None):
     return questions
 
 
-def check_ports(binding, event, evidence):
+def check_role_pushout(interfaces, vertices, span):
+    """Reconstruct the exact two injections from public effect incidence.
+
+    The command, before scene, after scene and predecessor prefix are four
+    occurrences of the same public event in every piece. All remaining
+    incidences are private occurrences, even for equal endpoints.
+    """
+    edges, legs = [], []
+    for piece, contract in enumerate(interfaces):
+        row = []
+        for index, (u, v) in enumerate(contract["incidence"]):
+            direction = [vertices[u], vertices[v]]
+            if piece and index < 4:
+                require(edges[index] == direction, "Reversed or detached shared role edge")
+                row.append(index+1)
+            else:
+                edges.append(direction)
+                row.append(len(edges))
+        require(len(row) >= 4, "Missing event boundary")
+        legs.append(row)
+    require(legs and digest(span) == digest(dict(version=2, edges=edges, legs=legs)),
+            "Missing or changed role edge injections")
+
+
+def check_ports(binding, event, evidence, *, shared=False):
     """Reconstruct all incidence, including command, phase, prefix, count members and injectivity."""
     from scripts.v19_count_demand_audit import count_channel
     before, ref = event["before_ref"], event["event_id"]
@@ -194,3 +218,5 @@ def check_ports(binding, event, evidence):
             and set(vertices.values()) == set(range(1, len(vertices)+1))
             and binding["catlab_event"] == vertices[root] and binding["binding_witnesses"] == [expected],
             "Incomplete public role binding")
+    if shared or "role_pushout" in binding:
+        check_role_pushout(binding["interfaces"], vertices, binding.get("role_pushout"))

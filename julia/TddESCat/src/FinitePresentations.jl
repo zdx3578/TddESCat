@@ -5,7 +5,7 @@ these structural witnesses grants authority to perform an external action.
 """
 module FinitePresentations
 
-using ..TddESCat: NativeActionCategory, native_role_vertices, LIVE_AUTHORITY
+using ..TddESCat: NativeActionCategory, role_diagram, native_role_pushout, LIVE_AUTHORITY
 const PairID=NTuple{2,Int}
 const N=NativeActionCategory
 check(test,msg)=test || throw(ArgumentError(msg))

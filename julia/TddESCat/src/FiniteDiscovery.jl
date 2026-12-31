@@ -89,6 +89,7 @@ function orderings(rows,work)
 end
 
 include("FiniteIntegerTerms.jl")
+include("FiniteMaps.jl")
 
 function continuation(g,rows,amount,extent,frame,work,guards)
     prior=rows[last(g.order)][2]

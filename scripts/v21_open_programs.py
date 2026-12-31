@@ -94,6 +94,7 @@ class RoleProgramAudit:
         self.questions = defaultdict(list)
         self.rejected = defaultdict(list)
         self.roles = session.get("role_resolution_version", 0)
+        self.shared = (session.get("native_action_category") or {}).get("protocol", 0) >= 25
         require(type(self.roles) is int and self.roles in (0, 1), "Unknown role resolution protocol")
         version = session.get("open_program_version", 0)
         require(type(version) is int and version in (0, 1), "Unknown effect graph protocol")
@@ -167,7 +168,7 @@ class RoleProgramAudit:
         seen = self.by_event.pop(ref, ())
         for binding in seen:
             if self.roles:
-                check_ports(binding, event, check["evidence"])
+                check_ports(binding, event, check["evidence"], shared=self.shared)
             proof = checked_program(binding, event, check["evidence"])
             outputs = len(proof["graph"]["outputs"])
             self.stats.update(programs=1, outputs=outputs, calls=proof["calls"], inputs=proof["inputs"],

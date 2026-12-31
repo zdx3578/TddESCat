@@ -1,3 +1,38 @@
+# Membership is constant along each generating pair. Checking that square
+# alone accepts the indiscrete quotient. A spanning forest of *input row
+# numbers* also proves that no two unrelated labels have been identified.
+# This checker can reject a CAP result. It never supplies a replacement map.
+ACQuotientForest := function(images,k,left,right)
+    local n,parent,root,weight,forest,i,u,v;
+    n:=Length(images);
+    if k<0 or k>n or Set(images)<>[1..k] or Length(left)<>Length(right) then return fail; fi;
+    parent:=[1..n]+0;
+    weight:=List([1..n],i->1);
+    root:=function(x)
+        while parent[x]<>x do
+            parent[x]:=parent[parent[x]];
+            x:=parent[x];
+        od;
+        return x;
+    end;
+    forest:=[];
+    for i in [1..Length(left)] do
+        u:=left[i]; v:=right[i];
+        if not u in [1..n] or not v in [1..n] or images[u]<>images[v] then return fail; fi;
+        u:=root(u); v:=root(v);
+        if u<>v then
+            if weight[u]<weight[v] then
+                parent[u]:=v; weight[v]:=weight[v]+weight[u];
+            else
+                parent[v]:=u; weight[u]:=weight[u]+weight[v];
+            fi;
+            Add(forest,i);
+        fi;
+    od;
+    if Length(forest)<>n-k then return fail; fi;
+    return forest;
+end;
+
 InstallGlobalFunction(ActionMatch, function(left, right)
     local domain, n, labels, arrows, inclusion;
     n := Length(left);
@@ -21,7 +56,10 @@ BindGlobal("ActionShapes", []);
 BindGlobal("ActionMetrics", rec(blocks:=0));
 InstallGlobalFunction(ActionPath, function(n, edges)
     local present, offset, count, selected, key, source, target, ends,
-          image, indices, current, i, shape;
+          image, indices, current, i, shape, projection;
+    if not IsPosInt(n) or not IsList(edges) or ForAny(edges,i->not i in [1..n-1]) then
+        Error("invalid path edge");
+    fi;
     present := BlistList([1..n-1],edges);
     offset := 0;
     indices := [1];
@@ -34,7 +72,11 @@ InstallGlobalFunction(ActionPath, function(n, edges)
             source := FinSet1(Length(selected));
             target := FinSet1(count+1);
             ends := List([0,1],d->MapOfFinSets(source,selected+d,target));
-            image := AsList(ProjectionOntoCoequalizer(ends));
+            projection := ProjectionOntoCoequalizer(ends);
+            image := AsList(projection);
+            if ACQuotientForest(image,Cardinality(Range(projection)),selected,selected+1)=fail then
+                Error("invalid path quotient");
+            fi;
             shape := [];
             current := 0;
             for i in [1..count] do
@@ -126,11 +168,20 @@ InstallGlobalFunction(ActionCover, function(rows)
     Error("no feasible projection");
 end);
 
+# A translated pullback is the complete kernel pair of a only under
+# this precondition. Never pass arbitrary links through this special case.
+ACValidBinding := function(move,a,b)
+    local n;
+    n:=Length(move);
+    return n>0 and Length(a)=n and Length(b)=n and Set(move)=[1..n]
+        and ForAll(a,IsPosInt) and Maximum(a)<=n and Set(a)=[1..Maximum(a)]
+        and a=b{move};
+end;
+
 InstallGlobalFunction(ControlBinding, function(move, a, b)
     local i, n, space, palette, op, back, legs, p, q, agreement, classes, translated;
     n := Length(move);
-    if Set(move) <> [1..n] or Length(a) <> n or Length(b) <> n
-       or Minimum(a) < 1 or Set(a) <> Set(b) or Maximum(a) > n then
+    if not ACValidBinding(move,a,b) then
         Error("unmatched signature");
     fi;
     space := FinSet1(n);
@@ -146,7 +197,11 @@ InstallGlobalFunction(ControlBinding, function(move, a, b)
     agreement := EmbeddingOfEqualizer([legs[1],PreCompose(op,legs[2])]);
     translated := PreCompose(q,back);
     classes := ProjectionOntoCoequalizer([p,translated]);
-    if PreCompose(p,classes) <> PreCompose(translated,classes) then Error("invalid quotient"); fi;
+    if PreCompose(p,classes) <> PreCompose(translated,classes) or
+       Cardinality(Range(classes))<>Maximum(a) or
+       ACQuotientForest(AsList(classes),Cardinality(Range(classes)),AsList(p),AsList(translated))=fail then
+        Error("invalid quotient");
+    fi;
     return Concatenation([Length(AsList(p)),Length(AsList(agreement))],
         AsList(p),AsList(q),AsList(agreement),AsList(classes));
 end);
@@ -180,7 +235,10 @@ InstallGlobalFunction(VisibleDiagram, function(n, roles, sites, readings)
     u := PreCompose(agree,a); v := PreCompose(agree,b);
     if PreCompose(u,value) <> PreCompose(v,value) then Error("invalid agreement"); fi;
     classes := ProjectionOntoCoequalizer([u,v]);
-    if PreCompose(u,classes) <> PreCompose(v,classes) then Error("changed quotient"); fi;
+    if PreCompose(u,classes) <> PreCompose(v,classes) or
+       ACQuotientForest(AsList(classes),Cardinality(Range(classes)),AsList(u),AsList(v))=fail then
+        Error("changed quotient");
+    fi;
     cover := ImageEmbedding(a);
     return Concatenation([Length(AsList(cover)),Length(AsList(p)),Length(AsList(agree))],
         AsList(feature),AsList(p),AsList(q),AsList(agree),AsList(classes));
@@ -226,7 +284,10 @@ InstallGlobalFunction(JointGoalFiber, function(n, permitted, columns)
     reps := MapOfFinSets(points,List(indices,k->Position(indices,k)),points);
     quotient := ProjectionOntoCoequalizer([id,reps]);
     if PreCompose(reps,quotient) <> quotient or
-       Length(Set(AsList(quotient))) <> Length(Set(indices)) then Error("wrong goal quotient"); fi;
+       Cardinality(Range(quotient)) <> Length(Set(indices)) or
+       ACQuotientForest(AsList(quotient),Cardinality(Range(quotient)),[1..n],AsList(reps))=fail then
+        Error("wrong goal quotient");
+    fi;
     selected := Set(AsList(previous));
     if Length(selected) <> Last(count) then Error("duplicate command"); fi;
     return Concatenation([Length(selected)],count,AsList(quotient),selected);
@@ -589,8 +650,10 @@ ACWireComponents := function(n,m,links)
            MapOfFinSets(apex,List(links,Last),FinSet1(m))];
     left:=InjectionOfCofactorOfPushout(span,1);
     right:=InjectionOfCofactorOfPushout(span,2);
-    if PreCompose(span[1],left)<>PreCompose(span[2],right) then
-        Error("noncommuting program boundary");
+    if PreCompose(span[1],left)<>PreCompose(span[2],right) or
+       ACQuotientForest(Concatenation(AsList(left),AsList(right)),Cardinality(Range(left)),
+                        AsList(span[1]),AsList(span[2])+n)=fail then
+        Error("invalid program boundary quotient");
     fi;
     ids:=AsList(PreCompose(span[1],left));
     left:=AsList(left); right:=AsList(right);
@@ -738,49 +801,77 @@ ACWireSchedule := function(n,ports,demands,proposed)
     return Concatenation([0],scheduled);
 end;
 
-# A typed directed multigraph is a diagram of sets. Ports are identified
-# along the pullback of their reference maps. The shared interface is
-# discrete: every witnessed edge keeps its own occurrence in the coproduct.
+# A pushout in the diagram of finite sets. The first leg names a concrete
+# occurrence. All remaining readers (labels, source, target) must descend
+# along the same span. A repeated name with different data is a conflict.
+ACRoleGluing := function(readers,code)
+    local names,pull,maps,reader,cone,a,b,k,joined,images,shared;
+    names:=readers[1];
+    pull:=List([1,2],i->ProjectionInFactorOfFiberProduct(names,i));
+    maps:=List([1,2],i->InjectionOfCofactorOfPushout(pull,i));
+    shared:=PreCompose(pull[1],maps[1]);
+    images:=List(maps,AsList);
+    if shared<>PreCompose(pull[2],maps[2]) or
+       Intersection(AsList(names[1]),AsList(names[2]))<>Set(AsList(PreCompose(pull[1],names[1]))) or
+       Intersection(images[1],images[2])<>Set(AsList(shared)) or
+       Union(images[1],images[2])<>[1..Cardinality(Range(shared))] or
+       ForAny(images,x->Length(Set(x))<>Length(x)) then
+        Error("invalid monic role pushout");
+    fi;
+    joined:=[];
+    for reader in readers do
+        a:=AsList(PreCompose(pull[1],reader[1]));
+        b:=AsList(PreCompose(pull[2],reader[2]));
+        k:=PositionProperty([1..Length(a)],i->a[i]<>b[i]);
+        if k<>fail then return rec(conflict:=[code,AsList(pull[2])[k]]); fi;
+        cone:=UniversalMorphismFromPushout(pull,Range(reader[1]),reader);
+        if ForAny([1,2],j->PreCompose(maps[j],cone)<>reader[j]) then
+            Error("lost role incidence or attribute");
+        fi;
+        Add(joined,cone);
+    od;
+    if Length(Set(AsList(joined[1])))<>Cardinality(Source(joined[1])) then
+        Error("unidentified duplicate role occurrence");
+    fi;
+    return rec(maps:=maps,images:=images,joined:=joined);
+end;
+
+# Pieces contain vertex names and labels, local source and target, then
+# edge occurrence names and labels. Both vertex and edge injections are
+# returned, including one image per reference to a shared occurrence.
 ACRolePushout := function(pieces)
-    local p,v,t,names,types,vertices,sources,targets,part,labels,legs,l,r,
-          ports,tau,joint,maps,pull,checks,i,j,k,a,b;
-    v:=Sum(pieces,x->Length(x[1]));
-    t:=FinSet1(v);
-    names:=MapOfFinSets(FinSet1(0),[],t);
-    types:=MapOfFinSets(FinSet1(0),[],t);
-    vertices:=[]; sources:=[]; targets:=[];
+    local v,e,vt,et,empty,vertex,edge,vertices,edges,p,part,links,u,w,
+          points,arrows,ends,j;
+    v:=Sum(pieces,x->Length(x[1])); e:=Sum(pieces,x->Length(x[3]));
+    vt:=FinSet1(v); et:=FinSet1(e); empty:=FinSet1(0);
+    vertex:=[MapOfFinSets(empty,[],vt),MapOfFinSets(empty,[],vt)];
+    edge:=[MapOfFinSets(empty,[],et),MapOfFinSets(empty,[],et),
+           MapOfFinSets(empty,[],empty),MapOfFinSets(empty,[],empty)];
+    vertices:=[]; edges:=[];
     for p in pieces do
-        if Length(Set(p[1]))<>Length(p[1]) or Length(p[1])<>Length(p[2])
-          or Length(p[3])<>Length(p[4]) or
-          ForAny(Concatenation(p[1],p[2]),x->x<1 or x>v) or
-          ForAny(Concatenation(p[3],p[4]),x->x<1 or x>Length(p[1])) then
+        if Length(p)<>6 or Length(Set(p[1]))<>Length(p[1]) or
+           Length(Set(p[5]))<>Length(p[5]) or Length(p[1])<>Length(p[2]) or
+           ForAny([4..6],j->Length(p[j])<>Length(p[3])) or
+           ForAny(Concatenation(p[1],p[2]),x->x<1 or x>v) or
+           ForAny(Concatenation(p[5],p[6]),x->x<1 or x>e) or
+           ForAny(Concatenation(p[3],p[4]),x->x<1 or x>Length(p[1])) then
             Error("invalid typed multigraph");
         fi;
-        part:=FinSet1(Length(p[1]));
-        ports:=MapOfFinSets(part,p[1],t);
-        labels:=MapOfFinSets(part,p[2],t);
-        legs:=[names,ports];
-        pull:=[ProjectionInFactorOfFiberProduct(legs,1),ProjectionInFactorOfFiberProduct(legs,2)];
-        if PreCompose(pull[1],names)<>PreCompose(pull[2],ports) then Error("changed shared port"); fi;
-        a:=AsList(PreCompose(pull[1],types)); b:=AsList(PreCompose(pull[2],labels));
-        k:=PositionProperty([1..Length(a)],i->a[i]<>b[i]);
-        if k<>fail then return [-1,AsList(pull[2])[k]]; fi;
-        maps:=[InjectionOfCofactorOfPushout(pull,1),InjectionOfCofactorOfPushout(pull,2)];
-        if PreCompose(pull[1],maps[1])<>PreCompose(pull[2],maps[2]) then Error("noncommuting port pushout"); fi;
-        checks:=[];
-        for tau in [[names,ports],[types,labels]] do
-            joint:=UniversalMorphismFromPushout(pull,t,tau);
-            if ForAny([1,2],j->PreCompose(maps[j],joint)<>tau[j]) then Error("lost pushout reader"); fi;
-            Add(checks,joint);
-        od;
-        names:=checks[1]; types:=checks[2];
-        l:=AsList(maps[1]); r:=AsList(maps[2]);
-        vertices:=Concatenation(l{vertices},r);
-        sources:=Concatenation(l{sources},r{p[3]});
-        targets:=Concatenation(l{targets},r{p[4]});
+        part:=FinSet1(Length(p[1])); links:=FinSet1(Length(p[3]));
+        points:=ACRoleGluing(List([1,2],j->[vertex[j],MapOfFinSets(part,p[j],vt)]),-1);
+        if IsBound(points.conflict) then return points.conflict; fi;
+        u:=points.maps[1]; w:=points.maps[2];
+        ends:=List([3,4],j->[PreCompose(edge[j],u),PreCompose(MapOfFinSets(links,p[j],part),w)]);
+        arrows:=ACRoleGluing(Concatenation(
+            List([1,2],j->[edge[j],MapOfFinSets(links,p[4+j],et)]),ends),-2);
+        if IsBound(arrows.conflict) then return arrows.conflict; fi;
+        vertex:=points.joined; edge:=arrows.joined;
+        vertices:=Concatenation(points.images[1]{vertices},points.images[2]);
+        edges:=Concatenation(arrows.images[1]{edges},arrows.images[2]);
     od;
-    if Length(Set(AsList(names)))<>Length(AsList(names)) then Error("duplicate variable"); fi;
-    return Concatenation([Length(AsList(names))],AsList(names),AsList(types),vertices,sources,targets);
+    return Concatenation([2,Cardinality(Source(vertex[1])),Cardinality(Source(edge[1]))],
+        AsList(vertex[1]),AsList(vertex[2]),vertices,AsList(edge[1]),AsList(edge[2]),
+        AsList(edge[3]),AsList(edge[4]),edges);
 end;
 
 # A finite family of local constraints over a fixed, ordered domain.

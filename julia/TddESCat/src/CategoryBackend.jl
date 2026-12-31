@@ -62,38 +62,41 @@ end
 
 include("RolePushout.jl")
 
-function catlab_role_vertices(contracts)
-    graph = Catlab.Graph(0)
-    vertices = Dict{String,Int}()
-    for c in contracts
-        refs = unique(String[p.ref for p in c.ports])
-        local_ids = Dict(ref=>i for (i,ref) in enumerate(refs))
-        piece = Catlab.Graph(length(refs))
-        for (from,to) in c.incidence
-            Catlab.add_edge!(piece,local_ids[from],local_ids[to])
+# Independent offline diagram. Both graph sorts participate in the span,
+# including the empty interface (all edge occurrences private).
+function catlab_role_pushout(diagram)
+    graph=Catlab.Graph(0)
+    vertices,edges=Int[],Int[]
+    for p in diagram.key.pieces
+        piece=Catlab.Graph(length(p[1]))
+        for (u,v) in zip(p[3],p[4])
+            Catlab.add_edge!(piece,u,v)
         end
-        shared = filter(ref->haskey(vertices,ref),refs)
-        interface = Catlab.Graph(length(shared))
-        left = Catlab.ACSetTransformation(interface,graph;V=[vertices[ref] for ref in shared],cat=SUPPORT_CATEGORY)
-        right = Catlab.ACSetTransformation(interface,piece;V=[local_ids[ref] for ref in shared],cat=SUPPORT_CATEGORY)
-        all(check_schema_map(m).natural for m in (left,right)) || error("Unnatural effect interface")
-        joined = glue_patterns(left,right)
-        prior,mapped = Catlab.legs(joined)
-        graph = Catlab.ob(joined)
-        for (ref,i) in vertices
-            vertices[ref] = prior[:V](i)
+        vs=findall(<=(length(vertices)),p[1])
+        es=findall(<=(length(edges)),p[5])
+        boundary=Dict(j=>i for (i,j) in pairs(vs))
+        interface=Catlab.Graph(length(vs))
+        for i in es
+            Catlab.add_edge!(interface,boundary[p[3][i]],boundary[p[4][i]])
         end
-        for (ref,i) in local_ids
-            id = mapped[:V](i)
-            get!(vertices,ref,id) == id || error("The colimit changed a shared variable")
+        left=Catlab.ACSetTransformation(interface,graph;V=vertices[p[1][vs]],E=edges[p[5][es]],cat=SUPPORT_CATEGORY)
+        right=Catlab.ACSetTransformation(interface,piece;V=vs,E=es,cat=SUPPORT_CATEGORY)
+        prior,mapped=Catlab.legs(glue_patterns(left,right))
+        graph=check_partition_pushout(left,right,prior,mapped)
+        for (sort,ids,names) in ((:V,vertices,p[1]),(:E,edges,p[5]))
+            map!(prior[sort],ids,ids)
+            for (j,i) in pairs(names)
+                v=mapped[sort](j)
+                i>length(ids) ? push!(ids,v) : ids[i]==v || error("Changed shared incidence")
+            end
         end
     end
-    common = "witnessed-effect-incidence"
-    lifted = [(vertices[u],vertices[v]) for contract in contracts for (u,v) in contract.incidence]
-    mapped = [(graph[e,:src],graph[e,:tgt]) for e in Catlab.parts(graph,:E)]
-    order_truth(order_value(:object,common,lifted),order_value(:object,common,mapped)) == proven ||
-        error("Role pushout lost declared incidence")
-    return vertices
+    for (i,(u,v)) in pairs(diagram.edges)
+        (graph[edges[i],:src],graph[edges[i],:tgt])==(vertices[u],vertices[v]) ||
+            error("Role pushout lost directed incidence")
+    end
+    legs=[copy(p[5]) for p in diagram.key.pieces]
+    (;vertices=diagram.names,span=(;version=diagram.key.version,edges=diagram.edges,legs))
 end
 
 """Compute the pushout of witnessed event, state, action and effect interfaces.
@@ -138,10 +141,12 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
         push!(factors,merge((;ref=c.ref,rows=c.rows,complete=c.complete),
             (;guard=get(c,:guard,proven),kind=get(c,:kind,:sufficient),query=get(c,:query,nothing))))
     end
+    diagram=role_diagram(contracts,types)
+    diagram.status===:compatible || return diagram
     declarations = unique([collect(distinct);[(a,b) for c in contracts for (a,b) in get(c,:distinct,())]])
     # The join's own cursor covers row data. The envelope also pins the
     # types, interfaces and time roles, even when all row values coincide.
-    topology()=semantic_hash([(c.ref,c.event,c.before,c.after,c.ports,c.incidence) for c in contracts])
+    topology()=semantic_hash([(c.ref,c.event,c.before,c.after,c.ports,c.incidence,get(c,:occurrences,nothing)) for c in contracts])
     valid=isnothing(cursor) || cursor["topology"]==topology()
     required=Set{String}(v for c in contracts for v in (c.before,c.after))
     for (a,b) in declarations
@@ -169,19 +174,19 @@ function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,Strin
     end
     status=resolution==:closed_single ? :bound : resolution==:closed_empty ? :conflict :
         resolution==:multiple ? :ambiguous : :unknown
-    vertices=if isempty(rows)
+    colimit=if isempty(rows)
         # Keep the original names for explanations and cursor recovery.
         # No pushout is constructed for a conflict or a missing joint row.
-        refs=unique(String[p.ref for c in contracts for p in c.ports])
-        Dict(name=>i for (i,name) in pairs(refs))
+        (;vertices=diagram.names,span=nothing)
     elseif isnothing(worker)
         isnothing(LIVE_AUTHORITY[]) || error("Missing native role pushout")
-        catlab_role_vertices(contracts)
+        catlab_role_pushout(diagram)
     else
-        native_role_vertices(worker,contracts,types)
+        native_role_pushout(worker,diagram)
     end
+    (;vertices,span)=colimit
     roles=[(vertices[c.before],vertices[c.after]) for c in contracts]
-    result=(;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
+    result=(;status,resolution,roles,event=vertices[first(contracts).event],vertices,types,span,binding,conflict=binding.conflict)
     # A finished assignment can be handed to the effect compiler. The
     # ordinal CAP diagram alone is reusable across unrelated receipts.
     status==:bound && all(c->haskey(c,:operation),contracts) || return result
@@ -194,10 +199,10 @@ end
 function role_witness_stamp(contracts,joined,extra=())
     inputs=[(c.ref,c.event,c.before,c.after,get(c,:operation,nothing),
         [(p.ref,p.sort,p.phase) for p in c.ports],
-        c.incidence,get(c,:distinct,()),c.rows,c.complete,string(get(c,:guard,proven)),
+        c.incidence,get(c,:occurrences,nothing),get(c,:distinct,()),c.rows,c.complete,string(get(c,:guard,proven)),
         string(get(c,:kind,:sufficient)),get(c,:query,nothing)) for c in contracts]
     semantic_hash((inputs,extra,joined.binding.reads,joined.binding.rows,
-        joined.vertices,joined.types,joined.event,joined.roles))
+        joined.vertices,joined.types,joined.event,joined.roles,joined.span))
 end
 
 role_interface_conflict(c,name,reason)=(status=:conflict,resolution=:closed_empty,

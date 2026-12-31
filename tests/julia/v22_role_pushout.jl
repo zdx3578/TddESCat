@@ -49,8 +49,62 @@ end
         empty=merge(a,(;incidence=Tuple{String,String}[]))
         @test T.join_effect_roles([empty]).status==:bound
         buf=IOBuffer()
-        print(buf,"2\n2 0\n1 2\n1 2\n\n\n2 0\n1 3\n2 3\n\n\n")
+        print(buf,"2\n2 2 0\n1 2\n1 2\n\n\n\n\n2 2 0\n1 3\n2 3\n\n\n\n\n")
         @test N.exchange(w,buf,"role_pushout")==[-1,1]
+    end
+end
+
+@testset "共享边发生的两腿、相位、冲突、复算与错误宽度" begin
+    occurrence=(;origin="e",ref="joint",role="transition",phase="observed")
+    part(i,shared=occurrence)=merge(contract(i,"x","y",2,3),
+        (;occurrences=[nothing,shared,nothing,nothing]))
+    pieces=[part(1),part(2),part(3)]
+    prior=T.join_effect_roles(pieces)
+    @test prior.span.version==2 && length(prior.span.edges)==10
+    @test prior.span.legs==[[1,2,3,4],[5,2,6,7],[8,2,9,10]]
+    @test prior.span.edges[2]==prior.span.edges[6]==reverse(prior.span.edges[7])
+    for altered in (merge(occurrence,(;role="reverse")),merge(occurrence,(;phase="future")),
+                    merge(occurrence,(;origin="another")))
+        @test T.join_effect_roles([part(1),part(2,altered)]).status==:conflict
+    end
+    changed=deepcopy(pieces)
+    changed[2].incidence[2]=("y","x")
+    @test T.join_effect_roles(changed).conflict.reason==:incompatible_occurrence
+    changed=deepcopy(pieces)
+    changed[2].occurrences[3]=occurrence
+    @test T.join_effect_roles(changed).conflict.reason==:noninjective_occurrence
+    pop!(changed[2].occurrences)
+    @test T.join_effect_roles(changed).conflict.reason==:missing_occurrence
+    @test T.join_effect_roles([part(1),part(2,nothing)]).span.legs==[[1,2,3,4],[5,6,7,8]]
+    N.with_backend(N.contract()) do
+        w=N.CHANNEL[]
+        result=T.join_effect_roles(pieces)
+        @test result==prior
+        diagram=T.role_diagram(pieces,result.types)
+        raw=w.role_spans[diagram.key]
+        @test T.role_pushout_reply(raw,diagram).span==prior.span
+        for bad in (raw[1:end-1],vcat(raw,1),vcat(1,raw[2:end]))
+            @test_throws ErrorException T.role_pushout_reply(bad,diagram)
+        end
+        # A forged injection, a different label or a changed direction
+        # cannot survive the bridge, even after a cache hit.
+        for j in eachindex(raw)
+            changed=copy(raw)
+            changed[j]+=1
+            @test_throws ErrorException T.role_pushout_reply(changed,diagram)
+        end
+        fresh=merge(occurrence,(;phase="different"))
+        alt=[part(i,fresh) for i in 1:3]
+        prior_count=length(w.role_spans)
+        @test T.join_effect_roles(alt).span==prior.span
+        @test length(w.role_spans)==prior_count+1
+        cursor=T.join_effect_roles(pieces;max_work=1).binding.cursor
+        @test T.join_effect_roles(alt;cursor).binding.remainder.reason==:invalidated
+        for (source,target,label) in ((2,1,1),(1,2,2))
+            buf=IOBuffer()
+            print(buf,"2\n2 2 1\n1 2\n1 2\n1\n2\n1\n1\n2 2 1\n1 2\n1 2\n$source\n$target\n1\n$label\n")
+            @test N.exchange(w,buf,"role_pushout")==[-2,1]
+        end
     end
 end
 
@@ -150,6 +204,13 @@ function role_handoff()
     joined=T.join_effect_roles(contracts)
     check(c=contracts,j=joined,r=roles,t=terms,o=output)=T.bound_effect_program(o,c,j,r,t)
     @test joined.status==:bound && joined.roles[1][1]==joined.roles[2][1]
+    @test joined.span.legs==[[1,2,3,4,5,6,7],[1,2,3,4,8,9,10]]
+    damaged=deepcopy(joined)
+    damaged.span.legs[2][1]=5
+    @test_throws ArgumentError check(contracts,damaged)
+    forged=deepcopy(contracts)
+    forged[2].occurrences[1]=nothing
+    @test_throws ArgumentError check(forged,T.join_effect_roles(forged))
     positive=check()
     @test T.render_term.(positive.terms)==T.render_term.(terms)
     @test positive.proof.inputs==3 && positive.proof.calls==3
