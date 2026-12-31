@@ -901,5 +901,6 @@ ACServe := function()
     CloseStream(stream.source);
 end;
 ACRequireFiniteOperations(CanCompute);
+ACRequireMemberQuotient();
 ACServe();
 QUIT_GAP(0);
