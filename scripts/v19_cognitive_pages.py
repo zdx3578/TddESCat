@@ -146,7 +146,13 @@ _ORDINALS = _repeated(rf"\[{_POSITIVE},{_POSITIVE},{_POSITIVE}\]")
 _ANSWERS = _repeated(rf"(?:{_POSITIVE}|{_REFERENCE})")
 _CLAIMS = rf'\["scalar_claims",{_REFS}(?:,{_REFS},{_REFS},{_ORDINALS},{_ANSWERS}(?:,{_REFS})?)?\]'
 
+# A slot encoded with at most 18 decimal digits is below 2**63.
+# Larger, escaped or noncompact rows still use the checked decoder.
+_SLOT = r"[1-9][0-9]{0,17}+"
+_WORK_SLOTS = r'\["scalar_work_slots_v1",' + _repeated(rf"\[{_SLOT},{_SLOT}\]") + r'\]'
+
 _PACKED = re.compile(
+    _WORK_SLOTS + r'|' +
     _CLAIMS + r'|'
     r'\["scalar_work",' + _repeated(rf"\[{_REFERENCE},{_REFERENCE}\]") + r'\]|'
     rf'\["dict",{_POSITIVE},' + _repeated(rf"\[{_ASCII},{_REFERENCE}\]") + r'\]'
@@ -192,7 +198,10 @@ class IndexedPage:
     def __getitem__(self, index):
         pos = self.positions[index]
         if pos is not None:
-            self[index] = json.JSONDecoder().raw_decode(self.text, pos)[0]
+            row = json.JSONDecoder().raw_decode(self.text, pos)[0]
+            if isinstance(row, list) and row and row[0] == "scalar_work_slots_v1":
+                row = restore_page_columns([row])[0]
+            self[index] = row
         return self.values[index]
 
     def __setitem__(self, index, row):

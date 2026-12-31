@@ -106,6 +106,32 @@ class CognitivePages(unittest.TestCase):
             self.assertIsNone(sparse.values[0])
             self.assertEqual(list(sparse), decoded)
 
+    def test_indexed_work_slots_validate_before_read_and_expand_only_on_demand(self):
+        def page_of(pairs):
+            rows = [["ok"], ["scalar_work_slots_v1", pairs]]
+            raw = json.dumps(rows, separators=(",", ":")).encode()
+            item = dict(codec=CODEC, bytes=len(raw), rows=2, offset=0, chunks=["x"],
+                        raw_chunks=[1], sha256=sha256(raw).hexdigest())
+            return item, {"x": raw}.__getitem__
+
+        item, read = page_of([[1, 17], [17, 1], [1, 17]])
+        page = decoded_page(item, read, indexed=True)
+        self.assertEqual(page[0], ["ok"])
+        self.assertIsNone(page.values[1])
+        self.assertEqual(page[1], decoded_page(item, read)[1])
+        self.assertIs(page[1], page[1])
+        self.assertIsNot(page[1][1][0], page[1][1][2])
+        self.assertIsNot(page[1][1][0][0], page[1][1][2][0])
+        for pairs in ([], [[1, 2**63-1]], [[10**18, 1]]):
+            item, read = page_of(pairs)
+            self.assertEqual(list(decoded_page(item, read, indexed=True)), decoded_page(item, read))
+        for value in (False, True, 0, -2, 1.0, "1", None, 2**63, 10**20):
+            for pair in ([value, 1], [1, value]):
+                item, read = page_of([[1, 2], pair])
+                for mode in (False, True):
+                    with self.subTest(pair=pair, indexed=mode), self.assertRaises(ValueError):
+                        decoded_page(item, read, indexed=mode)
+
     def test_indexed_replacements_cannot_resurrect_a_row_or_poison_the_shared_block(self):
         from scripts.v18_numeric_dispatch import DispatchGraph
 
@@ -156,6 +182,7 @@ class CognitivePages(unittest.TestCase):
                 [*block, [*refs, *refs]],
                 [*block, [1, *refs], refs],
                 ["scalar_work", [[["ref", 1], ["ref", 7]]]],
+                ["scalar_work_slots_v1", [[1, 7], [7, 1], [1, 7]]],
                 ["dict", 3, [["k", ["ref", 200]]]]]
         for row in rows:
             self.assertIsNotNone(_PACKED.fullmatch(json.dumps(row, separators=(",", ":"))))
