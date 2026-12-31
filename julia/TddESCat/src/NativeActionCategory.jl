@@ -1,6 +1,6 @@
 """A single GAP process per live learner. It receives only finite diagrams."""
 module NativeActionCategory
-using ..TddESCat: AdjacentEffects, content_hash, runtime_config, require_keys
+using ..TddESCat: AdjacentEffects, content_hash, runtime_config, require_keys, RoleSpanKey
 import TOML
 
 function package_digest()
@@ -83,7 +83,7 @@ mutable struct Worker
     elapsed_ns::UInt64
     inventory::Union{Nothing,NamedTuple}
     scalar_templates::Dict{BigInt,ScalarTemplate}
-    role_spans::Dict{Vector{Vector{Vector{Int}}},Vector{Int}}
+    role_spans::Dict{RoleSpanKey,Vector{Int}}
     generalizations::Dict{Tuple{Int,Int,Vector{Vector{Int}}},Vector{Int}}
     ordered_lengths::Set{Int}
     finite_leases::Dict{Int,String}

@@ -738,49 +738,76 @@ ACWireSchedule := function(n,ports,demands,proposed)
     return Concatenation([0],scheduled);
 end;
 
-# A typed directed multigraph is a diagram of sets. Ports are identified
-# along the pullback of their reference maps. The shared interface is
-# discrete: every witnessed edge keeps its own occurrence in the coproduct.
+# A pushout in the diagram of finite sets. The first leg names a concrete
+# occurrence. All remaining readers (labels, source, target) must descend
+# along the same span. A repeated name with different data is a conflict.
+ACRoleGluing := function(readers,code)
+    local names,pull,maps,reader,cone,a,b,k,joined,images,shared;
+    names:=readers[1];
+    pull:=List([1,2],i->ProjectionInFactorOfFiberProduct(names,i));
+    maps:=List([1,2],i->InjectionOfCofactorOfPushout(pull,i));
+    shared:=PreCompose(pull[1],maps[1]);
+    images:=List(maps,AsList);
+    if shared<>PreCompose(pull[2],maps[2]) or
+       Intersection(images[1],images[2])<>Set(AsList(shared)) or
+       Union(images[1],images[2])<>[1..Cardinality(Range(shared))] or
+       ForAny(images,x->Length(Set(x))<>Length(x)) then
+        Error("invalid monic role pushout");
+    fi;
+    joined:=[];
+    for reader in readers do
+        a:=AsList(PreCompose(pull[1],reader[1]));
+        b:=AsList(PreCompose(pull[2],reader[2]));
+        k:=PositionProperty([1..Length(a)],i->a[i]<>b[i]);
+        if k<>fail then return rec(conflict:=[code,AsList(pull[2])[k]]); fi;
+        cone:=UniversalMorphismFromPushout(pull,Range(reader[1]),reader);
+        if ForAny([1,2],j->PreCompose(maps[j],cone)<>reader[j]) then
+            Error("lost role incidence or attribute");
+        fi;
+        Add(joined,cone);
+    od;
+    if Length(Set(AsList(joined[1])))<>Cardinality(Source(joined[1])) then
+        Error("unidentified duplicate role occurrence");
+    fi;
+    return rec(maps:=maps,images:=images,joined:=joined);
+end;
+
+# Pieces contain vertex names and labels, local source and target, then
+# edge occurrence names and labels. Both vertex and edge injections are
+# returned, including one image per reference to a shared occurrence.
 ACRolePushout := function(pieces)
-    local p,v,t,names,types,vertices,sources,targets,part,labels,legs,l,r,
-          ports,tau,joint,maps,pull,checks,i,j,k,a,b;
-    v:=Sum(pieces,x->Length(x[1]));
-    t:=FinSet1(v);
-    names:=MapOfFinSets(FinSet1(0),[],t);
-    types:=MapOfFinSets(FinSet1(0),[],t);
-    vertices:=[]; sources:=[]; targets:=[];
+    local v,e,vt,et,empty,vertex,edge,vertices,edges,p,part,links,u,w,
+          points,arrows,ends,j;
+    v:=Sum(pieces,x->Length(x[1])); e:=Sum(pieces,x->Length(x[3]));
+    vt:=FinSet1(v); et:=FinSet1(e); empty:=FinSet1(0);
+    vertex:=[MapOfFinSets(empty,[],vt),MapOfFinSets(empty,[],vt)];
+    edge:=[MapOfFinSets(empty,[],et),MapOfFinSets(empty,[],et),
+           MapOfFinSets(empty,[],empty),MapOfFinSets(empty,[],empty)];
+    vertices:=[]; edges:=[];
     for p in pieces do
-        if Length(Set(p[1]))<>Length(p[1]) or Length(p[1])<>Length(p[2])
-          or Length(p[3])<>Length(p[4]) or
-          ForAny(Concatenation(p[1],p[2]),x->x<1 or x>v) or
-          ForAny(Concatenation(p[3],p[4]),x->x<1 or x>Length(p[1])) then
+        if Length(p)<>6 or Length(Set(p[1]))<>Length(p[1]) or
+           Length(Set(p[5]))<>Length(p[5]) or Length(p[1])<>Length(p[2]) or
+           ForAny([4..6],j->Length(p[j])<>Length(p[3])) or
+           ForAny(Concatenation(p[1],p[2]),x->x<1 or x>v) or
+           ForAny(Concatenation(p[5],p[6]),x->x<1 or x>e) or
+           ForAny(Concatenation(p[3],p[4]),x->x<1 or x>Length(p[1])) then
             Error("invalid typed multigraph");
         fi;
-        part:=FinSet1(Length(p[1]));
-        ports:=MapOfFinSets(part,p[1],t);
-        labels:=MapOfFinSets(part,p[2],t);
-        legs:=[names,ports];
-        pull:=[ProjectionInFactorOfFiberProduct(legs,1),ProjectionInFactorOfFiberProduct(legs,2)];
-        if PreCompose(pull[1],names)<>PreCompose(pull[2],ports) then Error("changed shared port"); fi;
-        a:=AsList(PreCompose(pull[1],types)); b:=AsList(PreCompose(pull[2],labels));
-        k:=PositionProperty([1..Length(a)],i->a[i]<>b[i]);
-        if k<>fail then return [-1,AsList(pull[2])[k]]; fi;
-        maps:=[InjectionOfCofactorOfPushout(pull,1),InjectionOfCofactorOfPushout(pull,2)];
-        if PreCompose(pull[1],maps[1])<>PreCompose(pull[2],maps[2]) then Error("noncommuting port pushout"); fi;
-        checks:=[];
-        for tau in [[names,ports],[types,labels]] do
-            joint:=UniversalMorphismFromPushout(pull,t,tau);
-            if ForAny([1,2],j->PreCompose(maps[j],joint)<>tau[j]) then Error("lost pushout reader"); fi;
-            Add(checks,joint);
-        od;
-        names:=checks[1]; types:=checks[2];
-        l:=AsList(maps[1]); r:=AsList(maps[2]);
-        vertices:=Concatenation(l{vertices},r);
-        sources:=Concatenation(l{sources},r{p[3]});
-        targets:=Concatenation(l{targets},r{p[4]});
+        part:=FinSet1(Length(p[1])); links:=FinSet1(Length(p[3]));
+        points:=ACRoleGluing(List([1,2],j->[vertex[j],MapOfFinSets(part,p[j],vt)]),-1);
+        if IsBound(points.conflict) then return points.conflict; fi;
+        u:=points.maps[1]; w:=points.maps[2];
+        ends:=List([3,4],j->[PreCompose(edge[j],u),PreCompose(MapOfFinSets(links,p[j],part),w)]);
+        arrows:=ACRoleGluing(Concatenation(
+            List([1,2],j->[edge[j],MapOfFinSets(links,p[4+j],et)]),ends),-2);
+        if IsBound(arrows.conflict) then return arrows.conflict; fi;
+        vertex:=points.joined; edge:=arrows.joined;
+        vertices:=Concatenation(points.images[1]{vertices},points.images[2]);
+        edges:=Concatenation(arrows.images[1]{edges},arrows.images[2]);
     od;
-    if Length(Set(AsList(names)))<>Length(AsList(names)) then Error("duplicate variable"); fi;
-    return Concatenation([Length(AsList(names))],AsList(names),AsList(types),vertices,sources,targets);
+    return Concatenation([2,Cardinality(Source(vertex[1])),Cardinality(Source(edge[1]))],
+        AsList(vertex[1]),AsList(vertex[2]),vertices,AsList(edge[1]),AsList(edge[2]),
+        AsList(edge[3]),AsList(edge[4]),edges);
 end;
 
 # A finite family of local constraints over a fixed, ordered domain.
