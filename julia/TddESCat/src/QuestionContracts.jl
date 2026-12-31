@@ -251,6 +251,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 probe.answer!=probe.rival && !isempty(probe.facts) && p.subject==[probe.scope] ||
                 error("Observation probe has no competing before-bound reading")
             String[]
+        elseif hasproperty(p,:whole_probe)
+            probe=p.whole_probe
+            probe.before==before_ref && probe.command==action_key(item.action) && p.subject==[probe.problem] &&
+                probe.question==p.question && p.reason=="test_whole_projection" &&
+                p.source==:effect_discrimination && !p.control || error("Unbound whole experiment")
+            String[]
         elseif hasproperty(p,:factor_probe)
             probe=p.factor_probe
             probe.before==before_ref && probe.command==action_key(item.action) && p.subject==[probe.problem] &&
@@ -365,6 +371,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:generated_probe) && (record=merge(record,(;p.generated_probe)))
         hasproperty(p,:search_probe) && (record=merge(record,(;p.search_probe)))
         hasproperty(p,:factor_probe) && (record=merge(record,(;p.factor_probe)))
+        hasproperty(p,:whole_probe) && (record=merge(record,(;p.whole_probe)))
         hasproperty(p,:effect_probe) && (record=merge(record,(;p.effect_probe)))
         hasproperty(p,:construction_probe) && (record=merge(record,(;p.construction_probe)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
@@ -609,6 +616,15 @@ function question_result(contract,checks,observations;event=nothing)
             row.target==contract.operational_probe.target || error("Mismatched operational settlement")
         return isnothing(row.hit) ? (:pending,:operational_boundary) :
             (:resolved,row.hit ? :operational_supported : :operational_refuted)
+    end
+    if hasproperty(contract,:whole_probe)
+        verdict=observations.search_experiment.whole_trial
+        probe=contract.whole_probe
+        verdict.served && verdict.event==event && verdict.question==contract.question &&
+            verdict.selected==probe.command && verdict.binding==probe.binding &&
+            verdict.problem==probe.problem || error("Unsettled whole experiment")
+        return verdict.status in ("supported","refuted") ? (:resolved,:whole_measured) :
+            (:pending,:whole_unread)
     end
     if hasproperty(contract,:factor_probe)
         verdict=observations.search_experiment.factor_trial

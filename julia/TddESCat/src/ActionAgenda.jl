@@ -737,6 +737,7 @@ fresh_measurement(p)=hasproperty(p,:endpoint_repetition) ||
 
 function proposal_source(p;phase=false)
     hasproperty(p,:search_probe) && return :search_experiment
+    hasproperty(p,:whole_probe) && return :whole_experiment
     hasproperty(p,:factor_probe) && return :factor_experiment
     hasproperty(p,:generated_probe) && return :generated_route
     p.source===:operational && return :operational
@@ -911,6 +912,12 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         if hasproperty(q,:search_probe)
             q.search_probe.question==last(proposals).question || error("Changed search question")
             proposals[end]=merge(last(proposals),(;q.search_probe))
+        end
+        if hasproperty(q,:whole_probe)
+            q.whole_probe.question==last(proposals).question &&
+                !any(k->hasproperty(q,k),(:search_probe,:factor_probe,:generated_probe)) ||
+                error("Changed or aliased whole question")
+            proposals[end]=merge(last(proposals),(;q.whole_probe))
         end
         if hasproperty(q,:factor_probe)
             q.factor_probe.question==last(proposals).question && !hasproperty(q,:search_probe) ||
@@ -1690,6 +1697,7 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
     replay_sources && without_source(:generated_route)
     replay_sources && without_source(:search_experiment)
     replay_sources && without_source(:factor_experiment)
+    replay_sources && without_source(:whole_experiment)
     source_replay=replay_sources ? (;version=1,actual=original.trace,contrasts) : nothing
     plan=isnothing(ranked_group.plan) ? planning_service(group,choice,round_ready) : ranked_group.plan
     program_ticket,goal_ticket=plan.program,plan.goal

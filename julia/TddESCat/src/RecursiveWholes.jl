@@ -204,4 +204,7 @@ function distinguish(a,i,j)
 end
 
 include("WholeCertificates.jl")
+include("WholeBindings.jl")
+include("WholeRevision.jl")
+include("WholeTrial.jl")
 end

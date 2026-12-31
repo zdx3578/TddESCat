@@ -1178,6 +1178,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary,readers=search_readers) : nothing
         search_questions=isnothing(search_plan) || isempty(search_plan.offers) ? open_questions :
             (open_questions...,search_plan.offers...)
+        if hasproperty(search_plan,:whole_trial)
+            question=TddESCat.RecursiveWholes.ballot(rec.before_ref,search_plan.whole_trial)
+            search_questions=(search_questions...,question)
+        end
         if hasproperty(search_plan,:factor_trial)
             question=TddESCat.FactorUses.ballot(rec.before_ref,search_plan.factor_trial)
             search_questions=(search_questions...,question)

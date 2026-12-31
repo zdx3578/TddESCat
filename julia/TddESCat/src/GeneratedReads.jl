@@ -63,9 +63,11 @@ mutable struct History
     port_groups::Dict{Point,PortGroups}
     gains::Dict{Tuple{Vector{Int},Vector{Int}},NamedTuple}
     motion::Dict{String,NamedTuple}
+    latest::Dict{Command,Int}
+    whole_inputs::Dict{Tuple{Command,Int},NamedTuple}
 end
 History()=History("","",zeros(UInt8,0,0),Sample[],Fiber[],Fiber[],Word[],
-    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Dict())
+    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 function begin!(d,anchor,frame)
     !isempty(anchor) && !isempty(frame) || error("Missing public predecessor")
@@ -74,7 +76,7 @@ function begin!(d,anchor,frame)
     initial=Fiber(collect(1:length(frame)),Int[])
     d.groups=[initial]
     d.paths=[initial]
-    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired,d.port_groups,d.gains,d.motion)
+    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired,d.port_groups,d.gains,d.motion,d.latest,d.whole_inputs)
         empty!(field)
     end
     d
@@ -176,6 +178,10 @@ function advance!(d,delta::A.ActionFrameDiff;observe=nothing)
     d.groups=refine(d.groups,writes)
     d.paths=isnothing(observe) ? refine(d.paths,word_ids) : observe(d,delta,d.groups,words,word_ids)
     push!(d.samples,Sample(delta.before,delta.event,delta.command,d.frame,writes,word_ids,length(delta.windows)))
+    d.latest[delta.command]=length(d.samples)
+    for col in 1:fieldcount(eltype(Word))
+        delete!(d.whole_inputs,(delta.command,col))
+    end
     d.frame=observed
     d.before=delta.event
     for (port,col) in d.columns

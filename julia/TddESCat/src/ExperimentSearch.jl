@@ -415,6 +415,10 @@ function before_use(knowledge,snapshot,event)
         trial=T.FactorUses.proposal(book,d,representatives(d,commands,obs),forecasts,route,groups,snapshot,index.invalid)
         isnothing(trial) || (result=merge(result,(;factor_trial=trial)))
     end
+    if !isempty(d.latest)
+        whole=T.RecursiveWholes.proposal(book,d,representatives(d,commands,obs),route,groups,snapshot,index.invalid)
+        isnothing(whole) || (result=merge(result,(;whole_trial=whole)))
+    end
     isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()
     origins=isnothing(result.choice) ? Union{Nothing,String}[] :

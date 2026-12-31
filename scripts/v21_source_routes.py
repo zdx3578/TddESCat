@@ -10,6 +10,11 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 
 
 def supplier(p):
+    if "whole_probe" in p:
+        require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_whole_projection"
+                and p.get("control") is False and not any(k in p for k in ("search_probe", "generated_probe", "factor_probe")),
+                "relabelled a whole experiment")
+        return "whole_experiment"
     if "factor_probe" in p:
         require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_factor_program"
                 and p.get("control") is False and not ("search_probe" in p or "generated_probe" in p),
@@ -189,7 +194,7 @@ def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     offers = [p for p in candidates if p["ready"]]
     require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
     sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (
-        ("phase_relation",) if phase else ()) + ("operational", "generated_route", "search_experiment", "factor_experiment")
+        ("phase_relation",) if phase else ()) + ("operational", "generated_route", "search_experiment", "factor_experiment", "whole_experiment")
     exposed = {supplier(p) for p in offers}
     names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")

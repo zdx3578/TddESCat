@@ -18,7 +18,7 @@ function comparison(a;backend=worker())
     results=N.structure_factors!(backend,[request([indices[i]],indices[j]) for (i,j) in candidates])
     edges=[pair for (pair,result) in zip(candidates,results) if result.status==:defined]
     covers=N.relation_covers!(backend,length(indices),edges)
-    (;variables=(:exists,:count,:boundary,:identity),aliases,covers.direct,covers.composite)
+    (;variables=("exists","count","boundary","identity"),aliases,covers.direct,covers.composite)
 end
 
 # Partial consumers must supply the disposition of each joint binding.
@@ -61,7 +61,7 @@ function repair(a,pairs;backend=worker())
         isempty(removed) && error("No lost input distinction")
         (;examples=[pairs[h],pairs[k]],answers=[answers[h],answers[k]],removed)
     end
-    (;c.domain.event,c.domain.column,a.use,failure,covers,
+    (;c.domain.event,c.domain.column,use=string(a.use),failure,covers,
         failures=[p.conflict for p in attempts],verified=length(raw))
 end
 
@@ -96,6 +96,6 @@ function certify(a;backend=worker())
     all(i->expand(c,c.paths[i])==c.states[i],eachindex(c.states)) || error("Lost decomposition")
     checked=sum(length(descents[i].factor) for i in 1:2:length(descents)-1)
     checked==length(fibres)*length(a.representatives) || error("Uncovered substitution")
-    (;event=c.domain.event,column=c.domain.column,a.use,states=m,classes=length(a.representatives),
+    (;event=c.domain.event,column=c.domain.column,use=string(a.use),states=m,classes=length(a.representatives),
         slots=2,rows=m*n,classes_checked=checked,order=comparison(a;backend))
 end

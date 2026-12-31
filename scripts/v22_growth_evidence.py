@@ -189,6 +189,12 @@ class Growth:
         def remember(name, record):
             self.first.setdefault(name, record)
             self.window_first.setdefault(name, record)
+        if "whole" in q:
+            from scripts.v22_recursive_trials import counts
+            item = q["whole"]
+            self.counts.update(counts(item))
+            remember("whole_"+item["trial"]["stage"]+"_"+item["payment"]["status"],
+                     dict(issue=locate(row), **item))
         if "predictions" in q:
             self.predictions.record(q, locate(row), self.counts, remember)
         if "recursive" in q:

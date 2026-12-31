@@ -81,7 +81,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v21_preparation_omission.", "test_v21_restart_contracts.", "test_v22_revision_input.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_effect_completion.",
           "test_v22_read_requirements.", "test_v22_factor_uses.", "test_v22_binding_semantics.", "test_v22_motion_revisions.",
-          "test_v22_recursive_wholes.",
+          "test_v22_recursive_wholes.", "test_v22_whole_trials.WholeTrials.", "test_v22_residual_processes.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
           "test_v22_experiment_factor.",
@@ -163,7 +163,7 @@ class Checks:
                                                 "TDDE_CONTEXT_CASE", "TDDE_PARTITION_READERS", "TDDE_LIFT_CASE",
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
-                                                "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY") if key in env]
+                                                "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY", "TDDE_WHOLE_CASES") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
         save(path, item)
         with log.open("xb") as stream:
@@ -203,6 +203,8 @@ class Checks:
             env["TDDE_PROCESS_CASE"] = str(self.root/"process.json")
         elif name == "v21_unclaimed":
             env["TDDE_OBSERVATION_CASE"] = str(self.root/"observation-service.json")
+        elif name == "v22_whole_trials":
+            env["TDDE_WHOLE_CASES"] = str(self.root/"whole-orders.json")
         elif name == "v21_role_rebinding":
             env["TDDE_TRANSLATED_ROLE"] = str(self.root/"translated-role.json")
         elif name == "v21_repeated_coverage":
@@ -302,7 +304,7 @@ class Checks:
             ("v22_binding_wake", out/"binding-wake.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
-            ("v22_recursive_wholes",),
+            ("v22_recursive_wholes",), ("v22_whole_trials",), ("v22_residual_processes",),
             ("v22_phase_availability",),
             ("v22_phase_regions",), ("v22_phase_stream",), ("v22_projection_receipts",),
             ("v19_count_demand",), ("v19_count_sources",),
@@ -379,6 +381,9 @@ class Checks:
         if "skipped" in relation or not relation.rstrip().endswith("OK"):
             raise ValueError("Missing native relation receipts")
         from scripts.v22_capabilities import paired_receipts
+        self.run("whole-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_whole_trials.NativeWholes"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_WHOLE_CASES=str(out/"whole-orders.json")))
+        paired_receipts(out, "whole-receipts", self.results["whole-receipts"], (out/"whole-receipts.log").read_bytes())
         self.run("lift-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v21_lift_conflicts"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_LIFT_CASE=str(out/"joint-lift.json")))
         paired_receipts(out, "lift-receipts", self.results["lift-receipts"], (out/"lift-receipts.log").read_bytes())
