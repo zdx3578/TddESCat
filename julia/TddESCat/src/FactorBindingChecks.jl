@@ -32,7 +32,7 @@ function T.search_step!(k,s,e::BindingRead)
         i in j.ports && continue
         checked+=1
         after=fibre_check(binding_examples(j.a,j.b,[j.ports;i]))
-        after.checked>before.checked || continue
+        split_core(before,after) || continue
         return (;key,j.ports,before,after,checked,role=i)
     end
     (;key,j.ports,before,after=before,checked,role=nothing)
