@@ -14,6 +14,7 @@ const ZERO=(0,0)
 const VERSION=2
 
 include("RevisionConstraints.jl")
+include("MotionEquations.jl")
 include("MotionDomains.jl")
 include("MotionEvidence.jl")
 include("MotionParts.jl")
