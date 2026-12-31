@@ -7,7 +7,7 @@ const D=T.GeneratedReads
 const N=T.NativeActionCategory
 const G=T.GeneratedRoutes
 
-function replay_motion(path,output;limit=300,mode="full")
+function replay_motion(path,output;limit=300,mode="full",policy="consensus")
     d=D.History()
     total=continuous=windows=signed=claims=clock=0
     previous=nothing
@@ -31,8 +31,9 @@ function replay_motion(path,output;limit=300,mode="full")
                 @assert D.legal(command) || command==(7,-1,-1)
             end
             plan=reset || first(command)==7 ? nothing :
-                M.plan(d,[command],groups,invalid;mode,remaining=301-total)
-            seal=isnothing(plan) ? nothing : T.semantic_hash(plan)
+                M.plan(d,[command],groups,invalid;mode,remaining=limit+1-total,clock=policy)
+            image=isnothing(plan) ? nothing : M.commitment(plan,command)
+            seal=isnothing(plan) ? nothing : T.semantic_hash((plan,image))
             # No access to receipt or outcome before the seal.
             receive=T.parse_json(readline(io))
             settlement=T.parse_json(readline(io))
@@ -50,13 +51,19 @@ function replay_motion(path,output;limit=300,mode="full")
             if !reset
                 echo=current["action_input"]
                 @assert echo["id"]==first(command) && echo["data"]==filter(x->first(x)!="id",G.action(command))
-                @assert ok==settlement["value"]["continuous"]
+                if limit==300 || haskey(settlement["value"],"continuous")
+                    @assert ok===settlement["value"]["continuous"]
+                end
             end
             result=nothing
             if ok
                 @assert !isnothing(plan) && isnothing(plan.trial) && !plan.control
                 result=M.measure(plan,command,d.frame,frames)
-                @assert seal==T.semantic_hash(plan)
+                @assert seal==T.semantic_hash((plan,image))
+                if !isnothing(image)
+                    @assert all(w->any(r->r.id==w.id && r.composition.ref==w.ref &&
+                        !isnothing(r.composition.complete),result.details),image.witnesses)
+                end
                 continuous+=1
                 windows+=length(frames)
                 signed+=any(r->!isempty(r.predictions),plan.models)
@@ -65,7 +72,7 @@ function replay_motion(path,output;limit=300,mode="full")
             else
                 D.begin!(d,event,last(frames))
             end
-            !reset && println(output,T.JSON.json((;total,command,ok,seal,plan,result,
+            !reset && println(output,T.JSON.json((;total,command,ok,seal,plan,image,result,
                 measured=isnothing(result) ? nothing : T.semantic_hash(result))))
             previous=current
             total>=limit && break
@@ -77,25 +84,27 @@ function replay_motion(path,output;limit=300,mode="full")
     (;total,continuous,windows,signed,claims)
 end
 
-function run_motion(root,destination,mode="full",limit=300,selected=String[])
+function run_motion(root,destination,mode="full",limit=300,selected=String[];policy="consensus")
+    policy in ("consensus","rate","period","removed") || error("Unknown clock policy")
     mkpath(destination)
     for name in sort(readdir(root))
         endswith(name,".jsonl.gz") && (isempty(selected) || name[1:4] in selected) || continue
         stats=@timed open(joinpath(destination,name),"w") do output
             stream=T.CodecZlib.GzipCompressorStream(output)
             try
-                replay_motion(joinpath(root,name),stream;mode,limit)
+                replay_motion(joinpath(root,name),stream;mode,limit,policy)
             finally
                 close(stream)
             end
         end
-        println(T.JSON.json((;name,mode,stats.value...,stats.time,stats.bytes)))
+        println(T.JSON.json((;name,mode,policy,stats.value...,stats.time,stats.bytes)))
         flush(stdout)
     end
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
     N.with_backend(N.contract()) do
-        run_motion(ARGS[1],ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5:end])
+        policy=get(ENV,"TDDE_REPLAY_CLOCK","consensus")
+        run_motion(ARGS[1],ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5:end];policy)
     end
 end

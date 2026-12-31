@@ -104,9 +104,34 @@ def replay(stream):
         counts["settled"] += 1
         serviced = bool(issue["admission"] and issue["admission"]["served"])
         committed = issue["prediction"] is not None
-        counts["serviced"] += int(serviced or committed)
+        verified = committed and result["prediction"]["status"] in audit.PAID
+        counts["serviced"] += int(serviced or verified)
         counts["predictions"] += int(committed)
-        counts["both_for_same_action"] += int(serviced and committed)
+        counts["observations_only"] += int(committed and not verified)
+        counts["predictions_qualified"] += int(verified)
+        counts["both_for_same_action"] += int(serviced and verified)
+        counts["both_observed"] += int(serviced and committed)
+        if serviced:
+            arb = row["ballot"]["ar"]
+            event_action = arb["choice"]["action"]
+            contract, = [c for c in row["ballot"]["contracts"] if "revision_probe" in c]
+            decision = dict(search_experiment=order, action=event_action, task_arbitration=arb)
+            actual_event = dict(event_id=event, before_ref=before, action=event_action)
+            check = dict(search_experiment=dict(event=event, before=before, revision=result, seal=order["seal"]))
+            status, reason = audit.verify_service(decision, contract, actual_event, check)
+            counts["service_"+status+"_"+reason] += 1
+        if committed:
+            forecast = result["prediction"]
+            outcome = "exact" if forecast["correct"] else "error"
+            tier = "proxy" if verified else "observation"
+            counts["frame_"+outcome] += 1
+            counts["frame_"+tier+"_"+outcome] += 1
+            for field in ("wrong", "missed", "extra"):
+                counts["frame_"+tier+"_"+field] += len(forecast[field])
+        for k, v in audit.counts(dict(issue=issue, payment=result)).items():
+            if k in ("revision_excluded_classes", "revision_excluded_candidates", "revision_abstentions",
+                     "revision_none_survived") or k.startswith("revision_scope_"):
+                counts[k] += v
         for role in ("trial", "prediction"):
             use, verdict = issue[role], result[role]
             if not use:
@@ -125,8 +150,11 @@ def replay(stream):
             by_game.setdefault(batch[0], Counter())[key] += 1
             examples.setdefault(key, dict(event=event, prior=before, command=command, stage=use["stage"], kind=use["kind"],
                                           origins=use["origins"], parent=use["parent"], verdict=verdict))
-    require(not stream.read(1) and counts["events"] == 6954 and counts["unobserved"] == counts["ballot_changed"],
-            "incomplete revision stream")
+    require(not stream.read(1) and counts["events"] == 6954 and counts["unobserved"] == counts["ballot_changed"]
+            and counts["predictions"] == counts["frame_exact"] + counts["frame_error"] ==
+            counts["predictions_qualified"] + counts["observations_only"]
+            and counts["prediction_supported"] == counts["frame_proxy_exact"]
+            and counts["prediction_refuted"] == counts["frame_proxy_error"], "incomplete revision stream")
     return dict(counts=counts, by_game=by_game, examples=examples, origins="changed_event_proxy", authority=False)
 
 

@@ -10,6 +10,8 @@ from itertools import combinations, product
 import numpy as np
 
 from scripts.v22_operational import digest, require
+from scripts import v22_motion_composition as images
+from scripts.v22_generated_reads import Sample
 from scripts.v22_motion_equations import member_equations, member_origin
 
 ZERO = (0, 0)
@@ -425,6 +427,7 @@ class MotionReview:
     def __init__(self):
         self.models = {}
         self.history = []
+        self.samples = []
         self.events = []
         self.frame = self.positions = None
 
@@ -454,12 +457,16 @@ class MotionReview:
                                           prior=source["paint"], parts=parts,
                                           step=delta(target["origin"], source["origin"]) if target else None,
                                           paint=target["paint"] if target else []))
-        self.history.append((before.copy(), command))
-        self.events.append(event)
+        prior = before.copy() if self.frame is None else self.frame
         self.frame = after.copy()
+        self.history.append((prior, command))
+        self.samples.append(Sample(event, self.events[-1] if self.events else "", list(command),
+                                   prior.reshape(-1), [self.frame.reshape(-1)], {}, {}))
+        self.events.append(event)
         self.positions = right
 
-    def plan(self, anchor, before, frame, commands, groups, invalid=(), *, mode="full", remaining=2, protected=False):
+    def plan(self, anchor, before, frame, commands, groups, invalid=(), *, mode="full", remaining=2,
+             protected=False, clock="consensus", rebuild=None):
         require(before == (self.events[-1] if self.events else anchor) and
                 (self.frame is None or np.array_equal(self.frame, frame)), "unbound movement prefix")
         candidates = list(dict.fromkeys(tuple(c) for c in commands if
@@ -505,6 +512,8 @@ class MotionReview:
                         trial = dict(problem=problem, binding=digest([before, problem, slots, sources, evidence, call]),
                                      id=key, command=c, guaranteed=call["guaranteed"], kind=call["purpose"],
                                      sources=sources, proof_paths=[sources.copy()], forecast=[])
+                images.extend(predictions, self.samples, frame, key, model, rows, body, roots, invalid,
+                              mode, clock, rebuild)
             models.append(dict(id=key, born=born, roots=roots, evidence=evidence, seed=seed, state=state, slots=slots,
                                coupling=coupling, predictions=predictions))
         return dict(version=2, control=False, models=models, trial=trial)
@@ -528,7 +537,7 @@ def commitment(plan, command):
                 continue
             if options and options[0][2] != c["forecast"]:
                 return None
-            options.append((model["id"], c["ref"], c["forecast"], c["sources"]))
+            options.append((model["id"], c["ref"], c["forecast"], c["sources"], c.get("refs", [])))
             if c["sources"] not in paths:
                 paths.append(c["sources"].copy())
     if not options:
@@ -536,7 +545,7 @@ def commitment(plan, command):
     sources = list(dict.fromkeys(e for path in paths for e in path))
     forecast = options[0][2].copy()
     binding = digest([command, [o[:2] for o in options], forecast, paths])
-    witnesses = [dict(id=o[0], ref=o[1], sources=o[3].copy()) for o in options]
+    witnesses = [dict(id=o[0], ref=o[1], sources=o[3].copy(), refs=o[4].copy()) for o in options]
     return dict(id=options[0][0], binding=binding, kind="composition",
                 sources=sources, proof_paths=paths, forecast=forecast, witnesses=witnesses)
 
@@ -620,7 +629,7 @@ def assess(row, command, before, after, left, right):
     group = "lost_support" if not target else "rigid" if target["paint"] == source["paint"] else "rearranged"
     result = dict(id=row["id"], group=group, actual=actual, parts=parts, coupling=coupling,
                   loss=None if target else split_problem(seed, parts))
-    p = next((p for p in row["predictions"] if p["command"] == command), None)
+    p = next((p for p in row["predictions"] if tuple(p["command"]) == tuple(command)), None)
     if p is None:
         return dict(result, status="unseen_command")
     trace = transfer(before, source, p["nominal"])
@@ -637,8 +646,11 @@ def assess(row, command, before, after, left, right):
     failed = ("support" if not target else "condition" if moves is False else "displacement" if position is False
               else "assignment" if assigned is False else None)
     status = "refuted" if failed else "unknown" if correct is None else "supported"
-    return dict(result, status=status, moves=moves, position=position, assigned=assigned, correct=correct,
-                rigid=rigid, repeat=repeat, cross=cross, failed=failed)
+    details = dict(result, status=status, moves=moves, position=position, assigned=assigned, correct=correct,
+                   rigid=rigid, repeat=repeat, cross=cross, failed=failed)
+    if "composition" in p:
+        details["composition"] = images.score(p["composition"], before, after)
+    return details
 
 
 def measure(plan, command, before, frames):

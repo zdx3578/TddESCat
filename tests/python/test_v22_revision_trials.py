@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -52,7 +53,94 @@ def prediction(writes):
     return r.bind({}, setup()[0], GROUPS, HISTORY[-1], c, UP, "prediction", set())
 
 
+def image_at(t):
+    screen = np.zeros((14, 16), np.uint8)
+    screen[4:6, t+1:t+3] = [2, 1] if t % 2 else [1, 2]
+    screen[0, :2*t//3] = 3
+    return screen
+
+
+def composition(unknown=None, *, tick=4, ledger=None):
+    groups = {f"e{i}": f"g{i}" for i in range(1, 9)}
+    groups["e2"] = groups["e1"]
+    if unknown is not None:
+        groups[unknown] = None
+    plan = dict(anchor="e0", before=f"e{tick}", reads=[f"e{i}" for i in range(tick+1)],
+                mode="full", protection=dict(remaining=8))
+    samples = [original(dict(event_id=f"e{i+1}", before_ref=f"e{i}"), list(UP), image_at(i).ravel(),
+                        [image_at(i+1).ravel()]) for i in range(tick)]
+    preview = r.propose(r.motion.MotionReview(), ledger or {}, plan, samples, image_at(tick), [UP, DOWN],
+                        dict(offer=None, rebind=None), groups)
+    revision = r.admission(dict(candidates=[]), plan["before"], list(UP), preview)
+    order = dict(revision=revision, selected=list(UP), reads=plan["reads"], before=plan["before"], seal="order",
+                 authority=False, protection=dict(image=revision["prediction"]["prior"]))
+    return order, groups, preview
+
+
 class RevisionTrials(unittest.TestCase):
+    def test_observations_and_distinct_roots(self):
+        order, groups, _ = composition()
+        def payment(current, sources):
+            return r.measure(current, "e5", "continuous", dict(frame=[image_at(5)]), sources, image_at(4))
+        def paid(result):
+            return dict(revision=result, event="e5", selected=list(UP), boundary="continuous")
+        ledger = {}
+        for ref in ("e1", "e4"):
+            missing, origins, _ = composition(ref)
+            call = missing["revision"]["prediction"]
+            self.assertEqual(call["stage"], "observation")
+            self.assertIsNone(call["parent"])
+            measured = payment(missing, origins)
+            self.assertTrue(measured["prediction"]["correct"])
+            self.assertEqual(measured["prediction"]["status"], "unknown")
+            r.retain(ledger, missing, paid(measured))
+            self.assertEqual(ledger, {})
+            measured["prediction"].update(status="supported", separation="separate")
+            with self.assertRaises(ValueError):
+                r.retain(ledger, missing, paid(measured))
+        for repeated in ("g1", "g3", "g4", None):
+            result = payment(order, dict(groups, e5=repeated))
+            self.assertEqual(result["prediction"]["status"], "unknown")
+            r.retain(ledger, order, paid(result))
+            self.assertEqual(ledger, {})
+        value = payment(order, groups)
+        self.assertEqual(value["prediction"]["status"], "supported")
+        self.assertEqual(value["prediction"]["roots"], 3)
+        r.retain(ledger, order, paid(value))
+        with self.assertRaises(ValueError):
+            r.retain(ledger, order, paid(value))
+        use = order["revision"]["prediction"]
+        grant = ledger[use["key"]]
+        for ref in use["witnesses"][0]["refs"]:
+            self.assertFalse(r.live(grant, {ref}))
+        fresh, _, _ = composition(tick=7, ledger=ledger)
+        self.assertEqual(fresh["revision"]["prediction"]["parent"], grant["grant"])
+        self.assertEqual(fresh["revision"]["prediction"]["stage"], "reused")
+        gap, _, _ = composition("e6", tick=7, ledger=ledger)
+        self.assertIsNone(gap["revision"]["prediction"]["parent"])
+        self.assertEqual(gap["revision"]["prediction"]["stage"], "observation")
+
+
+    def test_diagnosis_requires_a_decomposition_and_continuity(self):
+        order, groups, _ = composition()
+        data = dict(frame=[image_at(5)])
+        test = deepcopy(order)
+        with patch("scripts.v22_motion_composition.diagnosis", create=True, return_value=dict(checked=True)) as diagnose:
+            r.measure(order, "e5", "continuous", data, groups, image_at(4))
+            self.assertFalse(diagnose.called)
+            use = test["revision"]["prediction"]
+            use["witnesses"][0]["decomposition"] = {"frozen": True}
+            r.measure(test, "e5", "isolated", data, groups, image_at(4))
+            self.assertFalse(diagnose.called)
+            receipt = r.measure(test, "e5", "continuous", data, groups, image_at(4).ravel())
+            self.assertTrue(receipt["prediction"]["diagnosis"]["checked"])
+            self.assertEqual(diagnose.call_count, 1)
+            source, before, after = diagnose.call_args.args
+            self.assertIs(source, use)
+            for point, tick in ((before, 4), (after, 5)):
+                self.assertEqual(point.dtype, np.uint8)
+                self.assertTrue(np.array_equal(point, image_at(tick)))
+
     def test_frozen_evidence_and_masks(self):
         trial = propose()["trial"]
         self.assertEqual(trial["command"], list(UP))
@@ -111,12 +199,17 @@ class RevisionTrials(unittest.TestCase):
         partial = dict(setup()[0], before="e3", reads=["e0", "e1", "e2", "e3"])
         current = dict(use, sources=["e3"], proof_paths=[["e3"]],
                        witnesses=[dict(id="a", ref="new", sources=["e3"])])
-        def rebind(p, **changes):
-            return r.bind({use["key"]: old}, p, dict(GROUPS, e3="g3"), before,
-                          dict(current, **changes), UP, "prediction", set())
+        def rebind(p, *, invalidate=(), **changes):
+            return r.bind({use["key"]: old}, p, dict(GROUPS, e3="g3", e4="g4"), before,
+                          dict(current, **changes), UP, "prediction", set(invalidate))
         self.assertIsNone(rebind(partial))
         self.assertEqual(rebind(dict(partial, mode="no_failure"))["stage"], "new")
         self.assertEqual(rebind(partial, forecast=[])["stage"], "revised")
+        for model, expected in (("a", "new"), ("b", "revised"), ("other", "new")):
+            alternative = rebind(partial, forecast=[], invalidate=["a/path"], id=model,
+                                 witnesses=[dict(id=model, ref="rebuilt", sources=["e3"])])
+            self.assertEqual(alternative["key"], use["key"])
+            self.assertEqual(alternative["stage"], expected)
         self.assertEqual(rebind(dict(partial, before="e4", reads=partial["reads"]+["e4"]))["stage"], "retested")
         order["revision"]["prediction"] = prediction([])
         self.assertTrue(payment("g3", before)["prediction"]["correct"])
@@ -124,6 +217,24 @@ class RevisionTrials(unittest.TestCase):
         for edits in ([[0, 0, 0, 9, 4]], [[0, 0, 0, 0, 3]]*2, [[1, 0, 0, 0, 2]], [[0, -1, 0, 0, 2]]):
             with self.assertRaises(ValueError):
                 prediction(edits)
+
+    def test_exclude_only_distinguishable_answers_in_scope(self):
+        guard = dict(alternatives=[dict(answer=n) for n in (1, 2, None, 2)])
+        q = dict(kind="moves", guaranteed=1)
+        p = dict(purpose="moves", guaranteed=1, guard=guard)
+        c = r.compare_alternatives(q, p, dict(actual=(2, 1)))
+        self.assertEqual(c, dict(domain="measured", known=[1, 2, 4], unknown=1, classes=2, matched=[2, 4],
+                                 excluded=1, excluded_classes=1))
+        self.assertIsNone(r.compare_alternatives(q, p, dict(actual=None))["excluded"])
+        with self.assertRaises(ValueError):
+            r.compare_alternatives(dict(q, guaranteed=2), p, dict(actual=(0, 0)))
+        q = dict(kind="displacement", guaranteed=1)
+        p = dict(purpose=q["kind"], guaranteed=1, motion=dict(guard, steps=[(0, 2), (0, 3)]))
+        self.assertIsNone(r.compare_alternatives(q, p, dict(actual=(0, 0)))["excluded"])
+        self.assertEqual(r.compare_alternatives(q, p, dict(actual=(1, 1)))["excluded_classes"], 2)
+        q = dict(kind="assignment", guaranteed=1)
+        p = dict(purpose=q["kind"], guaranteed=1, nominal=(0, 1), assignment=dict(permits=["repeat", "identity"]))
+        self.assertIsNone(r.compare_alternatives(q, p, dict(actual=(1, 1)))["excluded"])
 
     def test_previous_implementations_do_not_supply_a_trial(self):
         self.assertFalse(r.supplied("9b805f0b2aa6ed754422b77c4fdd98865dc01065"))
@@ -134,7 +245,17 @@ class RevisionTrials(unittest.TestCase):
 class NativeRevisions(unittest.TestCase):
     def test_receipts(self):
         records = json.loads(Path(os.environ["TDDE_REVISION_CASES"]).read_bytes())
-        self.assertEqual(len(records), 3)
+        self.assertEqual(len(records), 4)
+        image = records.pop()
+        expected, groups, preview = composition()
+        order = image["order"]
+        self.assertEqual(digest(expected["revision"]), digest(order["revision"]))
+        native = r.admission(image["ar"], order["before"], order["selected"], preview)
+        self.assertEqual(digest(native), digest(order["revision"]))
+        actual = r.measure(order, "e5", "continuous", dict(frame=[image_at(5)]), groups, image_at(4))
+        self.assertEqual(digest(actual), digest(image["payment"]))
+        self.assertEqual(actual["prediction"]["roots"], 3)
+        self.assertTrue(actual["prediction"]["correct"])
         p = propose()
         for i, item in enumerate(records):
             order = item["order"]
@@ -178,6 +299,7 @@ class NativeRevisions(unittest.TestCase):
                                          dict(GROUPS, e3="g3"), prior=HISTORY[-1].ravel())
                 self.assertEqual(outcome["status"], "refuted")
                 self.assertEqual(outcome["revision"]["trial"]["status"], "distinguished")
+                self.assertEqual(outcome["revision"]["trial"]["observation"]["comparison"]["matched"], [2, 3])
                 self.assertEqual(digest(outcome["revision"]), digest(measured))
             counts = r.counts(dict(issue=expected, payment=measured))
             self.assertEqual(counts["revision_independent_receipts"], int(i != 1))

@@ -131,6 +131,9 @@ function full_loop()
     G.settle!(book,record["generated_route"],entry,result)
     measured=X.measure(order,entry,result,groups)
     @test measured.revision.trial.status=="distinguished"
+    comparison=measured.revision.trial.observation.comparison
+    @test comparison.matched==[2,3] && comparison.known==[1,2,3] &&
+        comparison.classes==2 && comparison.excluded_classes==comparison.excluded==1
     @test X.measure(restore(order),entry,result,groups)==measured
     for source in ("g1",nothing)
         @test X.measure(order,entry,result,merge(groups,Dict(event=>source))).revision.trial.status=="unknown"
@@ -149,6 +152,98 @@ function full_loop()
     T.invalidate_dependents!(k.dependencies,["g2"])
     @test evidence.grant in k.dependencies.invalid
     push!(records,(;order,payment=paid.revision,ar,contracts))
+end
+
+function image_at(t)
+    frame=zeros(UInt8,14,16)
+    frame[5:6,t+2:t+3].=iseven(t) ? [1 2] : [2 1]
+    frame[1,1:div(2t,3)].=3
+    frame
+end
+
+function image_loop()
+    d=D.begin!(D.History(),"e0",image_at(0))
+    advance(t)=D.advance!(d,T.AdjacentEffects.action_frame_diff("e$t",d.before,up,d.frame,[image_at(t)]))
+    for t in 1:4
+        advance(t)
+    end
+    origins=Dict{String,Union{String,Nothing}}("e$i"=>"g$i" for i in 1:8)
+    origins["e2"]=origins["e1"]
+    book=G.Memory()
+    G.align!(book,d.anchor)
+    book.last=d.before
+    k=T.OnlineKnowledge()
+    x=(;d,book,k)
+    before=obs(d.frame,up)
+    forecasts=D.forecasts(d,before,d.before,commands)
+    route=G.prepare(book,before,d.before,commands,forecasts,(),8;
+        assess_value=true,review_sources=true,observations=d.samples)
+    readers=Ref{Any}(nothing)
+    plan=X.prepare(k,d,book,before,commands,forecasts,route,8,origins,"build";mode=:full,readers)
+    @test isnothing(plan.revision_preview.trial)
+    @test length(plan.revision_preview.predictions)==1
+    questions=plan.offers
+    if hasproperty(plan,:whole_trial)
+        questions=(questions...,T.RecursiveWholes.ballot(d.before,plan.whole_trial))
+    end
+    requested=T.service_question_key(:base,("coverage",up))
+    (;ar,contracts)=arbitration(d.before,questions,up,requested;generated=route.offers)
+    order=X.freeze(plan,ar,contracts;readers=readers[])
+    @test X.checked(restore(order)) && isnothing(order.revision.admission)
+    prediction=order.revision.prediction
+    @test prediction.stage=="new" && length(prediction.forecast)==5 && prediction.command==up
+    record=Dict{String,Any}("search_experiment"=>order,"generated_route"=>G.freeze(route,ar;
+        lookup=extra->D.forecasts(d,before,d.before,extra)))
+    ticket=(;decision_record=record,dispatch_scope=(;remaining=8),
+        decision=(;ranked=[(;action=G.action(c)) for c in commands]),arbitration=(;ar.served,ar.ranking_ready,contracts))
+    @test X.authorize(k,book,d,origins,ticket,before,d.before,ar.choice.action)
+    entry=(;observation=before,event=Dict("event_id"=>d.before))
+    after=obs(image_at(5),up)
+    event="e5"
+    result=(;observation=after,event=Dict("before_ref"=>d.before,"event_id"=>event,
+        "action"=>after.action,"completion"=>"confirmed"))
+    for ref in ("e1","e4")
+        missing=merge(origins,Dict(ref=>nothing))
+        preview=proposal(x;origins=missing)
+        latent=R.issue((;revision_preview=preview),up,nothing)
+        @test latent.prediction.stage=="observation" && isnothing(latent.prediction.parent)
+        pending=merge(order,(;revision=latent))
+        value=R.payment(pending,event,d.frame,after,missing,"continuous")
+        @test value.prediction.correct && value.prediction.status==value.prediction.separation=="unknown"
+        R.retain!(k.dependencies,book,pending,(;event,selected=up,revision=value))
+        @test !haskey(book.stats,prediction.key)
+        forged=merge(value,(;prediction=merge(value.prediction,(;status="supported",separation="separate"))))
+        @test_throws ErrorException R.retain!(k.dependencies,book,pending,(;event,selected=up,revision=forged))
+    end
+    for duplicate in ("g1","g3","g4",nothing)
+        group=merge(origins,Dict(event=>duplicate))
+        repeated=X.measure(order,entry,result,group).revision
+        @test repeated.prediction.correct && repeated.prediction.status=="unknown"
+        R.retain!(k.dependencies,book,order,(;event,selected=up,revision=repeated))
+        @test !haskey(book.stats,prediction.key)
+    end
+    G.settle!(book,record["generated_route"],entry,result)
+    observed=X.measure(order,entry,result,origins)
+    @test observed.revision.prediction.status=="supported" && observed.revision.prediction.roots==3
+    @test X.measure(restore(order),entry,result,origins)==observed
+    paid=X.pay!(k,book,order,entry,result,origins,observed)
+    @test X.pay!(k,book,order,entry,result,origins,observed)==paid
+    approved=book.stats[prediction.key]
+    @test R.live(approved,k.dependencies.invalid)
+    for ref in only(prediction.witnesses).refs
+        @test R.allowed(order,paid.revision,Set([ref])).prediction.status=="withdrawn"
+    end
+    push!(records,(;order,payment=paid.revision,ar,contracts))
+    for t in 5:7
+        advance(t)
+    end
+    book.last=d.before
+    reused=only(proposal(x;origins).predictions)
+    @test reused.stage=="reused" && reused.parent==approved.grant
+    latent=only(proposal(x;origins=merge(origins,Dict("e6"=>nothing))).predictions)
+    @test latent.stage=="observation" && isnothing(latent.parent)
+    T.invalidate_dependents!(k.dependencies,[first(only(prediction.witnesses).refs)])
+    @test !R.live(approved,k.dependencies.invalid)
 end
 
 function alternatives()
@@ -189,25 +284,27 @@ function alternatives()
     previous=book.stats[use.key]
     D.advance!(d,T.AdjacentEffects.action_frame_diff("e3","e2",up,d.frame,[d.frame]))
     book.last=d.before
-    function predicted(edits;mode="full",ref="rebuilt")
-        support=model("a","e3",edits;ref)
+    function predicted(edits;mode="full",ref="rebuilt",id="a")
+        support=model(id,"e3",edits;ref)
         c=M.commitment((;version=2,control=false,models=[support]),up)
         R.bind(book,d,groups,k.dependencies.invalid,c,up,"prediction",mode)
     end
     @test isnothing(predicted(edits))
     @test predicted(edits;mode="no_failure").stage=="new"
-    repaired=predicted(NTuple{5,Int}[])
-    @test repaired.stage=="revised" && repaired.parent==previous.grant
+    @test predicted(NTuple{5,Int}[];id="unrelated").stage=="new"
+    T.invalidate_dependents!(k.dependencies,["a/implementation"])
+    @test predicted(NTuple{5,Int}[]).stage=="new"
+    repaired=predicted(NTuple{5,Int}[];id="b")
+    @test repaired.key==use.key && repaired.stage=="revised" && repaired.parent==previous.grant
     empty_order=merge(order,(;before=d.before,revision=merge(revision,(;prediction=repaired)),reads=D.source_ids(d)))
     exact=R.payment(empty_order,"e4",d.frame,obs(d.frame,up),groups,"continuous")
     @test exact.prediction.status=="supported" && exact.prediction.correct
     D.advance!(d,T.AdjacentEffects.action_frame_diff("e4","e3",up,d.frame,[d.frame]))
     book.last=d.before
-    @test predicted(edits).stage=="retested"
+    @test predicted(edits;id="b").stage=="retested"
     R.retain!(k.dependencies,book,empty_order,(;event="e4",selected=up,revision=exact))
     replacement=book.stats[use.key]
     @test previous.grant in replacement.required
-    T.invalidate_dependents!(k.dependencies,["a/implementation"])
     @test previous.grant ∉ k.dependencies.invalid
     @test replacement.grant ∉ k.dependencies.invalid
     T.invalidate_dependents!(k.dependencies,["b/path"])
@@ -215,6 +312,27 @@ function alternatives()
     @test replacement.grant in k.dependencies.invalid
     @test isnothing(predicted(edits;ref="a/implementation"))
     @test predicted(edits).stage=="new"
+end
+
+@testset "未知不排除、越域不结算、已定义异答逐类比较" begin
+    trial=(;kind="moves",guaranteed=1)
+    guard=(;alternatives=[(;answer=i) for i in (1,2,nothing,2)])
+    p=(;purpose="moves",guaranteed=1,guard)
+    seen=R.compare_alternatives(trial,p,(;actual=(2,1)))
+    @test seen.matched==[2,4] && seen.unknown==1 && seen.known==[1,2,4]
+    @test seen.excluded==seen.excluded_classes==1
+    @test isnothing(R.compare_alternatives(trial,p,(;actual=nothing)).excluded)
+    @test_throws ErrorException R.compare_alternatives(merge(trial,(;guaranteed=2)),p,(;actual=M.ZERO))
+    trial=(;kind="displacement",guaranteed=1)
+    p=(;purpose=trial.kind,guaranteed=1,motion=merge(guard,(;steps=[(0,2),(0,3)])))
+    stop=R.compare_alternatives(trial,p,(;actual=M.ZERO))
+    @test stop.domain=="stationary" && isnothing(stop.excluded)
+    fresh=R.compare_alternatives(trial,p,(;actual=(2,0)))
+    @test isempty(fresh.matched) && fresh.excluded==3 && fresh.excluded_classes==2
+    trial=(;kind="assignment",guaranteed=1)
+    p=(;purpose=trial.kind,guaranteed=1,nominal=(0,1),assignment=(;permits=["repeat","identity"]))
+    moved=R.compare_alternatives(trial,p,(;actual=(2,1)))
+    @test moved.domain=="motion_changed" && isnothing(moved.excluded)
 end
 
 @testset "主动修订、伴随服务及未选区分" begin
@@ -226,6 +344,9 @@ N.with_backend(N.contract()) do
     end
     @testset "同答模型分路登记、撤去末证与整幅误差" begin
         alternatives()
+    end
+    @testset "整幅合成的来源独立、异源再用与保留观察" begin
+        image_loop()
     end
 end
 if haskey(ENV,"TDDE_REVISION_CASES")

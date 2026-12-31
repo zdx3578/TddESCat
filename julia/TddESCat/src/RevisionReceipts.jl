@@ -1,10 +1,57 @@
 function separation(order,event,use,groups)
     event ∉ order.reads && issubset(use.sources,order.reads) &&
         use.origins==[T.confirmation_group(groups,e) for e in use.sources] &&
+        order.before in order.reads && use.prefix==T.confirmation_group(groups,order.before) &&
         use.prior==order.protection.image || error("Detached revision evidence")
-    verdict=T.assess_source_independence(groups,event,use.sources)
+    basis=order.before in use.sources ? use.sources : String[use.sources;order.before]
+    verdict=T.assess_source_independence(groups,event,basis)
     overlap=!isnothing(verdict.group) && any(e->T.confirmation_group(groups,e)==verdict.group,order.reads)
-    (;verdict.group,separation=overlap ? "overlap" : string(verdict.status))
+    (;verdict.group,roots=length(verdict.source_groups),separation=overlap ? "overlap" : string(verdict.status))
+end
+
+# Count active methods and distinct answers separately. A method which
+# abstained cannot be excluded. A failed motion invalidates its nominal
+# paint test, and a stop supplies no sample for a nonzero-step program.
+function compare_alternatives(trial,p,row)
+    trial.kind==p.purpose && trial.guaranteed==p.guaranteed>0 || error("Changed revision purpose")
+    actual=get(row,:actual,nothing)
+    domain=isnothing(actual) ? "unbound" :
+        trial.kind=="assignment" && actual!=p.nominal ? "motion_changed" :
+        trial.kind=="displacement" && actual==M.ZERO ? "stationary" : "measured"
+    known=Int[]
+    matched=Int[]
+    if trial.kind=="assignment"
+        methods=p.assignment.permits
+        total=length(methods)
+        for (i,m) in pairs(methods)
+            push!(known,i)
+            name=m=="identity" ? :rigid : m=="repeat" ? :repeat :
+                m=="transport" ? :cross : error("Unknown assignment")
+            domain=="measured" && getproperty(row,name)===true && push!(matched,i)
+        end
+    else
+        trial.kind in ("moves","displacement") || error("Unknown revision question")
+        moves=trial.kind=="moves"
+        options=moves ? p.guard.alternatives : p.motion.alternatives
+        total=length(options)
+        for (i,q) in pairs(options)
+            isnothing(q.answer) && continue
+            push!(known,i)
+            domain=="measured" || continue
+            hit=moves ? (q.answer==2)==(actual!=M.ZERO) : p.motion.steps[q.answer]==actual
+            hit && push!(matched,i)
+        end
+    end
+    classes=trial.guaranteed+1
+    classes<=length(known) || error("Missing active answers")
+    unknown=total-length(known)
+    if domain!="measured"
+        return (;domain,known,unknown,classes,matched=nothing,excluded=nothing,excluded_classes=nothing)
+    end
+    excluded=length(known)-length(matched)
+    excluded_classes=classes-!isempty(matched)
+    excluded>=excluded_classes>=trial.guaranteed || error("Unjustified revision guarantee")
+    (;domain,known,unknown,classes,matched,excluded,excluded_classes)
 end
 
 function observe_trial(order,event,before,frames,groups,boundary)
@@ -25,11 +72,13 @@ function observe_trial(order,event,before,frames,groups,boundary)
         row.id==trial.id || error("Changed revision target")
         failed=get(row,:failed,nothing)
         actual=get(row,:actual,nothing)
-        observation=(;seal=T.semantic_hash(observed),row.status,failed,actual,
+        comparison=compare_alternatives(trial,only(model.predictions),row)
+        observation=(;seal=T.semantic_hash(observed),row.status,failed,actual,comparison,
             group=get(row,:group,nothing),bridges=length(observed.bridges))
         if origin.separation=="separate"
             # Disagreement is measured, never treated as a whole-frame hit.
-            status=!isnothing(failed) ? "refuted" : isnothing(actual) ? "unknown" : "distinguished"
+            status=!isnothing(failed) ? "refuted" : comparison.domain!="measured" ? "unknown" :
+                isempty(comparison.matched) ? "refuted" : "distinguished"
         end
     end
     (;event,order.selected,trial.binding,trial.problem,a.question,a.served,origin...,status,observation)
@@ -64,7 +113,11 @@ function observe_prediction(order,event,before,frames,groups,boundary)
         correct=isempty(missed)&&isempty(wrong)&&isempty(extra)
         origin.separation=="separate" && (status=correct ? "supported" : "refuted")
     end
-    (;event,order.selected,use.binding,use.problem,origin...,status,correct,missed,wrong,extra)
+    row=(;event,order.selected,use.binding,use.problem,origin...,status,correct,missed,wrong,extra)
+    if boundary=="continuous" && any(w->hasproperty(w,:decomposition),use.witnesses)
+        return merge(row,(;diagnosis=M.image_diagnosis(use,before,last(frames))))
+    end
+    row
 end
 
 function payment(order,event,before,after,groups,boundary)
@@ -79,7 +132,7 @@ end
 # Alternatives cannot lend individual premises to each other.
 function dependencies(order,use,result)
     grant=KEY*T.semantic_hash((use.role,use.binding,result.event))
-    required=unique!(String[order.seal,use.binding,use.problem,result.event,result.group])
+    required=unique!(String[order.seal,order.before,use.prefix,use.binding,use.problem,result.event,result.group])
     isnothing(use.parent) || push!(required,use.parent)
     origins=Dict(zip(use.sources,use.origins))
     roots(path)=String[path;String[origins[ref] for ref in path]]
@@ -118,7 +171,10 @@ function retain!(index,book,order,paid)
         use=getproperty(order.revision,role)
         row.event==paid.event && row.selected==use.command==paid.selected &&
             row.binding==use.binding && row.problem==use.problem && row.separation=="separate" &&
-            paid.event ∉ use.sources && get(row,:served,true) || error("Unpaid revision observation")
+            paid.event ∉ use.sources && get(row,:served,true) && use.stage!="observation" &&
+            !isnothing(use.prefix) && all(!isnothing,use.origins) &&
+            !isnothing(row.group) && row.group!=use.prefix && row.group ∉ use.origins &&
+            row.roots==length(union(use.origins,[use.prefix])) || error("Unpaid revision observation")
         prev=get(book.stats,use.key,nothing)
         !isnothing(prev) && prev.event==paid.event && error("Repeated revision payment")
         if !isnothing(use.parent)
@@ -126,7 +182,7 @@ function retain!(index,book,order,paid)
                 error("Lost revision parent")
         end
         deps=dependencies(order,use,row)
-        live(deps,index.invalid) || error("Withdrawn revision evidence")
+        !haskey(index.owners,deps.grant) && live(deps,index.invalid) || error("Repeated or withdrawn revision evidence")
         origin=(;kind=:revision_use,event=paid.event,source=order.seal,use.role,use.problem,
             row.status,proof_paths=deps.paths)
         T.register_consumer!(index,deps.grant,origin;reads=deps.required)

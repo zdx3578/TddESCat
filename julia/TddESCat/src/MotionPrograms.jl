@@ -144,7 +144,7 @@ function predict(d,model,rows,body,command,mode)
         entering=trace.entering,leaving=trace.leaving,failure,purpose,guaranteed)
 end
 
-function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false)
+function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false,clock="consensus",rebuild=nothing)
     issued=Set{Command}()
     candidates=Command[]
     for c in commands
@@ -194,6 +194,7 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false)
                 best=score
             end
         end
+        compose_calls!(predictions,d,model,rows,source,roots,invalid,mode,clock,rebuild)
         push!(models,(;id,born,roots,evidence,seed,state,slots,coupling,predictions))
     end
     (;version=VERSION,control=false,models,trial)
@@ -210,7 +211,7 @@ function commitment(plan,command)
         isnothing(c) && continue
         c.status=="disagreement" && return nothing
         c.status=="defined" && !isempty(c.sources) || continue
-        push!(options,(;model.id,c.ref,c.forecast,c.sources))
+        push!(options,(;model.id,c.ref,c.forecast,c.sources,refs=get(c,:refs,String[])))
     end
     isempty(options) && return nothing
     allequal(x.forecast for x in options) || return nothing
@@ -219,7 +220,7 @@ function commitment(plan,command)
     id=first(options).id
     forecast=copy(first(options).forecast)
     binding=T.semantic_hash((command,[(o.id,o.ref) for o in options],forecast,paths))
-    witnesses=[(;o.id,o.ref,sources=copy(o.sources)) for o in options]
+    witnesses=[(;o.id,o.ref,sources=copy(o.sources),refs=copy(o.refs)) for o in options]
     (;id,binding,kind="composition",sources,proof_paths=paths,forecast,witnesses)
 end
 
@@ -280,7 +281,8 @@ function assess(row,command,before,after,left,right)
     failed=isnothing(target) ? "support" : moves===false ? "condition" :
         position===false ? "displacement" : assigned===false ? "assignment" : nothing
     status=!isnothing(failed) ? "refuted" : isnothing(correct) ? "unknown" : "supported"
-    (;outcome...,status,moves,position,assigned,correct,rigid,repeat,cross,failed)
+    details=(;outcome...,status,moves,position,assigned,correct,rigid,repeat,cross,failed)
+    hasproperty(p,:composition) ? merge(details,(;composition=score_image(p.composition,before,after))) : details
 end
 
 function measure(plan,command,before,frames)
