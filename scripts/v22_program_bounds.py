@@ -6,7 +6,8 @@ at each surviving parameter assignment, preserving every tied witness.
 """
 from itertools import accumulate
 
-from scripts.v22_finite_discovery import application
+from scripts.v22_cancellations import derived, permitted
+from scripts.v22_finite_discovery import application, boxes
 from scripts.v22_operational import digest, require
 
 
@@ -81,6 +82,14 @@ class Accelerator:
         require(self.code and self.code == program["code"] and program["passes"] >= 1,
                 "unproved verifier")
         self.forms = []
+        self.pairing = None
+        if "eliminate" in program:
+            e = program["eliminate"]
+            self.pairing = tuple(e[k] for k in ("slot", "left", "right"))
+            require(all(type(i) is int for i in self.pairing) and
+                    1 <= e["slot"] <= len(self.word) and e["left"] in (1, 2) and e["right"] in (1, 2),
+                    "invalid cancellation")
+            self.usage["projection"] = dict(minimum=0, examined=0, combined=0, layers=0, faces=0)
 
     def bind(self, orders, values):
         if signature(orders) != self.program["role"]:
@@ -92,6 +101,23 @@ class Accelerator:
         for i in [-1, *range(len(values)-1)]:
             self.forms.extend(inequalities(self.word, self.code, source[i], target[i]))
         return self
+
+    def skip(self, work, radius):
+        if self.pairing is None or radius < permitted(self.word):
+            return False
+        stats = self.usage["projection"]
+        if not stats["minimum"]:
+            chronological = self.forms[2:]+self.forms[:2]
+            rows = list(zip(chronological[::2], chronological[1::2], strict=True))
+            stats.update(derived(self.pairing, rows, self.word))
+        if radius >= stats["minimum"]:
+            return False
+        work.charge()
+        self.usage["calls"] += 1
+        self.usage["rejected"] += 1
+        stats["layers"] += 1
+        stats["faces"] += len(list(boxes(self.word, radius)))
+        return True
 
     def accepts(self, goal, port, word):
         return goal == self.program["goal"] and port == self.program["port"] and tuple(word) == tuple(self.word)

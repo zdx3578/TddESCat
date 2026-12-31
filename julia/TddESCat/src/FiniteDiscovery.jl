@@ -163,5 +163,6 @@ function search(blocks,accelerator;extent=nothing,frame=nothing,budget=65536)
     end
 end
 include("FiniteMethods.jl")
+include("FiniteInduction.jl")
 include("FiniteMethodHistory.jl")
 end

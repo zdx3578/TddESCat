@@ -165,6 +165,8 @@ def integer_terms(values, work, extra=None):
                             witnesses = [()] if all(work.fit(a, b) for a, b in
                                                    zip(source[:-1], targets[goal], strict=True)) else []
                         elif extra is not None and extra.accepts(goal+1, port+1, word):
+                            if extra.skip(work, radius):
+                                continue
                             witnesses = (a for box in boxes(word, radius)
                                          for a in extra.parameters(work, box, source, targets[goal]))
                         else:

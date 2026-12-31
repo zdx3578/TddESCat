@@ -30,10 +30,11 @@ function accelerator(program)
         error("Unreproducible verification program")
     Accelerator(program.role,program.goal,program.port,
         Int[only(findall(==(op),OPERATORS)) for op in program.word],
-        code,program.passes,Region[],0,0,0,0,0)
+        code,program.passes,Region[],0,0,0,0,0,coupling(program))
 end
 
 function usable(method,parent,roots,epoch,invalid)
+    parent in invalid && return "withdrawn"
     isnothing(method) && return "absent"
     validate(method)
     !isdisjoint([method.seal;method.lineage;method.roots],invalid) && return "withdrawn"
@@ -58,8 +59,8 @@ function propose(blocks;parent,roots,epoch=0,method=nothing,invalid=String[],ext
     active=state=="bound"
     engine=active ? accelerator(method.program) : nothing
     answer=search(blocks,engine;extent,frame,budget)
-    usage=active ? (;engine.calls,engine.contracted,engine.rejected,engine.inequalities,engine.tested,
-        generated=length(engine.rows)) : nothing
+    usage=active ? projected_usage(engine,(;engine.calls,engine.contracted,engine.rejected,
+        engine.inequalities,engine.tested,generated=length(engine.rows))) : nothing
     parents=active ? method.parents : String[]
     dependencies=active ? [method.seal;method.lineage;method.roots] : String[]
     used=active ? method.seal : nothing
@@ -78,7 +79,7 @@ function settle(packet,actual,confirmation;invalid=String[])
     offered=a.state=="solved"
     labels,_=normalized([actual],a.certificate.extent,nothing)
     correct=offered && a.edits==only(labels)
-    blocked=[packet.roots;packet.dependencies]
+    blocked=[packet.roots;packet.dependencies;packet.parent;packet.seal]
     fresh=confirmation isa String && !isempty(confirmation) && confirmation ∉ blocked &&
         !isempty(packet.roots) && isdisjoint([blocked;confirmation],invalid)
     eligible=correct && fresh && !isempty(a.edits) && length(a.certificate.terms)==1 &&

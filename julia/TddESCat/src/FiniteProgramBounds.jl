@@ -80,6 +80,8 @@ function restrict!(lo,hi,row::Form)
     true
 end
 
+include("FiniteCancellations.jl")
+
 mutable struct Accelerator
     role::String
     goal::Int
@@ -93,6 +95,7 @@ mutable struct Accelerator
     contracted::Int
     inequalities::Int
     tested::Int
+    coupling::Union{Nothing,Coupling}
 end
 
 function bounds!(accelerator,values,orders)

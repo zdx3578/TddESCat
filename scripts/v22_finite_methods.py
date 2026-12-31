@@ -29,6 +29,8 @@ def removal(term, counts):
 
 
 def usable(method, parent, roots, epoch, invalid):
+    if parent in invalid:
+        return "withdrawn"
     if method is None:
         return "absent"
     validate(method)
@@ -65,7 +67,7 @@ def settle(packet, actual, confirmation, *, invalid=()):
     offered = answer["state"] == "solved"
     labels, _ = normalized([actual], cert["extent"], None)
     correct = offered and digest(answer["edits"]) == digest(labels[0])
-    blocked = [*packet["roots"], *packet["dependencies"]]
+    blocked = [*packet["roots"], *packet["dependencies"], packet["parent"], packet["seal"]]
     fresh = bool(isinstance(confirmation, str) and confirmation and confirmation not in blocked
                  and packet["roots"] and set([*blocked, confirmation]).isdisjoint(invalid))
     lesson = None
@@ -118,3 +120,92 @@ def induce(left, right, *, ancestor=None, invalid=()):
         return None
     return seal(program=dict(**shape, code=code, passes=passes), parents=parents, roots=roots,
                 lineage=lineage, through=right["epoch"], authority=False)
+
+
+def profile_for(lesson, values, program):
+    from scripts.v22_cancellations import profile
+    from scripts.v22_program_bounds import inequalities
+    require(len(values) == lesson["usage"]["generated"] == len(lesson["roots"])-1 > 1,
+            "missing teaching occurrence")
+    target = [*values, lesson["missed"]]
+    total = list(accumulate(target, initial=0))
+    xs = list(range(1, len(target)+1)) if program["port"] == 1 else total[:-1]
+    ys = target if program["goal"] == 1 else total[1:]
+    word = program["word"]
+    require(all(application(x, word, lesson["args"]) == y for x, y in zip(xs, ys, strict=True)),
+            "unproved observations")
+    require(removal(dict(**lesson["shape"], args=lesson["args"]), values) == lesson["drops"],
+            "unproved dependence")
+    forms = [inequalities(word, program["code"], x, y) for x, y in zip(xs[:-1], ys[:-1], strict=True)]
+    return profile(forms, word, lesson["usage"].get("projection", {}).get("minimum", 0), max(lesson["args"]))
+
+
+def upgrade(baseline, left, right, a, b):
+    for item in (baseline, left, right):
+        validate(item)
+    require(left["used"] and left["used"] == right["used"] and
+            {left["seal"], right["seal"], left["used"]} <= set(baseline["lineage"]),
+            "foreign recursive observations")
+    x = profile_for(left, a, baseline["program"])
+    y = profile_for(right, b, baseline["program"])
+    candidates = x.keys() & y.keys()
+    if not candidates:
+        return None
+
+    def score(pairing):
+        saved = [x[pairing]["spared"], y[pairing]["spared"]]
+        return -min(saved), -sum(saved), x[pairing]["combined"]+y[pairing]["combined"], pairing
+
+    chosen = min(candidates, key=score)
+    program = dict(baseline["program"], passes=1,
+                   eliminate=dict(zip(("slot", "left", "right"), chosen, strict=True)))
+    record = dict(version="positive-elimination/1", baseline=baseline["seal"],
+                  passes=baseline["program"]["passes"], available=len(candidates),
+                  examples=[x[chosen], y[chosen]])
+    return seal(program=program, parents=baseline["parents"], roots=baseline["roots"],
+                lineage=[baseline["seal"], *baseline["lineage"]], through=baseline["through"],
+                record=record, authority=False)
+
+
+def without_upgrade(method):
+    validate(method)
+    if "record" not in method:
+        return None
+    program = dict(method["program"], passes=method["record"]["passes"])
+    del program["eliminate"]
+    baseline = seal(program=program, parents=method["parents"], roots=method["roots"],
+                    lineage=method["lineage"][1:], through=method["through"], authority=False)
+    require(baseline["seal"] == method["lineage"][0] == method["record"]["baseline"],
+            "changed predecessor")
+    return baseline
+
+
+def covers_lesson(prior, lesson, *, typed=True, invalid=()):
+    if prior["parent"] != lesson["parent"]:
+        return False
+    if not typed:
+        return True
+    if not set(invalid).isdisjoint([prior["seal"], prior["issue"], *prior["roots"]]):
+        return False
+    if prior["shape"] != lesson["shape"] or prior["used"] != lesson["used"]:
+        return False
+    if not lesson["used"]:
+        return True
+    return bool(prior["usage"]["contracted"]) or not lesson["usage"]["contracted"]
+
+
+def selected(methods, blocks, *, parent, roots, epoch, invalid=(), reconsider=True):
+    """Re-evaluate only the signed predecessors of an overlapping method."""
+    invalid = set(invalid)
+    current = next((m for m in reversed(methods)
+                    if invalid.isdisjoint([m["seal"], *m["lineage"], *m["roots"]])), None)
+    if (not reconsider or not current or not roots or len(blocks) != len(roots)
+            or not all(isinstance(v, str) and v for v in roots)
+            or len(set(roots)) != len(roots) or not invalid.isdisjoint(roots)):
+        return current
+    if usable(current, parent, roots, epoch, invalid) != "overlap":
+        return current
+    for earlier in reversed(methods):
+        if earlier["seal"] in current["lineage"] and usable(earlier, parent, roots, epoch, invalid) == "bound":
+            return earlier
+    return current

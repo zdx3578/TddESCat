@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from scripts.v22_finite_methods import induce
+from scripts.v22_finite_methods import induce, upgrade
 from scripts.v22_operational import digest, require
 from tests.python.test_v22_finite_methods import solve
 
@@ -16,9 +16,12 @@ def check(records):
         if row["method"]:
             require(i >= 3, "method before parents")
             method = induce(verified[0], verified[1])
-            if row["method"]["program"]["passes"] == 2:
+            enhanced = "eliminate" in row["method"]["program"]
+            if row["method"]["program"]["passes"] == 2 or enhanced:
                 require(i >= 6, "descendant before parents")
                 method = induce(verified[3], verified[4], ancestor=method)
+                if enhanced:
+                    method = upgrade(method, verified[3], verified[4], records[3]["counts"], records[4]["counts"])
         trial = solve(row["counts"], row["ordinal"], method, row["invalid"], row["budget"])
         require(digest(row) == digest(trial), "unproved method receipt")
         verified.append(trial["receipt"]["lesson"])
@@ -26,8 +29,9 @@ def check(records):
 
 def audit(records):
     check(records)
-    for i in range(8):
-        subset = deepcopy(records[:9])
+    number = 12 if any(r["method"] and "record" in r["method"] for r in records) else 8
+    for i in range(number):
+        subset = deepcopy(records[:13])
         trial = subset[3]["trial"]
         if i == 0:
             subset[0]["receipt"]["lesson"]["drops"][0] = 0
@@ -43,14 +47,22 @@ def audit(records):
             subset[6]["method"]["lineage"].clear()
         elif i == 6:
             subset[8]["method"]["program"]["passes"] += 1
-        else:
+        elif i == 7:
             trial["authority"] = True
+        elif i == 8:
+            subset[9]["method"]["program"]["eliminate"]["left"] = 0
+        elif i == 9:
+            subset[9]["method"]["record"]["examples"][0]["minimum"] += 1
+        elif i == 10:
+            subset[9]["method"]["record"]["baseline"] = "other"
+        else:
+            subset[9]["method"]["lineage"].pop(0)
         try:
             check(subset)
         except ValueError:
             continue
         raise ValueError(f"accepted corrupted derivation {i}")
-    return dict(issued=len(records), rejected=8)
+    return dict(issued=len(records), rejected=number)
 
 
 if __name__ == "__main__":

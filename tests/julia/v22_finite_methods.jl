@@ -13,6 +13,8 @@ function data(sizes;start=(0,0),values=(1,3),step=(1,0))
     blocks
 end
 
+include("v22_finite_cancellations.jl")
+
 function fixtures()
     samples=NamedTuple[]
     frame=ones(UInt8,1,70)
@@ -80,9 +82,19 @@ function fixtures()
     @test ask([1,2,1,1,1,2,1],7;method=child,invalid=[first.roots[1]]).trial.state=="withdrawn"
     @test ask([1,2,1,1,1,2,1],8;method=child,invalid=[method.seal]).trial.state=="withdrawn"
     @test ask([1,2,1,1,1,2,1],9;method=child).trial.state=="bound"
+    enhanced=D.upgrade(child,c.receipt.lesson,d.receipt.lesson,c.counts,d.counts)
+    @test enhanced.program.eliminate==(;slot=3,left=2,right=1)
+    @test D.without_upgrade(enhanced)==child && child.seal in enhanced.lineage
+    @test_throws ErrorException D.upgrade(child,c.receipt.lesson,d.receipt.lesson,reverse(c.counts),d.counts)
+    @test_throws ArgumentError D.upgrade(child,first,d.receipt.lesson,c.counts,d.counts)
+    for token in (child.seal,first.issue,method.seal)
+        @test ask([1,1,2,1,1,2,1,1,1],length(samples)+1;method=enhanced,
+            invalid=[token]).trial.state=="withdrawn"
+    end
     for n in 3:6, a in 1:4, b in 1:4, phase in 0:b-1
         counts=diff([(a*i+phase)÷b for i in 0:n])
         ask(counts,length(samples)+1;method=iseven(length(samples)) ? method : child)
+        ask(counts,length(samples)+1;method=enhanced)
     end
     samples
 end
@@ -139,6 +151,10 @@ end
     samples=fixtures()
     chronology()
     verify_regions()
+    verify_cancellations()
+    recursive_transfer()
+    learner_obstruction(;typed=false)
+    learner_obstruction(;typed=true)
     if !isempty(ARGS)
         open(only(ARGS),"w") do io
             for row in samples
