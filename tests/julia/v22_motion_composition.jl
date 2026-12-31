@@ -72,6 +72,34 @@ N.with_backend(N.contract()) do
         pop!(claim(altered).forecast)
         @test_throws ErrorException M.reissue(altered,d,[c],groups,String[])
         @test_throws ErrorException M.score_image(claim(altered),frame(4),frame(5))
+        diagnose(a)=only(M.image_diagnosis(sealed,frame(4),a).paths)
+        @test diagnose(frame(5)).matches==(;baseline=false,local_only=false,old_joined=false,complete=true)
+        @test isempty(diagnose(frame(5)).needs)
+        @test diagnose(bad).needs==["fill"]
+        @test diagnose(bad).vacant==[70]
+        bad=frame(5)
+        bad[1,3]=0
+        @test diagnose(bad).needs==["external"]
+        @test diagnose(bad).repairs==[["external"]]
+        bad[5:6,7:8].=[1 2]
+        @test diagnose(bad).needs==["palette","external"]
+        @test diagnose(bad).repairs==[["conditional","external"]]
+        bad[1,3]=3
+        @test diagnose(bad).needs==["palette"]
+        @test diagnose(bad).repairs==[["conditional"]]
+        @test M.repairs((;complete=false,old_joined=true,local_only=true,baseline=true))==[["conditional"],["external"]]
+        stopped=frame(4)
+        stopped[1,3]=3
+        loss=diagnose(stopped)
+        @test loss.needs==["movement"] && isempty(loss.vacant) && !isempty(loss.occluded)
+        @test isnothing(loss.paint) && isempty(loss.other)
+        partial=frame(5)
+        partial[5,7]=0
+        @test diagnose(partial).needs==["support"]
+        corrupt=deepcopy(sealed)
+        pop!(only(corrupt.witnesses).decomposition.claimed)
+        @test_throws ErrorException M.image_diagnosis(corrupt,frame(4),frame(5))
+        @test_throws ErrorException M.image_diagnosis(sealed,frame(3),frame(5))
         @test M.commitment(issue(),c)==sealed
     end
 end

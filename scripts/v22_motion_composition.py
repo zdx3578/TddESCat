@@ -140,3 +140,113 @@ def score(plan, before, after):
                 corrected=local(plan["corrected"]), old_joined=exact(plan["old_joined"]),
                 outside=residual.measure(plan["external"], colors, before, after, claimed=claimed),
                 complete=exact(plan["forecast"]) if plan["status"] == "defined" else None)
+
+
+def decomposition(plan):
+    p = plan["corrected"]
+    e = plan["external"]
+    base = plan["baseline"]
+    old = None if base is None else dict(claimed=base["claimed"], edits=base["edits"])
+    body = dict(version=1, prior=e["prior"], extent=e["extent"], colors=e["group"],
+                step=plan["movement"]["value"], target=p["sites"], claimed=p["claimed"], old=old)
+    return dict(body, seal=digest([plan["id"], plan["ref"], plan["sources"], body]))
+
+
+def endpoint_map(frame, edits):
+    writes = {}
+    h, w = frame.shape
+    for phase, x, y, a, b in edits:
+        require(phase == 0 and 0 <= x < w and 0 <= y < h and frame[y, x] == a and
+                a != b and 0 <= b <= 255, "invalid frozen endpoint")
+        i = x + y*w + 1
+        require(i not in writes, "duplicate frozen endpoint")
+        writes[i] = b
+    return writes
+
+
+def repairs(matches):
+    if matches["complete"]:
+        return []
+    result = []
+    if matches["old_joined"]:
+        result.append(["conditional"])
+    if matches["local_only"]:
+        result.append(["external"])
+    if not result and matches["baseline"]:
+        result.append(["conditional", "external"])
+    return result
+
+
+def diagnose_path(witness, before, after, prior, predicted, actual, left, right):
+    from scripts import v22_motion_revisions as motion
+
+    m = witness["decomposition"]
+    raw = {k: v for k, v in m.items() if k != "seal"}
+    colors = m["colors"]
+    require(m["version"] == 1 and tuple(m["extent"]) == before.shape and m["prior"] == prior and
+            m["seal"] == digest([witness["id"], witness["ref"], witness["sources"], raw]),
+            "unbound decomposition")
+    h, w = before.shape
+    src = motion.footprint(before, left, colors)
+    require(src, "missing support")
+    source = [int(p) + 1 for p in np.flatnonzero(np.isin(before, colors))]
+    dx, dy = m["step"]
+    cells = [((p-1) % w + dx, (p-1) // w + dy) for p in source]
+    require(all(0 <= x < w and 0 <= y < h for x, y in cells), "moved outside")
+    expected = [x + y*w + 1 for x, y in cells]
+    owned = set(source).union(expected)
+    require(expected == m["target"] and sorted(owned) == m["claimed"] and
+            all(predicted.get(i, int(before.flat[i-1])) in colors for i in expected), "disconnected support")
+    external = {i: v for i, v in predicted.items() if i not in owned}
+    internal = {i: v for i, v in predicted.items() if i in owned}
+    target = motion.footprint(after, right, colors)
+    shape = target is not None and src["offsets"] == target["offsets"]
+    position = shape and target["origin"] == motion.plus(src["origin"], (dx, dy))
+    paint = (all(predicted.get(i, int(before.flat[i-1])) == int(after.flat[i-1]) for i in expected)
+             if position else None)
+    parts = tuple(motion.displacement(left, right, color) for color in colors)
+    split = None if shape else motion.split_problem(dict(colors=colors), parts)
+    failure = {i for i in predicted.keys() | actual.keys() if predicted.get(i) != actual.get(i)}
+    occupied = {i for i in failure if int(after.flat[i-1]) in colors}
+    vacant = sorted((failure & set(source)) - set(expected) - occupied)
+    other = sorted(failure - owned - occupied)
+    occluded = sorted(occupied - set(expected))
+    needs = []
+    if not shape:
+        needs.append("support")
+    elif not position:
+        needs.append("movement")
+    elif not paint:
+        needs.append("palette")
+    if vacant:
+        needs.append("fill")
+    if other:
+        needs.append("external")
+    require(bool(needs) == bool(failure), "unattributed image error")
+    baseline = old_joined = None
+    if m["old"] is not None:
+        old = endpoint_map(before, m["old"]["edits"])
+        allowed = set(m["old"]["claimed"])
+        require(set(old) <= allowed, "invalid baseline")
+        baseline = old == actual
+        if allowed.isdisjoint(external):
+            old_joined = (old | external) == actual
+    matches = dict(baseline=baseline, local_only=internal == actual,
+                   old_joined=old_joined, complete=predicted == actual)
+    return dict(id=witness["id"], ref=witness["ref"], seal=m["seal"], same_shape=shape,
+                position=position, paint=paint, split=split, parts=parts, vacant=vacant,
+                other=other, occluded=occluded, needs=needs, matches=matches, repairs=repairs(matches))
+
+
+def diagnosis(use, before, after):
+    from scripts.v22_motion_revisions import sites
+
+    require(before.ndim == 2 and before.shape == after.shape, "changed extent")
+    prior = sha256(before.tobytes()).hexdigest()
+    predicted = endpoint_map(before, use["forecast"])
+    actual = {int(i)+1: int(after.flat[i]) for i in np.flatnonzero(before != after)}
+    left, right = sites(before), sites(after)
+    paths = [diagnose_path(w, before, after, prior, predicted, actual, left, right)
+             for w in use["witnesses"] if "decomposition" in w]
+    require(paths, "missing boundary")
+    return dict(version=1, authority=False, paths=paths)

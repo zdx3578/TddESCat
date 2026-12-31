@@ -58,12 +58,16 @@ def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
             "unbound revision source")
     endpoints(frame, candidate["forecast"])
     origins = [groups.get(e) for e in sources]
-    problem = candidate.get("problem", digest([plan["anchor"], candidate["id"], command]))
+    prefix = groups.get(plan["before"])
+    if prefix in invalid:
+        return None
+    pending = prefix is None or None in origins
+    subject = "composition" if role == "prediction" else candidate["id"]
+    problem = candidate.get("problem", digest([plan["anchor"], subject, command]))
     if not problem or candidate["binding"] in invalid or problem in invalid:
         return None
     if role == "trial":
-        if (candidate["id"] in invalid or None in origins or any(e in invalid for e in origins) or
-                groups.get(plan["before"]) is None):
+        if candidate["id"] in invalid or pending or any(e in invalid for e in origins):
             return None
     else:
         witnesses = candidate["witnesses"]
@@ -71,15 +75,19 @@ def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
                 all(w["id"] and w["ref"] and w["sources"] in paths for w in witnesses) and
                 all(any(w["sources"] == p for w in witnesses) for p in paths), "missing revision witness")
         require(all(all(w.get("refs", [])) for w in witnesses), "empty revision certificate")
-        if not any(w["id"] not in invalid and w["ref"] not in invalid and not set(w.get("refs", ())).intersection(invalid)
-                   and all(groups.get(e) not in invalid for e in w["sources"]) for w in witnesses):
+        models = {w["id"] for w in witnesses if w["id"] not in invalid and w["ref"] not in invalid
+                  and not set(w.get("refs", ())).intersection(invalid)
+                  and all(e not in invalid and groups.get(e) not in invalid for e in w["sources"])}
+        if not models:
             return None
-    key = KEY+digest([plan["anchor"], role, candidate["id"], command])
+    key = KEY+digest([plan["anchor"], role, subject, command])
     old = ledger.get(key)
-    parent, stage = None, "new"
+    parent, stage = None, "observation" if pending else "new"
     prior = digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()])
     prediction = digest(candidate["forecast"])
-    if (old and live(old, invalid) and all(old["event"] in path for path in paths) and
+    if (not pending and old and live(old, invalid) and (role == "trial" or any(
+            p[0] in models and not set(p).intersection(invalid) for p in old["paths"]))
+            and all(old["event"] in path for path in paths) and
             not (plan["mode"] == "no_failure" and old["status"] == "refuted")):
         parent = old["grant"]
         if old["status"] == "refuted":
@@ -90,7 +98,7 @@ def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
                 stage = "retested"
         else:
             stage = "followup" if old["status"] == "distinguished" else "reused"
-    return dict(candidate, command=list(command), problem=problem, origins=origins, role=role,
+    return dict(candidate, command=list(command), problem=problem, origins=origins, prefix=prefix, role=role,
                 key=key, stage=stage, parent=parent, prior=prior, prediction=prediction)
 
 
@@ -121,7 +129,7 @@ def propose(review, ledger, plan, samples, frame, commands, route, groups, inval
             require(row["state"] == "ready" and evidence and evidence["ref"] and evidence["ref"] not in invalid,
                     "lost revision model")
             trial["evidence"] = evidence["ref"]
-            model = dict(row, predictions=[call])
+            model = dict(row, predictions=[{k: v for k, v in call.items() if k != "composition"}])
     seen = {tuple(s.command) for s in samples}
     predictions = []
     for command in commands:
@@ -182,12 +190,14 @@ def admission(arb, before, selected, preview):
 
 def separation(order, event, call, groups):
     require(event not in order["reads"] and set(call["sources"]) <= set(order["reads"]) and
+            order["before"] in order["reads"] and groups.get(order["before"]) == call["prefix"] and
             [groups.get(e) for e in call["sources"]] == call["origins"] and call["prior"] == order["protection"]["image"],
             "stale revision basis")
     root = groups.get(event)
     overlap = root is not None and any(groups.get(e) == root for e in order["reads"])
-    status = "overlap" if overlap else "unknown" if root is None or None in call["origins"] else "separate"
-    return dict(group=root, separation=status)
+    origins = set(call["origins"]) | {call["prefix"]}
+    status = "overlap" if overlap else "unknown" if root is None or None in origins else "separate"
+    return dict(group=root, roots=len(origins-{None}), separation=status)
 
 
 def motion_slice(model):
@@ -208,6 +218,42 @@ def motion_slice(model):
             hypotheses.append(dict(h, parts=None if parts is None else tuple(map(tuple, parts))))
         coupling = dict(coupling, hypotheses=hypotheses)
     return dict(model, seed=seed, coupling=coupling, predictions=[prediction])
+
+
+def compare_alternatives(trial, call, row):
+    """Recover only eligible answers, retaining all abstentions."""
+    kind = trial["kind"]
+    require(kind == call["purpose"] and trial["guaranteed"] == call["guaranteed"] > 0, "changed revision question")
+    step = row.get("actual")
+    domain = ("unbound" if step is None else
+              "motion_changed" if kind == "assignment" and step != call["nominal"] else
+              "stationary" if kind == "displacement" and step == motion.ZERO else "measured")
+    if kind == "assignment":
+        methods = call["assignment"]["permits"]
+        fields = {"identity": "rigid", "repeat": "repeat", "transport": "cross"}
+        require(set(methods) <= fields.keys(), "unsupported assignment")
+        known = list(range(1, len(methods)+1))
+        unknown = 0
+        matched = [i for i in known if domain == "measured" and row[fields[methods[i-1]]] is True]
+    else:
+        require(kind in {"moves", "displacement"}, "unknown revision question")
+        choices = call["guard" if kind == "moves" else "motion"]["alternatives"]
+        known = [i for i, q in enumerate(choices, 1) if q["answer"] is not None]
+        unknown = len(choices) - len(known)
+        def survives(i):
+            answer = choices[i-1]["answer"]
+            return ((step != motion.ZERO) == (answer == 2) if kind == "moves"
+                    else tuple(call["motion"]["steps"][answer-1]) == step)
+        matched = [i for i in known if domain == "measured" and survives(i)]
+    classes = trial["guaranteed"]+1
+    require(classes <= len(known), "missing active classes")
+    result = dict(domain=domain, known=known, unknown=unknown, classes=classes, matched=None,
+                  excluded=None, excluded_classes=None)
+    if domain == "measured":
+        excluded, distinct = len(known)-len(matched), classes-int(bool(matched))
+        require(excluded >= distinct >= trial["guaranteed"], "guaranteed exclusions not met")
+        result.update(matched=matched, excluded=excluded, excluded_classes=distinct)
+    return result
 
 
 def measure(order, event, boundary, data, groups, prior):
@@ -237,10 +283,13 @@ def measure(order, event, boundary, data, groups, prior):
             row, = measured["details"]
             require(row["id"] == use["id"], "detached revision result")
             actual, failed = row.get("actual"), row.get("failed")
+            comparison = compare_alternatives(use, subset["models"][0]["predictions"][0], row)
             observation = dict(seal=digest(measured), status=row["status"], failed=failed, actual=actual,
+                               comparison=comparison,
                                group=row.get("group"), bridges=len(measured["bridges"]))
             if origin["separation"] == "separate":
-                status = "refuted" if failed is not None else "unknown" if actual is None else "distinguished"
+                status = ("refuted" if failed is not None else "unknown" if comparison["domain"] != "measured"
+                          else "distinguished" if comparison["matched"] else "refuted")
         trial = dict(event=event, selected=selected, binding=use["binding"], problem=use["problem"],
                      question=issued["question"], served=served, **origin, status=status, observation=observation)
     use = revision["prediction"]
@@ -260,13 +309,17 @@ def measure(order, event, boundary, data, groups, prior):
                 status = "supported" if correct else "refuted"
         prediction = dict(event=event, selected=selected, binding=use["binding"], problem=use["problem"], **origin,
                           status=status, correct=correct, missed=missed, wrong=wrong, extra=extra)
+        if boundary == "continuous" and any("decomposition" in w for w in use["witnesses"]):
+            from scripts.v22_motion_composition import diagnosis
+            prediction["diagnosis"] = diagnosis(use, prior, frames[-1])
     return dict(event=event, selected=selected, seal=revision["seal"], trial=trial, prediction=prediction,
                 authority=False)
 
 
 def dependencies(order, use, result):
     grant = KEY+digest([use["role"], use["binding"], result["event"]])
-    required = [order["seal"], use["binding"], use["problem"], result["event"], result["group"]]
+    required = [order["seal"], order["before"], use["prefix"], use["binding"], use["problem"],
+                result["event"], result["group"]]
     if use["parent"] is not None:
         required.append(use["parent"])
     origins = dict(zip(use["sources"], use["origins"], strict=True))
@@ -299,6 +352,9 @@ def retain(ledger, order, paid, invalid=()):
         require(row["event"] == paid["event"] and row["selected"] == use["command"] == paid["selected"]
                 and row["binding"] == use["binding"] and row["problem"] == use["problem"]
                 and row["separation"] == "separate" and paid["event"] not in use["sources"] and row.get("served", True)
+                and use["stage"] != "observation" and use["prefix"] is not None and None not in use["origins"]
+                and row["group"] is not None and row["group"] != use["prefix"] and row["group"] not in use["origins"]
+                and row["roots"] == len(set(use["origins"]) | {use["prefix"]})
                 and (not prev or prev["event"] != paid["event"])
                 and (not use["parent"] or prev and prev["grant"] == use["parent"] and live(prev, invalid)),
                 "duplicate revision or expired parent")
@@ -358,7 +414,15 @@ def counts(item):
             out[prefix+order[role]["stage"]+"_"+row["status"]] += 1
             if row["status"] in PAID:
                 used = True
-                if role == "prediction":
+                if role == "trial":
+                    comparison = row["observation"]["comparison"]
+                    out["revision_scope_"+comparison["domain"]] += 1
+                    if comparison["domain"] == "measured":
+                        out["revision_excluded_classes"] += comparison["excluded_classes"]
+                        out["revision_excluded_candidates"] += comparison["excluded"]
+                        out["revision_abstentions"] += comparison["unknown"]
+                        out["revision_none_survived"] += int(not comparison["matched"])
+                else:
                     for field in ("missed", "wrong", "extra"):
                         out[prefix+field] += len(row[field])
     out["revision_independent_receipts"] += used

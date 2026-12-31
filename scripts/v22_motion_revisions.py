@@ -537,7 +537,8 @@ def commitment(plan, command):
                 continue
             if options and options[0][2] != c["forecast"]:
                 return None
-            options.append((model["id"], c["ref"], c["forecast"], c["sources"], c.get("refs", [])))
+            options.append((model["id"], c["ref"], c["forecast"], c["sources"], c.get("refs", []),
+                            images.decomposition(c) if "corrected" in c else None))
             if c["sources"] not in paths:
                 paths.append(c["sources"].copy())
     if not options:
@@ -545,7 +546,13 @@ def commitment(plan, command):
     sources = list(dict.fromkeys(e for path in paths for e in path))
     forecast = options[0][2].copy()
     binding = digest([command, [o[:2] for o in options], forecast, paths])
-    witnesses = [dict(id=o[0], ref=o[1], sources=o[3].copy(), refs=o[4].copy()) for o in options]
+    witnesses = []
+    for name, ref, _, reads, refs, region in options:
+        w = dict(id=name, ref=ref, sources=reads.copy(), refs=refs.copy())
+        if region is not None:
+            from copy import deepcopy
+            w["decomposition"] = deepcopy(region)
+        witnesses.append(w)
     return dict(id=options[0][0], binding=binding, kind="composition",
                 sources=sources, proof_paths=paths, forecast=forecast, witnesses=witnesses)
 

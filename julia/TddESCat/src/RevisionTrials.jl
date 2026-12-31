@@ -46,11 +46,16 @@ function bind(book,d,groups,invalid,x,c,role,mode)
         issubset(x.sources,(s.event for s in d.samples)) || error("Unbound revision source")
     endpoints(d.frame,x.forecast)
     origins=[T.confirmation_group(groups,s) for s in x.sources]
-    problem=get(x,:problem,T.semantic_hash((d.anchor,x.id,c)))
+    prefix=T.confirmation_group(groups,d.before)
+    prefix in invalid && return nothing
+    pending=any(isnothing,origins) || isnothing(prefix)
+    # A whole-frame commitment belongs to the command. Its first witness
+    # may change after withdrawal without changing the purpose.
+    subject=role=="prediction" ? "composition" : x.id
+    problem=get(x,:problem,T.semantic_hash((d.anchor,subject,c)))
     (isempty(problem) || x.binding in invalid || problem in invalid) && return nothing
     if role=="trial"
-        (x.id in invalid || any(isnothing,origins) || any(in(invalid),origins) ||
-            isnothing(T.confirmation_group(groups,d.before))) && return nothing
+        (x.id in invalid || pending || any(in(invalid),origins)) && return nothing
     else
         !isempty(x.witnesses) && first(x.witnesses).id==x.id &&
             all(w->!isempty(w.id) && !isempty(w.ref) && w.sources in x.proof_paths,x.witnesses) &&
@@ -58,16 +63,19 @@ function bind(book,d,groups,invalid,x,c,role,mode)
             error("Incomplete revision witnesses")
         roots=Dict(zip(x.sources,origins))
         all(w->all(!isempty,get(w,:refs,String[])),x.witnesses) || error("Empty revision certificate")
-        any(w->w.id ∉ invalid && w.ref ∉ invalid && isdisjoint(get(w,:refs,String[]),invalid) &&
-            all(s->roots[s] ∉ invalid,w.sources),x.witnesses) || return nothing
+        models=Set(w.id for w in x.witnesses if w.id ∉ invalid && w.ref ∉ invalid &&
+            isdisjoint(get(w,:refs,String[]),invalid) &&
+            all(s->s ∉ invalid && roots[s] ∉ invalid,w.sources))
+        isempty(models) && return nothing
     end
-    key=KEY*T.semantic_hash((d.anchor,role,x.id,c))
+    key=KEY*T.semantic_hash((d.anchor,role,subject,c))
     previous=get(book.stats,key,nothing)
     parent=nothing
-    stage="new"
+    stage=pending ? "observation" : "new"
     prior=G.route_image((;frames=[d.frame]))
     prediction=T.semantic_hash(x.forecast)
-    if !isnothing(previous) && live(previous,invalid) &&
+    if !pending && !isnothing(previous) && live(previous,invalid) &&
+            (role=="trial" || any(p->first(p) in models && isdisjoint(p,invalid),previous.paths)) &&
             all(path->previous.event in path,x.proof_paths) &&
             !(mode=="no_failure" && previous.status=="refuted")
         parent=previous.grant
@@ -83,7 +91,7 @@ function bind(book,d,groups,invalid,x,c,role,mode)
             stage=previous.status=="distinguished" ? "followup" : "reused"
         end
     end
-    (;x...,command=c,problem,origins,role,key,stage,parent,prior,prediction)
+    (;x...,command=c,problem,origins,prefix,role,key,stage,parent,prior,prediction)
 end
 
 # Only one supplier enters the vote. Compute commitments *before* the
@@ -105,7 +113,9 @@ function proposal(book,d,commands,route,groups,snapshot,invalid)
             row.state=="ready" && !isnothing(row.evidence) && !isempty(row.evidence.ref) &&
                 row.evidence.ref ∉ invalid || error("Withdrawn revision model")
             trial=merge(trial,(;evidence=row.evidence.ref))
-            model=merge(row,(;predictions=[call]))
+            # Only the separately issued consensus can make an image claim.
+            probe=Base.structdiff(call,(;composition=nothing))
+            model=merge(row,(;predictions=[probe]))
         end
     end
     predictions=NamedTuple[]

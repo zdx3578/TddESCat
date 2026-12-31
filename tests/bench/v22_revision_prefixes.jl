@@ -109,10 +109,13 @@ function archive(path,menu_path,destination)
             groups[event]=all(isempty,delta.windows) ? nothing : event
             settlement=if selected==command && !isnothing(issue)
                 settled+=1
-                serviced+=!isnothing(issue.prediction) || !isnothing(issue.trial) && issue.admission.served
-                record("payment") do
+                result=record("payment") do
                     receipt!(d,book,groups,index,event,issue,command,frames)
                 end
+                current=result.revision.prediction
+                serviced+=(!isnothing(current) && current.status in ("supported","refuted")) ||
+                    (!isnothing(issue.trial) && issue.admission.served)
+                result
             end
             record("observation") do
                 D.advance!(d,delta)

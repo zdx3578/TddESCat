@@ -83,3 +83,45 @@ class MotionComposition(unittest.TestCase):
         with self.assertRaises(ValueError):
             images.score(self.claim, frame(3), frame(5))
         self.assertEqual(self.plan, self.propose())
+
+    def test_only_use_frozen_substitutions(self):
+        def diagnose(after):
+            result = images.diagnosis(self.ticket, frame(4), after)
+            self.assertFalse(result["authority"])
+            path, = result["paths"]
+            return path
+
+        self.assertEqual(diagnose(frame(5))["needs"], [])
+        bad = frame(5)
+        bad[0, 2] = 0
+        self.assertEqual(diagnose(bad)["repairs"], [["external"]])
+        bad[4:6, 6:8] = [1, 2]
+        self.assertEqual(diagnose(bad)["needs"], ["palette", "external"])
+        self.assertEqual(diagnose(bad)["repairs"], [["conditional", "external"]])
+        bad[0, 2] = 3
+        self.assertEqual(diagnose(bad)["needs"], ["palette"])
+        self.assertEqual(diagnose(bad)["repairs"], [["conditional"]])
+        bad = frame(4)
+        bad[0, 2] = 3
+        blocked = diagnose(bad)
+        self.assertEqual(blocked["needs"], ["movement"])
+        self.assertTrue(blocked["occluded"])
+        self.assertEqual(blocked["vacant"], [])
+        self.assertIsNone(blocked["paint"])
+        self.assertEqual(blocked["other"], [])
+        bad = frame(5)
+        bad[4, 5] = 4
+        self.assertEqual(diagnose(bad)["needs"], ["fill"])
+        self.assertEqual(diagnose(bad)["vacant"], [70])
+        bad = frame(5)
+        bad[4, 6] = 0
+        self.assertEqual(diagnose(bad)["needs"], ["support"])
+        self.assertEqual(images.repairs(dict(complete=False, local_only=True, baseline=True, old_joined=True)),
+                         [["conditional"], ["external"]])
+        corrupted = copy.deepcopy(self.ticket)
+        corrupted["witnesses"][0]["decomposition"]["claimed"].pop()
+        with self.assertRaises(ValueError):
+            images.diagnosis(corrupted, frame(4), frame(5))
+        with self.assertRaises(ValueError):
+            images.diagnosis(self.ticket, frame(3), frame(5))
+        self.assertEqual(self.plan, self.propose())

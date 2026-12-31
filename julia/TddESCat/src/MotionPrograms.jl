@@ -211,7 +211,8 @@ function commitment(plan,command)
         isnothing(c) && continue
         c.status=="disagreement" && return nothing
         c.status=="defined" && !isempty(c.sources) || continue
-        push!(options,(;model.id,c.ref,c.forecast,c.sources,refs=get(c,:refs,String[])))
+        item=(;model.id,c.ref,c.forecast,c.sources,refs=get(c,:refs,String[]))
+        push!(options,hasproperty(c,:corrected) ? merge(item,(;decomposition=decomposition(c))) : item)
     end
     isempty(options) && return nothing
     allequal(x.forecast for x in options) || return nothing
@@ -220,7 +221,10 @@ function commitment(plan,command)
     id=first(options).id
     forecast=copy(first(options).forecast)
     binding=T.semantic_hash((command,[(o.id,o.ref) for o in options],forecast,paths))
-    witnesses=[(;o.id,o.ref,sources=copy(o.sources),refs=copy(o.refs)) for o in options]
+    witnesses=map(options) do o
+        item=(;o.id,o.ref,sources=copy(o.sources),refs=copy(o.refs))
+        hasproperty(o,:decomposition) ? merge(item,(;decomposition=deepcopy(o.decomposition))) : item
+    end
     (;id,binding,kind="composition",sources,proof_paths=paths,forecast,witnesses)
 end
 
