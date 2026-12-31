@@ -5,3 +5,7 @@ import FiniteBounds
 #print axioms FiniteBounds.decrease
 #print axioms FiniteBounds.maximum_contribution
 #print axioms FiniteBounds.contract
+#print axioms FiniteBounds.cancel
+#print axioms FiniteBounds.radius
+#print axioms FiniteBounds.maximal
+#print axioms FiniteBounds.no_radius

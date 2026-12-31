@@ -7,8 +7,11 @@ mutable struct MethodHistory
     lessons::Vector{NamedTuple}
     methods::Vector{NamedTuple}
     withdrawn::Set{String}
+    refine::Bool
+    counts::Dict{String,Vector{Int}}
 end
-MethodHistory()=MethodHistory(0,nothing,Set{String}(),NamedTuple[],NamedTuple[],Set{String}())
+MethodHistory(;refine=true)=MethodHistory(0,nothing,Set{String}(),NamedTuple[],NamedTuple[],
+    Set{String}(),refine,Dict{String,Vector{Int}}())
 
 function latest(history)
     for method in Iterators.reverse(history.methods)
@@ -38,10 +41,22 @@ function receive!(history,packet,actual,confirmation;independent)
     any(r->r.parent==lesson.parent,history.lessons) && return absent
     ancestor=latest(history)
     push!(history.lessons,lesson)
+    active=history.refine && !isnothing(ancestor)
+    active && (history.counts[lesson.issue]=copy(packet.counts))
     for prior in history.lessons[1:end-1]
         prior.used==lesson.used || continue
         method=induce(prior,lesson;ancestor,invalid=history.withdrawn)
         isnothing(method) && continue
+        if active
+            method.seal in history.withdrawn && continue
+            candidate=upgrade(method,prior,lesson,history.counts[prior.issue],packet.counts)
+            if !isnothing(candidate)
+                method=candidate
+            elseif hasproperty(ancestor.program,:eliminate)
+                continue
+            end
+        end
+        method.seal in history.withdrawn && continue
         push!(history.methods,method)
         return (;outcome,first,learned=method)
     end

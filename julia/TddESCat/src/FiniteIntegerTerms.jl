@@ -50,6 +50,7 @@ function parameters!(emit,work,word,radius,source,target,bounds=nothing)
         all(i->fit!(work,source[i],target[i]),eachindex(target)) && emit(Int[])
         return
     end
+    !isnothing(bounds) && skip_layer!(bounds,word,radius,work) && return
     for pivot in eachindex(word)
         lo=Int[i==pivot ? radius : word[i]==1 ? 1 : 2 for i in eachindex(word)]
         hi=Int[radius-Int(i<pivot) for i in eachindex(word)]

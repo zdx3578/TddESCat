@@ -6,12 +6,14 @@ import json
 from pathlib import Path
 from time import perf_counter_ns
 
-from scripts.v22_finite_methods import induce, propose, seal, settle, usable
+from scripts.v22_finite_methods import induce, propose, seal, settle, upgrade, usable, without_upgrade
 from scripts.v22_operational import digest, require
 
 
-def audit(source, issued):
+def audit(source, issued, *, refine=True):
     teachers, methods = [], []
+    traces, projections = {}, []
+    coverage = Counter()
     seen, ids, parents = set(), set(), set()
     counters = defaultdict(Counter)
     changes, confirmations = [], set()
@@ -41,6 +43,10 @@ def audit(source, issued):
 
             packet = predict(methods[-1] if methods else None)
             previous = predict(methods[-2]) if len(methods) >= 2 else None
+            initial = without_upgrade(methods[-1]) if methods else None
+            repeated = predict(initial) if initial else None
+            if refine:
+                require((repeated and repeated["seal"]) == receipt["repeated"], "wrong previous method")
             deleted = predict(methods[-1], [methods[0]["seal"]]) if methods else None
             require(ordinary["seal"] == receipt["ordinary"] and digest(packet) == digest(receipt["packet"]),
                     f"unexpected search, role, parent or bound at {epoch}")
@@ -53,6 +59,12 @@ def audit(source, issued):
             require(digest(base) == digest(dict(current, charged=base["charged"], checks=base["checks"])),
                     "changed answer set")
             require(current["charged"] <= base["charged"], "excess search")
+            for control in (previous, repeated):
+                if control:
+                    alternative = control["answer"]["certificate"]
+                    require(digest(base) == digest(dict(alternative, charged=base["charged"],
+                                                        checks=base["checks"])), "wrong control result")
+            coverage[packet["answer"]["state"]] += 1
             # Inspect answers only after freezing all competing programs.
             confirmation = r["origin"]
             outcome = settle(packet, r["actual"], confirmation)
@@ -74,7 +86,9 @@ def audit(source, issued):
                 parts = packet["usage"]
                 samples = receipt["elapsed"]["samples"]
                 require(len(samples) == 4, "incomplete balanced repeats")
+                modes = {"baseline", "derived"} | ({"previous", "repeated"} if repeated else set())
                 for sample in samples:
+                    require(set(sample) == modes, "incomplete timing controls")
                     totals.update({mode + "_" + k: n for mode, values in sample.items()
                                    for k, n in values.items()})
                 totals.update(active=1, baseline=base["charged"], after=current["charged"],
@@ -87,6 +101,20 @@ def audit(source, issued):
                 if previous:
                     old = previous["answer"]["certificate"]
                     totals.update(previous=old["charged"], deeper_gain=old["charged"] > current["charged"])
+                    if repeated:
+                        stats = parts["projection"]
+                        old_work = previous["usage"]
+                        repeat_work = repeated["usage"]
+                        repeated_count = repeated["answer"]["certificate"]["charged"]
+                        totals.update(repeated=repeated_count, previous_rows=old_work["inequalities"],
+                                      repeated_rows=repeat_work["inequalities"],
+                                      **{"projection_"+k: n for k, n in stats.items()})
+                        projections.append(dict(key=key, parent=parent, roots=digest(packet["roots"]),
+                                                source=confirmation, previous=old["charged"],
+                                                repeated=repeated_count, current=current["charged"],
+                                                scope=stats, correct=outcome["correct"],
+                                                offered=outcome["offered"], empty=not r["actual"],
+                                                lesson=bool(lesson)))
                 if (lesson and lesson["shape"]["word"] == methods[-1]["program"]["word"]
                         and parent not in parents and confirmations.isdisjoint(lesson["roots"])):
                     confirmations.update(lesson["roots"])
@@ -94,10 +122,18 @@ def audit(source, issued):
                                         derived=current["charged"], args=lesson["args"]))
                     parents.add(parent)
             if first and lesson and all(x["parent"] != parent for x in teachers):
+                traces[lesson["issue"]] = packet["counts"]
                 for prior in teachers:
                     if prior["used"] == lesson["used"]:
                         learned = induce(prior, lesson, ancestor=methods[-1] if methods else None)
                         if learned is not None:
+                            if methods and refine:
+                                candidate = upgrade(learned, prior, lesson, traces[prior["issue"]], packet["counts"])
+                                if candidate:
+                                    learned = candidate
+                                elif "eliminate" in methods[-1]["program"]:
+                                    learned = None
+                                    continue
                             methods.append(learned)
                             break
                 teachers.append(lesson)
@@ -105,7 +141,8 @@ def audit(source, issued):
             require(digest(result) == digest(receipt["result"]), "teacher or revision drift")
             proofs.append(digest([key, packet["seal"], ordinary["seal"], result]))
     return dict(rows=len(ids), teachers=len(teachers), methods=methods, first_changes=changes,
-                stages=dict(counters), source=sha256(source.read_bytes()).hexdigest(),
+                stages=dict(counters), coverage=coverage, projections=projections,
+                source=sha256(source.read_bytes()).hexdigest(),
                 proofs=digest(proofs))
 
 
@@ -113,7 +150,8 @@ if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("issued", type=Path)
+    parser.add_argument("--legacy", action="store_true", help="replay the earlier repetition-only archive")
     args = parser.parse_args()
     start = perf_counter_ns()
-    report = audit(args.source, args.issued)
+    report = audit(args.source, args.issued, refine=not args.legacy)
     print(json.dumps(dict(**report, verification_ns=perf_counter_ns()-start), sort_keys=True))

@@ -39,6 +39,7 @@ function tick!(history,r,epoch)
     generated_ns,ordinary_ns=isodd(epoch) ? (middle-first,last-middle) : (last-middle,middle-first)
     compare(packet.answer,ordinary.answer)
     prior=nothing
+    repeated=nothing
     disabled=nothing
     if !isempty(history.methods)
         root=history.methods[1]
@@ -47,6 +48,11 @@ function tick!(history,r,epoch)
         if length(history.methods)>1
             prior=issue(history.methods[end-1])
             compare(prior.answer,ordinary.answer)
+            unmodified=D.without_upgrade(active)
+            if !isnothing(unmodified)
+                repeated=issue(unmodified)
+                compare(repeated.answer,ordinary.answer)
+            end
         end
     end
     controlled=time_ns()
@@ -59,7 +65,16 @@ function tick!(history,r,epoch)
             timed_b=@timed issue(swap ? nothing : active)
             baseline,derived=swap ? (timed_b,timed_a) : (timed_a,timed_b)
             baseline.value==ordinary && derived.value==packet || error("Unstable issue")
-            push!(samples,(;baseline=costs(baseline),derived=costs(derived)))
+            timing=(;baseline=costs(baseline),derived=costs(derived))
+            if !isnothing(repeated)
+                old=history.methods[end-1]
+                step_a=@timed issue(swap ? old : unmodified)
+                step_b=@timed issue(swap ? unmodified : old)
+                first_pass,repetition=swap ? (step_a,step_b) : (step_b,step_a)
+                first_pass.value==prior && repetition.value==repeated || error("Unstable predecessor")
+                timing=(;timing...,previous=costs(first_pass),repeated=costs(repetition))
+            end
+            push!(samples,timing)
         end
     end
     sampled=time_ns()
@@ -71,6 +86,7 @@ function tick!(history,r,epoch)
         samples_ns=sampled-controlled,samples)
     (;id=(batch,game,r["tick"]),packet,ordinary=ordinary.seal,
         previous=isnothing(prior) ? nothing : prior.seal,
+        repeated=isnothing(repeated) ? nothing : repeated.seal,
         retired=isnothing(disabled) ? nothing : disabled.seal,result,elapsed)
 end
 
@@ -84,7 +100,7 @@ function run(source,out)
             push!(seen,row.id)
             println(stream,T.JSON.json(row))
             if !isnothing(row.result.learned)
-                println((;row.id,epoch,passes=row.result.learned.program.passes))
+                println((;row.id,epoch,program=row.result.learned.program))
             end
         end
     end

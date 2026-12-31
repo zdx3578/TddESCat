@@ -2,7 +2,7 @@ from itertools import product
 import unittest
 
 from scripts.v22_finite_discovery import OPERATORS, application, rebuild
-from scripts.v22_finite_methods import induce, propose, settle
+from scripts.v22_finite_methods import induce, propose, settle, upgrade, without_upgrade
 from scripts.v22_operational import digest
 from scripts.v22_program_bounds import inequalities, recipes, restrict
 
@@ -53,6 +53,36 @@ class FiniteMethodTests(unittest.TestCase):
         self.assertEqual(revoked["trial"]["answer"], revoked["ordinary"])
         with self.assertRaises(ValueError):
             induce(dict(left, parent="other"), right)
+
+    def test_recursive_cancellation(self):
+        a = solve([2, 1, 1, 2, 1], 1)
+        b = solve([1, 2, 1, 1], 2)
+        first = induce(a["receipt"]["lesson"], b["receipt"]["lesson"])
+        c = solve([1, 1, 2, 1, 1, 1], 3, first)
+        d = solve([2, 1, 1, 1, 2], 4, first)
+        left, right = c["receipt"]["lesson"], d["receipt"]["lesson"]
+        repeated = induce(left, right, ancestor=first)
+        next_method = upgrade(repeated, left, right, c["counts"], d["counts"])
+        self.assertEqual(without_upgrade(next_method), repeated)
+        self.assertEqual(next_method["program"]["eliminate"], dict(slot=3, left=2, right=1))
+        with self.assertRaises(ValueError):
+            upgrade(repeated, left, right, d["counts"], c["counts"])
+        sizes = [1, 1, 2, 1, 1, 2, 1, 1, 1]
+        reduced = solve(sizes, 5, next_method)["trial"]
+        previous = solve(sizes, 5, first)["trial"]
+        self.assertEqual(reduced["answer"]["edits"], previous["answer"]["edits"])
+        self.assertEqual(reduced["answer"]["certificate"]["terms"], previous["answer"]["certificate"]["terms"])
+        budget = reduced["answer"]["certificate"]["charged"]
+        self.assertLess(budget, previous["answer"]["certificate"]["charged"])
+        for method, cost, state in ((first, budget, "pending"), (next_method, budget, "solved"),
+                                    (next_method, budget-1, "pending"), (next_method, 0, "pending")):
+            self.assertEqual(solve(sizes, 5, method, budget=cost)["trial"]["answer"]["state"], state)
+        for invalid in (reduced["parent"], repeated["seal"], first["seal"]):
+            self.assertEqual(solve(sizes, 5, next_method, [invalid])["trial"]["state"], "withdrawn")
+        for invalid in (reduced["parent"], reduced["seal"]):
+            rejected = settle(reduced, reduced["answer"]["edits"], "last", invalid=[invalid])
+            self.assertFalse(rejected["fresh"])
+            self.assertIsNone(rejected["lesson"])
 
     def test_every_recipe(self):
         for depth in range(1, 4):
