@@ -127,6 +127,32 @@ class FibreReview:
         self.certificates = []
         self.terms = {}
 
+    def references(self):
+        """Keep slim gap ownership while a teaching proof can outlive its reader."""
+        if self.root is not None:
+            yield from self.dependencies
+        for row in self.pool:
+            yield from row["roots"]
+
+    def withdraw(self, invalid):
+        """Called only on the ablation copy. A new root must train from live proofs."""
+        self.verified = {k: v for k, v in self.verified.items() if k[0] not in invalid}
+        self.pool = [r for r in self.pool if invalid.isdisjoint(r["roots"])]
+        if self.root is None or invalid.isdisjoint(self.dependencies):
+            return None
+        old = self.root["id"]
+        self.root = None
+        self.dependencies.clear()
+        self.teachers.clear()
+        self.seed.clear()
+        self.models.clear()
+        self.terms.clear()
+        self.samples.clear()
+        self.support.clear()
+        self.grants.clear()
+        self.certificates.clear()
+        return old
+
     def install(self,rows,seq):
         require(not self.root and len(rows)==2 and all(r["through"] <= seq for r in rows),
                 "premature or repeated instruction")
@@ -144,8 +170,16 @@ class FibreReview:
             self.verified.setdefault((t["id"],member),(event,before,sequence))
 
     def problem(self,live,t,image):
-        b = normalized(t)
+        # The previous program may itself have used a delayed sensor.
+        # Only a new teaching probe is projected to the base client width.
+        b = dict(rows=t["rows"], labels=t["target"], events=t["events"], old=t["failure"]["ports"])
         raw = [live.library.delayed.history[e][1] for e in b["events"]]
+        sites = t.get("sensors", ())
+        if sites:
+            require(len(sites) == len(set(sites)) and all(
+                all(type(n) is int and 1 <= n <= len(frame) for n in sites) and
+                list(row[-len(sites):]) == [frame[n-1] for n in sites]
+                for row, frame in zip(b["rows"], raw, strict=True)), "detached historical sensor")
         return target(b,raw,image)
 
     def preview(self,live,plan,frame,req,profile,ready):

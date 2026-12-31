@@ -49,6 +49,7 @@ def withdrawn_copy(ledger, child, *, shape=False):
         blocked.update(descendants)
     copy.library.methods = {k: m for k, m in methods.items() if k not in blocked}
     copy.active = {key: u for key, u in copy.active.items() if u["method"] not in blocked}
+    withdrawn = set()
     if copy.library.delayed:
         pending = copy.library.delayed
         withdrawn = {k for k, owner in pending.parents.items() if owner in blocked}
@@ -65,6 +66,13 @@ def withdrawn_copy(ledger, child, *, shape=False):
             queue.active.pop(k, None)
             del queue.requests[k]
         queue.supported = {k: v for k, v in queue.supported.items() if k[0] in copy.active}
+    if hasattr(copy, "fibre"):
+        invalid = blocked | withdrawn | (ledger.active.keys() - copy.active.keys())
+        source = copy.fibre.withdraw(invalid)
+        if source is not None:
+            history = copy.selection.history
+            for key in [key for key in history if key[2] == source]:
+                del history[key]
     return copy, disabled
 
 

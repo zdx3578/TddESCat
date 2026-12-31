@@ -497,7 +497,10 @@ class MethodReview:
                             client_row(frame, n, cmd, p["command"], purpose, value, profile))
                 client.conflicts(self.library, self.active, p, answers, observe, profile, event, group, settled, paid, issued_set)
         if delayed:
-            delayed.close(self.active, event, eligible)
+            if self.version == 8:
+                delayed.close(self.active, event, eligible, needed=self.fibre.references())
+            else:
+                delayed.close(self.active, event, eligible)
             paid["pending"] = len(delayed.gaps)
         if self.version >= 6:
             from scripts.v22_visible_maps import visible_view

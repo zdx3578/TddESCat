@@ -107,7 +107,7 @@ class Delayed:
             del self.gaps[key]
             paid["reopened"].append(dict(id=key, status=status, reader=reader))
 
-    def close(self, active, event, eligible):
+    def close(self, active, event, eligible, *, needed=()):
         keep = {event} if eligible else set()
         for action in active.values():
             if self.repair_all or action["method"] or action.get("sensors"):
@@ -116,6 +116,7 @@ class Delayed:
             keep.update(question["events"])
         self.history = {k: v for k, v in self.history.items() if k in keep}
         live = set(self.gaps)
+        live.update(needed)
         # A second obstruction can outlive its active predecessor. Its
         # dependencies include the first gap, which still carries the
         # original method parent even when the new repair is literal.

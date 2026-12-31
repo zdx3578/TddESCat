@@ -85,7 +85,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_revision_trials.RevisionTrials.", "test_v22_paid_consumers.Consumers.",
           "test_v22_recursive_wholes.", "test_v22_whole_trials.WholeTrials.", "test_v22_residual_processes.",
           "test_v22_finite_discovery.", "test_v22_finite_maps.",
-          "test_v22_finite_methods.", "test_v22_reconstructed_images.",
+          "test_v22_finite_methods.", "test_v22_reconstructed_images.", "test_v22_fibre_withdrawal.",
           "test_v22_pure_programs.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
