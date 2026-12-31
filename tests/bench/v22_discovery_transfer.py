@@ -6,14 +6,41 @@ import json
 from pathlib import Path
 from time import perf_counter_ns
 
-from scripts.v22_finite_methods import induce, propose, seal, settle, upgrade, usable, without_upgrade
+from scripts.v22_finite_methods import (
+    covers_lesson, induce, propose, seal, settle, upgrade, usable, without_upgrade,
+)
 from scripts.v22_operational import digest, require
 
 
-def audit(source, issued, *, refine=True):
+def boundary_test(blocks, scope, alternatives):
+    # Choose all thresholds from the frozen computations alone. A
+    # crossing demonstrates a search bound, not a new observed outcome.
+    costs = {name: packet["answer"]["certificate"]["charged"]
+             for name, (_, packet) in alternatives.items()}
+    levels = sorted({n for c in costs.values() for n in (c-1, c) if n >= 0})
+    checks = []
+    for limit in levels:
+        row = {}
+        for name, (method, packet) in alternatives.items():
+            tested = propose(blocks, **scope, method=method, budget=limit)
+            actual = tested["answer"]
+            if limit < costs[name]:
+                require(actual["state"] == "pending" and actual["certificate"]["charged"] == limit,
+                        "premature search completion")
+            else:
+                restored = dict(actual, certificate=dict(actual["certificate"],
+                                                        budget=packet["answer"]["certificate"]["budget"]))
+                require(digest(restored) == digest(packet["answer"]), "search changed after completion")
+            row[name] = actual["state"]
+        checks.append([limit, row])
+    return dict(costs=costs, tested=checks)
+
+
+def audit(source, issued, *, refine=True, typed=True, boundaries=False):
     teachers, methods = [], []
-    traces, projections = {}, []
+    traces, projections, reopened = {}, [], []
     coverage = Counter()
+    thresholds, probed = [], set()
     seen, ids, parents = set(), set(), set()
     counters = defaultdict(Counter)
     changes, confirmations = [], set()
@@ -65,6 +92,15 @@ def audit(source, issued, *, refine=True):
                     require(digest(base) == digest(dict(alternative, charged=base["charged"],
                                                         checks=base["checks"])), "wrong control result")
             coverage[packet["answer"]["state"]] += 1
+            owner = (parent, packet["used"])
+            if (boundaries and repeated and owner not in probed and packet["usage"] and
+                    packet["usage"]["projection"]["layers"] and
+                    previous["answer"]["certificate"]["charged"] > current["charged"]):
+                probed.add(owner)
+                candidates = dict(ordinary=(None, ordinary), ancestor=(methods[-2], previous),
+                                  repeated=(initial, repeated), new=(methods[-1], packet))
+                probe = boundary_test(r["blocks"], scope, candidates)
+                thresholds.append(dict(key=key, **probe))
             # Inspect answers only after freezing all competing programs.
             confirmation = r["origin"]
             outcome = settle(packet, r["actual"], confirmation)
@@ -121,7 +157,11 @@ def audit(source, issued, *, refine=True):
                     changes.append(dict(key=key, stage=stage, baseline=base["charged"],
                                         derived=current["charged"], args=lesson["args"]))
                     parents.add(parent)
-            if first and lesson and all(x["parent"] != parent for x in teachers):
+            if first and lesson and not any(covers_lesson(x, lesson, typed=typed) for x in teachers):
+                existing = [x for x in teachers if x["parent"] == parent]
+                if existing:
+                    reopened.append(dict(epoch=epoch, key=key, parent=parent, current=lesson["issue"],
+                                         previous=[item["issue"] for item in existing]))
                 traces[lesson["issue"]] = packet["counts"]
                 for prior in teachers:
                     if prior["used"] == lesson["used"]:
@@ -140,8 +180,9 @@ def audit(source, issued, *, refine=True):
             result = dict(outcome=outcome, first=first, learned=learned)
             require(digest(result) == digest(receipt["result"]), "teacher or revision drift")
             proofs.append(digest([key, packet["seal"], ordinary["seal"], result]))
-    return dict(rows=len(ids), teachers=len(teachers), methods=methods, first_changes=changes,
-                stages=dict(counters), coverage=coverage, projections=projections,
+    return dict(rows=len(ids), teachers=len(teachers), parents=len({t["parent"] for t in teachers}),
+                methods=methods, first_changes=changes, reopened=reopened,
+                stages=dict(counters), coverage=coverage, projections=projections, thresholds=thresholds,
                 source=sha256(source.read_bytes()).hexdigest(),
                 proofs=digest(proofs))
 
@@ -150,8 +191,12 @@ if __name__ == "__main__":
     parser = ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("issued", type=Path)
-    parser.add_argument("--legacy", action="store_true", help="replay the earlier repetition-only archive")
+    parser.add_argument("--boundaries", action="store_true", help="recheck first strictly improved prefix per method and parent")
+    prior = parser.add_mutually_exclusive_group()
+    prior.add_argument("--legacy", action="store_true", help="replay the earlier repetition-only archive")
+    prior.add_argument("--parent-only", action="store_true", help="replay one teaching slot per parent")
     args = parser.parse_args()
     start = perf_counter_ns()
-    report = audit(args.source, args.issued, refine=not args.legacy)
+    report = audit(args.source, args.issued, refine=not args.legacy,
+                   typed=not (args.legacy or args.parent_only), boundaries=args.boundaries)
     print(json.dumps(dict(**report, verification_ns=perf_counter_ns()-start), sort_keys=True))

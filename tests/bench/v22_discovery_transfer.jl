@@ -90,8 +90,9 @@ function tick!(history,r,epoch)
         retired=isnothing(disabled) ? nothing : disabled.seal,result,elapsed)
 end
 
-function run(source,out)
-    history=D.MethodHistory()
+function run(source,out,mode="typed")
+    mode in ("typed","--parent-only","--legacy") || error("Unknown method mode")
+    history=D.MethodHistory(;refine=mode!="--legacy",typed=mode=="typed")
     seen=Set{Tuple{Int,String,Int}}()
     open(out,"w") do stream
         for (epoch,line) in enumerate(eachline(source))

@@ -8,10 +8,24 @@ mutable struct MethodHistory
     methods::Vector{NamedTuple}
     withdrawn::Set{String}
     refine::Bool
+    typed::Bool
     counts::Dict{String,Vector{Int}}
 end
-MethodHistory(;refine=true)=MethodHistory(0,nothing,Set{String}(),NamedTuple[],NamedTuple[],
-    Set{String}(),refine,Dict{String,Vector{Int}}())
+MethodHistory(;refine=true,typed=true)=MethodHistory(0,nothing,Set{String}(),NamedTuple[],NamedTuple[],
+    Set{String}(),refine,typed,Dict{String,Vector{Int}}())
+
+# A parent can supply more than one kind of correction. An earlier
+# unrelated expression, or a call that did not yet contract anything,
+# cannot consume the opportunity to teach another applicable method.
+# Independence is still checked on parents and all original roots.
+function covers_lesson(history,prior,lesson)
+    prior.parent==lesson.parent || return false
+    history.typed || return true
+    isdisjoint((prior.seal,prior.issue),history.withdrawn) &&
+        isdisjoint(prior.roots,history.withdrawn) || return false
+    prior.shape==lesson.shape && prior.used==lesson.used || return false
+    isnothing(lesson.used) || prior.usage.contracted>0 || lesson.usage.contracted==0
+end
 
 function latest(history)
     for method in Iterators.reverse(history.methods)
@@ -38,7 +52,7 @@ function receive!(history,packet,actual,confirmation;independent)
     absent=(;outcome,first,learned=nothing)
     lesson=outcome.lesson
     first && !isnothing(lesson) || return absent
-    any(r->r.parent==lesson.parent,history.lessons) && return absent
+    any(r->covers_lesson(history,r,lesson),history.lessons) && return absent
     ancestor=latest(history)
     push!(history.lessons,lesson)
     active=history.refine && !isnothing(ancestor)

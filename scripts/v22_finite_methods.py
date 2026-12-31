@@ -178,3 +178,17 @@ def without_upgrade(method):
     require(baseline["seal"] == method["lineage"][0] == method["record"]["baseline"],
             "changed predecessor")
     return baseline
+
+
+def covers_lesson(prior, lesson, *, typed=True, invalid=()):
+    if prior["parent"] != lesson["parent"]:
+        return False
+    if not typed:
+        return True
+    if not set(invalid).isdisjoint([prior["seal"], prior["issue"], *prior["roots"]]):
+        return False
+    if prior["shape"] != lesson["shape"] or prior["used"] != lesson["used"]:
+        return False
+    if not lesson["used"]:
+        return True
+    return bool(prior["usage"]["contracted"]) or not lesson["usage"]["contracted"]

@@ -70,3 +70,50 @@ function verify_cancellations()
         end
     end
 end
+
+# A later correction on the same parent can have a different typed
+# program. Do not count that parent's earlier prefix as another teacher.
+function learner_obstruction(;typed)
+    h=D.MethodHistory(;typed)
+    steps=[("a",[2,1,1,2,1],1),("b",[1,2,1,1],2),("c",[1,1,2,1,1,1],2),
+        ("d",[1,1,2,1,1],2),("d",[1,1,2,1,1,2,1,1,1],2)]
+    reports=NamedTuple[]
+    for (epoch,(parent,counts,amount)) in pairs(steps)
+        roots=[string(parent,"/",i) for i in eachindex(counts)]
+        packet=D.freeze!(h,data(counts);parent,roots,epoch)
+        outcome=D.receive!(h,packet,last(data([sum(counts),amount])),
+            string(parent,"/",length(counts)+1);independent=true)
+        @test outcome.first && outcome.outcome.correct && !isnothing(outcome.outcome.lesson)
+        push!(reports,outcome)
+    end
+    early=reports[4].outcome.lesson
+    later=reports[5].outcome.lesson
+    @test early.shape!=later.shape && !isdisjoint(early.roots,later.roots)
+    @test isnothing(D.induce(early,later;ancestor=first(h.methods)))
+    @test isempty(setdiff(early.roots,later.roots))
+    if !typed
+        @test length(h.methods)==1 && isnothing(last(reports).learned)
+        return
+    end
+    @test length(h.methods)==2 && last(reports).learned==last(h.methods)
+    @test !D.covers_lesson(h,early,later)
+    @test D.covers_lesson(h,later,later)
+    inactive=merge(later,(;usage=merge(later.usage,(;contracted=0))))
+    @test !D.covers_lesson(h,inactive,later) && D.covers_lesson(h,later,inactive)
+    @test !D.covers_lesson(h,merge(later,(;used="new-build")),later)
+    method=last(h.methods)
+    @test allunique(method.parents) && allunique(method.roots)
+    @test !in(early.issue,method.lineage) && later.issue in method.lineage
+    values=[2,1,1,1,2]
+    args=(;parent="new",roots=string.("new/",eachindex(values)),epoch=6)
+    original=D.propose(data(values);args...,method=first(h.methods))
+    packet=D.freeze!(h,data(values);args...)
+    @test packet.answer.certificate.charged<original.answer.certificate.charged
+    @test original.answer.certificate.terms==packet.answer.certificate.terms
+    @test D.receive!(h,packet,last(data([sum(values),1])),"test";independent=true).outcome.correct
+    push!(h.withdrawn,early.issue)
+    @test D.latest(h)==method
+    push!(h.withdrawn,later.issue)
+    @test !D.covers_lesson(h,later,later)
+    @test D.latest(h)==first(h.methods)
+end

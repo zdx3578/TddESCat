@@ -153,6 +153,8 @@ end
     verify_regions()
     verify_cancellations()
     recursive_transfer()
+    learner_obstruction(;typed=false)
+    learner_obstruction(;typed=true)
     if !isempty(ARGS)
         open(only(ARGS),"w") do io
             for row in samples

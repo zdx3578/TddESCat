@@ -2,7 +2,7 @@ from itertools import product
 import unittest
 
 from scripts.v22_finite_discovery import OPERATORS, application, rebuild
-from scripts.v22_finite_methods import induce, propose, settle, upgrade, without_upgrade
+from scripts.v22_finite_methods import covers_lesson, induce, propose, settle, upgrade, without_upgrade
 from scripts.v22_operational import digest
 from scripts.v22_program_bounds import inequalities, recipes, restrict
 
@@ -55,6 +55,7 @@ class FiniteMethodTests(unittest.TestCase):
             induce(dict(left, parent="other"), right)
 
     def test_recursive_cancellation(self):
+        from tests.bench.v22_discovery_transfer import boundary_test
         a = solve([2, 1, 1, 2, 1], 1)
         b = solve([1, 2, 1, 1], 2)
         first = induce(a["receipt"]["lesson"], b["receipt"]["lesson"])
@@ -77,12 +78,33 @@ class FiniteMethodTests(unittest.TestCase):
         for method, cost, state in ((first, budget, "pending"), (next_method, budget, "solved"),
                                     (next_method, budget-1, "pending"), (next_method, 0, "pending")):
             self.assertEqual(solve(sizes, 5, method, budget=cost)["trial"]["answer"]["state"], state)
+        scope = {k: reduced[k] for k in ("parent", "roots", "epoch")}
+        grid = boundary_test(data(sizes), dict(scope, frame=[[1]*70]),
+                             dict(old=(first, previous), new=(next_method, reduced)))
+        self.assertEqual(dict(grid["tested"])[budget], dict(old="pending", new="solved"))
         for invalid in (reduced["parent"], repeated["seal"], first["seal"]):
             self.assertEqual(solve(sizes, 5, next_method, [invalid])["trial"]["state"], "withdrawn")
         for invalid in (reduced["parent"], reduced["seal"]):
             rejected = settle(reduced, reduced["answer"]["edits"], "last", invalid=[invalid])
             self.assertFalse(rejected["fresh"])
             self.assertIsNone(rejected["lesson"])
+
+    def test_different_lessons_on_one_parent(self):
+        a = solve([2, 1, 1, 2, 1], 1)
+        b = solve([1, 2, 1, 1], 2)
+        first = induce(a["receipt"]["lesson"], b["receipt"]["lesson"])
+        old = solve([1, 1, 2, 1, 1], 4, first)["receipt"]["lesson"]
+        new = solve([1, 1, 2, 1, 1, 2, 1, 1, 1], 4, first)["receipt"]["lesson"]
+        self.assertTrue(covers_lesson(old, new, typed=False))
+        self.assertFalse(covers_lesson(old, new))
+        self.assertTrue(covers_lesson(new, new))
+        self.assertIsNone(induce(old, new, ancestor=first))
+        unfired = dict(new, usage=dict(new["usage"], contracted=0))
+        self.assertFalse(covers_lesson(unfired, new))
+        self.assertTrue(covers_lesson(new, unfired))
+        self.assertFalse(covers_lesson(dict(new, used="other"), new))
+        for revoked in (new["issue"], new["seal"], new["roots"][0]):
+            self.assertFalse(covers_lesson(new, new, invalid=[revoked]))
 
     def test_every_recipe(self):
         for depth in range(1, 4):
