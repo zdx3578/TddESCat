@@ -84,6 +84,9 @@ function observe_trial(order,event,before,frames,groups,boundary)
             relation=M.relation_revision(model.seed.colors,model.id,model.evidence.ref,event,
                 order.selected,before,last(frames))
             isnothing(relation) || (observation=merge(observation,(;relation)))
+            if !isnothing(row.coupling) && hasproperty(row.coupling,:refined)
+                observation=merge(observation,(;row.coupling.refined))
+            end
         end
         if origin.separation=="separate"
             # Disagreement is measured, never treated as a whole-frame hit.
@@ -126,6 +129,9 @@ function observe_prediction(order,event,before,frames,groups,boundary)
     row=(;event,order.selected,use.binding,use.problem,origin...,status,correct,missed,wrong,extra)
     if boundary=="continuous" && any(w->hasproperty(w,:decomposition),use.witnesses)
         diagnosis=M.image_diagnosis(use,before,last(frames))
+        if hasproperty(use,:member_checks)
+            row=merge(row,(;member_checks=settle_parts(use,diagnosis)))
+        end
         relations=NamedTuple[]
         for w in use.witnesses
             hasproperty(w,:decomposition) || continue

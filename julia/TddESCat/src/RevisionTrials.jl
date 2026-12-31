@@ -94,6 +94,46 @@ function bind(book,d,groups,invalid,x,c,role,mode)
     (;x...,command=c,problem,origins,prefix,role,key,stage,parent,prior,prediction)
 end
 
+# A diagnostic may borrow a displacement vector already computed for its
+# enclosing image. Never borrow the evidence of another implementation.
+function freeze_parts(full,candidate,trial,invalid)
+    checks=NamedTuple[]
+    for w in candidate.witnesses
+        hasproperty(w,:decomposition) || continue
+        !isnothing(trial) && trial.id==w.id && trial.command==candidate.command && continue
+        model=only(m for m in full.models if m.id==w.id)
+        group=model.coupling
+        isnothing(group) && continue
+        for h in group.hypotheses
+            h.command==candidate.command && hasproperty(h,:refinement) || continue
+            model.seed.colors==w.decomposition.colors || error("Different part order")
+            issubset(h.refinement.events,w.sources) || continue
+            roots=Dict(zip(candidate.sources,candidate.origins))
+            isdisjoint((w.id,w.ref,h.refinement.ref,h.refinement.source),invalid) &&
+                isdisjoint(w.refs,invalid) && all(s->s ∉ invalid && !isnothing(roots[s]) &&
+                    roots[s] ∉ invalid,w.sources) || continue
+            seal=T.semantic_hash((candidate.binding,w.id,w.ref,w.decomposition.seal,h.refinement.ref))
+            seal ∉ invalid && push!(checks,(;w.id,w.ref,call=h,seal))
+        end
+    end
+    isempty(checks) ? candidate : merge(candidate,(;member_checks=checks))
+end
+
+function settle_parts(use,diagnosis)
+    records=NamedTuple[]
+    for x in use.member_checks
+        path=only(p for p in diagnosis.paths if p.id==x.id && p.ref==x.ref)
+        w=only(w for w in use.witnesses if w.id==x.id && w.ref==x.ref)
+        h=x.call
+        h.command==use.command && issubset(h.refinement.events,w.sources) &&
+            x.seal==T.semantic_hash((use.binding,x.id,x.ref,path.seal,h.refinement.ref)) &&
+            all(r->r.id!=x.id,records) || error("Detached part check")
+        outcome=M.component_outcome((;hypotheses=[h],unconditional=false),use.command,path.parts)
+        push!(records,(;x.id,x.ref,x.seal,outcome.refined))
+    end
+    records
+end
+
 # Only one supplier enters the vote. Compute commitments *before* the
 # winner is known, but keep only a seal and the selected slices afterwards.
 function proposal(book,d,commands,route,groups,snapshot,invalid)
@@ -123,7 +163,7 @@ function proposal(book,d,commands,route,groups,snapshot,invalid)
         haskey(d.latest,c) || continue
         x=M.commitment(full,c)
         candidate=bind(book,d,groups,invalid,x,c,"prediction",mode)
-        isnothing(candidate) || push!(predictions,candidate)
+        isnothing(candidate) || push!(predictions,freeze_parts(full,candidate,trial,invalid))
     end
     isnothing(trial) && isempty(predictions) && return nothing
     (;version=VERSION,seal=T.semantic_hash(full),trial,model,predictions)

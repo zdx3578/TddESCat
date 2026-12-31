@@ -207,6 +207,7 @@ function image_loop()
         preview=proposal(x;origins=missing)
         latent=R.issue((;revision_preview=preview),up,nothing)
         @test latent.prediction.stage=="observation" && isnothing(latent.prediction.parent)
+        @test !hasproperty(latent.prediction,:member_checks)
         pending=merge(order,(;revision=latent))
         value=R.payment(pending,event,d.frame,after,missing,"continuous")
         @test value.prediction.correct && value.prediction.status==value.prediction.separation=="unknown"
@@ -225,6 +226,14 @@ function image_loop()
     G.settle!(book,record["generated_route"],entry,result)
     observed=X.measure(order,entry,result,origins)
     @test observed.revision.prediction.status=="supported" && observed.revision.prediction.roots==3
+    check=only(prediction.member_checks)
+    score=only(observed.revision.prediction.member_checks)
+    @test check.call.refinement.events==["e1","e2","e3","e4"]
+    @test score.seal==check.seal && score.refined.positions && !score.refined.authority
+    @test isnothing(score.refined.conditional) && score.refined.known
+    detached=merge(prediction,(;member_checks=[merge(check,(;seal="lost"))]))
+    @test_throws ErrorException R.settle_parts(detached,observed.revision.prediction.diagnosis)
+    @test !hasproperty(R.payment(order,event,d.frame,after,origins,"boundary").prediction,:member_checks)
     changed=only(observed.revision.prediction.relations)
     @test changed.same && !changed.authority && changed.join.step==(1,0) && changed.event=="e5"
     @test changed.split.separate==[(1,2)] && only(changed.join.blocks).solutions==[[1]]

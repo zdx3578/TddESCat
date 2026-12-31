@@ -10,7 +10,7 @@ from itertools import combinations, product
 import numpy as np
 
 from scripts.v22_operational import digest, require
-from scripts import v22_motion_composition as images
+from scripts import v22_motion_composition as images, v22_part_coordinates as relative
 from scripts.v22_generated_reads import Sample
 from scripts.v22_motion_equations import member_equations, member_issuer
 
@@ -398,7 +398,7 @@ def shapes(positions, colors):
     return None
 
 
-def decompose(model, positions, commands, invalid, start, mode):
+def decompose(model, positions, commands, invalid, start, mode, *, refine_parts=True):
     if model["seed"]["kind"] != "union":
         return None
     valid = [r for r in model["pieces"] if r["slot"] >= start and r["event"] not in invalid]
@@ -414,9 +414,15 @@ def decompose(model, positions, commands, invalid, start, mode):
             continue
         steps = {r["parts"] for r in peers}
         coupled = {len(set(item)) == 1 for item in steps}
+        conditional = coupled.pop() if len(coupled) == 1 else None
+        if len(steps) > 1 and refine_parts and mode not in ("no_failure", "no_discovery", "no_retention"):
+            update = relative.refine(identifier(model["seed"]), model["seed"]["colors"], peers, positions, command,
+                                     conditional)
+            if not {update["refinement"]["ref"], update["refinement"]["source"]}.intersection(invalid):
+                hypotheses.append(update)
+                continue
         hypotheses.append(dict(command=command, slots=[r["slot"] for r in peers],
-                               conditional=coupled.pop() if len(coupled) == 1 else None,
-                               parts=steps.pop() if len(steps) == 1 else None))
+                               conditional=conditional, parts=steps.pop() if len(steps) == 1 else None))
     return dict(positive=positive, negative=negative, unconditional=not negative or mode == "no_failure",
                 hypotheses=hypotheses)
 
@@ -427,7 +433,8 @@ def identifier(seed):
 
 
 class MotionReview:
-    def __init__(self):
+    def __init__(self, *, refine_parts=True):
+        self.refine_parts = refine_parts
         self.models = {}
         self.history = []
         self.samples = []
@@ -458,6 +465,7 @@ class MotionReview:
             parts = tuple(displacement(left, right, c) for c in seed["colors"]) if components else None
             if components and seed["kind"] == "union" and None not in parts:
                 model["pieces"].append(dict(slot=slot, event=event, command=command, parts=parts,
+                                            positions=[left[c][0] for c in seed["colors"]],
                                             shapes=shapes(left, seed["colors"])))
             if source:
                 target = bind(seed, after, right)
@@ -494,7 +502,7 @@ class MotionReview:
             state = "withdrawn" if not roots or key in invalid else "ready" if body else "unbound"
             slots = [r["slot"] for r in rows]
             coupling = None if state == "withdrawn" else decompose(
-                model, self.positions, candidates, invalid, start, mode)
+                model, self.positions, candidates, invalid, start, mode, refine_parts=self.refine_parts)
             predictions = []
             if state == "ready":
                 known = {r["command"] for r in rows}
@@ -679,9 +687,13 @@ def component_outcome(plan, command, parts):
     call = next((p for p in plan["hypotheses"] if tuple(p["command"]) == command), None)
     known = None not in parts
     observed = len(set(parts)) == 1 if known else None
-    return dict(parts=parts, observed=observed, same=observed if plan["unconditional"] else None,
-                coupled=call["conditional"] == observed if known and call and call["conditional"] is not None else None,
-                separate=call["parts"] == parts if known and call and call["parts"] is not None else None)
+    coupled = call["conditional"] == observed if known and call and call["conditional"] is not None else None
+    separate = call["parts"] == parts if known and call and call["parts"] is not None else None
+    result = dict(parts=parts, observed=observed, same=observed if plan["unconditional"] else None,
+                  coupled=coupled, separate=separate)
+    if call and "refinement" in call:
+        result["refined"] = relative.outcome(call, known, parts, coupled, separate)
+    return result
 
 
 def assess(row, command, before, after, left, right):

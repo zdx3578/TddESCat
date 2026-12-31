@@ -144,7 +144,7 @@ function predict(d,model,rows,body,command,mode)
         entering=trace.entering,leaving=trace.leaving,failure,purpose,guaranteed)
 end
 
-function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false,clock="consensus",rebuild=nothing)
+function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false,clock="consensus",rebuild=nothing,refine_parts=true)
     issued=Set{Command}()
     candidates=Command[]
     for c in commands
@@ -169,7 +169,7 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false,
         state=isempty(roots) || id in invalid ? "withdrawn" :
             isnothing(source) ? "unbound" : "ready"
         slots=[r.slot for r in rows]
-        coupling=state=="withdrawn" ? nothing : decompose(model,cells,candidates,invalid,start,mode)
+        coupling=state=="withdrawn" ? nothing : decompose(model,cells,candidates,invalid,start,mode;refine_parts)
         predictions=NamedTuple[]
         if state=="ready"
             known=Set(r.command for r in rows)

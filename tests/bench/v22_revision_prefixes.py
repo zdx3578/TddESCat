@@ -132,6 +132,22 @@ def replay(stream):
                 p["matches"]["complete"] == forecast["correct"] and bool(p["needs"]) != forecast["correct"]
                 for p in diagnosis["paths"]), "scope verdict changed")
             counts["diagnosed"] += 1
+            checks = issue["prediction"].get("member_checks", [])
+            scores = forecast.get("member_checks", [])
+            counts["part_checked_orders"] += int(bool(checks))
+            for check, scored in zip(checks, scores, strict=True):
+                meta = check["call"]["refinement"]
+                witness, = [w for w in issue["prediction"]["witnesses"] if w["id"] == check["id"]]
+                paid = scored["refined"]
+                require(scored["seal"] == check["seal"] and paid["ref"] == meta["ref"] and
+                        paid["authority"] is False and event not in meta["events"] and
+                        set(meta["events"]) <= set(witness["sources"]) <= set(plan["reads"]),
+                        "member evidence outside the issued image")
+                counts["part_"+tier+"_uses"] += 1
+                for name in ("conditional", "positions", "absolute"):
+                    metric = "part_"+name+"_"+str(paid[name])
+                    counts[metric] += 1
+                    by_game.setdefault(batch[0], Counter())[metric] += 1
             if not forecast["correct"]:
                 # Each service contributes at most once per failed purpose,
                 # even if more than one model derived the same forecast.

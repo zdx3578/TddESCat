@@ -61,7 +61,8 @@ function record_supports!(m,before,after,command,event,left,right,seeds,evidence
             # A decomposition must remain observable when the old support
             # ceases to bind. Keep the separate shapes, not their union.
             shapes=component_shapes(left,seed.colors)
-            push!(model.pieces,(;slot,event,command,shapes,parts))
+            positions=Point[first(left[c]) for c in seed.colors]
+            push!(model.pieces,(;slot,event,command,shapes,parts,positions))
         end
         isnothing(source) && continue
         target=bind(seed,after,right)

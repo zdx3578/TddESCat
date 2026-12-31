@@ -36,13 +36,26 @@ def supplied(commit):
                  src+"RevisionReceipts.jl": b"relation=M.relation_revision(",
                  "scripts/v22_motion_relations.py": b"def relation_revision(",
                  "scripts/v22_search_experiments.py": b"member_relations=self.revision_protocol"}
-    files = snapshot(commit, tags.keys() | bridge.keys() | relations.keys())
+    coords = {src+"MotionParts.jl": b'include("PartCoordinates.jl")',
+              src+"PartCoordinates.jl": b"function part_refinement(",
+              src+"MotionEvidence.jl": b"parts,positions",
+              src+"RevisionReceipts.jl": b"row.coupling.refined",
+              src+"RevisionTrials.jl": b"function freeze_parts(",
+              "scripts/v22_revision_trials.py": b"\ndef settle_parts(",
+              "scripts/v22_part_coordinates.py": b"def refine(",
+              "scripts/v22_motion_revisions.py": b"relative.refine(",
+              "scripts/v22_search_experiments.py": b"refine_parts=self.revision_protocol"}
+    files = snapshot(commit, tags.keys() | bridge.keys() | relations.keys() | coords.keys())
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial revision consumer")
     support = [tag in files.get(key, b"") for key, tag in bridge.items()]
     require(all(support) or not any(support), "partial bridge consumer")
     links = [tag in files.get(key, b"") for key, tag in relations.items()]
     require(not any(links) or (all(links) and all(support) and all(evidence)), "partial relation consumer")
+    extra = [tag in files.get(key, b"") for key, tag in coords.items()]
+    require(not any(extra) or (all(extra) and all(links)), "partial part coordinates consumer")
+    if all(extra):
+        return 4
     if all(links):
         return 3
     if not all(evidence):
@@ -121,6 +134,49 @@ def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
                 key=key, stage=stage, parent=parent, prior=prior, prediction=prediction)
 
 
+def freeze_parts(full, candidate, trial, invalid):
+    # An independent witness can only describe its own dependency path.
+    checks = []
+    roots = dict(zip(candidate["sources"], candidate["origins"], strict=True))
+    for w in candidate["witnesses"]:
+        if "decomposition" not in w or (trial and trial["id"] == w["id"] and
+                                        tuple(trial["command"]) == tuple(candidate["command"])):
+            continue
+        model, = [m for m in full["models"] if m["id"] == w["id"]]
+        for h in (model["coupling"] or {}).get("hypotheses", []):
+            if tuple(h["command"]) != tuple(candidate["command"]) or "refinement" not in h:
+                continue
+            r = h["refinement"]
+            region = w["decomposition"]
+            require(list(model["seed"]["colors"]) == list(region["colors"]), "different member order")
+            if (not set(r["events"]) <= set(w["sources"]) or
+                    {w["id"], w["ref"], *w["refs"], r["ref"], r["source"]}.intersection(invalid) or
+                    any(s in invalid or roots[s] is None or roots[s] in invalid for s in w["sources"])):
+                continue
+            seal = digest([candidate["binding"], w["id"], w["ref"], region["seal"], r["ref"]])
+            if seal not in invalid:
+                checks.append(dict(id=w["id"], ref=w["ref"], call=h, seal=seal))
+    return dict(candidate, member_checks=checks) if checks else candidate
+
+
+def settle_parts(use, diagnosis):
+    records = []
+    for check in use["member_checks"]:
+        key = (check["id"], check["ref"])
+        path, = [p for p in diagnosis["paths"] if (p["id"], p["ref"]) == key]
+        witness, = [w for w in use["witnesses"] if (w["id"], w["ref"]) == key]
+        h = check["call"]
+        meta = h["refinement"]
+        require(tuple(h["command"]) == tuple(use["command"]) and set(meta["events"]) <= set(witness["sources"])
+                and check["seal"] == digest([use["binding"], *key, path["seal"], meta["ref"]])
+                and all(row["id"] != key[0] for row in records), "detached part check")
+        call = dict(h, parts=None if h["parts"] is None else tuple(map(tuple, h["parts"])))
+        outcome = motion.component_outcome(dict(hypotheses=[call], unconditional=False),
+                                           tuple(use["command"]), path["parts"])
+        records.append(dict(id=key[0], ref=key[1], seal=check["seal"], refined=outcome["refined"]))
+    return records
+
+
 def propose(review, ledger, plan, samples, frame, commands, route, groups, invalid=()):
     mode = plan["mode"]
     remaining = plan["protection"]["remaining"]
@@ -157,7 +213,7 @@ def propose(review, ledger, plan, samples, frame, commands, route, groups, inval
         x = motion.commitment(full, command)
         candidate = bind(ledger, plan, groups, frame, x, command, "prediction", invalid)
         if candidate is not None:
-            predictions.append(candidate)
+            predictions.append(freeze_parts(full, candidate, trial, invalid))
     if trial is None and not predictions:
         return None
     return dict(version=2, seal=digest(full), trial=trial, model=model, predictions=predictions)
@@ -317,6 +373,8 @@ def measure(order, event, boundary, data, groups, prior, *, bridge_version=2, me
                                              event, selected, prior, frames[-1])
                 if relation is not None:
                     observation["relation"] = relation
+                if "refined" in (row.get("coupling") or {}):
+                    observation["refined"] = row["coupling"]["refined"]
             if origin["separation"] == "separate":
                 status = ("refuted" if failed is not None else "unknown" if comparison["domain"] != "measured"
                           else "distinguished" if comparison["matched"] else "refuted")
@@ -343,6 +401,8 @@ def measure(order, event, boundary, data, groups, prior, *, bridge_version=2, me
             from scripts.v22_motion_composition import diagnosis
             prediction["diagnosis"] = diagnosis(use, prior, frames[-1])
             if member_relations:
+                if "member_checks" in use:
+                    prediction["member_checks"] = settle_parts(use, prediction["diagnosis"])
                 records = []
                 for w in use["witnesses"]:
                     if "decomposition" in w:

@@ -488,7 +488,7 @@ class ExperimentReview:
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
         self.whole_protocol = whole_protocol
-        self.revision_protocol = 3 if revision_protocol is True else revision_protocol
+        self.revision_protocol = 4 if revision_protocol is True else revision_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -497,7 +497,8 @@ class ExperimentReview:
         self.factors = factor_uses.Review(self.factor_protocol) if self.factor_protocol else None
         self.wholes = {}
         self.revisions = {}
-        self.motion = revision_trials.motion.MotionReview() if self.revision_protocol else None
+        self.motion = (revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4)
+                       if self.revision_protocol else None)
         self.last = None
         self.cursors = []
         self.tests = {} if self.extensions else None
@@ -608,14 +609,14 @@ class ExperimentReview:
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel(),
                          bridge_version=self.revision_protocol if self.revision_protocol < 3 else 2,
-                         member_relations=self.revision_protocol == 3)
+                         member_relations=self.revision_protocol >= 3)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         if self.whole_protocol:
             whole_trials.retain(self.wholes, order, result)
         if self.revision_protocol:
             revision_trials.retain(self.revisions, order, result)
             if boundary != "continuous":
-                self.motion = revision_trials.motion.MotionReview()
+                self.motion = revision_trials.motion.MotionReview(refine_parts=self.revision_protocol >= 4)
         if self.factor_protocol:
             factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
             if boundary != "continuous":

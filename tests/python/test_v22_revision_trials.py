@@ -89,6 +89,7 @@ class RevisionTrials(unittest.TestCase):
             missing, origins, _ = composition(ref)
             call = missing["revision"]["prediction"]
             self.assertEqual(call["stage"], "observation")
+            self.assertNotIn("member_checks", call)
             self.assertIsNone(call["parent"])
             measured = payment(missing, origins)
             self.assertTrue(measured["prediction"]["correct"])
@@ -128,6 +129,20 @@ class RevisionTrials(unittest.TestCase):
         path, = verified["prediction"]["diagnosis"]["paths"]
         self.assertTrue(path["matches"]["complete"])
         self.assertEqual(path["needs"], [])
+        check, = order["revision"]["prediction"]["member_checks"]
+        paid, = verified["prediction"]["member_checks"]
+        self.assertEqual(check["seal"], paid["seal"])
+        self.assertEqual(check["call"]["refinement"]["events"], ["e1", "e2", "e3", "e4"])
+        damaged = deepcopy(order)
+        damaged["revision"]["prediction"]["witnesses"][0]["sources"].pop()
+        with self.assertRaises(ValueError):
+            r.measure(damaged, "e5", "continuous", data, groups, image_at(4))
+        self.assertTrue(paid["refined"]["positions"])
+        self.assertFalse(paid["refined"]["authority"])
+        with patch.dict(check, seal="changed"):
+            with self.assertRaisesRegex(ValueError, "detached part check"):
+                r.measure(order, "e5", "continuous", data, groups, image_at(4))
+        order["revision"]["prediction"].pop("member_checks")
         test = deepcopy(order)
         # The old contract did not carry a decomposition. It must not
         # acquire a diagnostic fabricated after opening the receipt.
@@ -246,6 +261,7 @@ class RevisionTrials(unittest.TestCase):
     def test_bridge_contract_is_read_from_the_frozen_sources(self):
         self.assertEqual(r.supplied("8e0d423c4e86bde5e46ae173e903f7ec0d63c886"), 1)
         self.assertEqual(r.supplied("d984105df45406e9927705255222189230ac3273"), 2)
+        self.assertEqual(r.supplied("8fcae35e25e3bcda1cf1a83f50aac04d8fc83bef"), 3)
         root = Path(__file__).resolve().parents[2]
         sources = {}
 
@@ -255,7 +271,10 @@ class RevisionTrials(unittest.TestCase):
             return sources
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=read):
-            self.assertEqual(r.supplied("with-incidence"), 3)
+            self.assertEqual(r.supplied("with-incidence"), 4)
+            with patch.dict(sources, {"julia/TddESCat/src/PartCoordinates.jl": b""}):
+                with self.assertRaisesRegex(ValueError, "partial part coordinates"):
+                    r.supplied("missing-position-evidence")
             with patch.dict(sources, {"julia/TddESCat/src/MotionRelations.jl": b""}):
                 with self.assertRaisesRegex(ValueError, "partial relation"):
                     r.supplied("missing-link-evidence")
@@ -312,6 +331,7 @@ class NativeRevisions(unittest.TestCase):
         actual = r.measure(order, "e5", "continuous", dict(frame=[image_at(5)]), groups, image_at(4))
         self.assertEqual(digest(actual), digest(image["payment"]))
         self.assertEqual(actual["prediction"]["roots"], 3)
+        self.assertTrue(actual["prediction"]["member_checks"][0]["refined"]["positions"])
         linked, = actual["prediction"]["relations"]
         self.assertFalse(linked["authority"])
         self.assertEqual(linked["join"]["step"], (1, 0))

@@ -64,3 +64,60 @@ class Members(unittest.TestCase):
         self.assertEqual(invisible["join"]["projection"], [1, 1])
         with self.assertRaises(ValueError):
             self.claim(a, b, [1, 1, 3])
+
+
+class RelativeOrigins(unittest.TestCase):
+    def test_earliest_conflict_and_the_query_are_both_bound(self):
+        from scripts import v22_motion_revisions as m
+        from scripts.v22_part_coordinates import refine
+
+        cmd = (1, -1, -1)
+        same, apart = ((1, 0), (1, 0)), ((3, 0), (-1, 0))
+
+        def piece(slot, a, b, steps):
+            return dict(slot=slot, event="e"+str(slot), command=cmd, positions=[a, b],
+                        shapes=(((0, 0),), ((0, 0),)), parts=steps)
+
+        first = piece(1, (1, 1), (3, 1), same)
+        second = piece(2, (4, 1), (2, 1), apart)
+        model = dict(seed=dict(kind="union", marker=None, offsets=[], colors=[1, 2]), pieces=[first, second])
+        sites = {1: [(10, 12)], 2: [(8, 12)]}
+
+        def plan(invalid=(), **kw):
+            return m.decompose(model, sites, [cmd], invalid, 1, "full", **kw)
+
+        ready = plan()
+        h, = ready["hypotheses"]
+        r = h["refinement"]
+        self.assertEqual(h["parts"], apart)
+        self.assertFalse(r["authority"])
+        self.assertIsNone(r["old"])
+        self.assertEqual(r["precise"]["alternatives"][0]["deletions"], [(1, 2)])
+        self.assertEqual(r["query"], [-2, 0])
+        self.assertTrue(r["shared"])
+        self.assertFalse(h["conditional"])
+        self.assertTrue(m.component_outcome(ready, cmd, apart)["refined"]["positions"])
+        self.assertFalse(m.component_outcome(ready, cmd, same)["refined"]["conditional"])
+        self.assertIsNone(m.component_outcome(ready, cmd, [None, (0, 1)])["refined"]["positions"])
+        self.assertEqual(plan([r["ref"]]), plan(refine_parts=False))
+        self.assertEqual(plan([r["source"]]), plan(refine_parts=False))
+        self.assertEqual(plan(["e2"])["hypotheses"][0]["parts"], same)
+        self.assertIsNone(plan(refine_parts=False)["hypotheses"][0]["parts"])
+        for damaged in (dict(h, parts=same), dict(h, refinement=dict(r, authority=True))):
+            with self.assertRaisesRegex(ValueError, "changed part hypothesis"):
+                m.component_outcome(dict(ready, hypotheses=[damaged]), cmd, same)
+
+        def project(second, query, **kw):
+            return refine("id", [1, 2], [first, second], query, cmd, None, **kw)["refinement"]
+
+        for name, result in (
+            ("outside_image", project(second, {1: [(1, 1)], 2: [(4, 1)]})),
+            ("limited", project(second, sites, limit=1)),
+            ("disagreement", project(piece(2, (3, 1), (2, 2), apart), {1: [(2, 2)], 2: [(4, 3)]}))
+        ):
+            self.assertEqual(result["precise"]["status"], name)
+            self.assertIsNone(result["anchored"])
+        anchored = project(piece(2, (3, 1), (5, 1), apart), {1: [(3, 1)], 2: [(5, 1)]})
+        self.assertEqual(anchored["precise"]["status"], "inseparable")
+        self.assertEqual(anchored["anchored"]["candidate"], apart)
+        self.assertFalse(anchored["anchored"]["authority"])
