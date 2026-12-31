@@ -16,9 +16,10 @@ function layers(frame)
 end
 
 function footprint(frame,cells,colors)
-    all(c->haskey(cells,c),colors) || return nothing
-    points=length(colors)==1 ? cells[only(colors)] :
-        sort!(Point[p for c in colors for p in cells[c]];by=ordered)
+    present=filter(c->haskey(cells,c),colors)
+    isempty(present) && return nothing
+    points=length(present)==1 ? cells[only(present)] :
+        sort!(Point[p for c in present for p in cells[c]];by=ordered)
     origin=(minimum(first,points),minimum(last,points))
     offsets=Point[p.-origin for p in points]
     paint=Int[ink(frame,p) for p in points]
@@ -60,42 +61,46 @@ end
 # There is no distinguished pigment, action, speed or direction. Grow from
 # a witnessed displacement. A union is a separate, reversible hypothesis:
 # it can survive a permutation that disproves identical member movement.
-function discover(before,after;left=layers(before),right=layers(after))
-    size(before)==size(after) || throw(DimensionMismatch("Changed frame domain"))
-    buckets=Dict{Point,Vector{Int}}()
-    for color in sort!(collect(keys(left)))
-        a=left[color]
-        b=get(right,color,nothing)
-        (isnothing(b) || length(a)!=length(b)) && continue
-        step=first(b).-first(a)
-        step==ZERO && continue
-        all(p.+step==q for (p,q) in zip(a,b)) || continue
-        push!(get!(Vector{Int},buckets,step),color)
-    end
+function discover(before,after;left=layers(before),right=layers(after),event="",
+                  cache=Dict{String,N.MemberProof}(),evidence=NamedTuple[],audit=nothing)
+    solution=member_equations(before,after;left,right,event,cache)
+    isnothing(audit) || push!(audit,solution)
     seeds=NamedTuple[]
-    for step in sort!(collect(keys(buckets)))
-        colors=buckets[step]
-        parts=moved_component(before,after,step)
-        memberships=Dict(p=>j for (j,part) in pairs(parts) for p in part)
-        for color in colors
-            support=left[color]
-            j=get(memberships,first(support),0)
-            j>0 && all(p->get(memberships,p,0)==j,support) || continue
-            marker=footprint(before,left,[color])
-            offsets=Point[p.-marker.origin for p in parts[j]]
-            paint=Int[ink(before,p) for p in parts[j]]
-            push!(seeds,(;kind="anchor",colors=[color],marker=marker.offsets,offsets,paint))
+    for r in solution.records
+        step=r.step
+        # A singleton solution is exactly a colour translating on its
+        # own. Reuse it for anchors and same-shift unions. A larger
+        # minimal class has no such singleton generation path.
+        colors=Int[only(cs) for cs in r.classes if length(cs)==1]
+        if !isempty(colors)
+            parts=moved_component(before,after,step)
+            memberships=Dict(p=>j for (j,part) in pairs(parts) for p in part)
+            for color in colors
+                support=left[color]
+                j=get(memberships,first(support),0)
+                j>0 && all(p->get(memberships,p,0)==j,support) || continue
+                marker=footprint(before,left,[color])
+                offsets=Point[p.-marker.origin for p in parts[j]]
+                paint=Int[ink(before,p) for p in parts[j]]
+                push!(seeds,(;kind="anchor",colors=[color],marker=marker.offsets,offsets,paint))
+                push!(evidence,member_origin(r,"anchor",[color]))
+            end
         end
-        # Pair only inside equal-displacement fibres. A maximal joint
-        # support is checked as well, without enumerating its powerset.
-        function joint(group)
+        function joint(group,method)
             source=footprint(before,left,group)
+            target=footprint(after,right,group)
+            !isnothing(source) && !isnothing(target) && source.offsets==target.offsets &&
+                target.origin.-source.origin==step || error("Membership does not translate")
             push!(seeds,(;kind="union",colors=group,marker=Point[],source.offsets,source.paint))
+            push!(evidence,member_origin(r,method,group))
         end
         for i in eachindex(colors), j in i+1:length(colors)
-            joint([colors[i],colors[j]])
+            joint([colors[i],colors[j]],"parallel")
         end
-        length(colors)>2 && joint(colors)
+        length(colors)>2 && joint(colors,"parallel")
+        for group in r.classes
+            length(group)>1 && joint(group,"minimal")
+        end
     end
     seeds
 end

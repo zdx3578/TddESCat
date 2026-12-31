@@ -4,12 +4,13 @@ Coordinates in public commands and displacement vectors are (x, y). Sites in
 certificates are one based, row major. Neither a local match nor fitting the
 training table is a confirmation of an intervention.
 """
-from collections import Counter, defaultdict
+from collections import Counter
 from itertools import combinations, product
 
 import numpy as np
 
 from scripts.v22_operational import digest, require
+from scripts.v22_motion_equations import member_equations, member_origin
 
 ZERO = (0, 0)
 
@@ -117,9 +118,9 @@ def ordered(points):
 
 
 def footprint(frame, positions, colors):
-    if not all(c in positions for c in colors):
+    points = ordered(p for c in colors for p in positions.get(c, ()))
+    if not points:
         return None
-    points = ordered(p for c in colors for p in positions[c])
     origin = min(x for x, _ in points), min(y for _, y in points)
     return dict(origin=origin, offsets=[delta(p, origin) for p in points],
                 paint=[int(frame[y, x]) for x, y in points])
@@ -152,34 +153,41 @@ def displacement(left, right, color):
     return None
 
 
-def discover(before, after, left, right):
-    buckets = defaultdict(list)
-    for c in sorted(left):
-        diff = displacement(left, right, c)
-        if diff and diff != ZERO:
-            buckets[diff].append(c)
-    if not buckets:
-        return
-    mask = before != after
-    changed = {(int(x), int(y)) for y, x in zip(*np.nonzero(mask), strict=True)}
-    for step, colors in sorted(buckets.items()):
-        translated = [p for p in changed if (q := plus(p, step)) in changed
-                      and before[p[1], p[0]] == after[q[1], q[0]]]
-        members = {p: part for part in components(translated) for p in part}
-        for c in colors:
-            support = left[c]
-            part = members.get(support[0])
-            if part and all(members.get(p) is part for p in support):
-                marker = footprint(before, left, [c])
-                yield dict(kind="anchor", colors=[c], marker=marker["offsets"],
-                           offsets=[delta(p, marker["origin"]) for p in part],
-                           paint=[int(before[y, x]) for x, y in part])
-        unions = list(combinations(colors, 2))
+def discover(before, after, left, right, *, event="", evidence=None, audit=None):
+    evidence = [] if evidence is None else evidence
+    records = member_equations(before, after, event)
+    if audit is not None:
+        audit.extend(records)
+    changed = None
+    for result in records:
+        step = result["step"]
+        colors = [cs[0] for cs in result["classes"] if len(cs) == 1]
+        if colors:
+            if changed is None:
+                changed = {(int(x), int(y)) for y, x in zip(*np.nonzero(before != after), strict=True)}
+            translated = [p for p in changed if (q := plus(p, step)) in changed
+                          and before[p[1], p[0]] == after[q[1], q[0]]]
+            members = {p: part for part in components(translated) for p in part}
+            for c in colors:
+                support = left[c]
+                part = members.get(support[0])
+                if part and all(members.get(p) is part for p in support):
+                    marker = footprint(before, left, [c])
+                    evidence.append(member_origin(result, "anchor", [c]))
+                    yield dict(kind="anchor", colors=[c], marker=marker["offsets"],
+                               offsets=[delta(p, marker["origin"]) for p in part],
+                               paint=[int(before[y, x]) for x, y in part])
+        unions = [("parallel", list(pair)) for pair in combinations(colors, 2)]
         if len(colors) > 2:
-            unions.append(tuple(colors))
-        for group in unions:
+            unions.append(("parallel", colors))
+        unions.extend(("minimal", group) for group in result["classes"] if len(group) > 1)
+        for method, group in unions:
             shape = footprint(before, left, group)
-            yield dict(kind="union", colors=list(group), marker=[], offsets=shape["offsets"], paint=shape["paint"])
+            target = footprint(after, right, group)
+            require(shape and target and shape["offsets"] == target["offsets"] and
+                    delta(target["origin"], shape["origin"]) == step, "member support does not translate")
+            evidence.append(member_origin(result, method, group))
+            yield dict(kind="union", colors=group, marker=[], offsets=shape["offsets"], paint=shape["paint"])
 
 
 def inside(shape, p):
@@ -426,9 +434,13 @@ class MotionReview:
         slot = len(self.history) + 1
         left = self.positions or sites(before)
         right = sites(after)
-        for seed in discover(before, after, left, right):
-            model = self.models.setdefault(identifier(seed), dict(seed=seed, roots={}, rows=[], pieces=[], readings={}))
+        evidence = []
+        for seed in discover(before, after, left, right, event=event, evidence=evidence):
+            model = self.models.setdefault(identifier(seed), dict(seed=seed, roots={}, origins={}, rows=[],
+                                                                  pieces=[], readings={}))
+            require(slot not in model["roots"], "duplicate support")
             model["roots"][slot] = seed
+            model["origins"][slot] = evidence[-1]
         for model in self.models.values():
             seed = model["seed"]
             source = bind(seed, before, left)
@@ -456,8 +468,10 @@ class MotionReview:
         models = []
         best = trial = None
         for key, model in self.models.items():
-            roots = [i for i in model["roots"] if self.events[i - 1] not in invalid]
+            roots = [i for i in model["roots"] if self.events[i - 1] not in invalid
+                     and model["origins"][i]["ref"] not in invalid]
             start = roots[0] if roots else len(self.events) + 1
+            evidence = model["origins"].get(start)
             seed = model["roots"].get(start, model["seed"])
             born = self.events[start - 1] if roots else None
             body = bind(seed, frame, self.positions)
@@ -488,10 +502,10 @@ class MotionReview:
                     if best is None or score < best:
                         best = score
                         problem = digest([anchor, key, c])
-                        trial = dict(problem=problem, binding=digest([before, problem, slots, sources, call]),
+                        trial = dict(problem=problem, binding=digest([before, problem, slots, sources, evidence, call]),
                                      id=key, command=c, guaranteed=call["guaranteed"], kind=call["purpose"],
                                      sources=sources, proof_paths=[sources.copy()], forecast=[])
-            models.append(dict(id=key, born=born, roots=roots, seed=seed, state=state, slots=slots,
+            models.append(dict(id=key, born=born, roots=roots, evidence=evidence, seed=seed, state=state, slots=slots,
                                coupling=coupling, predictions=predictions))
         return dict(version=2, control=False, models=models, trial=trial)
 

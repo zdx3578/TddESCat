@@ -70,8 +70,9 @@ def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
         require(witnesses and witnesses[0]["id"] == candidate["id"] and
                 all(w["id"] and w["ref"] and w["sources"] in paths for w in witnesses) and
                 all(any(w["sources"] == p for w in witnesses) for p in paths), "missing revision witness")
-        if not any(w["id"] not in invalid and w["ref"] not in invalid and
-                   all(groups.get(e) not in invalid for e in w["sources"]) for w in witnesses):
+        require(all(all(w.get("refs", [])) for w in witnesses), "empty revision certificate")
+        if not any(w["id"] not in invalid and w["ref"] not in invalid and not set(w.get("refs", ())).intersection(invalid)
+                   and all(groups.get(e) not in invalid for e in w["sources"]) for w in witnesses):
             return None
     key = KEY+digest([plan["anchor"], role, candidate["id"], command])
     old = ledger.get(key)
@@ -116,7 +117,10 @@ def propose(review, ledger, plan, samples, frame, commands, route, groups, inval
         if trial:
             row, = [r for r in full["models"] if r["id"] == trial["id"]]
             call, = [p for p in row["predictions"] if tuple(p["command"]) == tuple(trial["command"])]
-            require(row["state"] == "ready", "lost revision model")
+            evidence = row["evidence"]
+            require(row["state"] == "ready" and evidence and evidence["ref"] and evidence["ref"] not in invalid,
+                    "lost revision model")
+            trial["evidence"] = evidence["ref"]
             model = dict(row, predictions=[call])
     seen = {tuple(s.command) for s in samples}
     predictions = []
@@ -223,7 +227,8 @@ def measure(order, event, boundary, data, groups, prior):
         require(issued["question"] == probe_for(order["before"], use)["question"] and
                 served == (revision["model"] is not None) and
                 (not served or (issued["ranked"] or issued["companion"]) and
-                 selected == use["command"] and revision["model"]["id"] == use["id"]), "unserved revision")
+                 selected == use["command"] and revision["model"]["id"] == use["id"]
+                 and revision["model"]["evidence"]["ref"] == use["evidence"]), "unserved revision")
         status = "unknown" if served else "not_issued"
         observation = None
         if served and boundary == "continuous":
@@ -266,10 +271,11 @@ def dependencies(order, use, result):
         required.append(use["parent"])
     origins = dict(zip(use["sources"], use["origins"], strict=True))
     if use["role"] == "prediction":
-        paths = [list(dict.fromkeys([w["id"], w["ref"], *w["sources"], *(origins[e] for e in w["sources"])]))
+        paths = [list(dict.fromkeys([w["id"], w["ref"], *w.get("refs", []), *w["sources"],
+                                     *(origins[e] for e in w["sources"])]))
                  for w in use["witnesses"]]
     else:
-        required.append(use["id"])
+        required.extend([use["id"], use["evidence"]])
         paths = [list(dict.fromkeys([*path, *(origins[e] for e in path)])) for path in use["proof_paths"]]
     return dict(grant=grant, required=list(dict.fromkeys(required)), paths=paths)
 

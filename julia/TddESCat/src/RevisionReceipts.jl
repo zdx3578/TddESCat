@@ -13,7 +13,7 @@ function observe_trial(order,event,before,frames,groups,boundary)
     a=admission
     a.question==ballot(order.before,trial).revision_probe.question &&
         a.served==!isnothing(model) && (!a.served || (a.ranked || a.companion) &&
-        order.selected==trial.command && model.id==trial.id) || error("Uncommissioned revision answer")
+        order.selected==trial.command && model.id==trial.id && model.evidence.ref==trial.evidence) || error("Uncommissioned revision answer")
     origin=separation(order,event,trial,groups)
     status=a.served ? "unknown" : "not_issued"
     observation=nothing
@@ -84,9 +84,9 @@ function dependencies(order,use,result)
     origins=Dict(zip(use.sources,use.origins))
     roots(path)=String[path;String[origins[ref] for ref in path]]
     paths=if use.role=="prediction"
-        [unique!(String[w.id;w.ref;roots(w.sources)]) for w in use.witnesses]
+        [unique!(String[w.id;w.ref;get(w,:refs,String[]);roots(w.sources)]) for w in use.witnesses]
     else
-        push!(required,use.id)
+        push!(required,use.id,use.evidence)
         [unique!(roots(path)) for path in use.proof_paths]
     end
     (;grant,required,paths)

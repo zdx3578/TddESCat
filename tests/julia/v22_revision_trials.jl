@@ -137,6 +137,7 @@ function full_loop()
     end
     @test R.payment(order,event,d.frame,after,groups,"isolated").trial.status=="unknown"
     @test R.allowed(order,measured.revision,Set(["g1"])).trial.status=="withdrawn"
+    @test R.allowed(order,measured.revision,Set([order.revision.trial.evidence])).trial.status=="withdrawn"
     paid=X.pay!(k,book,order,entry,result,groups,measured)
     @test X.pay!(k,book,order,entry,result,groups,measured)==paid
     @test_throws ErrorException X.pay!(k,book,order,entry,result,groups,merge(measured,(;event="e4")))
@@ -161,6 +162,9 @@ function alternatives()
     edits=[(0,0,0,0,4)]
     call=M.commitment(fixture(edits),up)
     @test length(call.proof_paths)==length(call.witnesses)==2
+    call=merge(call,(;witnesses=[merge(w,(;refs=[w.id*"/members",w.id*"/path"])) for w in call.witnesses]))
+    @test isnothing(R.bind(book,d,groups,Set(["a/members","b/path"]),call,up,"prediction","full"))
+    @test !isnothing(R.bind(book,d,groups,Set(["a/members","a/path"]),call,up,"prediction","full"))
     @test isnothing(M.commitment((;version=2,control=false,models=[model("a","e1",edits),
         model("b","e2",NTuple{5,Int}[])]),up))
     use=R.bind(book,d,groups,Set(),call,up,"prediction","full")
@@ -206,7 +210,7 @@ function alternatives()
     T.invalidate_dependents!(k.dependencies,["a/implementation"])
     @test previous.grant ∉ k.dependencies.invalid
     @test replacement.grant ∉ k.dependencies.invalid
-    T.invalidate_dependents!(k.dependencies,["b/implementation"])
+    T.invalidate_dependents!(k.dependencies,["b/path"])
     @test previous.grant in k.dependencies.invalid
     @test replacement.grant in k.dependencies.invalid
     @test isnothing(predicted(edits;ref="a/implementation"))

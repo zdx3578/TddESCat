@@ -77,6 +77,8 @@ class RevisionTrials(unittest.TestCase):
 
     def test_receipt_roots_and_distinct_alternatives(self):
         use = prediction([[0, 0, 0, 0, 4]])
+        for w in use["witnesses"]:
+            w["refs"] = [w["id"]+"/members", w["id"]+"/path"]
         before = HISTORY[-1]
         order = dict(revision=dict(version=2, seal="p", trial=None, admission=None, model=None, prediction=use),
                      authority=False, selected=list(UP), before="e2", seal="s", reads=["e0", "e1", "e2"],
@@ -103,6 +105,8 @@ class RevisionTrials(unittest.TestCase):
         self.assertFalse(r.live(grant, {"a", "b/implementation"}))
         self.assertFalse(r.live(grant, {"g1", "e2"}))
         self.assertTrue(r.live(grant, {"g1", "e1"}))
+        self.assertTrue(r.live(grant, {"a/members", "a/path"}))
+        self.assertFalse(r.live(grant, {"a/members", "b/path"}))
         old = dict(grant, prior=use["prior"])
         partial = dict(setup()[0], before="e3", reads=["e0", "e1", "e2", "e3"])
         current = dict(use, sources=["e3"], proof_paths=[["e3"]],
@@ -181,7 +185,14 @@ class NativeRevisions(unittest.TestCase):
             self.assertEqual(counts["revision_ranked"], int(i == 2))
             self.assertTrue(all(supplier(q) == "revision_experiment" for q in arb["candidates"]
                                 if "revision_probe" in q))
+            ledger = {}
+            payment = dict(event="e3", selected=order["selected"], boundary="continuous", revision=measured)
+            audit_order = dict(order, seal=order.get("seal", "s"))
+            r.retain(ledger, audit_order, payment)
             if i != 1:
+                grant = ledger[expected["trial"]["key"]]
+                self.assertTrue(r.live(grant, set()))
+                self.assertFalse(r.live(grant, {expected["trial"]["evidence"]}))
                 contract, = [c for c in item["contracts"] if "revision_probe" in c]
                 decision = dict(search_experiment=dict(order, seal="s"), action=contract["action"], task_arbitration=arb)
                 event = dict(event_id="e3", before_ref="e2", action=contract["action"])
@@ -189,6 +200,8 @@ class NativeRevisions(unittest.TestCase):
                 self.assertEqual(r.verify_service(decision, contract, event, check), ("resolved", "revision_measured"))
                 with self.assertRaises(ValueError):
                     r.verify_service(decision, contract, dict(event, event_id="other"), check)
+            else:
+                self.assertEqual(ledger, {})
 
 
 if __name__ == "__main__":

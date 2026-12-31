@@ -57,8 +57,9 @@ function bind(book,d,groups,invalid,x,c,role,mode)
             all(p->any(w->w.sources==p,x.witnesses),x.proof_paths) ||
             error("Incomplete revision witnesses")
         roots=Dict(zip(x.sources,origins))
-        any(w->w.id ∉ invalid && w.ref ∉ invalid && all(s->roots[s] ∉ invalid,w.sources),x.witnesses) ||
-            return nothing
+        all(w->all(!isempty,get(w,:refs,String[])),x.witnesses) || error("Empty revision certificate")
+        any(w->w.id ∉ invalid && w.ref ∉ invalid && isdisjoint(get(w,:refs,String[]),invalid) &&
+            all(s->roots[s] ∉ invalid,w.sources),x.witnesses) || return nothing
     end
     key=KEY*T.semantic_hash((d.anchor,role,x.id,c))
     previous=get(book.stats,key,nothing)
@@ -101,7 +102,9 @@ function proposal(book,d,commands,route,groups,snapshot,invalid)
         if !isnothing(trial)
             row=only(r for r in full.models if r.id==trial.id)
             call=only(p for p in row.predictions if p.command==trial.command)
-            row.state=="ready" || error("Withdrawn revision model")
+            row.state=="ready" && !isnothing(row.evidence) && !isempty(row.evidence.ref) &&
+                row.evidence.ref ∉ invalid || error("Withdrawn revision model")
+            trial=merge(trial,(;evidence=row.evidence.ref))
             model=merge(row,(;predictions=[call]))
         end
     end
