@@ -66,9 +66,10 @@ def read_diagnostic_report(directory):
     return json.loads(report.read_bytes())
 
 
-def diagnostic_chunks(report):
-    """Keep JSON whitespace and ordering exact without a second report-sized string."""
-    tokens = chain(json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(report), ("\n",))
+def diagnostic_chunks(report, *, compact=False):
+    """Keep capture/window bytes unchanged. Independent verification can omit indentation."""
+    options = dict(separators=(",", ":")) if compact else dict(indent=2)
+    tokens = chain(json.JSONEncoder(ensure_ascii=False, **options).iterencode(report), ("\n",))
     while text := "".join(islice(tokens, 8192)):
         yield text.encode("utf-8")
 
@@ -15937,7 +15938,7 @@ def main():
             summary["read_only_categories"] = project_categories(capture["public"], capture["receipts"],
                                                                  extended=summary["learning_discovery_version"] >= 6)
             summary["category_verification"] = verify_category_views(summary)
-        publish_diagnostic(args.output, diagnostic_chunks(summary))
+        publish_diagnostic(args.output, diagnostic_chunks(summary, compact=True))
         if target is not None:
             write_json(target, report)
         return 0 if summary["origin"]["status"] == "verified_bounded_launch" else 1

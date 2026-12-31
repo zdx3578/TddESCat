@@ -126,9 +126,10 @@ def publish_rows(root, rows, *, ending=None):
     pending.replace(path)
 
 
-def _chunks(value):
+def _chunks(value, *, compact=False):
     parts, size = [], 0
-    for token in json.JSONEncoder(indent=2, ensure_ascii=False, allow_nan=False).iterencode(value):
+    options = dict(separators=(",", ":")) if compact else dict(indent=2)
+    for token in json.JSONEncoder(ensure_ascii=False, allow_nan=False, **options).iterencode(value):
         parts.append(token)
         size += len(token)
         if size >= CHUNK:
@@ -152,7 +153,17 @@ def _health_reference(row, seal, report, size, digest):
                 chain=report["chain"], last_prefix=receipts["last_prefix"], bytes=size, sha256=digest)
 
 
-def save_health(path, row, seal):
+def _compact_health(report):
+    """Keep the original root field separators for the bounded-memory reader."""
+    require(isinstance(report, dict) and report, "Empty health report")
+    for i, (key, value) in enumerate(report.items()):
+        require(isinstance(key, str), "Invalid health report key")
+        yield (",\n  " if i else "{\n  ") + json.dumps(key, ensure_ascii=False) + ": "
+        yield from _chunks(value, compact=True)
+    yield "\n}"
+
+
+def save_health(path, row, seal, *, compact=False):
     """Publish the complete original once. Bind its exact bytes, including the final newline."""
     if not referenced(seal):
         save_large(path, row["health"])
@@ -160,7 +171,8 @@ def save_health(path, row, seal):
     pending = path.with_suffix(".part")
     digest = sha256()
     with pending.open("wb") as stream:
-        for text in _chunks(row["health"]):
+        chunks = _compact_health if compact else _chunks
+        for text in chunks(row["health"]):
             raw = text.encode()
             stream.write(raw)
             digest.update(raw)

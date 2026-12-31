@@ -257,7 +257,7 @@ def run_game(work):
                         "Category progress did not cover this attempt")
             row["receipts"] = detail
             row["health"] = health.finish(detail)
-            reference = save_health(report/game/"health.json", row, seal)
+            reference = save_health(report/game/"health.json", row, seal, compact=True)
         except Exception:
             row["receipt_error"] = traceback.format_exc()
             print(game, "receipt_error", row["receipt_error"], flush=True)

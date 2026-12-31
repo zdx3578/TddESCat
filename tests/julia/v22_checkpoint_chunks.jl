@@ -86,4 +86,27 @@ end
         end
     end
 end
+
+@testset "可选大块编码沿用原有 zlib 格式、认证和重启读回" begin
+    @test !T.cognitive_zlib_available("lib_no_tddescat_codec_missing.so")
+    enabled=T.COGNITIVE_LIBDEFLATE()
+    @test enabled==T.cognitive_zlib_available("libdeflate.so.0")
+    mktempdir() do dir
+        rng=Xoshiro(403)
+        for data in (fill(UInt8(3),65535),fill(UInt8(4),65536),rand(rng,UInt8,1_048_576))
+            fallback=transcode(T.CodecZlib.ZlibCompressor(;level=1),data)
+            @test T.cognitive_zlib_encode(data,false)==fallback
+            expected=enabled && length(data)>=65536 ? T.cognitive_zlib_encode(data,true) : fallback
+            @test transcode(T.CodecZlib.ZlibDecompressor,expected)==data
+            T.with_compression_run(T.RunStore(dir)) do store
+                saved=T.write_cognitive_chunks(store,data,true)
+                @test T.read_cognitive_owner(T.RunStore(dir),T.parse_json(T.JSON.json(saved)))==data
+                @test T.read_blob(store,T.content_hash(expected))==expected
+                T.write_cognitive_chunks(store,data,true)
+                @test length(T.COMPRESSION_RUN[].certified_zlib)==1
+            end
+        end
+    end
+end
+
 end

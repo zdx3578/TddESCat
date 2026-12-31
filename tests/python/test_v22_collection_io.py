@@ -137,6 +137,27 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(read_health(self.root, row, self.seal), data)
         verify_health_references(self.root, self.rows, self.seal)
 
+    def test_compact_independent_reports_bind_every_field_and_byte(self):
+        from scripts.v14_public_validation import diagnostic_chunks
+        self.references()
+        for row in self.rows:
+            path = self.checks/row["game"]/"health.json"
+            prior = read_health(self.root, row, self.seal)
+            prior["details"] = [["引号,\n  \"", {"x": 0, "y": False, "z": None}]]*257
+            with patch("scripts.v22_collection_io.CHUNK", 3):
+                ref = save_health(path, dict(row, health=prior), self.seal, compact=True)
+                self.assertEqual(read_health(self.root, dict(row, health_reference=ref), self.seal), prior)
+            data = path.read_bytes()
+            self.assertEqual(data.count(b',\n  "'), len(prior)-1)
+            self.assertEqual(sha256(data).hexdigest(), ref["sha256"])
+            self.assertLess(len(data), len(b"".join(diagnostic_chunks(prior))))
+            self.assertEqual(b"".join(diagnostic_chunks(prior, compact=True)),
+                             (json.dumps(prior, ensure_ascii=False, separators=(",", ":"))+"\n").encode())
+            path.write_bytes(data+b" ")
+            with self.assertRaises(ValueError):
+                read_health(self.root, dict(row, health_reference=ref), self.seal)
+
+
     def test_status_cannot_stand_in_for_a_missing_or_edited_original(self):
         self.references()
         one, two = self.rows

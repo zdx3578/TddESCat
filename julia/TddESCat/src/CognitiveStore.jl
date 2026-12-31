@@ -1506,6 +1506,41 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
     return write_cognitive_chunks(store,bytes,false;metrics)
 end
 
+# libdeflate emits ordinary zlib frames. Probe once at runtime so precompilation
+# cannot bind the optional encoder to a different machine. Readers are unchanged.
+function cognitive_zlib_available(name)
+    handle=Base.Libc.Libdl.dlopen_e(name)
+    handle==C_NULL && return false
+    try
+        all(s->Base.Libc.Libdl.dlsym_e(handle,s)!=C_NULL,
+            (:libdeflate_alloc_compressor,:libdeflate_free_compressor,
+             :libdeflate_zlib_compress_bound,:libdeflate_zlib_compress))
+    finally
+        Base.Libc.Libdl.dlclose(handle)
+    end
+end
+
+const COGNITIVE_LIBDEFLATE=Base.OncePerProcess{Bool}(() -> cognitive_zlib_available("libdeflate.so.0"))
+
+function cognitive_zlib_encode(source::Vector{UInt8},native::Bool)
+    native || return transcode(CodecZlib.ZlibCompressor(;level=1),source)
+    compressor=ccall((:libdeflate_alloc_compressor,"libdeflate.so.0"),Ptr{Cvoid},(Cint,),7)
+    compressor==C_NULL && throw(OutOfMemoryError())
+    try
+        bound=ccall((:libdeflate_zlib_compress_bound,"libdeflate.so.0"),Csize_t,
+                    (Ptr{Cvoid},Csize_t),compressor,length(source))
+        data=Vector{UInt8}(undef,Int(bound))
+        n=ccall((:libdeflate_zlib_compress,"libdeflate.so.0"),Csize_t,
+                (Ptr{Cvoid},Ptr{UInt8},Csize_t,Ptr{UInt8},Csize_t),
+                compressor,source,length(source),data,bound)
+        0<n<=bound || error("Invalid compressed cognitive chunk")
+        resize!(data,Int(n))
+    finally
+        ccall((:libdeflate_free_compressor,"libdeflate.so.0"),Cvoid,(Ptr{Cvoid},),compressor)
+    end
+end
+
+
 function write_cognitive_chunks(store,bytes,single;metrics=nothing)
     first = 1
     rolling = zero(UInt64)
@@ -1525,8 +1560,9 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
                 Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
+            native=length(source)>=65_536 && COGNITIVE_LIBDEFLATE()
             encoded = () -> cognitive_duration(metrics,"codec_ns") do
-                transcode(CodecZlib.ZlibCompressor(;level=1),source)
+                cognitive_zlib_encode(source,native)
             end
             certified = Ref{Any}(nothing)
             decision = if isnothing(COMPRESSION_RUN[])
@@ -1541,7 +1577,7 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
                 # Same run, codec, compression level and sealed byte string.
                 # The physical winner is reconsidered on every use: material
                 # already on disk and the metadata cost may have changed.
-                key=(store.public_dir,digest,length(source),1)
+                key=(store.public_dir,digest,length(source),native ? 7 : 1)
                 prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
                 hit=!isnothing(prior) && isfile(blob_path(store,prior))
                 built = @timed if hit
