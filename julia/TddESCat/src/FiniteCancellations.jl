@@ -3,6 +3,7 @@
 const Pairing=NamedTuple{(:slot,:left,:right),Tuple{Int,Int,Int}}
 mutable struct Coupling
     rule::Pairing
+    screened::Bool
     minimum::Int
     examined::Int
     combined::Int
@@ -10,12 +11,12 @@ mutable struct Coupling
     faces::Int
 end
 
-function coupling(program)
+function coupling(program;screened=false)
     hasproperty(program,:eliminate) || return nothing
     r=program.eliminate
     r isa Pairing && 1<=r.slot<=length(program.word) && r.left in 1:2 && r.right in 1:2 ||
         error("Invalid cancellation operands")
-    Coupling(r,0,0,0,0,0)
+    Coupling(r,screened,0,0,0,0,0)
 end
 
 # Positive multiples of two valid inequalities preserve all solutions.
@@ -64,6 +65,8 @@ function derived_bound(rule::Pairing,rows,word)
     (;minimum=floor,examined=max(0,n-1),combined)
 end
 
+include("FiniteScreening.jl")
+
 function face_count(word,radius)
     # A face fixes the first occurrence of the largest legal parameter.
     count(p->all(i->radius-Int(i<p)>=(word[i]==1 ? 1 : 2),eachindex(word)),eachindex(word))
@@ -74,7 +77,8 @@ function skip_layer!(engine,word,radius,work)
     isnothing(plan) && return false
     radius==1 && !all(==(1),word) && return false
     if iszero(plan.minimum)
-        report=derived_bound(plan.rule,engine.rows,word)
+        report=plan.screened ? screened_bound(plan.rule,engine.rows,word) :
+            derived_bound(plan.rule,engine.rows,word)
         plan.minimum=report.minimum
         plan.examined=report.examined
         plan.combined=report.combined
