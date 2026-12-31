@@ -1,8 +1,16 @@
 # An unbound edit is itself a finite relation problem. Its inputs are
 # programs verified on different parents. Its output is a program which
 # can be rebound without the two parents, their addresses or answers.
+include("FactorBindingChecks.jl")
+include("FactorDistinctions.jl")
+
 const BINDINGS=SPACE*"bindings"
 binding_jobs(book)=get(book.stats,BINDINGS,(;jobs=NamedTuple[])).jobs
+
+function binding_seal(j)
+    version=isnothing(j.ancestor) ? nothing : last(j.ancestor.chain).id
+    T.semantic_hash((j.id,j.a,j.b,j.schema,j.portable,version,j.roots,j.support,j.ports))
+end
 
 function missing_binding!(book,a,b,schema,portable,ancestor,support)
     roots=sort!(unique([T.relation_teaching(a);T.relation_teaching(b)]))
@@ -10,26 +18,27 @@ function missing_binding!(book,a,b,schema,portable,ancestor,support)
     id=T.semantic_hash((schema,version,a.parent,b.parent,a.settled,b.settled,roots))
     jobs=binding_jobs(book)
     any(j->j.id==id,jobs) && error("Repeated binding obligation")
-    item=(;id,a,b,schema,portable,ancestor,roots,support,pending=nothing)
+    body=(;id,a,b,schema,portable,ancestor,roots,support,ports=Int[],pending=nothing)
+    item=merge(body,(;seal=binding_seal(body)))
     book.stats[BINDINGS]=(;jobs=NamedTuple[jobs;item])
     id
 end
 
-function binding_examples(a,b)
+function binding_examples(a,b,ports=Int[])
     examples=NamedTuple[]
     for r in (a,b), t in r.training
         (;view,output,truth)=t.sample
-        inputs=BitVector[T.execute_relation(q.replacement,view,output) for q in (a,b)]
-        lifted=merge(view,(;inputs,roles=collect(eachindex(inputs)),headers=fill(output,length(inputs))))
+        lifted=binding_input(a,b,view,output,ports)
         push!(examples,(;t.at,t.roots,sample=T.relation_example(lifted,output,truth)))
     end
     examples
 end
 
-function inline_binding(a,b,program)
+function inline_binding(a,b,program,ports=Int[])
     (;view,output)=a.holdout.sample
     interface=T.relation_interface(view.headers,output)
-    children=[T.relation_term(w.replacement,interface) for w in (a,b)]
+    children=T.ConceptTerm[T.relation_term(w.replacement,interface) for w in (a,b)]
+    append!(children,(T.Slot(i-1) for i in ports))
     terms=T.ConceptTerm[]
     for node in program
         push!(terms,iszero(node.port) ? T.Call(node.symbol,terms[node.args]) : children[node.port])
@@ -42,20 +51,33 @@ function binding_step!(k,book,snap;budget=4096)
     isempty(queue) && return nothing
     current=first(queue)
     book.stats[BINDINGS]=(;jobs=queue[2:end])
-    (;id,a,b,schema,portable,ancestor,support,pending)=current
+    (;id,a,b,schema,portable,ancestor,support,pending,ports)=current
     report(state;core=Tuple{Int,Int}[],proof=nothing,graphs=NamedTuple[],link=nothing)=
         (;id,state,core,proof,graphs,link)
     live(current,k.dependencies.invalid) && issubset(current.roots,snap.permissions) ||
         return report("withdrawn")
     active=cleared(book,EDITS*schema,k.dependencies.invalid)
     parent=isnothing(ancestor) ? nothing : last(ancestor.chain)
+    current.seal==binding_seal(current) &&
+        max(a.settled,b.settled)<=snap.at || error("Changed or premature binding")
     if !isnothing(active) && (isnothing(parent) || last(active.chain).id!=parent.id)
         return report("superseded")
     end
     !isnothing(parent) && isnothing(active) && return report("withdrawn")
-    examples=isnothing(pending) ? binding_examples(a,b) : pending.examples
+    examples=binding_examples(a,b,ports)
+    !isnothing(pending) && examples!=pending.examples && error("Changed pending binding examples")
     core=indistinguishable(examples)
-    isempty(core) || return report("reading";core)
+    if !isempty(core)
+        proof=T.advance_search!(k,snap,BindingRead(:observed_use,snap.prefix,current))
+        if !isnothing(proof.role)
+            expanded=merge(current,(;ports=[ports;proof.role]))
+            next=merge(expanded,(;seal=binding_seal(expanded)))
+            book.stats[BINDINGS]=(;jobs=NamedTuple[binding_jobs(book);next])
+        else
+            book.stats[SPACE*"reading/"*proof.key]=(;id,schema,core,current.roots,support,ports)
+        end
+        return report("reading";core,proof)
+    end
     task=search_edit(k,snap,id,examples,pending,budget)
     result=task.result
     proof=(;result.state,result.tested,result.classes,result.aliases,result.programs,
@@ -67,18 +89,15 @@ function binding_step!(k,book,snap;budget=4096)
         return report("pending";proof)
     end
     result.state=="complete" || return report(result.state;proof)
-    # Training alone generated the candidates. Both original holdouts
-    # can disprove them, but never pay the newly constructed program.
-    graphs=Vector{NamedTuple}[]
-    for program in result.programs
-        graph=inline_binding(a,b,program)
-        if all(r->T.execute_relation(graph,r.holdout.sample.view,1)==r.holdout.sample.truth,(a,b))
-            graph in graphs || push!(graphs,graph)
-        end
-    end
+    (;certificate,graphs)=binding_candidates(current,examples,result.programs)
+    proof=merge(proof,(;certificate))
     isempty(graphs) && return report("refuted";proof,graphs)
-    length(graphs)==1 || return report("ambiguous";proof,graphs)
-    rule=T.induce_relation_editor(a,b;ancestor=parent,composition=only(graphs),published=snap.at)
+    if length(certificate.classes)>1
+        remember_dispute!(book,current,graphs,certificate,snap)
+        return report("ambiguous";proof,graphs)
+    end
+    chosen=representative(graphs,only(certificate.classes))
+    rule=T.induce_relation_editor(a,b;ancestor=parent,composition=graphs[chosen],published=snap.at)
     rule.status==:generated || return report(String(rule.status);proof,graphs)
     link=publish!(k,book,schema,portable,rule,ancestor,unique([support;id]))
     isnothing(link) && return report("withdrawn";proof,graphs)

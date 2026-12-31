@@ -332,7 +332,7 @@ function recover_binding()
     @test publication.link.id in k.dependencies.invalid
 end
 
-function composing_receipts()
+function composing_receipts(;observe=nothing)
     k=T.OnlineKnowledge()
     book=T.GeneratedRoutes.Memory(anchor="e1")
     groups=Dict("e$i"=>"g$i" for i in 1:20)
@@ -355,6 +355,7 @@ function composing_receipts()
             end
         end
         r=drive(k,book,groups,s)
+        isnothing(observe) || observe(s,r,groups)
         push!(outputs,r)
         i==4 && (book=restore(book))
     end

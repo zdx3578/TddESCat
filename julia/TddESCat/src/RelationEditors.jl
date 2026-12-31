@@ -133,6 +133,8 @@ function execute_relation(graph,view,output;adapters=relation_adapters(view.head
     BitVector(vec(last(values)))
 end
 
+include("BindingSemantics.jl")
+
 # next_derivation! is shared with the typed relation builder. Its products
 # are cursors into buckets, not materialized lists of candidate programs.
 mutable struct RelationEditorSearch
@@ -151,6 +153,13 @@ mutable struct RelationEditorSearch
     signature::String
 end
 
+function relation_evidence(samples,binary,rules)
+    exact=binary && all(s->binding_interface(s.view,s.output),samples)
+    exact && !binding_catalog(rules) && throw(ArgumentError("Changed Boolean binding catalogue"))
+    signature=semantic_hash(exact ? (samples,binary,BINDING_LANGUAGE) : (samples,binary))
+    (;exact,signature)
+end
+
 function relation_search(samples;binary=true)
     isempty(samples) && throw(ArgumentError("Missing relation examples"))
     firstcase=first(samples)
@@ -163,7 +172,7 @@ function relation_search(samples;binary=true)
     end
     rules=relation_catalog(headers,firstcase.output;binary)
     RelationEditorSearch(rules,Dict(),1,1,Int[],Int[],NamedTuple[],0,0,NamedTuple[],Int[],
-        typemax(Int),semantic_hash((samples,binary)))
+        typemax(Int),relation_evidence(samples,binary,rules).signature)
 end
 
 function relation_result(f,state)
@@ -175,9 +184,14 @@ end
 # Materialize only the first different table of a candidate as a witness.
 # Equality on these examples is never promoted to a universal identity.
 function advance_relation!(f,samples;budget=4096,binary=true)
-    budget>0 && semantic_hash((samples,binary))==f.signature ||
+    (;exact,signature)=relation_evidence(samples,binary,f.rules)
+    budget>0 && signature==f.signature ||
         throw(ArgumentError("Changed relation evidence or allowance"))
     isempty(f.rules) && return relation_result(f,"unreachable")
+    # Only the closed fragment may quotient by all behaviours. For other
+    # languages this is still pruning on the submitted examples alone.
+    fibres=exact ? binding_fibres(samples) : nothing
+    exact && !isempty(fibres.conflict) && return relation_result(f,"unreachable")
     seen=Dict((r.result,r.tables)=>i for (i,r) in pairs(f.nodes))
     target=relation_sort(first(samples).output)
     for _ in 1:budget
@@ -192,8 +206,12 @@ function advance_relation!(f,samples;budget=4096,binary=true)
         rule,args=next
         length(args)==2 && rule.op in ("meet","union") && rule.inputs[1]==rule.inputs[2] &&
             first(args)>last(args) && continue
-        tables=BitMatrix[apply_relation(rule,s.view,[f.nodes[j].tables[i] for j in args])
-            for (i,s) in pairs(samples)]
+        tables=if exact
+            binding_apply(rule.op,rule.port,UInt32[f.nodes[j].tables for j in args])
+        else
+            BitMatrix[apply_relation(rule,s.view,[f.nodes[j].tables[i] for j in args])
+                for (i,s) in pairs(samples)]
+        end
         f.tested+=1
         # Keep the entire first minimum layer, including observationally
         # equal emitting graphs, before pruning their common descendants.
@@ -202,12 +220,17 @@ function advance_relation!(f,samples;budget=4096,binary=true)
         repeated && (f.aliases+=1)
         winner=false
         if rule.result==target
-            bad=findfirst(i->vec(tables[i])!=samples[i].truth,eachindex(samples))
-            if isnothing(bad)
+            miss=exact ? ((tables ⊻ fibres.positive) & fibres.known) :
+                findfirst(i->vec(tables[i])!=samples[i].truth,eachindex(samples))
+            if exact ? iszero(miss) : isnothing(miss)
                 winner=true
                 f.shortest=size
             elseif !repeated
-                at=findfirst(vec(tables[bad]) .!= samples[bad].truth)
+                bad,at=if exact
+                    fibres.source[findfirst(c->!iszero(binding_bit(c) & miss),fibres.cases)]
+                else
+                    (miss,findfirst(vec(tables[miss]) .!= samples[miss].truth))
+                end
                 push!(f.witnesses,(;test=f.tested,sample=bad,at,expected=samples[bad].truth[at]))
             end
         end
@@ -308,7 +331,8 @@ function relation_teaching(r)
     sort!(unique(String[root for t in (r.training...,r.holdout) for root in t.roots]))
 end
 
-function induce_relation_editor(a,b;ancestor=nothing,composition=nothing,published=nothing)
+function induce_relation_editor(a,b;ancestor=nothing,composition=nothing,published=nothing,
+                                decisions=NamedTuple[])
     for r in (a,b)
         status=relation_witness(r)
         status==:observed || return (;status)
@@ -370,6 +394,24 @@ function induce_relation_editor(a,b;ancestor=nothing,composition=nothing,publish
     definitions=isnothing(ancestor) ? String[] : [ancestor.definitions;ancestor.definition]
     definition in definitions && return (;status=:unchanged)
     support=sort!(unique([roots[1];roots[2];isnothing(ancestor) ? String[] : ancestor.roots]))
+    latest=max(a.settled,b.settled)
+    for d in decisions
+        !isnothing(composition) && !isnothing(published) &&
+            latest<d.issued<d.settled<=published || return (;status=:chronology)
+        d.parent ∉ parents && !isempty(d.parent) && !isempty(d.roots) && all(!isempty,d.roots) &&
+            isdisjoint(d.roots,support) || return (;status=:overlap)
+        (;view,output,truth)=d.sample
+        phase==view.phase && headers==view.headers && view.roles==x.view.roles &&
+            output==x.output==1 && all(==(1),headers) || return (;status=:incompatible)
+        relation_example(view,output,truth)
+        (execute_relation(composition,view,output) .& first(view.inputs))==truth ||
+            return (;status=:refuted)
+        append!(support,d.roots)
+        push!(parents,d.parent)
+        latest=d.settled
+    end
+    sort!(unique!(support))
+    sort!(parents)
     claim=(;definition,parents,through,depth,prior,lineage,definitions,roots=support)
     (;status=:generated,body,claim...,id="relation-editor/"*semantic_hash(claim))
 end

@@ -94,7 +94,8 @@ function preview_edit(book,r,index,snap,at,invalid;work,prefix)
     end
     previous=isnothing(prior) ? nothing : prior.event
     program=isnothing(known) ? nothing : known.id
-    (;id,index,schema,previous,program,old,generated,extension)
+    distinctions=distinction_requests(work,book,r,view,schema,id,prior,at,snap)
+    (;id,index,schema,previous,program,old,generated,extension,distinctions)
 end
 
 function new_edits(book,r,snap,at,invalid;work,prefix)
@@ -262,8 +263,15 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
     end
     push!(examples,item)
     obstruction=indistinguishable(examples)
-    blocked=!isempty(obstruction) && !isnothing(prior) &&
-        (prior.blocked || (!isnothing(extension) && !isnothing(extension.proof) && isnothing(extension.proof.port)))
+    last_read=isnothing(extension) ? nothing : extension.proof
+    blocked_on=if isempty(obstruction) || isnothing(prior)
+        nothing
+    elseif isnothing(last_read)
+        get(prior,:blocked_on,nothing)
+    elseif isnothing(last_read.port)
+        last_read.key
+    end
+    blocked=!isnothing(blocked_on)
     state="supported"
     proof=nothing
     if !isempty(obstruction)
@@ -313,6 +321,6 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
         end
     end
     book.stats[WORK*id]=(;examples,roots,support=unique!(support),repair,pending,retired,tested,
-        event=snap.prefix,ports,obstruction,blocked)
+        event=snap.prefix,ports,obstruction,blocked,blocked_on)
     (;id,state,obstruction,blocked,proof,teaching,changed)
 end
