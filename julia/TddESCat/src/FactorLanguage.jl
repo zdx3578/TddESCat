@@ -45,7 +45,8 @@ function separating_port(d,examples,sites,core,limit)
     function value(j,i,p)
         e=examples[j]
         p>0 && return Int(e.raw[p][i])
-        earlier_value(d,e.at÷2,p,sites[i])
+        site=isnothing(sites) ? e.sites[i] : sites[i]
+        earlier_value(d,e.at÷2,p,site)
     end
     scanned=0
     for p in Iterators.flatten((1:width,-1:-1:-limit))

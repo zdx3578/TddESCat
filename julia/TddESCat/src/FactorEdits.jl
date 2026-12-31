@@ -167,7 +167,7 @@ function evolve!(k,book,witness,step,ancestor,support)
         elseif rule.status==:unbound
             # The edit pattern left an output variable with no input.
             # Re-enter the same search with the two repairs as operands.
-            job=missing_binding!(book,prior.witness,witness,step.schema,portable,ancestor,deps)
+            job=missing_binding!(book,prior.witness,witness,step.schema,portable,ancestor,deps;role=get(step,:index,nothing))
             delete!(book.stats,key)
             return (;state="binding",ticket,left=prior.witness.parent,job)
         else
@@ -242,7 +242,7 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
         if length(surviving)==length(repair.programs) && length(surviving)==1 &&
                 !repair.verified && !isnothing(step.old)
             lesson=(;parent=id,old=repair.old,replacement=only(surviving),training=repair.training,
-                repair.issued,settled=snap.at,holdout=item,repair.predecessor)
+                repair.issued,settled=snap.at,holdout=item,repair.predecessor,sites=copy(x.sites))
             if T.relation_witness(lesson)==:observed
                 teaching=evolve!(k,book,lesson,step,repair.ancestor,[prior.support;r.binding;r.origins])
                 repair=merge(repair,(;verified=true))

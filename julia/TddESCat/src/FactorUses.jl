@@ -239,7 +239,8 @@ function questions(k,book,order,entry,action,forecast;prefix=nothing)
             input=T.semantic_hash(x),evidence=T.semantic_hash(history),effect,layers,execution,edits))
     end
     selection=selection!(work,snap,book,order,candidates,uses,inputs.base,inputs.signed)
-    (;state="signed",pending,uses,selection)
+    wake=retain && order.mode!="no_failure" ? open_read(work,book,snap,prefix) : nothing
+    (;state="signed",pending,uses,selection,wake)
 end
 
 function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
@@ -248,7 +249,7 @@ function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=7,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=8,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -260,7 +261,7 @@ function authorize(k,book,record,entry;prefix=nothing)
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===7 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===8 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&
@@ -365,6 +366,7 @@ function feedback!(k,book,record,entry,result,groups,paid;meter=nothing)
             push!(distinctions,settle_distinction!(k,book,snap,trial,actual,group))
         end
     end
+    wake=retain && order.mode!="no_failure" ? settle_read!(k,book,snap,plan.wake) : nothing
     binding=retain && order.mode!="no_failure" ? binding_step!(k,book,snap;budget=binding_budget) : nothing
     if retain
         T.mark_cognitive_write!(:generated_routes)
@@ -374,7 +376,7 @@ function feedback!(k,book,record,entry,result,groups,paid;meter=nothing)
         end
         book.stats[HEAD]=(;event,at)
     end
-    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,binding,distinctions,
+    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,binding,distinctions,wake,
         original=count(actual .!= inputs.signed),checked)
 end
 

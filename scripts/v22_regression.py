@@ -297,6 +297,7 @@ class Checks:
             ("v22_step_review",), ("v22_unified_search",), ("v22_joint_factors",), ("v22_relation_editors",),
             ("v22_binding_semantics",), ("v22_binding_contracts",),
             ("v22_factor_implementations",), ("v22_factor_uses",),
+            ("v22_binding_wake", out/"binding-wake.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_phase_availability",),
@@ -403,6 +404,7 @@ class Checks:
                    "--mixed", out/"commitment.json.mixed")
         self.bench("v22_round_audit", out)
         self.bench("v22_generated_routes", out/"generated_routes.json")
+        self.bench("v22_binding_wake", "--issued", out/"binding-wake.jsonl")
         self.bench("v22_phase_branches", out/"phase_branches.json")
         self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")

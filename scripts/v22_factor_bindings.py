@@ -114,19 +114,11 @@ def verify_binding(review, paid, at, enabled, out, order=None):
     samples = [(w, t) for w in (a, b) for t in w["training"]]
     operands = [w["replacement"] for w in (a, b)]
     operands.extend([[dict(symbol="input//1/0", port=i, args=[])] for i in ports])
-    def observation(w, t):
-        # Later refinements append columns on the teacher. Restore exactly
-        # the prefix of columns on which this application was taught.
-        original = review.witnesses[w["parent"]][t]
-        x = original["x"]
-        count = width-(2*len(x["images"])-3)
-        extra = x.get("extra", [])
-        require(0 <= count <= len(extra), "missing historical binding ports")
-        return dict(original, x=dict(x, extra=extra[:count]))
+    from scripts.v22_binding_obligations import observation
 
     tables, raw, observed = [], [], []
     for w, t in samples:
-        obs = observation(w, t)
+        obs = observation(review, w["parent"], t, width, job)
         inputs = [evaluate(obs["x"], index, g)[0] for g in operands]
         tables.append((inputs, obs["truth"]))
         observed.append(mask_inputs(obs["x"], index))
@@ -147,11 +139,14 @@ def verify_binding(review, paid, at, enabled, out, order=None):
             checked += 1
             extension = semantics.fibre_check([(columns+[v[i-1]], target)
                                                for (columns, target), v in zip(tables, observed, strict=True)])
-            if extension["checked"] > before["checked"]:
+            if extension["checked"] > before["checked"] and (review.version < 8 or any(
+                    c not in extension["conflicts"] for c in before["conflicts"])):
                 after, role = extension, i
                 review.binding_ports[job] = ports+[i]
                 review.bindings.append(entry)
                 break
+        if role is None and review.version >= 8:
+            review.waiting_reads.append(dict(job=entry, key=key, blocked=None))
         return check("reading", core=core, proof=dict(key=key, ports=ports, before=before,
                                                       after=after, checked=checked, role=role))
     proof = paid["proof"]
@@ -177,7 +172,7 @@ def verify_binding(review, paid, at, enabled, out, order=None):
     require(proof["state"] == "complete" and proof["continuation"] is None and proof["programs"],
             "unproved binding failure")
     graphs, owners = [], []
-    held = [observation(w, w["settled"]) for w in (a, b)]
+    held = [observation(review, w["parent"], w["settled"], width, job) for w in (a, b)]
     for program in proof["programs"]:
         graph = substitute(program, operands)
         require(all(evaluate_mask(v, graph) == truth for v, (_, truth) in zip(observed, tables, strict=True)),
