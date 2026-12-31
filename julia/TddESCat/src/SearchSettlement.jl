@@ -152,6 +152,7 @@ function direct_search_guard(e,trial)
     # No candidate is allowed to consume this result as an input.
     baseline=GeneratedReads.refine(e.blocks,e.actual)
     if !isnothing(trial) && trial.status==:verified
+        PurePrograms.refinement(e.blocks,e.actual,trial.groups)
         check_partition(trial.groups,baseline)
     end
     baseline

@@ -134,6 +134,7 @@ function execute_relation(graph,view,output;adapters=relation_adapters(view.head
 end
 
 include("BindingSemantics.jl")
+include("PurePrograms.jl")
 
 # next_derivation! is shared with the typed relation builder. Its products
 # are cursors into buckets, not materialized lists of candidate programs.
@@ -439,6 +440,9 @@ function materialize_editor(rule,view,graph;at,parent,roots,invalid=())
     term_shape(first(edit.children))==term_shape(input) || error("Changed editor parent")
     result=relation_program(last(edit.children),body.headers)
     value=execute_relation(result,view,body.output;adapters=interface.adapters)
+    proof=PurePrograms.relation(result,view,body.output;adapters=interface.adapters)
+    proof.status=="verified" && PurePrograms.run(proof.body,view.inputs,view.domain)==value ||
+        error("Relation translation failed before use")
     (;status=:generated,graph=result,value)
 end
 
