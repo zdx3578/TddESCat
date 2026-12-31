@@ -39,21 +39,29 @@ struct JointUse
     choices::Vector{Union{Nothing,Set{Int}}}
     limit::Int
     resume::Union{Nothing,String}
+    purpose::String
+    query::Union{Nothing,Vector{Int}}
 end
-JointUse(origin,bindings,columns,choices;limit=4096,resume=nothing)=
-    JointUse(:observed_use,origin,bindings,columns,choices,limit,resume)
+JointUse(origin,bindings,columns,choices;limit=4096,resume=nothing,
+         purpose="refinement",query=nothing)=
+    JointUse(isnothing(query) ? :observed_use : :before_use,origin,bindings,columns,choices,
+        limit,resume,purpose,query)
 
 function resume_search(e::JointUse,answer;limit=4096)
     answer.status==:pending || throw(ArgumentError("No live continuation"))
-    JointUse(e.origin,e.bindings,e.columns,e.choices;limit,resume=answer.proof.cursor.seal)
+    JointUse(e.origin,e.bindings,e.columns,e.choices;limit,resume=answer.continuation,purpose=e.purpose,query=e.query)
 end
 
 function search_step!(k,s,e::JointUse)
-    e.kind==:observed_use && s.phase==:after && s.prefix==e.origin || throw(ArgumentError("Unobserved joint use"))
+    prospective=!isnothing(e.query)
+    s.prefix==e.origin && !isempty(e.purpose) && (prospective ?
+        e.kind==:before_use && s.phase==:before && length(e.query)==length(e.columns) :
+        e.kind==:observed_use && s.phase==:after) || throw(ArgumentError("Unbound joint use"))
+    prospective && !issubset(e.bindings,s.permissions) && throw(ArgumentError("Unlicensed joint sources"))
     bank=k.constructions
-    slot=semantic_hash(("joint",s.anchor,e.origin))
+    slot=semantic_hash(("joint",s.anchor,e.origin,String(s.phase),s.generation,e.purpose))
     rows=[isnothing(row) ? nothing : sort!(collect(row)) for row in e.choices]
-    material=(;e.bindings,e.columns,rows,s.prefix,s.anchor,s.generation,s.build,s.catalog)
+    material=(;e.purpose,e.query,s.menu,s.permissions,s.protection,e.bindings,e.columns,rows,s.prefix,s.anchor,s.generation,s.build,s.catalog)
     old=get(bank.search_events,slot,nothing)
     if !isnothing(old)
         old.material==material || throw(ArgumentError("Changed joint occurrence"))
@@ -65,13 +73,17 @@ function search_step!(k,s,e::JointUse)
     end
     prior=get(bank.search_frontiers,slot,nothing)
     isnothing(prior) ? isnothing(e.resume) || throw(ArgumentError("Spent joint cursor")) :
-        prior.seal==e.resume || throw(ArgumentError("Foreign joint cursor"))
+        semantic_hash((slot,prior.seal))==e.resume || throw(ArgumentError("Foreign joint cursor"))
     isdisjoint(k.dependencies.invalid,(e.origin,s.anchor,e.bindings...)) ||
         return (;status=:withdrawn,reason=:evidence)
-    proof=witnessed_joint_refinements(e.columns,e.choices;bindings=e.bindings,limit=e.limit,resume=prior)
+    proof=joint_proof(k,e,prior,rows)
     status=proof.status=="limited" ? :pending : proof.status=="complete" ? :ready :
         proof.status in ("inseparable","inconsistent_row") ? :exhausted : :waiting
-    result=(;status,proof)
+    continuation=isnothing(proof.cursor) ? nothing : semantic_hash((slot,proof.cursor.seal))
+    result=(;status,proof,continuation)
+    if prospective && status!=:pending
+        result=merge(result,(;factor=query_factor(e,proof)))
+    end
     bank.search_events[slot]=(;material=deepcopy(material),result=deepcopy(result))
     if status==:pending
         bank.search_frontiers[slot]=deepcopy(proof.cursor)
@@ -81,6 +93,8 @@ function search_step!(k,s,e::JointUse)
     result
 end
 include("SearchPartitions.jl")
+include("JointFactors.jl")
+include("RelationEditors.jl")
 include("SearchEvidence.jl")
 include("SearchMethods.jl")
 include("SearchDomain.jl")

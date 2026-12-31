@@ -50,17 +50,9 @@ function joint_method_repairs(cases)
     return witnesses
 end
 
-# Keep the event/point join fixed; only the projection of its typed inputs
-# can change. Derive just the next violated equality, not all pairs of rows.
+# Only equality of the original typed observations matters here. The
+# resulting program still binds and executes on the original values.
 joint_method_key(inputs,fields)=Tuple(getproperty(inputs,k) for k in fields)
-function joint_method_conflict(cases,fields)
-    seen=Dict{Tuple,Int}()
-    for (i,r) in pairs(cases)
-        j=get!(seen,joint_method_key(r.inputs,fields),i)
-        cases[j].answer==r.answer || return (j,i)
-    end
-    return nothing
-end
 
 function synthesize_joint_method(cases,failures=NamedTuple[])
     isempty(cases) && return (;status=:no_data)
@@ -71,28 +63,27 @@ function synthesize_joint_method(cases,failures=NamedTuple[])
     # counterexample also becomes a mandatory constraint. New selection and
     # holdout receipts will be needed even when the new key reconstructs it.
     costs=[1+count(f->k in f.fields,failures) for k in columns]
-    cuts=BitSet[]
+    inputs=[NativeActionCategory.labels([getproperty(r.inputs,k) for r in cases]) for k in columns]
+    choices=[Set([Int(r.answer)]) for r in cases]
+    proof=witnessed_joint_refinements(inputs,choices;bindings=String[r.event for r in cases])
     conflicts=NamedTuple[]
-    work=DiscoveryWork(4096)
-    local fields, deletion
-    while true
-        selected=minimum_read_cover(cuts,costs,work)
-        isnothing(selected) && return (;status=:work_limit,conflicts)
-        fields=columns[selected]
-        pair=joint_method_conflict(cases,fields)
-        if isnothing(pair)
-            deletion=map(selected) do k
-                i=findfirst(cut->k in cut && length(intersect(cut,selected))==1,cuts)
-                isnothing(i) && error("Joint method lacks a deletion witness")
-                (;field=columns[k],conflicts[i].left,conflicts[i].right)
-            end
-            break
-        end
-        a,b=cases[pair[1]],cases[pair[2]]
-        cut=BitSet(i for (i,k) in pairs(columns) if getproperty(a.inputs,k)!=getproperty(b.inputs,k))
-        push!(conflicts,(left=a.event,right=b.event,columns=columns[collect(cut)]))
-        isempty(cut) && return (;status=:unseparated,conflicts)
-        push!(cuts,cut)
+    function conflict(core)
+        a,b=cases[core[1]],cases[core[2]]
+        cut=filter(k->getproperty(a.inputs,k)!=getproperty(b.inputs,k),columns)
+        a.answer!=b.answer || error("Unverified method distinction")
+        (;left=a.event,right=b.event,columns=cut)
+    end
+    isnothing(proof.first) || push!(conflicts,conflict(proof.first.core))
+    proof.status=="inseparable" && return (;status=:unseparated,conflicts)
+    proof.status=="limited" && return (;status=:work_limit,conflicts)
+    proof.status=="complete" || error("Incomplete method input")
+    selected=argmin(key->(sum(costs[key]),length(key),Tuple(key)),proof.minimal)
+    fields=columns[selected]
+    removal=only(x for x in proof.deletions if x.key==selected)
+    deletion=map(removal.remove) do d
+        w=conflict(d.core)
+        push!(conflicts,w)
+        (;field=columns[d.column],w.left,w.right)
     end
     # Each positive training key denotes a conjunction of equality atoms.
     # Work on a single Boolean tuple per branch. The source rows provide
@@ -122,7 +113,7 @@ function synthesize_joint_method(cases,failures=NamedTuple[])
     generator=(;columns,costs,failures)
     material=(;version=1,generator,fields,deletion,bindings,query,repairs,sources,reads)
     definition=response_digest(material)
-    return (;status=:generated,material,definition,work=work.used+branch.work,conflicts,table)
+    return (;status=:generated,material,definition,work=proof.checked+branch.work,conflicts,table)
 end
 
 function joint_method_prediction(program,inputs)
