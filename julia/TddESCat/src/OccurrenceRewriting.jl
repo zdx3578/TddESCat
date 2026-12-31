@@ -1,23 +1,30 @@
 # The supported adhesive fragment consists of injective graphs and
 # injective matches. No other identification is silently accepted.
-function vertex_image(a,b,left,right;worker=N.CHANNEL[])
-    function piece(g,ids)
-        ports=[(;ref=string(i)) for i in ids]
-        incidence=[(ports[u].ref,ports[v].ref) for (u,v) in zip(g.src,g.dst)]
-        (;ports,incidence)
+# Monic spans name shared parts by the original interface ordinal. Private
+# names are scoped to one side even when their two endpoints coincide.
+function native_span(worker,i,j)
+    event="interface"
+    function piece(leg,side)
+        g=leg.codomain
+        ids=[string(side,v) for v in 1:g.n]
+        for (k,v) in pairs(leg.vertices)
+            ids[v]=string("shared",k)
+        end
+        refs=Dict(e=>string(k) for (k,e) in pairs(leg.edges))
+        ports=[(;ref) for ref in ids]
+        incidence=[(ids[u],ids[v]) for (u,v) in zip(g.src,g.dst)]
+        occurrences=[haskey(refs,e) ? (;origin=event,ref=refs[e],role="edge",phase="span") : nothing
+                     for e in eachindex(g.src)]
+        (;ref=side,event,ports,incidence,occurrences)
     end
-    if isnothing(worker)
-        isnothing(LIVE_AUTHORITY[]) || error("Missing native pushout")
-    elseif a.n>0 && b.n>0
-        types=Dict(string(i)=>("vertex","") for i in union(left,right))
-        components=[piece(a,left),piece(b,right)]
-        native=native_role_vertices(worker,components,types)
-        # Normalize the arbitrary CAP numbering only after verifying all
-        # direction, occurrence and cocone equations inside the bridge.
-        check(keys(native)==keys(types) && allunique(values(native)),"Lost vertex witness")
-    end
-    nothing
+    parts=[piece(i,"left"),piece(j,"right")]
+    types=Dict(p.ref=>("vertex","") for part in parts for p in part.ports)
+    native=native_role_pushout(worker,role_diagram(parts,types))
+    vs=[[native.vertices[p.ref] for p in part.ports] for part in parts]
+    result=graph(length(native.vertices),native.span.edges)
+    result,vs...,native.span.legs...
 end
+
 function merge_legs(n,m,f,g)
     check(allunique(f) && allunique(g) && length(f)==length(g),"Noninjective span")
     output=zeros(Int,m)
@@ -36,17 +43,23 @@ function pushout(i,j)
     a,b=i.codomain,j.codomain
     graph_map(i.domain,a,i.vertices,i.edges;monic=true)
     graph_map(j.domain,b,j.vertices,j.edges;monic=true)
-    v=merge_legs(a.n,b.n,i.vertices,j.vertices)
-    e=merge_legs(length(a.src),length(b.src),i.edges,j.edges)
-    vertex_image(a,b,v.left,v.right)
-    edges=Vector{PairID}(undef,e.total)
-    for (g,vs,es) in ((a,v.left,e.left),(b,v.right,e.right)), k in eachindex(g.src)
-        edges[es[k]]=(vs[g.src[k]],vs[g.dst[k]])
+    worker=N.CHANNEL[]
+    if isnothing(worker)
+        isnothing(LIVE_AUTHORITY[]) || error("Missing native pushout")
+        v=merge_legs(a.n,b.n,i.vertices,j.vertices)
+        e=merge_legs(length(a.src),length(b.src),i.edges,j.edges)
+        edges=Vector{PairID}(undef,e.total)
+        for (g,vs,es) in ((a,v.left,e.left),(b,v.right,e.right)), k in eachindex(g.src)
+            edges[es[k]]=(vs[g.src[k]],vs[g.dst[k]])
+        end
+        result=graph(v.total,edges)
+        vl,vr,el,er=v.left,v.right,e.left,e.right
+    else
+        result,vl,vr,el,er=native_span(worker,i,j)
     end
-    result=graph(v.total,edges)
-    left=graph_map(a,result,v.left,e.left;monic=true)
-    right=graph_map(b,result,v.right,e.right;monic=true)
-    check(v.left[i.vertices]==v.right[j.vertices] && e.left[i.edges]==e.right[j.edges],"Broken pushout square")
+    left=graph_map(a,result,vl,el;monic=true)
+    right=graph_map(b,result,vr,er;monic=true)
+    check(vl[i.vertices]==vr[j.vertices] && el[i.edges]==er[j.edges],"Broken pushout square")
     (;graph=result,left,right)
 end
 function coproduct(a,b)

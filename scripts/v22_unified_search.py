@@ -9,7 +9,7 @@ import json
 
 from scripts import v22_search_domain, v22_search_methods
 from scripts.v22_operational import action, require, digest
-from scripts.v22_search_proofs import PublicBlocks, canonical, check_proof, collision, minima
+from scripts.v22_search_proofs import PublicBlocks, canonical, check_proof, collision, minima as minima
 
 NAME = "unified_search"
 MODES = ("full", "shadow", "no_failure", "no_opportunity", "no_discovery", "no_retention")
@@ -95,11 +95,12 @@ def verify_launch(public, seal):
 
 @lru_cache(maxsize=4)
 def inventory():
+    from scripts.v21_action_category import ACTION_PROTOCOL
     from scripts.v21_capture_identity import ROOT, action_category_identity
     from tddesc_tools.toolchain import runtime_config
     from tests.bench.v22_partition_audit import kernel
     identity = action_category_identity()
-    require(identity["protocol"] == 24 and identity["operations"][76] == "search_inventory",
+    require(identity["protocol"] == ACTION_PROTOCOL and identity["operations"][76] == "search_inventory",
             "missing finite set inventory")
     with kernel(runtime_config(ROOT).with_name("action-category.toml")) as (query, _):
         wire = query(77, 1, "search_inventory", [])

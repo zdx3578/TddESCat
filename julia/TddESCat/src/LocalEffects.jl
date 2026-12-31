@@ -666,8 +666,15 @@ function each_effect_interface(visit,output)
         push!(edges,(ids[1],ids[2]))
         footprint=hasproperty(effect,:changed) ? effect.changed : ()
         operation=(String(effect.family),Tuple(effect.values),footprint)
+        # These four references come from one issued public event, regardless
+        # of how many effect contracts read it. The other edges are private
+        # witnesses, including parallel before/after pairs.
+        occurrences=Union{Nothing,RoleOccurrence}[(;origin=event,ref=role,role,phase)
+            for (role,phase) in (("command","event"),("source","before"),
+                ("result","after"),("prefix","before"))]
+        append!(occurrences,fill(nothing,length(edges)-4))
         visit(index,(;ref=string(event,"-effect-",index),event,before=ids[1],after=ids[2],
-            ports,incidence=edges,distinct,operation),data)
+            ports,incidence=edges,occurrences,distinct,operation),data)
     end
 end
 
@@ -918,6 +925,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 "omitted_queries"=>[local_effect_key(e) for e in raw.effects if e ∉ output.effects],
                 "catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
                 "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,
+                "role_pushout"=>joined.span,
                 "effect_schemas"=>unique(compiled_schema),
                 "schema_definitions"=>[Dict("ref"=>s.ref,"pattern"=>render_term(s.pattern),"sorts"=>s.sorts,
                     "substitutions"=>s.substitutions,"source_programs"=>s.inputs,"events"=>s.sources)

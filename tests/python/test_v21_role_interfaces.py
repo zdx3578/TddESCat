@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v21_open_programs import RoleProgramAudit
-from scripts.v21_role_interfaces import resolution, role_questions
+from scripts.v21_role_interfaces import check_role_pushout, resolution, role_questions
 from scripts.v21_unclaimed import ObservationAudit, answer, omissions
 
 
@@ -17,6 +17,23 @@ class RoleResolutionTests(unittest.TestCase):
                       ports=[dict(ref=k, phase=p, sort=s) for k, p, s in (
                           ("e", "event", "Event"), ("x", "before", "RoleBefore"), ("y", "after", "RoleAfter"))],
                       incidence=[["e", "x"], ["x", "y"]], rows=[dict(x=1, y=True), dict(x=1, y=1)])
+
+    def test_shared_occurrences_preserve_private_parallel_roles(self):
+        span = dict(version=2, edges=[[1, 2], [1, 3], [1, 4], [5, 3], [3, 4], [3, 4]],
+                    legs=[[1, 2, 3, 4, 5], [1, 2, 3, 4, 6]])
+        vertices = dict(e=1, a=2, b=3, c=4, p=5)
+        parts = [dict(incidence=[("e", "a"), ("e", "b"), ("e", "c"), ("p", "b"), ("b", "c")])
+                 for _ in range(2)]
+        check_role_pushout(parts, vertices, span)
+        for invalid in (None, dict(span, version=1), dict(span, legs=span["legs"][:1]),
+                        dict(span, legs=span["legs"][:1]*2), dict(span, edges=span["edges"][:-1]),
+                        dict(span, edges=span["edges"][:-1]+[[4, 3]]),
+                        dict(span, legs=[[True, 2, 3, 4, 5], span["legs"][1]])):
+            with self.assertRaises(ValueError):
+                check_role_pushout(parts, vertices, invalid)
+        parts[1]["incidence"][2] = ("c", "e")
+        with self.assertRaises(ValueError):
+            check_role_pushout(parts, vertices, span)
 
     def test_joined_not_marginal(self):
         d = resolution([self.c])

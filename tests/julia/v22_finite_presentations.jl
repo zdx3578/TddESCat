@@ -110,6 +110,18 @@ function gluing()
     h=F.graph(2,[(2,1)])
     i=F.graph_map(k,g,[2],Int[])
     j=F.graph_map(k,h,[1],Int[])
+    # A non-discrete common subgraph shares one edge occurrence, keeping
+    # the two other parallel copies distinct under the induced map.
+    one=F.graph(2,[(1,2)])
+    cut=F.graph_map(one,g,[1,2],[2])
+    link=F.graph_map(one,g,[1,2],[1])
+    common=F.pushout(cut,link)
+    @test common.left.edges==[1,2] && common.right.edges==[2,3]
+    @test common.graph==F.graph(2,fill((1,2),3))
+    @test F.descend(common,common.left,common.right).edges==[1,2,3]
+    @test_throws ArgumentError F.descend(common,common.left,F.graph_map(g,common.graph,[1,2],[1,2]))
+    empty=F.graph(0,Tuple{Int,Int}[])
+    @test F.coproduct(empty,empty).graph==empty && F.coproduct(g,empty).graph==g
     sum=F.coproduct(g,h)
     @test sum.graph.n==4 && length(sum.graph.src)==3
     glued=F.pushout(i,j)
