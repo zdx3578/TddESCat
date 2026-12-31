@@ -13648,7 +13648,7 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
     process_audit = ProcessAudit()
     from scripts.v22_operational import OperationalAudit
     operational_audit = OperationalAudit()
-    action_effect_tasks = EffectAudit()
+    action_effect_tasks = EffectAudit(public)
     response_operator = OperatorAudit()
     receipt_dimensions = ReceiptAudit()
     context_registry = {}

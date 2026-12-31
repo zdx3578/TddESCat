@@ -9,7 +9,7 @@ from scripts.v21_effect_tasks import EffectAudit, require
 
 
 def recheck(public, report=None, *, audit=None):
-    audit = audit or EffectAudit()
+    audit = audit or EffectAudit(public)
     game = json.loads((public / "arc-source.json").read_bytes())["game_id"]
     previous = None
     if report is not None:

@@ -208,3 +208,64 @@ class TerminalEffect(TestCase):
                 self.issue["programs"] = [law]
                 count += 1
         self.assertEqual(count, 494)
+
+    def test_phase_audit_uses_the_producer_protocol_for_strict_extensions(self):
+        from hashlib import sha256
+        from scripts.v21_effect_tasks import EffectAudit, phase
+
+        # Two complete empty examples of different durations force a final-only
+        # empty observational obligation. Keep the supplier separate from it.
+        image = self.frame.tolist()
+        roots = [dict(event_id="e2", before_id="e1"), dict(event_id="e4", before_id="e3")]
+        history = [(tuple(self.command), ref, image, [image]*n) for n, ref in enumerate(roots, 1)]
+        scope = dict(self.task["scope"], cutoff=4, source="blob4", purpose="public_phase", version=1,
+                     frame=sha256(self.frame.tobytes(order="F")).hexdigest())
+        lesson = dict(paths=[], proposed=0, phase=phase(None), read_count=0, rules=[])
+        trace = dict(reason="observational", sources=roots, gap="start", tasks=[lesson], reads=[0])
+        self.task = sealed(dict(scope=scope, end_count=None, relations=[self.empty], trace=trace))
+        self.forecast.update(edits=[[0, 2, 0, 2, 3]])
+        self.row.update(final=[2, 3], reference=[2, 2], latest=[2, 3], cold=3, domain_last=2)
+        claim = dict(targets=[2, 3], protected=[3], omitted=[], foreign=[], contested=[])
+        program = dict(self.issue["programs"][0], context=dict(state="consistent", misses=[], missing=[]), domain=digest(claim),
+                       contrast=dict(state="extension", reference=[3], foreign=[], unseen=[2], inputs=[2], known=[]))
+        self.issue.update(version=11, programs=[program], obstacles=[dict(slot=1, obligation=claim)],
+                          consumer=forecast_edits("e4", self.command, True, [self.row]))
+        source = "38564f01633a0ece0660d67438381aa1047e6dc773fbb91ab6d0b44f6aa5fa1d"
+        self.order.update(build=source, frontier=dict(eligible=[1]))
+        self.paid["placements"][0]["actual"] = [3, 3]
+        task = self.complete()
+        self.assertEqual(task["completion"]["version"], 3)
+        decision = dict(action_effect_task=task, search_experiment=self.order, adjacent_effect=dict(forecast=self.forecast))
+        prior = dict(frame=[image], game_id="sample", guid="scope", available_actions=[1],
+                     levels_completed=0, state="NOT_FINISHED")
+        previous = dict(event_id="e4", sequence=4, response_blob="blob4"), prior
+        result = dict(prior, frame=[[[1, 3, 3], [1, 1, 1]]])
+        event = dict(event_id="e5", before_ref="e4", action=dict(id=1))
+        verdict, _ = use.grade_use(decision, self.order, self.paid, prior, result, event)
+        check = dict(action_effect_task=verdict, search_experiment=self.paid)
+        session = dict(action_effect_task_version=1, frozen=False, search_experiment_version=1)
+        pin = dict(implementation_commit="2f7cb1f9ac789dfc7ce7a5b6ee2e91e551a686c7", solver_source_sha256=source,
+                   implementation_status="verified", learning_build=dict(source_sha256=source))
+
+        def verify(record=decision):
+            audit = EffectAudit(Path("sealed-public"))
+            audit.history = history.copy()
+            audit.effect_grants = self.grants.copy()
+            audit.verify(session, record, check, event, previous, result)
+            return audit.counts
+
+        with patch("scripts.v22_phase_contract.supervision", return_value=pin):
+            counts = verify()
+            self.assertEqual((counts["terminal_added"], counts["terminal_vs_final"]), (1, 1))
+            self.assertEqual((counts["terminal_protected"], counts["terminal_whole_net"]), (1, 1))
+            with self.assertRaises(ValueError):
+                verify(dict(decision, search_experiment=dict(self.order, build="2"*64)))
+            with self.assertRaisesRegex(ValueError, "terminal effect resolution"):
+                verify(dict(decision, action_effect_task=self.task))
+            for commit, protocol in (("100fcbe19aa1c037d4a1a117db5fadd809304d1f", 0),
+                                     ("9ce35b3522acd0cb43594b662e5ca8578ac68016", 1),
+                                     ("8caf84953f77ae269e20ad5a8458a0315de99ca4", 2)):
+                self.assertEqual(use.supplied(commit), protocol)
+                pin["implementation_commit"] = commit
+                with self.assertRaises(ValueError):
+                    verify()
