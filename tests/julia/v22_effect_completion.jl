@@ -62,6 +62,27 @@ end
     mixed=request(record=merge(row,(;final=[2,3])))
     @test_throws ErrorException supplement(issue=mixed)
     @test supplement(issue=mixed,screen=merge(forecast,(;edits=[(0,2,0,2,3)])))==base
+    screen=merge(forecast,(;edits=[(0,2,0,2,3)]))
+    contrast=(;state="extension",reference=[3],foreign=Int[])
+    source=merge(law,(;contrast,context=(;state="consistent",misses=Int[])))
+    function certified(record,program=source)
+        issue=request(;record,source=program)
+        merge(issue,(;placements=merge(issue.placements,(;version=10))))
+    end
+    for (sites,final) in (([2,3],[2,3]),([2],[2]))
+        record=merge(row,(;sites,final,reference=fill(2,length(sites)),latest=final,cold=3,domain_last=2))
+        issue=certified(record)
+        extended=supplement(;issue,screen)
+        @test only(extended.relations).writes==[(1,0,2,3)]
+        @test only(extended.completion.partitions).protected==[3]
+        @test supplement(;issue,screen,invalid=Set(["old"]))==base
+        @test supplement(;issue=certified(record,merge(source,(;contrast=merge(contrast,(;reference=[2]))))),screen)==base
+        r=(;binding="new",actual=fill(3,length(sites)),status="supported",equal=true,separation="separate")
+        payment=T.effect_completion_receipt(extended,issue,(;placements=[r],boundary="continuous"),Set{String}())
+        @test payment.delta.unchanged==payment.delta.final==1
+        empty!(only(extended.completion.partitions).protected)
+        @test_throws ErrorException T.check_effect_completion(extended,base,input,issue,screen,book,Set{String}())
+    end
     @test supplement(issue=merge(uses,(;mode="shadow")))==base
     for id in ("old","earlier","e3","g","current","new")
         @test supplement(invalid=Set([id]))==base

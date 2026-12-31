@@ -145,3 +145,39 @@ class TerminalEffect(TestCase):
         self.assertEqual([r["proof"] for r in split["relations"][0]["proofs"]], [["new"], ["b"]])
         wrong = dict(self.issue, rows=two[:1], consumer=forecast_edits("e4", self.command, True, two[:1]))
         self.assertEqual(self.complete(order=dict(order, placements=wrong)), self.task)
+
+
+    def test_all_strict_signed_subsets(self):
+        count = 0
+        for n in range(2, 9):
+            self.frame = np.full((1, n+1), 2, dtype=np.uint8)
+            self.task = sealed(dict(scope=dict(self.task["scope"], extent=[1, n+1]), end_count=None,
+                                    relations=[self.empty], trace=self.task["trace"]))
+            targets = list(range(1, n+1))
+            for bits in range(1, 2**n-1):
+                protected = [k for k in targets if bits & (1 << (k-1))]
+                added = sorted(set(targets)-set(protected))
+                self.forecast["edits"] = [[0, k-1, 0, 2, 3] for k in protected]
+                law = dict(self.issue["programs"][0], targets=targets, context=dict(state="consistent", misses=[]),
+                           contrast=dict(state="extension", reference=protected, foreign=[]))
+                self.issue.update(version=10, programs=[law])
+                for sites in (targets, added):
+                    self.row.update(sites=sites, final=[3 if k in protected else 2 for k in sites],
+                                    latest=[2]*len(sites), reference=[2]*len(sites), cold=3, domain_last=2)
+                    self.issue["consumer"] = forecast_edits("e4", self.command, True, [self.row])
+                    task = self.complete()
+                    self.assertEqual(task["relations"][0]["writes"], [[k-1, 0, 2, 3] for k in added])
+                    self.assertEqual(task["completion"]["partitions"][0]["protected"], protected)
+                    self.paid["placements"][0]["actual"] = [3]*len(sites)
+                    self.assertEqual(use.payment(task, self.order, self.paid)["delta"]["unchanged"], len(added))
+                    self.assertEqual(use.complete(self.task, self.order, self.forecast, self.frame, self.grants,
+                                                  extensions=False), self.task)
+                    self.assertEqual(self.complete(grant={}), self.task)
+                for key, value in (("reference", []), ("foreign", added), ("state", "challenge")):
+                    self.issue["programs"] = [dict(law, contrast=dict(law["contrast"], **{key: value}))]
+                    self.assertEqual(self.complete(), self.task)
+                self.issue["programs"] = [dict(law, targets=targets+[n+1])]
+                self.assertEqual(self.complete(), self.task)
+                self.issue["programs"] = [law]
+                count += 1
+        self.assertEqual(count, 494)

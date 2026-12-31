@@ -26,6 +26,8 @@ def supplied(commit):
     evidence.append(b"using ..TddESCat: bind_effect_completion!" in files.get(src+"OnlineDriver.jl", b""))
     evidence.extend(tag in files.get(path, b"") for tag in (b"judge_completed_effect(", b"authorize_effect_completion("))
     require(all(evidence) or not any(evidence), "partial terminal effect consumer")
+    if all(evidence) and b"push!(partitions," in files[src+"EffectCompletion.jl"]:
+        return 2
     return all(evidence)
 
 
@@ -60,7 +62,7 @@ def remember(grants, order, receipt):
             grants[p["binding"]] = dict(seal=order["seal"], event=receipt["event"], group=r["group"])
 
 
-def complete(task, order, forecast, frame, grants):
+def complete(task, order, forecast, frame, grants, *, extensions=True):
     if (task["end_count"] is not None or len(task["relations"]) != 1
             or task["trace"]["reason"] != "observational"):
         return task
@@ -99,13 +101,32 @@ def complete(task, order, forecast, frame, grants):
             y, x = divmod(k-1, frame.shape[1])
             require(p["prior"] == int(frame[y, x]) != p["value"] and ref == final.get((x, y), p["prior"]),
                     "wrong original signed terminal answer")
-            if ref == p["value"]:
-                return task
             touched[p["slot"]].append(k)
-            items.append((x, y, p["prior"], p["value"], p["binding"]))
-    if (not 0 < len(items) < frame.size or len({r[:2] for r in items}) != len(items)
-            or any(sorted(v) != issue["programs"][i-1]["targets"] for i, v in touched.items())):
+            if ref != p["value"]:
+                items.append((x, y, p["prior"], p["value"], p["binding"]))
+    if not 0 < len(items) < frame.size:
         return task
+    partitions, claimed = [], set()
+    for slot, sites in sorted(touched.items()):
+        law = issue["programs"][slot-1]
+        targets, prior, value = law["targets"], law["prior"], law["value"]
+        if targets != sorted(set(targets)) or claimed.intersection(targets) or not set(sites) <= set(targets):
+            return task
+        claimed.update(targets)
+        image = {y*frame.shape[1]+x+1 for (x, y), v in final.items() if v == value and frame[y, x] == prior}
+        protected = sorted(image.intersection(targets))
+        added = sorted(set(targets)-image)
+        if not added or not set(added) <= set(sites):
+            return task
+        if not protected:
+            continue
+        proof = law.get("contrast", {})
+        if (not extensions or issue.get("version", 0) < 10 or proof.get("state") not in ("extension", "proved")
+                or proof["foreign"] or (proof["state"] == "extension" and proof["reference"] != protected)
+                or image != set(protected)
+                or any((x, y) in final for y, x in (divmod(k-1, frame.shape[1]) for k in added))):
+            return task
+        partitions.append(dict(slot=slot, prior=prior, value=value, targets=targets[:], protected=protected, added=added))
     writes, proofs = [], []
     for x, y, a, b, ref in sorted(items):
         writes.append([x, y, a, b])
@@ -113,6 +134,8 @@ def complete(task, order, forecast, frame, grants):
             proofs.append(dict(first=[x, y], proof=[ref]))
     link = dict(version=1, control=False, baseline=dict(seal=task["seal"], relation=relation),
                 experiment=order["seal"], consumer=consumer["seal"], grants=providers)
+    if partitions:
+        link.update(version=2, partitions=partitions)
     return sealed(dict(scope=scope, end_count=None, trace=task["trace"], completion=link,
                        relations=[dict(relation, writes=writes, proofs=proofs)]))
 
@@ -124,7 +147,7 @@ def verify_order(decision, order, frame, grants, enabled):
         return
     require(observed is not None, "missing original action effect consumer")
     original = baseline(observed)
-    expected = complete(original, order, decision["adjacent_effect"]["forecast"], frame, grants)
+    expected = complete(original, order, decision["adjacent_effect"]["forecast"], frame, grants, extensions=enabled == 2)
     require(digest(expected) == digest(observed), "missing or changed terminal effect resolution")
 
 
@@ -138,6 +161,17 @@ def payment(task, order, paid):
     for p, result in zip(issue["rows"], paid["placements"], strict=True):
         if p["use"]:
             require(result["binding"] == p["binding"], "changed terminal settlement")
+            if use["version"] == 2 and paid["boundary"] == "continuous":
+                actual = result["actual"]
+                require(len(actual) == len(p["sites"]), "missing terminal result")
+                new = [i for i, v in enumerate(p["final"]) if v != p["value"]]
+
+                def errors(v):
+                    return None if v is None else sum(actual[i] != (v[i] if isinstance(v, list) else v) for i in new)
+
+                result = dict(result, errors=dict(predicted=errors(p["value"]), original=errors(p["reference"]),
+                              unchanged=errors(p["prior"]), latest=errors(p["latest"]), cold=errors(p["cold"]),
+                              final=errors(p["final"]), domain_last=errors(p["domain_last"])))
             clients.append(result)
     require(clients, "empty terminal settlement")
     delta = None
@@ -152,7 +186,7 @@ def payment(task, order, paid):
         costs = [r["errors"] for r in clients]
         delta = {k: None if any(c[k] is None for c in costs) else sum(c[k]-c["predicted"] for c in costs)
                  for k in ("original", "unchanged", "latest", "domain_last", "final", "cold")}
-    return dict(version=1, control=False, baseline=use["baseline"]["seal"], status=status, delta=delta)
+    return dict(version=use["version"], control=False, baseline=use["baseline"]["seal"], status=status, delta=delta)
 
 
 def grade_use(decision, order, paid, prior, data, event):

@@ -92,17 +92,40 @@ function complete_effect_task(base,input,order,forecast,book,invalid)
             x,y=GeneratedReads.point(scope.extent[2],k)
             p.prior==effect_pixel(input,x,y) && p.prior!=p.value &&
                 v==get(endpoint,k,p.prior) || error("Changed original final value")
-            v!=p.value || return base
+            v==p.value && continue
             push!(rows,(x,y,p.value,p.binding))
         end
     end
-    # Reject partly occupied programs and disputed cells. Never project
-    # an endpoint onto the last *indexed* frame or claim the complement.
-    0<length(rows)<prod(scope.extent) && allunique(t->t[1:2],rows) || return base
-    all(sort!(items)==s.programs[i].targets for (i,items) in covered) || return base
+    # Reconstruct the original image even when placement filtered out
+    # occupied ports. Only the signed image can discharge a missing port.
+    0<length(rows)<prod(scope.extent) || return base
+    partitions=NamedTuple[]
+    claimed=BitSet()
+    for slot in sort!(collect(keys(covered)))
+        law=s.programs[slot]
+        (;targets,prior,value)=law
+        issorted(targets) && allunique(targets) && isdisjoint(claimed,targets) || return base
+        union!(claimed,targets)
+        supplied=covered[slot]
+        issubset(supplied,targets) || return base
+        protected=Int[k for k in targets if get(endpoint,k,prior)==value]
+        added=setdiff(targets,protected)
+        !isempty(added) && issubset(added,supplied) || return base
+        isempty(protected) && continue
+        get(s,:version,0)>=10 && hasproperty(law,:contrast) || return base
+        x=law.contrast
+        x.state in ("extension","proved") && isempty(x.foreign) || return base
+        x.state=="extension" && x.reference!=protected && return base
+        all(k->!haskey(endpoint,k),added) || return base
+        original=sort!(Int[k for (k,v) in endpoint if v==value &&
+            effect_pixel(input,GeneratedReads.point(scope.extent[2],k)...)==prior])
+        original==protected || return base
+        push!(partitions,(;slot,prior,value,targets=copy(targets),protected,added))
+    end
     r=phase_write_relation(input,effect_phase(),rows)
     completion=(;version=1,control=false,baseline=(;base.seal,relation=only(base.relations)),
         experiment=order.seal,consumer=s.consumer.seal,grants)
+    isempty(partitions) || (completion=merge(completion,(;version=2,partitions)))
     body=(;scope,base.end_count,relations=[r],base.trace,completion)
     (;body...,seal=semantic_hash(body))
 end
@@ -146,6 +169,16 @@ function effect_completion_receipt(task,order,paid,invalid)
     for (p,r) in zip(s.rows,paid.placements)
         p.use || continue
         r.binding==p.binding || error("Changed placement result")
+        if completion.version==2 && paid.boundary=="continuous"
+            # The whole image still decides support. Score only new writes.
+            idx=findall(!=(p.value),p.final)
+            length(r.actual)==length(p.sites) || error("Incomplete terminal receipt")
+            miss(v)=isnothing(v) ? nothing :
+                count(i->r.actual[i]!=(v isa AbstractVector ? v[i] : v),idx)
+            errors=(;predicted=miss(p.value),original=miss(p.reference),unchanged=miss(p.prior),
+                latest=miss(p.latest),domain_last=miss(p.domain_last),final=miss(p.final),cold=miss(p.cold))
+            r=merge(r,(;errors))
+        end
         push!(checks,r)
     end
     stale=any(g->!isdisjoint(values(g),invalid),issued) ||
@@ -168,7 +201,7 @@ function effect_completion_receipt(task,order,paid,invalid)
         methods=(:original,:unchanged,:latest,:domain_last,:final,:cold)
         delta=NamedTuple{methods}(map(gain,methods))
     end
-    (;version=1,control=false,baseline=completion.baseline.seal,status,delta)
+    (;completion.version,control=false,baseline=completion.baseline.seal,status,delta)
 end
 
 # Settle through the original phase consumer exactly once. If the source
