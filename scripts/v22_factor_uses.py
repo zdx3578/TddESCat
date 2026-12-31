@@ -22,6 +22,13 @@ def supplied(commit):
     require(all(evidence) or not any(evidence), "partial factor consumer")
     if not all(evidence):
         return 0
+    if b"version=4,control=false" in files[src+"FactorUses.jl"]:
+        programs = {src+"FactorSelection.jl": b"function settle_selection!(",
+                    "scripts/v22_factor_selection.py": b"incorrect paired selection comparison"}
+        observed = snapshot(commit, programs)
+        require(all(tag in observed.get(path, b"") for path, tag in programs.items()) and
+                b"selection=settle_selection!(" in files[src+"FactorUses.jl"], "missing selection consumer")
+        return 4
     if b"version=3,control=false" in files[src+"FactorUses.jl"]:
         return 3
     return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
@@ -404,7 +411,7 @@ def extension_for(previous, rows, witness, current, prefix):
 
 
 class Review:
-    def __init__(self, version=3):
+    def __init__(self, version=4):
         self.version = version
         self.language = {}
         self.rows = defaultdict(list)
@@ -419,6 +426,7 @@ class Review:
         self.live = {}
         self.published = {}
         self.examined = set()
+        self.comparisons = []
         self.parents = {}
         self.retired = set()
 
@@ -490,6 +498,11 @@ class Review:
                                       surface, index, old, self.tested.get(identity), evaluate)
                 require(digest(expected) == digest(p["generated"]), "unbound transferred editor")
             pairs.append((x, use))
+        if self.version >= 4 and state == "signed":
+            from scripts.v22_factor_selection import audit
+            audit(self.comparisons, order, pairs, base, signed, plan["selection"])
+        else:
+            require("selection" not in plan, "unexpected comparison")
         return plan, key, base, signed, pairs
 
     def settle(self, frozen, order, payment, paid, data, groups):
@@ -515,6 +528,16 @@ class Review:
         require(paid["group"] == group and paid["separation"] == separate and paid["retain"] is retain,
                 "changed source independence")
         actual = [v for row in data["frame"][-1] for v in row]
+        if self.version >= 4:
+            from scripts.v22_factor_selection import measure
+            measure(self.comparisons, plan["selection"], paid["selection"], pairs, base, signed, actual,
+                    retain, event, group, out)
+            if separate == "separate" and paid["selection"]:
+                c = paid["selection"]
+                out.update(factor_selection_pairs=1, factor_selection_net=c["net"],
+                           factor_selection_cells=c["positions"], factor_selection_intervention=c["intervention"],
+                           factor_selection_added=int(not c["selected"] and c["original"] > 0),
+                           factor_selection_lost=int(not c["original"] and c["selected"] > 0))
         surface = surfaces(pairs, base, signed, actual)
         gaps = obligations(pairs, signed, actual)
         require(paid["surface_scores"] == surface and paid["gaps"] == gaps and

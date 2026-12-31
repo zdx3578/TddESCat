@@ -176,6 +176,7 @@ include("FactorInputs.jl")
 include("FactorLanguage.jl")
 include("FactorEdits.jl")
 include("FactorTrial.jl")
+include("FactorSelection.jl")
 
 gap_key(order)=GAPS*T.semantic_hash((order.anchor,order.selected))
 
@@ -225,7 +226,8 @@ function questions(k,book,order,entry,action,forecast;prefix=nothing)
         push!(uses,(;purpose,r.id,r.owner,r.problem,r.binding,valid,sources,origins=T.semantic_hash(r.origins),
             input=T.semantic_hash(x),evidence=T.semantic_hash(history),effect,layers,execution,edits))
     end
-    (;state="signed",pending,uses)
+    selection=selection!(work,snap,book,order,candidates,uses,inputs.base,inputs.signed)
+    (;state="signed",pending,uses,selection)
 end
 
 function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
@@ -234,7 +236,7 @@ function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=3,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=4,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -246,7 +248,7 @@ function authorize(k,book,record,entry;prefix=nothing)
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===3 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===4 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&
@@ -343,6 +345,7 @@ function feedback!(k,book,record,entry,result,groups,paid)
         end
         push!(checked,(;use.purpose,state="measured",outcome,comparison,edits))
     end
+    selection=settle_selection!(k,book,order,plan,rows,inputs.base,inputs.signed,actual,event,group,retain)
     if retain
         T.mark_cognitive_write!(:generated_routes)
         if order.mode!="no_failure"
@@ -351,7 +354,7 @@ function feedback!(k,book,record,entry,result,groups,paid)
         end
         book.stats[HEAD]=(;event,at)
     end
-    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,
+    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,
         original=count(actual .!= inputs.signed),checked)
 end
 

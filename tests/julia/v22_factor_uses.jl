@@ -243,11 +243,70 @@ function new_reading()
     @test_throws ErrorException F.language(work,d,x,snap,prior)
 end
 
+function compare_whole()
+    k=T.OnlineKnowledge()
+    book=T.GeneratedRoutes.Memory(anchor="e1")
+    base=[1,1]
+    x=F.interface([1,2],["signed","one","two"],[base,[2,2],[3,3]])
+    rows=[(;definition=x,owner="opaque")]
+    function issue(i,button;mode="full")
+        order=scene(i,[1,2];button,mode).order
+        uses=[(;valid=true,execution=(;image=nothing),edits=NamedTuple[],binding="u$i")]
+        work=T.joint_workspace(k)
+        selection=F.selection!(work,F.snapshot(order),book,order,rows,uses,base,base)
+        (;order,plan=(;uses,selection,seal="plan$i"))
+    end
+    function opportunity(i,button,truth)
+        ticket=issue(i,button)
+        @test ticket==restore(issue(i,button))
+        observed=fill(truth,2)
+        paid=F.settle_selection!(k,book,ticket.order,ticket.plan,rows,base,base,observed,"e$(i+1)","g$(i+1)",true)
+        @test paid.state=="measured"
+        (;s=ticket.plan.selection,paid)
+    end
+    first=opportunity(1,1,2)
+    @test !first.s.changed && first.paid.original>0
+    hit=opportunity(2,1,2)
+    @test hit.s.changed && hit.paid.net==1 && hit.paid.positions==2
+    loss=opportunity(3,1,1)
+    @test loss.paid.net == -1 && !isempty(loss.paid.retired)
+    recovery=opportunity(4,1,2)
+    @test !recovery.s.changed && !isempty(recovery.paid.restored)
+    later=opportunity(5,1,2)
+    @test later.paid.replayed && later.paid.net==1
+    @test isnothing(issue(6,1;mode="no_retention").plan.selection)
+    push!(k.dependencies.invalid,"u2")
+    @test isempty(issue(6,1).plan.selection.sources)
+    empty!(k.dependencies.invalid)
+    # A global preference conflicts across two legitimate commands. No
+    # previous value or producer name is hardwired in the policy.
+    book=T.GeneratedRoutes.Memory(anchor="e1")
+    trials=[opportunity(i,isodd(i) ? 1 : 2,isodd(i) ? 2 : 3) for i in 1:10]
+    @test any(q->q.s.different && q.paid.intervention==1,trials)
+    @test all(q->q.paid.selected==0,trials[7:end])
+    @test all(q->q.s.factor.solution.need=="verify",trials[3:end])
+    @test_throws ErrorException issue(2,1)
+    ticket=issue(11,1)
+    @test_throws ErrorException F.settle_selection!(k,book,ticket.order,ticket.plan,rows,
+        base,base,[2,2],"e12","g3",true)
+    @test issue(11,1)==ticket
+    # No ordering can resolve tied incompatible images, including after
+    # a permutation of the role ids. A cheaper local error is insufficient.
+    ledger=Dict("a"=>(1,-1),"b"=>(-1,10))
+    marks=Dict("a"=>2,"b"=>3,"signed"=>1)
+    @test F.instruction(ledger,collect(keys(marks)),marks,[]).id=="signed"
+    tie=Dict("a"=>(1,0),"b"=>(1,0))
+    @test !F.instruction(tie,sort!(collect(keys(marks))),marks,[]).agreed
+    @test !F.instruction(tie,sort!(collect(keys(marks));rev=true),marks,[]).agreed
+end
+
 @testset "签发前多用途、独立修订、同题删法重放与失效" begin
+    compare_whole()
     scenario()
     predecessor()
     new_reading()
     N.with_backend(N.contract()) do
+        compare_whole()
         scenario()
         predecessor()
         new_reading()

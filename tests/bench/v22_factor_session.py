@@ -37,14 +37,14 @@ def contrast(frozen, observed, scores, counts):
                 counts["editor_matches_existing"] += p["generated"]["image"] in x["images"]
     # Same opportunity base for every role. With no offer or a conflicting
     # surface, leave the entire original commitment in force and record why.
-    for path in ("identity", "candidate/1", "cold", "reference", "history", "latest"):
+    for path in images:
         writes = {} if path in blocked else images.get(path, {})
         baseline = [writes.get(i, v) for i, v in enumerate(signed, 1)]
         cost = sum(a != b for a, b in zip(baseline, actual, strict=True))
         counts["fixed_"+path+"_available"] += int(bool(writes))
         counts["fixed_"+path+"_conflict"] += int(path in blocked)
-        counts["fixed_"+path+"_exact"] += cost == 0
-        counts["fixed_"+path+"_errors"] += cost
+        counts["fixed_"+path+"_net"] += int(cost == 0)-int(scores["signed"] == 0)
+        counts["fixed_"+path+"_cells"] += scores["signed"]-cost
     for arm in ("active", "removed", "proposed"):
         cost = scores[arm] if scores[arm] is not None else scores["signed"]
         counts[arm+"_preserved_exact"] += cost == 0
@@ -125,6 +125,11 @@ def check_one(path, folder, limit):
                 if ok:
                     scores = packet["receipt"]["surface_scores"]
                     contrast(frozen, data, scores, counts)
+                    comparison = packet["receipt"]["selection"]
+                    for arm in ("selected", "direct"):
+                        loss = comparison[arm] if comparison else scores["signed"]
+                        counts[arm+"_exact"] += loss == 0
+                        counts[arm+"_errors"] += loss
                     for arm in ("signed", "unchanged", "active", "removed", "proposed"):
                         if scores[arm] is not None:
                             counts[arm+"_scored"] += 1
@@ -163,11 +168,20 @@ def main(root, folder, limit):
         except Exception:
             print(name, file=sys.stderr)
             raise
-        total.update(games[name])
-    arms = ["signed", "unchanged"]+[f"fixed_{name}" for name in
-                                   ("identity", "candidate/1", "cold", "reference", "history", "latest")]
+    # Preserve the original on every opportunity missing a role. Include
+    # every observed port, even if it exists in only one of the games.
+    ports = sorted({key.removesuffix("_net") for r in games.values() for key in r
+                    if key.startswith("fixed_") and key.endswith("_net")})
+    for row in games.values():
+        for port in ports:
+            row[port+"_exact"] = row["signed_exact"]+row[port+"_net"]
+            row[port+"_errors"] = row["signed_errors"]-row[port+"_cells"]
+        total.update(row)
+    arms = ["signed", "unchanged", *ports]
+
     def score(net):
-        return max(arms, key=lambda arm: (net[arm+"_exact"], -net[arm+"_errors"]))
+        known = [a for a in arms if not a.startswith("fixed_") or net[a+"_available"]]
+        return max(known, key=lambda arm: (net[arm+"_exact"], -net[arm+"_errors"]))
 
     # Include the baseline selected WITHOUT looking at the held-out game.
     comparison = {}
@@ -176,8 +190,16 @@ def main(root, folder, limit):
         net.subtract(row)
         best = score(net)
         comparison[name] = dict(arm=best, frames=row["active_preserved_exact"]-row[best+"_exact"],
-                                cells=row[best+"_errors"]-row["active_preserved_errors"])
-    print(json.dumps(dict(total=total, games=games, control=False, confirmation_groups=False,
+                                cells=row[best+"_errors"]-row["active_preserved_errors"],
+                                selected_net=row["selected_exact"]-row[best+"_exact"],
+                                selected_cells=row[best+"_errors"]-row["selected_errors"])
+    def robustness(values):
+        return dict(net=sum(values), without_largest=sum(values)-max(values),
+                    wins=sum(n > 0 for n in values), losses=sum(n < 0 for n in values))
+
+    deltas = dict(fixed=robustness([v["selected_net"] for v in comparison.values()]),
+                  direct=robustness([r["selected_exact"]-r["direct_exact"] for r in games.values()]))
+    print(json.dumps(dict(total=total, games=games, control=False, confirmation_groups=False, deltas=deltas,
                           strongest_fixed=score(total), held_out=comparison), sort_keys=True))
 
 

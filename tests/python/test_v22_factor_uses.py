@@ -7,6 +7,7 @@ from unittest import TestCase
 import numpy as np
 
 from scripts import v22_factor_uses as F
+from scripts import v22_factor_selection as compare
 from scripts import v22_factor_trials as trials
 from scripts.v22_factor_edits import abstract, bind, induction, rebind
 from scripts.v22_operational import digest
@@ -17,6 +18,46 @@ def read(i):
 
 
 class FactorUses(TestCase):
+    def test_prequential_selection_keeps_conflicting_ties_and_one_receipt(self):
+        images = {"signed": [0], "a": [1], "b": [2]}
+        history = [dict(context=["x"], rewards=[["a", 1, 2], ["b", 1, 2]])]
+        for programs in (list(images), list(reversed(images))):
+            tie = compare.choose(history, ["x"], 1, programs, images, [])
+            self.assertEqual((tie["agreed"], tie["id"]), (False, "signed"))
+            self.assertEqual(compare.choose(history, ["x"], 1, programs, images, ["a"])["id"], "b")
+            self.assertEqual(compare.choose(history, ["y"], 1, programs, images, ["a"])["id"], "signed")
+        bad = [dict(context=["x"], rewards=[["a", 1, -1], ["b", -1, 100]])]
+        self.assertEqual(compare.choose(bad, ["x"], 0, list(images), images, [])["id"], "signed")
+        choice = dict(selected="unchanged", direct=dict(id="signed"), blocked=[], changed=True, different=True,
+                      active=dict(id="unchanged", options=["unchanged"]), context=["x"],
+                      programs=["signed", "unchanged"], concrete=["signed", "unchanged"])
+        original = dict(state="measured", original=0, selected=1, direct=0, best=["signed"],
+                        rewards=[["signed", 0, 0], ["unchanged", -1, -1]], retired=["unchanged"],
+                        restored=[], replayed=False, net=-1, intervention=-1, positions=-1)
+        ledger = []
+
+        def pay(payment):
+            compare.measure(ledger, choice, payment, [], [1], [0], [0], True, "e", "g", Counter())
+
+        for change in (dict(positions=1), dict(net=1), dict(retired=[]), dict(replayed=True)):
+            with self.assertRaises(ValueError):
+                pay(dict(original, **change))
+        pay(original)
+        with self.assertRaises(ValueError):
+            pay(original)
+        self.assertEqual(len(ledger), 1)
+        self.assertEqual(ledger[0]["blocked"], ["unchanged"])
+
+    def test_incompatible_writes_block_the_entire_slot(self):
+        use = dict(execution=dict(image=None), edits=[])
+
+        def row(site, value):
+            return dict(sites=[site], paths=["signed", "x"], images=[[0], [value]]), use
+
+        rows = [row(1, 1), row(2, 1), row(1, 2)]
+        self.assertNotIn("slot/x", compare.frames(rows, [0, 0], [0, 0]))
+        self.assertEqual(compare.frames(rows[:2], [0, 0], [0, 0])["slot/x"], [1, 1])
+
     def test_transferred_proposal_is_pre_issue_and_disjoint(self):
         def witness(e, at):
             return dict(old=read(1), replacement=read(2), parent=e, roots=[e], settled=at, ancestor=None)
@@ -138,12 +179,13 @@ class FactorUses(TestCase):
         cost = dict(elapsed_ns=1, allocated=0, compile_ns=0)
         order = dict(seal="s", before="e", anchor="a", reads=["a", "e"], selected=[1, -1, -1],
                      served=False, mode="full")
-        plan = dict(order="s", at=4, version=3, control=False, uses=[], state="signed", pending=None, cost=cost)
+        plan = dict(order="s", at=4, version=4, control=False, uses=[], state="signed", pending=None,
+                    selection=None, cost=cost)
         plan["seal"] = digest(plan)
         issue = dict(factor_uses=plan, step_review=dict(factors=plan["seal"]),
                      adjacent_effect=dict(forecast=dict(edits=[], expects_empty=True)))
         paid = dict(state="checked", event="p", seal=plan["seal"], separation="unknown", group=None,
-                    retain=False, checked=[], original=1, costs=dict(feedback=cost),
+                    retain=False, checked=[], original=1, costs=dict(feedback=cost), selection=None,
                     surface_scores=F.surfaces([], [1, 1], [1, 1], [2, 1]),
                     gaps=dict(domain=[1], operation=[], relation=[], selection=[]))
         review = F.Review()
