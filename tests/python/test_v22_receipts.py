@@ -15,6 +15,26 @@ def interval(seq, start, duration, stage="ready", command="a", generation="first
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_factor_version_reaches_step_check_as_presence_only(self):
+        from types import SimpleNamespace
+
+        event = dict(event_id="e1", action=dict(id=1))
+        data = dict(game_id="case", state="NOT_FINISHED", levels_completed=0, win_levels=1, full_reset=False,
+                    available_actions=[1], frame=[[[0]]], action_input=dict(id=1, data={}))
+        for version in (None, *range(9)):
+            with self.subTest(version=version):
+                ledger = Receipts()
+                reader = None if version is None else SimpleNamespace(factor_protocol=version)
+                ledger.route_review.experiments = reader
+                # Later factor replay still needs the exact signed protocol.
+                with patch("scripts.v22_receipts.v22_step_contract.verify", side_effect=StopIteration) as handoff:
+                    with self.assertRaises(StopIteration):
+                        ledger(event, {}, {}, data, data)
+                self.assertIs(handoff.call_args.kwargs["factors"], bool(version))
+                self.assertIs(handoff.call_args.kwargs["experiments"], version is not None)
+                if reader:
+                    self.assertEqual(reader.factor_protocol, version)
+
     def test_reader_commitment_covers_five_ordered_original_files(self):
         from hashlib import sha256
         from tempfile import TemporaryDirectory

@@ -82,7 +82,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_effect_completion.",
           "test_v22_read_requirements.", "test_v22_factor_uses.", "test_v22_binding_semantics.", "test_v22_motion_revisions.",
           "test_v22_member_quotients.", "test_v22_motion_equations.", "test_v22_motion_composition.",
-          "test_v22_revision_trials.RevisionTrials.",
+          "test_v22_revision_trials.RevisionTrials.", "test_v22_paid_consumers.Consumers.",
           "test_v22_recursive_wholes.", "test_v22_whole_trials.WholeTrials.", "test_v22_residual_processes.",
           "test_v22_finite_discovery.", "test_v22_finite_maps.",
           "test_v22_finite_methods.", "test_v22_reconstructed_images.",
