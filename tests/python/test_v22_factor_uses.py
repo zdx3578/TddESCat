@@ -1,0 +1,99 @@
+from copy import deepcopy
+from itertools import combinations, product
+from unittest import TestCase
+
+import numpy as np
+
+from scripts import v22_factor_uses as F
+from scripts.v22_factor_edits import abstract, bind, induction, rebind
+from scripts.v22_operational import digest
+
+
+def read(i):
+    return [dict(symbol="input//1/0", port=i, args=[])]
+
+
+class FactorUses(TestCase):
+    def test_all_joint_classes_including_three_way_failure(self):
+        subsets = [list(a) for n in range(4) for a in combinations(range(3), n)]
+        cols = [[0, 1, 0, 1], [0, 0, 1, 1]]
+        for rows in product(subsets, repeat=3):
+            allowed = []
+            for k in ((), (0,), (1,), (0, 1)):
+                groups = {tuple(cols[j][i] for j in k) for i in range(3)}
+                if all(any(all(v in rows[i] for i in range(3) if tuple(cols[j][i] for j in k) == g)
+                           for v in range(3)) for g in groups):
+                    allowed.append(set(k))
+            self.assertEqual(F.minimal(cols, rows), {frozenset(k) for k in allowed if not any(a < k for a in allowed)})
+        rows = [[1, 2], [2, 3], [1, 3], [7, 8]]
+        for query, scope, expected in ((0, "conflict", []), (1, "local", [7, 8]), (2, "unknown", [])):
+            r = F.conclusion([[0, 0, 0, 1, query]], rows, dict(status="inseparable"))
+            self.assertEqual((r["scope"], r["options"]), (scope, expected))
+            self.assertEqual(r["core"], [1, 2, 3] if query == 0 else [])
+        with self.assertRaises(ValueError):
+            F.conclusion(cols, rows[:3], dict(status="complete", minimal=[[1, 2]]))
+
+    def test_role_does_not_vote_by_multiplicity(self):
+        x = F.profile([1, 2], ["a", "b", "c"], [[1, 2], [1, 4], [1, 4]])
+        use = dict(execution=dict(value=1, image=None, order=[2, 1]), edits=[], valid=True)
+        r = F.observe(x, use, [1, 4])
+        self.assertEqual(r["allowed"], [[1, 2, 3], [2, 3], [2]])
+        self.assertEqual(r["counts"], [4, 3])
+        self.assertEqual(r["verdicts"], [True, None, True])
+        self.assertEqual(F.obligations([(x, use)], [0, 0, 0], [1, 3, 7]),
+                         dict(domain=[3], operation=[2], relation=[1], selection=[]))
+        self.assertIsNone(F.surfaces([(x, dict(use, execution=dict(image=v))) for v in x["images"]],
+                                     [1, 2], [1, 2], [1, 2])["active"])
+
+    def test_unknown_never_supplies_a_confirmation(self):
+        frame = np.uint8([[1, 1]])
+        cost = dict(elapsed_ns=1, allocated=0, compile_ns=0)
+        order = dict(seal="s", before="e", anchor="a", reads=["a", "e"], selected=[1, -1, -1],
+                     served=False, mode="full")
+        plan = dict(order="s", at=4, version=1, control=False, uses=[], state="signed", pending=None, cost=cost)
+        plan["seal"] = digest(plan)
+        issue = dict(factor_uses=plan, step_review=dict(factors=plan["seal"]),
+                     adjacent_effect=dict(forecast=dict(edits=[], expects_empty=True)))
+        paid = dict(state="checked", event="p", seal=plan["seal"], separation="unknown", group=None,
+                    retain=False, checked=[], original=1, costs=dict(feedback=cost),
+                    surface_scores=F.surfaces([], [1, 1], [1, 1], [2, 1]),
+                    gaps=dict(domain=[1], operation=[], relation=[], selection=[]))
+        review = F.Review()
+        frozen = review.prepare(order, frame, issue)
+
+        def opened(row):
+            return review.settle(frozen, order, dict(event="p", boundary="continuous"), row,
+                                 dict(frame=[[[2, 1]]]), dict(p=None, e="E"))
+
+        self.assertEqual(opened(paid)["factor_gap_domain"], 1)
+        self.assertFalse(review.missing)
+        for change in (dict(gaps={}), dict(retain=True), dict(event="e"), dict(separation="separate"),
+                       dict(original=0), dict(surface_scores=dict(paid["surface_scores"], proposed=0))):
+            with self.assertRaises(ValueError):
+                opened(dict(paid, **change))
+        for change in (dict(at=2), dict(state="unsigned"), dict(pending={}), dict(control=True)):
+            p = dict(plan, **change)
+            del p["seal"]
+            p["seal"] = digest(p)
+            with self.assertRaises(ValueError):
+                review.prepare(order, frame, dict(issue, factor_uses=p, step_review=dict(factors=p["seal"])))
+
+    def test_reconstruct_from_different_parent_and_delete(self):
+        def sample(parent, at):
+            return dict(old=read(1), replacement=read(2), parent=parent, roots=[parent], settled=at, ancestor=None)
+        a, b = sample("a", 5), sample("b", 9)
+        rule = induction(a, b, 3, [])
+        x = F.profile([3, 5, 9], ["s", "p", "r"], [[1, 2, 1], [3, 3, 3], [1, 4, 5]])
+        r = rebind([rule], x, 2, [3, 3, 3], None, F.evaluate)
+        self.assertEqual(r["image"], [3, 2, 1])
+        self.assertTrue(r["opportunity"])
+        self.assertFalse(rebind([rule], x, 2, r["image"], None, F.evaluate)["opportunity"])
+        self.assertFalse(rebind([rule], x, 2, r["without"], rule["id"], F.evaluate)["opportunity"])
+        self.assertIsNone(bind(abstract(a, dict(b, replacement=read(3)), 3), read(1)))
+        for wrong in (dict(parent="a"), dict(roots=["a"]), dict(replacement=read(3))):
+            with self.assertRaises(ValueError):
+                induction(a, dict(b, **wrong), 3, [])
+        for bad in (read(0), read(4), read(1)+read(3), [dict(symbol="input//1/1", port=1, args=[])],
+                    [dict(symbol="complement/1/1/0", port=0, args=[1])]):
+            with self.assertRaises(ValueError):
+                F.evaluate(deepcopy(x), 2, bad)

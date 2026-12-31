@@ -48,7 +48,7 @@ function require_plan(record,scope)
     require_keys(record,("generated_route",),scope.route)
     required=haskey(record,"search_experiment_version")
     !required || record["search_experiment_version"]===1 || error("Invalid search experiment version")
-    require_keys(record,("search_experiment",),scope.route && required)
+    require_keys(record,("search_experiment","factor_uses"),scope.route && required)
     scope.route && required && T.ExperimentSearch.checked(record["search_experiment"])
     if scope.methods
         p=record["generated_methods"]
@@ -427,7 +427,8 @@ function claim(record,scope,read,route,risk)
         capability=signature(record,"capability"),reader=signature(record,"generated_reads"),
         methods=signature(record,"generated_methods"),objects=signature(record,"generated_objects"))
     get(record,"search_experiment_version",0)===1 &&
-        (body=merge(body,(;experiment=signature(record,"search_experiment"))))
+        (body=merge(body,(;experiment=signature(record,"search_experiment"),
+            factors=signature(record,"factor_uses"))))
     (;body...,seal=T.response_digest(body))
 end
 

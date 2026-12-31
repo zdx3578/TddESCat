@@ -2118,7 +2118,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
             for key in ("step_review_version","step_review","generated_objects","unified_search",
-                        "search_experiment_version","search_experiment")
+                        "search_experiment_version","search_experiment","factor_uses")
                 haskey(record,key)==haskey(ticket.decision_record,key) &&
                     (!haskey(record,key) || compute_digest(record[key])==
                         response_digest(ticket.decision_record[key])) ||
@@ -2511,6 +2511,7 @@ function checked_recovery_protocol(session,run,frozen)
         haskey(order,"step_review")==reviewing && haskey(order,"step_review_version")==reviewing &&
             (!reviewing || order["step_review_version"]===1) || error("Wrong restored step owner")
         get(order,"search_experiment_version",nothing)===(probing ? 1 : nothing) &&
+            haskey(order,"factor_uses")==haskey(order,"search_experiment") &&
             haskey(order,"search_experiment")==(probing && order["step_review"].scope.route) ||
             error("Wrong restored search experiment")
         haskey(order,"search_experiment") && ExperimentSearch.checked(order["search_experiment"])

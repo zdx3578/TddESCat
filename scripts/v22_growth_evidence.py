@@ -184,6 +184,8 @@ class Growth:
             self.window_first.setdefault("local_chain",payment)
 
     def experiment(self, row, q):
+        if "factors" in q:
+            self.counts.update(q["factors"])
         def remember(name, record):
             self.first.setdefault(name, record)
             self.window_first.setdefault(name, record)

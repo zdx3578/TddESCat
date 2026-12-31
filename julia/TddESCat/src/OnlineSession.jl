@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("unified_search", "step_review", "generated_objects", "search_experiment", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("unified_search", "step_review", "generated_objects", "search_experiment", "factor_uses", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -558,7 +558,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         StepReview.checked_order(ticket,event["before_ref"],event["action"],obs,event["sequence"])
     else
         StepReview.require_keys(decision_record,("step_review_version","step_review","generated_objects",
-            "search_experiment_version","search_experiment"),false)
+            "search_experiment_version","search_experiment","factor_uses"),false)
     end
     component_version=get(decision_record,"control_components_version",0)
     previous_goal=hasproperty(goal_pending,:link) ? goal_pending.link : nothing
@@ -1730,6 +1730,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if haskey(decision_record,"self_application")
         check_record["self_assessment"]=settle_self_forecast(decision_record["self_application"],check_record)
     end
+    if !isnothing(search_experiment)
+        check_record["factor_uses"]=FactorUses.settle!(knowledge,state.generated_routes,
+            decision_record,check_record,entry,resulting,confirmations.seen,paid)
+    end
     if !isnothing(paid) && haskey(check_record,"receipt_guard")
         check_record["receipt_guard"]=recorded_cost(check_record["receipt_guard"],paid.row["receipt_guard"])
     end
@@ -2324,10 +2328,11 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
                 ExperimentSearch.authorize(context.knowledge,context.state.generated_routes,history,
                     context.state.confirmations.seen,ticket,obs,before,action)
                 authorize_effect_completion(record,context,action)
+                FactorUses.authorize(context.knowledge,context.state.generated_routes,record,context.entry)
             end
         else
             StepReview.require_keys(record,("step_review_version","step_review","generated_objects",
-                "search_experiment_version","search_experiment"),false)
+                "search_experiment_version","search_experiment","factor_uses"),false)
         end
     end
     check_exact_permissions(index,obs,before,action,record)

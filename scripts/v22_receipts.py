@@ -382,6 +382,7 @@ class Receipts:
         self.followup_seal = v22_step_contract.verify(self.step_review, event, decision, check, prior,
                                                       self.step, self.followup_seal,
                                                       experiments=self.route_review.experiments is not None,
+                                                      factors=getattr(self.route_review.experiments, "factor_protocol", False),
                                                       repairs=self.revision_inputs)
         a = cmd[0]
         ticket = decision.get("adjacent_effect")

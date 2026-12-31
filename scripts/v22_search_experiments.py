@@ -6,6 +6,7 @@ import numpy as np
 
 from scripts import v22_application_evidence as evidence
 from scripts import v22_effect_completion as completion
+from scripts import v22_factor_uses as factor_uses
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_discrimination as contrasts
@@ -446,7 +447,7 @@ class ExperimentReview:
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  discrimination=False, readers=False, reachability=False, composition=False, extensions=False, definitions=False,
                  applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
-                 placements=False, fill_effects=False):
+                 placements=False, fill_effects=False, factor_protocol=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -464,11 +465,13 @@ class ExperimentReview:
         self.transport = transport
         self.placements = placements
         self.fill_effects = fill_effects
+        self.factor_protocol = factor_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
 
     def reset(self):
+        self.factors = factor_uses.Review() if self.factor_protocol else None
         self.last = None
         self.cursors = []
         self.tests = {} if self.extensions else None
@@ -555,6 +558,7 @@ class ExperimentReview:
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         completion.verify_order(decision, order, frame, self.effect_grants, self.fill_effects)
+        frozen = self.factors.prepare(order, frame, decision) if self.factor_protocol else None
         # Freeze the peers before looking at the response. Exact commands include both click axes.
         peer = next((s for s in reversed(samples) if choice and list(s.command) == choice["command"]), None)
         latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
@@ -562,6 +566,10 @@ class ExperimentReview:
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel())
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
+        if self.factor_protocol:
+            factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
+            if boundary != "continuous":
+                self.factors = factor_uses.Review()
         if self.fill_effects:
             completion.verify_use(decision, order, result, prior, data, event, check)
             completion.remember(self.effect_grants, order, result)
@@ -629,6 +637,7 @@ class ExperimentReview:
                                      if actual and latest is not None else None),
                              latest_event=None if peer is None else peer.event)
         return dict(event=received, before=before, mode=self.mode, status=plan["status"], seal=order["seal"],
+                    **({"factors": factors} if self.factor_protocol else {}),
                     **({"frontier": plan["frontier"]} if self.waiting_protocol else {}),
                     candidates=candidates, missing=plan["unresolved"], confirmation=self.groups[received],
                     origins=origins, errors=result["errors"], actual=result["actual"], peers=reference,

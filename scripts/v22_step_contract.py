@@ -454,6 +454,7 @@ def declaration(commit, record, frozen=False):
 
 def configure(ledger, commit, *, session=None, build=None):
     from scripts.v22_effect_completion import supplied as effect_completion_supplied
+    from scripts.v22_factor_uses import supplied as factor_supplied
     ledger.revision_inputs = revision_inputs(commit)
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
@@ -483,10 +484,12 @@ def configure(ledger, commit, *, session=None, build=None):
                                                                trial_reuse=trial_reuse_supplied(commit),
                                                                transport=transport_supplied(commit),
                                                                fill_effects=effect_completion_supplied(commit),
+                                                               factor_protocol=factor_supplied(commit),
                                                                placements=placement_supplied(commit))
 
 
-def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False):
+def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False,
+           factors=False):
     if enabled is None:
         return None
     from scripts.v22_authority import revision_sources
@@ -499,6 +502,7 @@ def verify(enabled, event, decision, check, prior, ordinal, previous, *, experim
                 (not experiments or enabled and type(section["search_experiment_version"]) is int and
                  section["search_experiment_version"] == 1), "missing or unsolicited experimental protocol")
         require(experiments or "search_experiment" not in section, "unauthorized experiment")
+        require(factors or "factor_uses" not in section, "unauthorized factor use")
         require(("step_review" in section) == enabled and ("step_review_version" in section) == enabled,
                 "missing or unsolicited step review")
         if enabled:
@@ -514,6 +518,10 @@ def verify(enabled, event, decision, check, prior, ordinal, previous, *, experim
     command = list(action(event["action"]))
     isolated = "isolated_probe" in decision
     read = not isolated and 1 <= command[0] <= 6
+    require(("factors" in order) == factors and
+            ("factor_uses" in decision) == ("factor_uses" in check) == (factors and read) and
+            (not factors or order["factors"] == (decision["factor_uses"]["seal"] if read else None)),
+            "incomplete or unbound factor plan")
     require(("experiment" in order) == experiments and
             ("search_experiment" in decision) == ("search_experiment" in check) == (experiments and read) and
             (not experiments or order["experiment"] == (decision["search_experiment"]["seal"] if read else None)),
