@@ -5,6 +5,9 @@ function revision_prediction(term,rows,answers,query)
     f=method_functor(term,length(query))
     output=nothing
     k=revision_key(f,query)
+    proof=PurePrograms.revision(f)
+    proof.status=="verified" && isequal(PurePrograms.run(proof.body,query),k) ||
+        error("Inconsistent visible revision query")
     for (row,v) in zip(rows,answers)
         revision_key(f,row)==k || continue
         !isnothing(output) && !isequal(v,output) && return nothing
@@ -210,6 +213,8 @@ function materialize_revision(rule,old,ports,width;effect=:pure,withdrawn=(),eve
     dpo=revision_pushouts(old,term,width)
     dpo.status===:rewritten || return dpo
     functor=method_functor(term,width)
+    PurePrograms.revision(functor).status=="verified" ||
+        error("Revision translation failed before installation")
     (;status=:generated,term,dpo,functor)
 end
 
