@@ -72,7 +72,7 @@ def bind(body, graph):
     return result
 
 
-def induction(a, b, n, ancestors):
+def induction(a, b, n, ancestors, *, composition=None, published=None):
     # Use the published wire encoder only for the outer digest.
     from python.compute.src.tddesc_compute.worker import digest as wire_digest
     require(a["parent"] != b["parent"] and set(a["roots"]).isdisjoint(b["roots"])
@@ -82,14 +82,18 @@ def induction(a, b, n, ancestors):
         for w in (a, b):
             require(prior["through"] < min(w["training"]) and set(prior["roots"]).isdisjoint(w["roots"])
                     and bind(prior["body"], w["predecessor"]) == w["old"], "unproved recursive repair")
+    if composition is not None:
+        a, b = (dict(w, replacement=composition) for w in (a, b))
     body = abstract(a, b, n)
     for w in (a, b):
         require(bind(body, w["old"]) is not None, "unbound repair variable")
     definition = wire_digest(body)
     keys = [q["definition"] for q in ancestors]
     require(definition not in keys, "repeated editor")
+    through = max(a["settled"], b["settled"])
+    require(published is None or published >= through, "early binding")
     claim = dict(definition=definition, parents=sorted((a["parent"], b["parent"])),
-                 through=max(a["settled"], b["settled"]), depth=len(ancestors)+1, prior=b["ancestor"],
+                 through=published or through, depth=len(ancestors)+1, prior=b["ancestor"],
                  lineage=[q["id"] for q in ancestors], definitions=keys,
                  roots=sorted(set(a["roots"]+b["roots"]+(ancestors[-1]["roots"] if ancestors else []))))
     return dict(**claim, id="relation-editor/"+digest(claim), body=body)

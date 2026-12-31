@@ -179,13 +179,14 @@ class FactorUses(TestCase):
         cost = dict(elapsed_ns=1, allocated=0, compile_ns=0)
         order = dict(seal="s", before="e", anchor="a", reads=["a", "e"], selected=[1, -1, -1],
                      served=False, mode="full")
-        plan = dict(order="s", at=4, version=4, control=False, uses=[], state="signed", pending=None,
+        plan = dict(order="s", at=4, version=5, control=False, uses=[], state="signed", pending=None,
                     selection=None, cost=cost)
         plan["seal"] = digest(plan)
         issue = dict(factor_uses=plan, step_review=dict(factors=plan["seal"]),
                      adjacent_effect=dict(forecast=dict(edits=[], expects_empty=True)))
         paid = dict(state="checked", event="p", seal=plan["seal"], separation="unknown", group=None,
-                    retain=False, checked=[], original=1, costs=dict(feedback=cost), selection=None,
+                    retain=False, checked=[], original=1, binding=None, selection=None,
+                    costs=dict(feedback=cost, verification=dict(fixed_ns=0, chosen_ns=0, direct_ns=0)),
                     surface_scores=F.surfaces([], [1, 1], [1, 1], [2, 1]),
                     gaps=dict(domain=[1], operation=[], relation=[], selection=[]))
         review = F.Review()
@@ -198,6 +199,8 @@ class FactorUses(TestCase):
         self.assertEqual(opened(paid)["factor_gap_domain"], 1)
         self.assertFalse(review.missing)
         for change in (dict(gaps={}), dict(retain=True), dict(event="e"), dict(separation="separate"),
+                       dict(binding={}), dict(costs=dict(feedback=cost, verification=dict(
+                           fixed_ns=1, chosen_ns=0, direct_ns=0))),
                        dict(original=0), dict(surface_scores=dict(paid["surface_scores"], proposed=0))):
             with self.assertRaises(ValueError):
                 opened(dict(paid, **change))

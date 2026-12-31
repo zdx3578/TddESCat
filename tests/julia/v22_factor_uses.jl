@@ -243,6 +243,136 @@ function new_reading()
     @test_throws ErrorException F.language(work,d,x,snap,prior)
 end
 
+function second_generation()
+    k=T.OnlineKnowledge()
+    book=T.GeneratedRoutes.Memory(anchor="e1")
+    groups=Dict("e$i"=>"g$i" for i in 1:24)
+    # The first generation is used on two independent parents. Both
+    # applications are wrong. Only their later, independent repairs may
+    # supply examples of how to edit the first-generation program itself.
+    calls=([1,2,3],[4,5,6],[7,8,9],[3,4,5],[5,6,7])
+    receipts=NamedTuple[]
+    for i in 1:10
+        leg=cld(i,2)
+        sites=calls[leg]
+        s=scene(i+1,sites;button=cld(leg,2))
+        if leg>=3
+            truth=last(s.b.observation.frames)
+            truth[sites].=[1,3,3]
+        end
+        r=drive(k,book,groups,s)
+        push!(receipts,r)
+        i in (4,8) && (book=restore(book))
+    end
+    issued(i)=only(first(receipts[i].p.uses).edits)
+    check(i)=only(first(receipts[i].feedback.checked).edits)
+    parent=check(4).teaching
+    child=check(8).teaching
+    @test parent.state=="generated" && parent.depth==1
+    @test all(i->issued(i).generated.id==parent.id && !check(i).changed.correct,[5,7])
+    @test all(i->isnothing(issued(i).generated),[6,8])
+    @test check(6).teaching.state=="waiting"
+    @test child.state=="generated" && child.depth==2 && child.lineage==[parent.id]
+    @test child.prior==parent.id && child.through<receipts[9].p.at
+    fresh=issued(9).generated
+    @test fresh.id==child.id && fresh.image==[1,3,3] && fresh.without==[3,2,2]
+    @test check(9).changed.correct && check(9).changed.errors==0 && check(9).changed.removed==3
+    @test check(10).changed.correct && !issued(10).generated.opportunity
+    T.invalidate_dependents!(k.dependencies,("g3",))
+    @test issubset([parent.id,child.id],k.dependencies.invalid)
+    rebound=scene(12,[8,9,10];button=3)
+    @test isnothing(only(first(F.freeze(k,book,rebound.record,rebound.a).uses).edits).generated)
+end
+
+function recover_binding()
+    k=T.OnlineKnowledge()
+    book=T.GeneratedRoutes.Memory(anchor="e1")
+    function view(a,b)
+        (;phase="before",headers=ones(Int,3),roles=[1,2,3],complete=true,domain=(length(a),1),
+            inputs=BitVector[trues(length(a)),a,b])
+    end
+    function school(parent,at,i,a,b,truth)
+        x=view(a,b)
+        y=view(truth,truth)
+        before=(;at,roots=["e$at"],sample=T.relation_example(x,1,truth))
+        later=(;at=at+2,roots=["e$(at+2)"],sample=T.relation_example(y,1,truth))
+        old=F.initial_mask(x)
+        replacement=NamedTuple[merge(only(old),(;port=i))]
+        (;parent,old,replacement,training=[before],issued=at+1,settled=at+2,holdout=later,predecessor=old)
+    end
+    a=school("p",3,2,Bool[1,0,1],falses(3),Bool[1,0,1])
+    b=school("q",7,3,falses(3),Bool[0,1,0],Bool[0,1,0])
+    @test T.induce_relation_editor(a,b).status==:unbound
+    teach(w)=F.evolve!(k,book,w,(;schema="x",id=w.parent,extension=nothing),nothing,String[])
+    @test teach(a).reason=="source"
+    request=teach(b)
+    @test request.state=="binding"
+    state(i)=merge(F.snapshot(scene(5,[1,2,3]).order),
+        (;prefix="e$i",phase=:after,at=i,permissions=["e$j" for j in 1:i]))
+    first=F.binding_step!(k,book,state(9);budget=1)
+    @test first.state=="pending" && !isnothing(first.proof.continuation)
+    book=restore(book)
+    withdrawn=deepcopy(k)
+    push!(withdrawn.dependencies.invalid,"e5")
+    @test F.binding_step!(withdrawn,restore(book),state(11)).state=="withdrawn"
+    publication=F.binding_step!(k,book,state(11))
+    @test publication.state=="generated" && publication.id==request.job
+    @test publication.link.through==11 && isempty(F.binding_jobs(book))
+    @test isnothing(F.binding_step!(k,book,state(13)))
+    chain=restore(book).stats[F.EDITS*"x"].chain
+    # The new input disagrees with both training programs. Its output
+    # is not a copied example and is independent of the old widths.
+    x=view(Bool[1,0,0,1,0],Bool[0,1,0,1,0])
+    run(at,invalid=String[])=T.reconstruct_editors(chain,x,F.initial_mask(x);
+        at,parent="new",roots=["later"],invalid)
+    @test run(11).status==:chronology
+    @test run(12).value==Bool[1,1,0,1,0]
+    @test run(12,["e3"]).status==:withdrawn
+    T.invalidate_dependents!(k.dependencies,(request.job,))
+    @test publication.link.id in k.dependencies.invalid
+end
+
+function composing_receipts()
+    k=T.OnlineKnowledge()
+    book=T.GeneratedRoutes.Memory(anchor="e1")
+    groups=Dict("e$i"=>"g$i" for i in 1:20)
+    outputs=NamedTuple[]
+    for i in 1:6
+        leg=cld(i,2)
+        sites=collect((3leg-2):3leg)
+        s=scene(i+1,sites)
+        if leg>1
+            o=s.record["search_experiment"]
+            s.record["search_experiment"]=merge(o,(;choice=merge(o.choice,(;reference=2))))
+            edits=s.record["adjacent_effect"].forecast.edits
+            truth=last(s.b.observation.frames)
+            if leg==2
+                pushfirst!(edits,(0,sites[1]-1,0,1,5))
+                truth[sites].=[5,3,3]
+            else
+                edits[end]=(0,sites[3]-1,0,1,5)
+                truth[sites].=[3,3,5]
+            end
+        end
+        r=drive(k,book,groups,s)
+        push!(outputs,r)
+        i==4 && (book=restore(book))
+    end
+    binding=outputs[4].feedback.binding
+    @test binding.state=="generated"
+    @test only(only(outputs[4].feedback.checked).edits).teaching.state=="binding"
+    # A local repair still forecasts on this step. The newly formed
+    # editor is absent from the signed ticket and gets no retroactive gain.
+    @test isnothing(only(only(outputs[4].p.uses).edits).generated)
+    @test outputs[4].feedback.surface_scores.proposed==outputs[4].feedback.surface_scores.removed==0
+    issued=only(only(outputs[5].p.uses).edits).generated
+    @test issued.id==binding.link.id && issued.image==[3,3,5]
+    @test issued.different && issued.opportunity
+    @test outputs[5].feedback.surface_scores.proposed==0
+    @test outputs[5].feedback.surface_scores.removed==1
+    @test only(only(outputs[6].feedback.checked).edits).changed.correct
+end
+
 function compare_whole()
     k=T.OnlineKnowledge()
     book=T.GeneratedRoutes.Memory(anchor="e1")
@@ -302,11 +432,16 @@ end
 
 @testset "签发前多用途、独立修订、同题删法重放与失效" begin
     compare_whole()
+    second_generation()
+    recover_binding()
     scenario()
     predecessor()
     new_reading()
     N.with_backend(N.contract()) do
         compare_whole()
+        second_generation()
+        recover_binding()
+        composing_receipts()
         scenario()
         predecessor()
         new_reading()

@@ -22,13 +22,17 @@ def supplied(commit):
     require(all(evidence) or not any(evidence), "partial factor consumer")
     if not all(evidence):
         return 0
-    if b"version=4,control=false" in files[src+"FactorUses.jl"]:
+    binding = b"version=5,control=false" in files[src+"FactorUses.jl"]
+    if binding or b"version=4,control=false" in files[src+"FactorUses.jl"]:
         programs = {src+"FactorSelection.jl": b"function settle_selection!(",
                     "scripts/v22_factor_selection.py": b"incorrect paired selection comparison"}
+        if binding:
+            programs.update({src+"FactorBindings.jl": b"function binding_step!(",
+                             "scripts/v22_factor_bindings.py": b"def verify_binding("})
         observed = snapshot(commit, programs)
         require(all(tag in observed.get(path, b"") for path, tag in programs.items()) and
                 b"selection=settle_selection!(" in files[src+"FactorUses.jl"], "missing selection consumer")
-        return 4
+        return 5 if binding else 4
     if b"version=3,control=false" in files[src+"FactorUses.jl"]:
         return 3
     return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
@@ -250,7 +254,11 @@ def mask_inputs(x, index):
 def evaluate(x, index, graph):
     """Evaluate the typed mask graph from visible operands only."""
     first, target = x["images"][0], x["images"][index-1]
-    inputs = mask_inputs(x, index)
+    mask = evaluate_mask(mask_inputs(x, index), graph)
+    return mask, [b if use else a for a, b, use in zip(first, target, mask, strict=True)]
+
+
+def evaluate_mask(inputs, graph):
     # Inputs have one member axis. No operation can manufacture another.
     results = []
     for node in graph:
@@ -278,7 +286,7 @@ def evaluate(x, index, graph):
                 require(name in operations and len(args) == 2 and sorted(sorts.split(".")) == sorts.split(".") and
                         max(sorts.split(".")) == output and
                         (name == "meet" or sorts == output+"."+output), "bad Boolean operation")
-                size = len(first) if output == "1" else 1
+                size = len(inputs[0]) if output == "1" else 1
                 value = [operations[name](*(v[j % len(v)] for v in operands)) for j in range(size)]
         results.append((output, value))
     require(results and results[-1][0] == "1", "not a mask")
@@ -286,8 +294,7 @@ def evaluate(x, index, graph):
     for j in range(len(graph), 0, -1):
         require(j in used, "unused mask operation")
         used.update(graph[j-1]["args"])
-    mask = results[-1][1]
-    return mask, [b if use else a for a, b, use in zip(first, target, mask, strict=True)]
+    return results[-1][1]
 
 
 def observe(x, use, actual):
@@ -355,9 +362,13 @@ def obligations(pairs, signed, actual):
 
 
 def obstruction(rows, index):
+    return conflict([(mask_inputs(x, index), truth) for x, truth in rows])
+
+
+def conflict(rows):
     seen = {}
-    for j, (x, target) in enumerate(rows, 1):
-        labels = list(zip(*mask_inputs(x, index), strict=True))
+    for j, (inputs, target) in enumerate(rows, 1):
+        labels = list(zip(*inputs, strict=True))
         context = frozenset(labels)
         for i, (label, answer) in enumerate(zip(labels, target, strict=True), 1):
             a, b, old = seen.setdefault((context, label), (j, i, answer))
@@ -411,7 +422,7 @@ def extension_for(previous, rows, witness, current, prefix):
 
 
 class Review:
-    def __init__(self, version=4):
+    def __init__(self, version=5):
         self.version = version
         self.language = {}
         self.rows = defaultdict(list)
@@ -428,6 +439,8 @@ class Review:
         self.examined = set()
         self.comparisons = []
         self.parents = {}
+        self.bindings = []
+        self.latest = {}
         self.retired = set()
 
     def prepare(self, order, frame, decision_record, *, prefix=None):
@@ -510,6 +523,12 @@ class Review:
         event = payment["event"]
         out = Counter(factor_issues=1, factor_proposal_ns=costs(plan["cost"]),
                       factor_settlement_ns=costs(paid["costs"]["feedback"]))
+        if self.version >= 5:
+            timings = paid["costs"]["verification"]
+            require(set(timings) == {"chosen_ns", "direct_ns", "fixed_ns"}
+                    and all(type(x) is int and x >= 0 for x in timings.values())
+                    and sum(timings.values()) <= out["factor_settlement_ns"], "invalid verification cost")
+            out.update({"factor_verify_"+k: v for k, v in timings.items()})
         state = plan["state"] if plan["state"] != "signed" else (
             "checked" if payment["boundary"] == "continuous" else "boundary")
         require(paid["state"] == state and paid["seal"] == plan["seal"] and paid["event"] == event,
@@ -519,6 +538,8 @@ class Review:
             from scripts.v22_factor_trials import settle
             settle(self, order, payment, out)
         if state != "checked":
+            require(not any(out.get("factor_verify_"+k) for k in ("chosen_ns", "fixed_ns", "direct_ns")),
+                    "charged unobserved verification")
             return dict(out)
         group = groups[event]
         origins = [groups.get(r) for r in order["reads"][1:]]
@@ -553,6 +574,9 @@ class Review:
             outcome = observe(x, use, values)
             require(q["purpose"] == use["purpose"] and q["state"] == "measured" and
                     q["outcome"] == outcome and q["comparison"] == compare(x, use, values), "unbound factor check")
+            if outcome["comparisons"] is not None:
+                out.update(factor_verify_calls=1, factor_verify_chosen=outcome["comparisons"],
+                           factor_verify_fixed=outcome["counts"][0])
             for part, result in zip(use["layers"], outcome["verdicts"], strict=True):
                 out["factor_need_"+part["need"]] += 1
                 out["factor_scope_"+part["scope"]] += 1
@@ -566,6 +590,10 @@ class Review:
                     self.verify_edit(x, p, check, event, group, values, out, plan["at"]+1)
             else:
                 require(not q["edits"], "retention while disabled")
+        if self.version >= 5:
+            from scripts.v22_factor_bindings import verify_binding
+            require(out["factor_verify_calls"] or not any(timings.values()), "charged absent verification")
+            verify_binding(self, paid["binding"], plan["at"]+1, retain and order["mode"] != "no_failure", out)
         if separate == "separate" and any(p["generated"] for _, u in pairs for p in u["edits"]):
             a, b = surface["proposed"], surface["removed"]
             if a is not None and b is not None:
@@ -649,7 +677,10 @@ class Review:
                     and all(evaluate(q["x"], index, w["replacement"])[0] == q["truth"] for q in train)
                     and any(evaluate(q["x"], index, w["old"])[0] != q["truth"] for q in train),
                     "unsupported correction or reused confirmation")
-            if teaching["state"] == "generated":
+            if self.version >= 5:
+                from scripts.v22_factor_bindings import verify_teaching
+                verify_teaching(self, teaching, p, len(inputs), out)
+            elif teaching["state"] == "generated":
                 prior = next(h for h in teaching["parents"] if h != key)
                 left = self.parents[(p["schema"], prior, w["ancestor"])]
                 rule = induction(left, w, len(inputs), [self.rules[i] for i in teaching["lineage"]])

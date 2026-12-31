@@ -308,7 +308,7 @@ function relation_teaching(r)
     sort!(unique(String[root for t in (r.training...,r.holdout) for root in t.roots]))
 end
 
-function induce_relation_editor(a,b;ancestor=nothing)
+function induce_relation_editor(a,b;ancestor=nothing,composition=nothing,published=nothing)
     for r in (a,b)
         status=relation_witness(r)
         status==:observed || return (;status)
@@ -320,8 +320,18 @@ function induce_relation_editor(a,b;ancestor=nothing)
         return (;status=:incompatible)
     (;headers,phase)=x.view
     interface=relation_interface(headers,x.output)
+    # A composition proposed after two independent corrections is a
+    # hypothesis. It must fit every original example on both sides.
+    # Neither old correction is replaced in the teaching record.
+    if !isnothing(composition)
+        for r in (a,b), t in (r.training...,r.holdout)
+            execute_relation(composition,t.sample.view,x.output)==t.sample.truth ||
+                return (;status=:refuted)
+        end
+    end
     function edit(r)
-        Call("edit",relation_parent(r.old,interface),relation_term(r.replacement,interface))
+        graph=isnothing(composition) ? r.replacement : composition
+        Call("edit",relation_parent(r.old,interface),relation_term(graph,interface))
     end
     if !isnothing(ancestor)
         ancestor.through<min(minimum(t.at for t in a.training),minimum(t.at for t in b.training)) &&
@@ -350,6 +360,10 @@ function induce_relation_editor(a,b;ancestor=nothing)
         body.sorts,body.occurrences))
     parents=sort!([a.parent,b.parent])
     through=max(a.settled,b.settled)
+    if !isnothing(published)
+        published>=through || return (;status=:chronology)
+        through=published
+    end
     depth=isnothing(ancestor) ? 1 : ancestor.depth+1
     prior=isnothing(ancestor) ? nothing : ancestor.id
     lineage=isnothing(ancestor) ? String[] : [ancestor.lineage;ancestor.id]

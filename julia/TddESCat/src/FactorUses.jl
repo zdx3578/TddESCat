@@ -154,13 +154,21 @@ function consume(x,factors)
     (;value=concrete(1,first.(x.images)),image=concrete(2,x.images),order=concrete(3,x.orders))
 end
 
-function observe(x,execution,actual)
+function observe(x,execution,actual;meter=nothing)
     length(actual)==length(x.sites) || error("Incomplete factor receipt")
     # Run a chosen verification before the comparison. The cold reference
     # uses direct vector equality and cannot borrow a learned decision.
+    started=time_ns()
     selected=isnothing(execution.order) ? nothing : check_order(x.images,execution.order,actual)
+    chosen=time_ns()
     reference=findall(==(actual),x.images)
-    checks=[check_order(x.images,o,actual) for o in x.orders]
+    direct=time_ns()
+    fixed=check_order(x.images,first(x.orders),actual)
+    ended=time_ns()
+    if !isnothing(meter) && !isnothing(selected)
+        meter[] = meter[] .+ (Int(chosen-started),Int(direct-chosen),Int(ended-direct))
+    end
+    checks=[fixed;[check_order(x.images,o,actual) for o in Iterators.drop(x.orders,1)]]
     all(c->c.allowed==reference,checks) &&
         (isnothing(selected) || selected.allowed==reference) || error("Verification changed a permission")
     counts=Int[c.comparisons for c in checks]
@@ -175,6 +183,7 @@ end
 include("FactorInputs.jl")
 include("FactorLanguage.jl")
 include("FactorEdits.jl")
+include("FactorBindings.jl")
 include("FactorTrial.jl")
 include("FactorSelection.jl")
 
@@ -236,7 +245,7 @@ function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=4,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=5,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -248,7 +257,7 @@ function authorize(k,book,record,entry;prefix=nothing)
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===4 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===5 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&
@@ -270,7 +279,7 @@ end
 
 # Only measured, already completed activities become inputs. An outstanding
 # task remains a question. The original payment is never invoked a second time.
-function feedback!(k,book,record,entry,result,groups,paid)
+function feedback!(k,book,record,entry,result,groups,paid;meter=nothing)
     plan=record["factor_uses"]
     order=record["search_experiment"]
     validate(plan,order,paid,entry,result)
@@ -316,7 +325,8 @@ function feedback!(k,book,record,entry,result,groups,paid)
     end
     permission=unique([order.reads;origins;event;isnothing(group) ? String[] : [group]])
     snap=merge(snapshot(order),(;prefix=event,phase=:after,permissions=permission,at))
-    allowance=Ref(T.ExperimentSearch.COMMAND_BUDGET)
+    binding_budget=min(4096,T.ExperimentSearch.COMMAND_BUDGET)
+    allowance=Ref(T.ExperimentSearch.COMMAND_BUDGET-binding_budget)
     for (r,use) in zip(rows,plan.uses)
         x=r.definition
         r.id==use.id && use.input==T.semantic_hash(x) && r.binding==use.binding &&
@@ -330,7 +340,7 @@ function feedback!(k,book,record,entry,result,groups,paid)
             continue
         end
         observed=actual[x.sites]
-        outcome=observe(x,use.execution,observed)
+        outcome=observe(x,use.execution,observed;meter)
         comparison=impact(x,use,observed)
         edits=NamedTuple[]
         if retain
@@ -346,6 +356,7 @@ function feedback!(k,book,record,entry,result,groups,paid)
         push!(checked,(;use.purpose,state="measured",outcome,comparison,edits))
     end
     selection=settle_selection!(k,book,order,plan,rows,inputs.base,inputs.signed,actual,event,group,retain)
+    binding=retain && order.mode!="no_failure" ? binding_step!(k,book,snap;budget=binding_budget) : nothing
     if retain
         T.mark_cognitive_write!(:generated_routes)
         if order.mode!="no_failure"
@@ -354,14 +365,20 @@ function feedback!(k,book,record,entry,result,groups,paid)
         end
         book.stats[HEAD]=(;event,at)
     end
-    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,
+    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,binding,
         original=count(actual .!= inputs.signed),checked)
 end
 
 function settle!(k,book,record,checks,entry,result,groups,paid)
-    timed=@timed feedback!(k,book,record,entry,result,groups,checks["search_experiment"])
+    meter=Ref((0,0,0))
+    timed=@timed feedback!(k,book,record,entry,result,groups,checks["search_experiment"];meter)
     row=isnothing(paid) ? nothing : paid.row["factor_uses"]
     cost=T.search_charge(timed,row,"feedback")
-    (;timed.value...,costs=(;feedback=cost))
+    # Original clock readings are never instructions. Re-execute all
+    # three verifiers on replay, and import only leaf timing fields.
+    fields=(:chosen_ns,:direct_ns,:fixed_ns)
+    amounts=isnothing(row) ? meter[] : map(k->T.recorded_amount(row["costs"]["verification"],String(k)),fields)
+    sum(big,amounts)<=cost.elapsed_ns || error("Verification exceeds recorded feedback")
+    (;timed.value...,costs=(;feedback=cost,verification=NamedTuple{fields}(amounts)))
 end
 end

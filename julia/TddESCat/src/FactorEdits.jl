@@ -126,47 +126,65 @@ function search_edit(k,snap,id,examples,prior,budget)
     (;result,pending)
 end
 
+function publish!(k,book,schema,portable,rule,ancestor,support)
+    chain=isnothing(ancestor) ? NamedTuple[] : copy(ancestor.chain)
+    push!(chain,rule)
+    deps=unique(String[support;rule.id;rule.definition;rule.lineage;rule.definitions])
+    candidate=(;chain,rule.through,rule.roots,support=deps)
+    live(candidate,k.dependencies.invalid) || return nothing
+    reads=setdiff(unique([deps;rule.roots]),[rule.id])
+    T.register_consumer!(k.dependencies,rule.id,(;kind=:relation_edit,
+        rule.definition,rule.through,rule.prior);reads)
+    book.stats[EDITS*schema]=candidate
+    # Historical projections require the complete original signature.
+    if portable
+        registry=get(book.stats,PUBLISHED,(;schemas=String[]))
+        book.stats[PUBLISHED]=(;schemas=unique([registry.schemas;schema]))
+    end
+    (;rule.id,rule.definition,rule.depth,rule.prior,rule.roots,rule.parents,rule.through,
+        rule.lineage,rule.definitions)
+end
+
 function evolve!(k,book,witness,step,ancestor,support)
     invalid=k.dependencies.invalid
-    key=MATERIAL*step.schema*"/"*string(isnothing(ancestor) ? 0 : last(ancestor.chain).depth)
+    parent=isnothing(ancestor) ? nothing : last(ancestor.chain)
+    version=isnothing(parent) ? nothing : parent.id
+    key=MATERIAL*T.semantic_hash((step.schema,version))
     prior=cleared(book,key,invalid)
     roots=T.relation_teaching(witness)
     # Different corrections must not come from the same paid data. Public
     # feature sources are kept separately from actual teaching observations.
     ticket=(;witness.parent,witness.issued,witness.settled,witness.old,witness.replacement,
         witness.predecessor,training=[r.at for r in witness.training],roots,
-        ancestor=isnothing(ancestor) ? nothing : last(ancestor.chain).id)
+        ancestor=version)
+    reason=isnothing(prior) ? "source" : "overlap"
+    portable=isnothing(step.extension) || isempty(step.extension.ports)
     if !isnothing(prior) && prior.witness.parent!=witness.parent &&
             isdisjoint(prior.roots,roots)
-        parent=isnothing(ancestor) ? nothing : last(ancestor.chain)
         rule=T.induce_relation_editor(prior.witness,witness;ancestor=parent)
+        deps=unique(String[prior.support;support;step.id])
         if rule.status==:generated
-            chain=isnothing(ancestor) ? NamedTuple[] : copy(ancestor.chain)
-            push!(chain,rule)
-            deps=unique(String[prior.support;support;step.id;rule.id;rule.definition;rule.lineage;rule.definitions])
-            candidate=(;chain,rule.through,rule.roots,support=deps)
-            if live(candidate,invalid)
-                reads=setdiff(unique([deps;rule.roots]),[rule.id])
-                T.register_consumer!(k.dependencies,rule.id,(;kind=:relation_edit,
-                    rule.definition,rule.through,rule.prior);reads)
-                book.stats[EDITS*step.schema]=candidate
-                # A new caller must supply the entire signature. Historical
-                # projections cannot be silently rebound as ordinary peers.
-                if isnothing(step.extension) || isempty(step.extension.ports)
-                    registry=get(book.stats,PUBLISHED,(;schemas=String[]))
-                    book.stats[PUBLISHED]=(;schemas=unique([registry.schemas;step.schema]))
-                end
+            link=publish!(k,book,step.schema,portable,rule,ancestor,deps)
+            if !isnothing(link)
                 delete!(book.stats,key)
-                return (;state="generated",ticket,rule.id,rule.definition,rule.depth,rule.prior,
-                    rule.roots,rule.parents,rule.through,rule.lineage,rule.definitions)
+                return (;state="generated",ticket,link...)
             end
+            reason="withdrawn"
+        elseif rule.status==:unbound
+            # The edit pattern left an output variable with no input.
+            # Re-enter the same search with the two repairs as operands.
+            job=missing_binding!(book,prior.witness,witness,step.schema,portable,ancestor,deps)
+            delete!(book.stats,key)
+            return (;state="binding",ticket,left=prior.witness.parent,job)
+        else
+            reason=String(rule.status)
         end
     end
     # Siblings from the same receipt provide no second confirmation.
     if isnothing(prior) || isempty(intersect(prior.roots,roots))
         book.stats[key]=(;witness,roots,support=unique(String[step.id;support]))
     end
-    (;state="waiting",ticket)
+    (;state="waiting",ticket,reason)
 end
 
 # A repair is an edit of an existing caller. Training and held-out execution
