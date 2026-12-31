@@ -413,7 +413,7 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
     return dict(body, seal=digest(body))
 
 
-def measure(order, event, boundary, data, groups, *, prior=None, bridge_version=2):
+def measure(order, event, boundary, data, groups, *, prior=None, bridge_version=2, member_relations=None):
     status = "unknown" if order["served"] else "not_issued"
     actual, errors = [], []
     reference = net = feedback = separation = withdrawn = retained = None
@@ -441,7 +441,7 @@ def measure(order, event, boundary, data, groups, *, prior=None, bridge_version=
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
     if "revision" in order:
         payment["revision"] = revision_trials.measure(order, event, boundary, data, groups, prior,
-                                                     bridge_version=bridge_version)
+                                                     bridge_version=bridge_version, member_relations=member_relations)
     if "whole_trial" in order:
         payment["whole_trial"] = whole_trials.measure(order, event, boundary, data, groups, prior)
     if "factor_trial" in order:
@@ -488,7 +488,7 @@ class ExperimentReview:
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
         self.whole_protocol = whole_protocol
-        self.revision_protocol = 2 if revision_protocol is True else revision_protocol
+        self.revision_protocol = 3 if revision_protocol is True else revision_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -607,7 +607,8 @@ class ExperimentReview:
         # The response enters only after the complete contract has been reproduced.
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel(),
-                         bridge_version=self.revision_protocol)
+                         bridge_version=self.revision_protocol if self.revision_protocol < 3 else 2,
+                         member_relations=self.revision_protocol == 3)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         if self.whole_protocol:
             whole_trials.retain(self.wholes, order, result)

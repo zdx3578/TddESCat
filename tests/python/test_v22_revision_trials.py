@@ -245,6 +245,7 @@ class RevisionTrials(unittest.TestCase):
 
     def test_bridge_contract_is_read_from_the_frozen_sources(self):
         self.assertEqual(r.supplied("8e0d423c4e86bde5e46ae173e903f7ec0d63c886"), 1)
+        self.assertEqual(r.supplied("d984105df45406e9927705255222189230ac3273"), 2)
         root = Path(__file__).resolve().parents[2]
         sources = {}
 
@@ -254,7 +255,10 @@ class RevisionTrials(unittest.TestCase):
             return sources
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=read):
-            self.assertEqual(r.supplied("with-incidence"), 2)
+            self.assertEqual(r.supplied("with-incidence"), 3)
+            with patch.dict(sources, {"julia/TddESCat/src/MotionRelations.jl": b""}):
+                with self.assertRaisesRegex(ValueError, "partial relation"):
+                    r.supplied("missing-link-evidence")
             sources["julia/TddESCat/src/MotionDomains.jl"] = b""
             with self.assertRaisesRegex(ValueError, "partial bridge"):
                 r.supplied("missing-generator")
@@ -288,6 +292,12 @@ class NativeRevisions(unittest.TestCase):
         self.assertEqual(digest(actual), digest(transient["payment"]))
         observation = actual["trial"]["observation"]
         self.assertEqual(observation["bridges"], 2)
+        self.assertTrue(observation["relation"]["same"])
+        self.assertEqual(observation["relation"]["split"]["separate"], [[1, 2]])
+        self.assertEqual(observation["relation"]["join"]["blocks"][0]["solutions"], [[1]])
+        earlier = r.measure(*args, member_relations=False)["trial"]["observation"]
+        self.assertNotIn("relation", earlier)
+        self.assertEqual(earlier["recovery"], observation["recovery"])
         self.assertTrue(all(e["unrestored"] == [2] for e in observation["recovery"]["episodes"]))
         self.assertNotIn("recovery", r.measure(*args, bridge_version=1)["trial"]["observation"])
         self.assertNotEqual(digest(r.measure(*args, bridge_version=1)), digest(actual))
@@ -302,6 +312,11 @@ class NativeRevisions(unittest.TestCase):
         actual = r.measure(order, "e5", "continuous", dict(frame=[image_at(5)]), groups, image_at(4))
         self.assertEqual(digest(actual), digest(image["payment"]))
         self.assertEqual(actual["prediction"]["roots"], 3)
+        linked, = actual["prediction"]["relations"]
+        self.assertFalse(linked["authority"])
+        self.assertEqual(linked["join"]["step"], (1, 0))
+        self.assertNotIn("relations", r.measure(order, "e5", "continuous", dict(frame=[image_at(5)]),
+                                               groups, image_at(4), member_relations=False)["prediction"])
         self.assertTrue(actual["prediction"]["correct"])
         p = propose()
         for i, item in enumerate(records):

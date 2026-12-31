@@ -30,7 +30,7 @@ def check_equal(expected, recorded, name):
     raise ValueError(name)
 
 
-def audit(stream, evidence, mode, limit=300, policy="consensus"):
+def audit(stream, evidence, mode, limit=300, policy="consensus", *, relations=False):
     serial, previous, anchor, last = 0, None, None, None
     stats = Counter()
     review = motion.MotionReview()
@@ -66,6 +66,28 @@ def audit(stream, evidence, mode, limit=300, policy="consensus"):
             result = motion.measure(plan, command, before, frames) if continuous else None
             record = dict(total=serial, command=command, ok=continuous, plan=plan, image=image, seal=seal, result=result,
                           measured=digest(result) if result else None)
+            if relations and continuous:
+                from scripts.v22_motion_relations import relation_revision
+                extra = []
+                for model, measured in zip(plan["models"], result["details"], strict=True):
+                    if (model["state"] != "ready" or model["seed"]["kind"] != "union"
+                            or measured["group"] == "rigid"):
+                        continue
+                    entry = relation_revision(model["seed"]["colors"], model["id"], model["evidence"]["ref"],
+                                              last, command, before, frames[-1])
+                    if entry:
+                        extra.append(entry)
+                        split, join = entry["split"], entry["join"]
+                        stats.update(relation_rows=1, separate=int(bool(split)), join=int(bool(join)),
+                                     both=int(bool(join and split)), missing_parts=int(None in entry["parts"]))
+                        if join:
+                            stats["join_limited"] += sum(b["status"] == "limited" for b in join["blocks"])
+                        if (measured["coupling"] or {}).get("same") is False:
+                            stats["shared_counterexample"] += 1
+                            stats["preserved_union"] += int(bool(join))
+                if extra:
+                    record["relations"] = extra
+                    stats["relation_events"] += 1
             check_equal(record, next(evidence), serial)
             stats["dispatches"] += 1
         if continuous:
@@ -128,7 +150,8 @@ def main(root, destination, mode="full", *selected):
     require(len(files) == (len(selected) if selected else 25), "missing source")
     for path in files:
         with gzip.open(path, "rt") as source, gzip.open(Path(destination) / path.name, "rt") as issued:
-            summary = audit(map(json.loads, source), map(json.loads, issued), mode, limit, policy)
+            summary = audit(map(json.loads, source), map(json.loads, issued), mode, limit, policy,
+                            relations=os.environ.get("TDDE_REPLAY_RELATIONS") == "1")
         stats.update(summary)
         print(path.name[:4], json.dumps(summary, sort_keys=True), flush=True)
     print("total", json.dumps(stats, sort_keys=True))

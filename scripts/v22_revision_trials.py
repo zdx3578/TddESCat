@@ -6,6 +6,7 @@ from hashlib import sha256
 import numpy as np
 
 from scripts import v22_motion_revisions as motion
+from scripts.v22_motion_relations import relation_revision
 from scripts.v22_operational import action, digest, require
 
 REASON = "test_revision_alternatives"
@@ -30,11 +31,20 @@ def supplied(commit):
               src+"RevisionReceipts.jl": b"observed.recovery.version==M.BRIDGE_VERSION",
               "scripts/v22_motion_revisions.py": b"def bridge_evidence(",
               "scripts/v22_search_experiments.py": b"bridge_version=self.revision_protocol"}
-    files = snapshot(commit, tags.keys() | bridge.keys())
+    relations = {src+"MotionRevisions.jl": b'include("MotionRelations.jl")',
+                 src+"MotionRelations.jl": b"function relation_revision(",
+                 src+"RevisionReceipts.jl": b"relation=M.relation_revision(",
+                 "scripts/v22_motion_relations.py": b"def relation_revision(",
+                 "scripts/v22_search_experiments.py": b"member_relations=self.revision_protocol"}
+    files = snapshot(commit, tags.keys() | bridge.keys() | relations.keys())
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial revision consumer")
     support = [tag in files.get(key, b"") for key, tag in bridge.items()]
     require(all(support) or not any(support), "partial bridge consumer")
+    links = [tag in files.get(key, b"") for key, tag in relations.items()]
+    require(not any(links) or (all(links) and all(support) and all(evidence)), "partial relation consumer")
+    if all(links):
+        return 3
     if not all(evidence):
         return 0
     return 2 if all(support) else 1
@@ -265,7 +275,10 @@ def compare_alternatives(trial, call, row):
     return result
 
 
-def measure(order, event, boundary, data, groups, prior, *, bridge_version=2):
+def measure(order, event, boundary, data, groups, prior, *, bridge_version=2, member_relations=None):
+    if member_relations is None:
+        member_relations = bridge_version == 2
+    require(type(member_relations) is bool and (not member_relations or bridge_version == 2), "mixed revision contracts")
     revision = order["revision"]
     frames = [np.asarray(f, dtype=np.uint8) for f in data["frame"]]
     if boundary == "continuous":
@@ -298,6 +311,12 @@ def measure(order, event, boundary, data, groups, prior, *, bridge_version=2):
                                group=row.get("group"), bridges=len(measured["bridges"]))
             if "recovery" in measured:
                 observation["recovery"] = measured["recovery"]
+            model = revision["model"]
+            if member_relations and model["seed"]["kind"] == "union":
+                relation = relation_revision(model["seed"]["colors"], model["id"], model["evidence"]["ref"],
+                                             event, selected, prior, frames[-1])
+                if relation is not None:
+                    observation["relation"] = relation
             if origin["separation"] == "separate":
                 status = ("refuted" if failed is not None else "unknown" if comparison["domain"] != "measured"
                           else "distinguished" if comparison["matched"] else "refuted")
@@ -323,6 +342,16 @@ def measure(order, event, boundary, data, groups, prior, *, bridge_version=2):
         if boundary == "continuous" and any("decomposition" in w for w in use["witnesses"]):
             from scripts.v22_motion_composition import diagnosis
             prediction["diagnosis"] = diagnosis(use, prior, frames[-1])
+            if member_relations:
+                records = []
+                for w in use["witnesses"]:
+                    if "decomposition" in w:
+                        relation = relation_revision(w["decomposition"]["colors"], w["id"], w["ref"],
+                                                     event, selected, prior, frames[-1])
+                        if relation is not None:
+                            records.append(relation)
+                if records:
+                    prediction["relations"] = records
     return dict(event=event, selected=selected, seal=revision["seal"], trial=trial, prediction=prediction,
                 authority=False)
 

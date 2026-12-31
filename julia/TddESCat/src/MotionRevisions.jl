@@ -21,5 +21,6 @@ include("MotionParts.jl")
 include("MotionComposition.jl")
 include("MotionDiagnosis.jl")
 include("MotionPrograms.jl")
+include("MotionRelations.jl")
 include("ReconstructedImages.jl")
 end

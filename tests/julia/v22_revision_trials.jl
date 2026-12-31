@@ -225,6 +225,10 @@ function image_loop()
     G.settle!(book,record["generated_route"],entry,result)
     observed=X.measure(order,entry,result,origins)
     @test observed.revision.prediction.status=="supported" && observed.revision.prediction.roots==3
+    changed=only(observed.revision.prediction.relations)
+    @test changed.same && !changed.authority && changed.join.step==(1,0) && changed.event=="e5"
+    @test changed.split.separate==[(1,2)] && only(changed.join.blocks).solutions==[[1]]
+    @test !hasproperty(R.payment(order,event,d.frame,after,origins,"boundary").prediction,:relations)
     @test X.measure(restore(order),entry,result,origins)==observed
     paid=X.pay!(k,book,order,entry,result,origins,observed)
     @test X.pay!(k,book,order,entry,result,origins,observed)==paid
@@ -370,6 +374,8 @@ end
     @test receipt.trial.status=="distinguished"
     info=receipt.trial.observation
     @test info.bridges==2 && info.recovery.version==2 && !info.recovery.control
+    @test info.relation.same && info.relation.split.separate==[(1,2)] && !info.relation.authority
+    @test info.relation.join.step==(0,-4) && info.relation.parts==[(0,-7),(0,-3)]
     @test all(e->!e.restored && e.unrestored==[2] && e.phases==[1],info.recovery.episodes)
     @test isnothing(R.payment(order,"e3",d.frame,(;frames=[middle,final]),groups,"boundary").trial.observation)
     push!(records,(;order,payment=receipt,ar,contracts))

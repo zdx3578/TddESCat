@@ -7,7 +7,21 @@ const D=T.GeneratedReads
 const N=T.NativeActionCategory
 const G=T.GeneratedRoutes
 
-function replay_motion(path,output;limit=300,mode="full",policy="consensus")
+# Optional shadow review. Bind each result to a claim already issued
+# from the prefix. It must not create an authorization or another vote.
+function relation_rows(plan,result,event,command,before,after)
+    rows=NamedTuple[]
+    @assert length(plan.models)==length(result.details)
+    for (m,r) in zip(plan.models,result.details)
+        @assert m.id==r.id
+        m.state=="ready" && m.seed.kind=="union" && r.group!="rigid" || continue
+        x=M.relation_revision(m.seed.colors,m.id,m.evidence.ref,event,command,before,after)
+        isnothing(x) || push!(rows,x)
+    end
+    rows
+end
+
+function replay_motion(path,output;limit=300,mode="full",policy="consensus",relations=false)
     d=D.History()
     total=continuous=windows=signed=claims=clock=0
     previous=nothing
@@ -56,9 +70,14 @@ function replay_motion(path,output;limit=300,mode="full",policy="consensus")
                 end
             end
             result=nothing
+            extra=(;)
             if ok
                 @assert !isnothing(plan) && isnothing(plan.trial) && !plan.control
                 result=M.measure(plan,command,d.frame,frames)
+                if relations
+                    extras=relation_rows(plan,result,event,command,d.frame,last(frames))
+                    isempty(extras) || (extra=(;relations=extras))
+                end
                 @assert seal==T.semantic_hash((plan,image))
                 if !isnothing(image)
                     @assert all(w->any(r->r.id==w.id && r.composition.ref==w.ref &&
@@ -73,7 +92,7 @@ function replay_motion(path,output;limit=300,mode="full",policy="consensus")
                 D.begin!(d,event,last(frames))
             end
             !reset && println(output,T.JSON.json((;total,command,ok,seal,plan,image,result,
-                measured=isnothing(result) ? nothing : T.semantic_hash(result))))
+                measured=isnothing(result) ? nothing : T.semantic_hash(result),extra...)))
             previous=current
             total>=limit && break
         end
@@ -84,7 +103,7 @@ function replay_motion(path,output;limit=300,mode="full",policy="consensus")
     (;total,continuous,windows,signed,claims)
 end
 
-function run_motion(root,destination,mode="full",limit=300,selected=String[];policy="consensus")
+function run_motion(root,destination,mode="full",limit=300,selected=String[];policy="consensus",relations=false)
     policy in ("consensus","rate","period","removed") || error("Unknown clock policy")
     mkpath(destination)
     for name in sort(readdir(root))
@@ -92,7 +111,7 @@ function run_motion(root,destination,mode="full",limit=300,selected=String[];pol
         stats=@timed open(joinpath(destination,name),"w") do output
             stream=T.CodecZlib.GzipCompressorStream(output)
             try
-                replay_motion(joinpath(root,name),stream;mode,limit,policy)
+                replay_motion(joinpath(root,name),stream;mode,limit,policy,relations)
             finally
                 close(stream)
             end
@@ -105,6 +124,7 @@ end
 if abspath(PROGRAM_FILE)==@__FILE__
     N.with_backend(N.contract()) do
         policy=get(ENV,"TDDE_REPLAY_CLOCK","consensus")
-        run_motion(ARGS[1],ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5:end];policy)
+        run_motion(ARGS[1],ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5:end];policy,
+            relations=get(ENV,"TDDE_REPLAY_RELATIONS","0")=="1")
     end
 end

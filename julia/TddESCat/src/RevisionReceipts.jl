@@ -80,6 +80,11 @@ function observe_trial(order,event,before,frames,groups,boundary)
                 error("Unverified bridge recovery")
             observation=merge(observation,(;observed.recovery))
         end
+        if model.seed.kind=="union"
+            relation=M.relation_revision(model.seed.colors,model.id,model.evidence.ref,event,
+                order.selected,before,last(frames))
+            isnothing(relation) || (observation=merge(observation,(;relation)))
+        end
         if origin.separation=="separate"
             # Disagreement is measured, never treated as a whole-frame hit.
             status=!isnothing(failed) ? "refuted" : comparison.domain!="measured" ? "unknown" :
@@ -120,7 +125,15 @@ function observe_prediction(order,event,before,frames,groups,boundary)
     end
     row=(;event,order.selected,use.binding,use.problem,origin...,status,correct,missed,wrong,extra)
     if boundary=="continuous" && any(w->hasproperty(w,:decomposition),use.witnesses)
-        return merge(row,(;diagnosis=M.image_diagnosis(use,before,last(frames))))
+        diagnosis=M.image_diagnosis(use,before,last(frames))
+        relations=NamedTuple[]
+        for w in use.witnesses
+            hasproperty(w,:decomposition) || continue
+            relation=M.relation_revision(w.decomposition.colors,w.id,w.ref,event,
+                order.selected,before,last(frames))
+            isnothing(relation) || push!(relations,relation)
+        end
+        return isempty(relations) ? merge(row,(;diagnosis)) : merge(row,(;diagnosis,relations))
     end
     row
 end
