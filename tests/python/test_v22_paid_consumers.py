@@ -59,6 +59,66 @@ class Consumers(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.ballots(dict(task_arbitration=arb), {}, dict(action=other["action"]))
 
+    def test_questions_do_not_transfer_between_commands_or_clicks(self):
+        def vote(key, cmd, source):
+            return dict(source=source, question=key, action=cmd, ready=True)
+        target = dict(id=6, x=4, y=9)
+        winner = vote("q", target, "base")
+        wrong = vote("q", dict(target, x=5), "base")
+        other = vote("q", dict(id=2), "different")
+        mirror = vote("also", target, "passive")
+        arb = dict(candidates=[wrong, other, winner, mirror, mirror], choice=winner, served=["q", "also"],
+                   ready=["q", "also"], ranking_ready=["q"])
+        labels = ["lost_ranking", "lost_ranking", "selected", "companion", "companion"]
+        result = c.ballots(dict(task_arbitration=arb), {}, dict(action=target),
+                           inventory=dict(decisions=labels))
+        raw = result["proposed"]
+        self.assertEqual(raw["6"]["base"]["other_command_same_question"], 1)
+        self.assertEqual(raw["6"]["base"]["reason_selected"], 1)
+        self.assertEqual(raw["6"]["passive"]["offers"], 2)
+        self.assertEqual(raw["6"]["passive"]["served_questions"], 1)
+        self.assertFalse(raw["2"]["different"]["served_questions"])
+        self.assertFalse(result["sources"]["different"]["served"])
+        self.assertEqual(result["sources"]["passive"]["companion"], 1)
+        self.assertEqual(result["sources"]["base"]["secondary"], 0)
+        summary = c.summarize([pack([dict(base(), action=[6, 4, 9], arbitration=result)])])
+        self.assertEqual(summary["actions"]["ACTION2"]["proposed"]["different"]["offers"], 1)
+        self.assertNotIn("different", summary["actions"]["ACTION6"]["proposed"])
+        self.assertEqual(summary["actions"]["ACTION2"]["counts"]["issued"], 0)
+        arb["candidates"].remove(winner)
+        with self.assertRaises(ValueError):
+            c.ballots(dict(task_arbitration=arb), {}, dict(action=target))
+
+    def test_phase_companion_and_fallback_ranking(self):
+        winner = dict(source="base", question="q", action=dict(id=1), ready=True)
+        arb = dict(choice=winner, candidates=[winner], ready=["q"], ranking_ready=[], served=["q", "phase"],
+                   phase_companion=dict(question="phase", action=winner["action"]))
+        record = c.ballots(dict(task_arbitration=arb), {}, dict(action=winner["action"]))
+        self.assertEqual(record["sources"]["base"]["ranked"], 1)
+        self.assertEqual(record["sources"]["base"]["companion"], 0)
+        arb["phase_companion"]["action"] = dict(id=2)
+        with self.assertRaises(ValueError):
+            c.ballots(dict(task_arbitration=arb), {}, dict(action=winner["action"]))
+
+    def test_authorization_does_not_open_an_indexed_contract(self):
+        gap = dict(phase=dict(kind="final", index=None), closed=True, full=False,
+                   writes=[], holds=[], proofs=[], conflicts=[])
+        task = dict(end_count=None, relations=[gap], trace=dict(reason="observational"))
+        self.assertEqual(c.terminal_gate(task), "blank")
+        for change, reason in (
+                (dict(end_count=1), "fixed_extent"), (dict(relations=[]), "relation_count"),
+                (dict(trace=dict(reason="control")), "other_purpose"),
+                (dict(relations=[dict(gap, phase=dict(kind="indexed", index=1))]), "other_phase")):
+            self.assertEqual(c.terminal_gate(dict(task, **change)), reason)
+        for field in ("writes", "holds", "proofs", "conflicts"):
+            self.assertEqual(c.terminal_gate(dict(task, relations=[dict(gap, **{field: [1]})])), "not_blank")
+        row = dict(strict=True, omitted=[], slot=1, path="reuse", status="unknown",
+                   authorized=True, exact=True, consumed=False)
+        entry = dict(records=[row], used=1, positions=2, state="checked", terminal_gate="fixed_extent")
+        summary = c.summarize([pack([dict(base(), placement=entry)])])["totals"]
+        self.assertEqual((summary["strict_authorized"], summary["strict_gate_fixed_extent"]), (1, 1))
+        self.assertEqual((summary["strict_eligible"], summary["consumed_domains"]), (0, 0))
+
     def test_ancestry_separation_and_motion_reuse_are_recomputed(self):
         groups = ConfirmationGroups(e1="g1", e2="g2")
         plan = masks.plan()
@@ -132,6 +192,31 @@ class Consumers(unittest.TestCase):
 
 
 class NativeConsumers(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("TDDE_CLICK_GRID"), "native frozen click")
+    def test_complete_click_requires_prior_grid_request_and_echo(self):
+        case = json.loads(Path(os.environ["TDDE_CLICK_GRID"]).read_bytes())
+        old, target, domain = case["prior"], case["action"], case["domain"]
+        decision = dict(action=target, click_binding_domain=domain, task_arbitration=dict(candidates=case["candidates"]))
+        session = dict(click_binding_version=1, click_grid_version=1)
+        event = dict(before_ref="e1", event_id="e2", action=target, dispatch=dict(before_frame_sha256="before"))
+        phases = [dict(phase=0, reason="observed", pigment=3, pixel="held", component="held")]
+        check = dict(click_binding=dict(event="e2", before="e1", selected=domain["selected"],
+                                        partition=domain["partition"], phases=phases))
+        def read(request, echo):
+            reply = dict(old, action_input=dict(id=6, data=echo))
+            return c.click_reading(session, decision, check, event, old, reply, request)
+        record = read(target, target)
+        self.assertEqual(record["sent"], record["returned"])
+        self.assertEqual(record["address"], domain["grid_to_screen"]["address"])
+        for invalid in (dict(target, x=target["x"]+1), dict(target, y=True)):
+            with self.assertRaises(ValueError):
+                read(target, invalid)
+            with self.assertRaises(ValueError):
+                read(invalid, target)
+        domain["grid_to_screen"]["address"]["mappings"].pop()
+        with self.assertRaises(ValueError):
+            read(target, target)
+
     @unittest.skipUnless(os.environ.get("TDDE_WHOLE_HISTORY"), "native whole replay")
     def test_history_distinguishes_ranked_and_actually_served(self):
         from tests.bench.v22_whole_prefixes import history, original

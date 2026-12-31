@@ -22,6 +22,9 @@ if __name__ == "__main__":
 from scripts import (v22_effect_completion as effects, v22_recursive_trials as whole,
                      v22_revision_trials as revision, v22_step_contract)
 from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
+from scripts.v14_click_binding import checked_click_binding
+from scripts.v21_click_grid import check_grid_protocol
+from scripts.v22_feedback_effects import _dispatch_inventory
 from scripts.v14_effect_alternatives import confirmation_groups, record_confirmation_group, source_assessment
 from scripts.v14_public_prefix import (check_event_names, checked_payment_index, checked_payment_seal,
                                        confirmed_public_response, ordered_event_paths, read_public_check,
@@ -87,12 +90,32 @@ def original_targets(order, forecast, before):
     return answer
 
 
+def terminal_gate(task):
+    """只读动作前原任务。与空白终值义务不同的任务必须继续保留。"""
+    base = effects.baseline(task)
+    if base["end_count"] is not None:
+        return "fixed_extent"
+    if len(base["relations"]) != 1:
+        return "relation_count"
+    if base["trace"]["reason"] != "observational":
+        return "other_purpose"
+    relation, = base["relations"]
+    if relation["phase"] != dict(kind="final", index=None):
+        return "other_phase"
+    if not relation["closed"] or relation["full"] or any(
+            relation[k] for k in ("writes", "holds", "proofs", "conflicts")):
+        return "not_blank"
+    return "blank"
+
+
 def progress(candidates, decision, check, event, groups, before, after):
     """One signed domain counts once even when it has several readers or proof alternatives."""
     order = decision["search_experiment"]
     params = order["placements"]
     payments = check["search_experiment"]
+    gate = terminal_gate(decision["action_effect_task"])
     use = decision["action_effect_task"].get("completion")
+    require(not use or gate == "blank", "replaced an existing commitment")
     result = check["action_effect_task"].get("completion")
     taken = {part["slot"]: part for part in (use or {}).get("partitions", ())}
     rows = defaultdict(list)
@@ -132,7 +155,7 @@ def progress(candidates, decision, check, event, groups, before, after):
             base.update(added_hits=len(truth.intersection(item["added"])), exact=truth == set(item["targets"]))
         records.append(base)
     require(taken.keys() <= seen, "unidentified terminal consumer")
-    return dict(state=params["state"], roots=basis, programs=len(params["programs"]),
+    return dict(state=params["state"], terminal_gate=gate, roots=basis, programs=len(params["programs"]),
                 rows=len(params["rows"]), used=sum(int(p["use"]) for p in params["rows"]),
                 positions=len((params.get("consumer") or {}).get("edits", [])), records=records,
                 outcome=result)
@@ -149,29 +172,56 @@ def settlement(decision, check, event, question, verify):
             "different experimental service payment")
 
 
-def ballots(decision, check, event):
-    """Separate primary, ranked companion, passive service, and unanswered ballots."""
+def ballots(decision, check, event, *, inventory=None):
+    """按提案动作数席位，按同源同问题数读者。不同落点可共享一个问题。"""
     arb = decision["task_arbitration"]
     winner = arb["choice"]
     require(winner["action"] == event["action"], "different selected command")
     owner = supplier(winner) or winner["source"]
     sources = defaultdict(Counter)
     sources[owner]["primary"] += 1
-    seen = set()
-    for p in arb["candidates"]:
+    ranked = set(arb.get("ranking_ready") or arb.get("ready", ()))
+    served = set(arb["served"])
+    ready, readers = set(), set()
+    proposed = defaultdict(lambda: defaultdict(Counter))
+    for i, p in enumerate(arb["candidates"]):
         name, key = supplier(p) or p["source"], p["question"]
+        slot = p["action"]["id"]
+        require(type(slot) is int and slot in ACTIONS, "unknown proposed action")
+        offer = proposed[str(slot)][name]
+        offer.update(offers=1, ready=int(p["ready"]))
+        if inventory is not None:
+            offer["reason_"+inventory["decisions"][i]] += 1
         out = sources[name]
         out.update(offers=1, ready=int(p["ready"]))
-        if not p["ready"] or (name, key) in seen:
+        if not p["ready"]:
             continue
-        seen.add((name, key))
-        ranked, served = key in arb.get("ranking_ready", arb.get("ready", ())), key in arb["served"]
-        chosen = name == owner and key == winner["question"] and p["action"] == winner["action"]
-        out.update(ranked=int(ranked), served=int(served),
-                   secondary=int(served and ranked and not chosen), companion=int(served and not ranked))
-        if served and name in ("whole_experiment", "revision_experiment"):
+        token = (name, key)
+        if token not in ready:
+            ready.add(token)
+            out["ranked"] += int(key in ranked)
+        if key not in served:
+            continue
+        if p["action"] != event["action"]:
+            offer["other_command_same_question"] += 1
+            continue
+        if token in readers:
+            continue
+        readers.add(token)
+        chosen = token == (owner, winner["question"])
+        offer["served_questions"] += 1
+        out.update(served=1, secondary=int(key in ranked and not chosen), companion=int(key not in ranked))
+        if name in ("whole_experiment", "revision_experiment"):
             service = whole if name == "whole_experiment" else revision
             settlement(decision, check, event, key, service.verify_service)
+    witnessed = {q for _, q in readers}
+    phase = arb.get("phase_companion")
+    if phase:
+        require(phase["action"] == event["action"] and phase["question"] not in witnessed,
+                "invalid phase companion")
+        witnessed.add(phase["question"])
+    require(served == witnessed and (owner, winner["question"]) in readers,
+            "unbound service or winner")
     for cut in (arb.get("source_replay") or {}).get("contrasts", ()):
         name = cut["source"]
         require(name in sources, "removed an absent source")
@@ -181,7 +231,8 @@ def ballots(decision, check, event):
         require(changed is cut["changed_command"] and question is cut["changed_question"], "wrong source contrast")
         sources[name].update(removals=1, changed_action=int(changed is True), changed_question=int(question is True),
                              unresolved=int(changed is None))
-    return dict(winner=owner, question=winner["question"], sources=dict(sources))
+    return dict(winner=owner, question=winner["question"], sources=dict(sources),
+                proposed={k: dict(v) for k, v in proposed.items()})
 
 
 def result_sources(order, paid, groups):
@@ -308,6 +359,25 @@ def family_history(reviewed, positions, applications):
     return dict(counts={k: v for k, v in counts.items() if v and k.startswith(keep)}, links=links)
 
 
+def click_reading(session, decision, check, event, prior, data, request):
+    """重建完整点击分区，保留所选点全部单位映射以及请求和实收坐标。"""
+    check_grid_protocol(session, decision)
+    if event["action"]["id"] != 6:
+        return None
+    grid = {}
+    trace = checked_click_binding(decision, check, event, prior, data, required=True, grid_report=grid)
+    require(trace and grid.get("evidence") == "frozen" and grid["address"], "missing click grid")
+    selected = trace["selected"]["point"]
+    sent = [request["x"], request["y"]]
+    echo = data["action_input"]
+    returned = [echo["data"]["x"], echo["data"]["y"]]
+    require(type(echo["id"]) is int and echo["id"] == 6 and
+            all(type(n) is int for n in (*sent, *returned)) and
+            grid["address"]["point"] == selected == sent == returned, "changed click request or echo")
+    return dict(address=grid["address"], seal=grid["seal"], sent=sent, returned=returned,
+                partition=trace["partition"], phases=trace["phases"])
+
+
 def game_rows(public, launch, *, partial):
     """A payment file is the commit point. Never advance over an open tail."""
     game = public.parent.parent.name if public.parent.name == "transport-retry" else public.parent.name
@@ -374,12 +444,17 @@ def game_rows(public, launch, *, partial):
         image = physical(len(rows)+1, resets, event, decision, prior[1], data)
         require(reviewed["event"] == key and reviewed["decision"] == seal and
                 reviewed["step"] == len(rows)+1 and reviewed["command"] == cmd, "swapped step")
+        inventory = _dispatch_inventory(public, session, decision, event, prior[1])
         record = dict(step=reviewed["step"], event=key, before=event["before_ref"], command=cmd,
                       prefix=reviewed["prefix"], action=list(action(event["action"])), group=groups[key],
                       decision=seal, response=event["response_blob"], payment=payment, boundary=reviewed["boundary"],
-                      available=sorted(set(prior[1]["available_actions"])), arbitration=ballots(decision, check, event),
+                      available=sorted(set(prior[1]["available_actions"])), arbitration=ballots(decision, check, event, inventory=inventory),
+                      inventory=dict(root=inventory["root"], mode=inventory["mode"], primary=inventory["primary"]),
                       screen={k: image[k] for k in ("menu", "endpoint", "ordered", "mode", "boundary", "guard",
                                                     "progress", "restored", "sites", "transitions") if k in image})
+        if button == 6:
+            record["click"] = click_reading(session, decision, check, event, prior[1], data,
+                                            json.loads(command["request_body"]))
         if order:
             paid = check["search_experiment"]
             require(reviewed["search_experiment"]["confirmation"] == groups[key], "different original root")
@@ -396,7 +471,10 @@ def game_rows(public, launch, *, partial):
 
 
 def summarize(games):
-    """Offers are occurrences. Removal counts and changed commands are per distinct source/action."""
+    """proposed 按候选自己的动作，sources 按实发动作回看同轮所有来源。
+    strict_authorized 表示原程序许可，strict_eligible 另需原任务为空白终值。
+    只有 consumed_domains 计入实际写入，确认是否独立再另行判断。
+    """
     totals = Counter(issued=0, continuous=0, strict_domains=0, strict_assigned=0, strict_eligible=0,
                      consumed_domains=0, consumed_actions=0, consumed_added_sites=0, consumed_verified_supported=0,
                      whole_proposed=0, whole_served=0, whole_supported=0, whole_refuted=0,
@@ -404,6 +482,7 @@ def summarize(games):
     actions = {a: Counter(menus=0, issued=0, continuous=0) for a in ACTIONS}
     sources = defaultdict(Counter)
     donors = {a: defaultdict(Counter) for a in ACTIONS}
+    proposed = {a: defaultdict(Counter) for a in ACTIONS}
     seen = set()
     for game in games:
         require(game["game"] not in seen and game["evidence"] == digest(game["rows"]), "changed game stream")
@@ -427,6 +506,9 @@ def summarize(games):
                 n.update({"site_"+k: v for k, v in screen.get("sites", {}).items()})
                 n.update(transitions=screen.get("transitions", 0), restored=screen.get("restored", 0))
             n.update(row.get("counts", {}))
+            for slot, records in row["arbitration"].get("proposed", {}).items():
+                for name, counts in records.items():
+                    proposed[int(slot)][name].update(counts)
             for name, counts in row["arbitration"]["sources"].items():
                 sources[name].update(counts)
                 donors[a][name].update(counts)
@@ -455,7 +537,10 @@ def summarize(games):
                     n["strict_assigned"] += int(bool(obs["slot"]))
                     n["strict_path_" + (obs["path"] or "none")] += 1
                     n["strict_status_" + (obs["status"] or "none")] += 1
-                    n["strict_eligible"] += int(obs["authorized"])
+                    if obs["authorized"]:
+                        n["strict_authorized"] += 1
+                        n["strict_gate_"+entry["terminal_gate"]] += 1
+                        n["strict_eligible"] += int(entry["terminal_gate"] == "blank")
                     n["strict_compared"] += int(obs["exact"] is not None)
                     n["strict_exact"] += int(obs["exact"] is True)
                     if obs["consumed"]:
@@ -479,7 +564,7 @@ def summarize(games):
             actions[a].update(n)
             totals.update(n)
     return dict(totals=totals, sources=dict(sources),
-                actions={f"ACTION{k}": dict(counts=actions[k], sources=dict(donors[k])) for k in ACTIONS})
+                actions={f"ACTION{k}": dict(counts=actions[k], sources=dict(donors[k]), proposed=dict(proposed[k])) for k in ACTIONS})
 
 
 def header(root, producer, *, partial):
