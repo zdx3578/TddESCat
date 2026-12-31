@@ -84,6 +84,8 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_member_quotients.", "test_v22_motion_equations.", "test_v22_motion_composition.",
           "test_v22_revision_trials.RevisionTrials.",
           "test_v22_recursive_wholes.", "test_v22_whole_trials.WholeTrials.", "test_v22_residual_processes.",
+          "test_v22_finite_discovery.", "test_v22_finite_maps.",
+          "test_v22_finite_methods.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
           "test_v22_experiment_factor.",
@@ -310,6 +312,9 @@ class Checks:
             ("v22_binding_semantics",), ("v22_binding_contracts",),
             ("v22_factor_implementations",), ("v22_factor_uses",),
             ("v22_binding_wake", out/"binding-wake.jsonl"),
+            ("v22_finite_discovery", out/"finite-discovery.jsonl"),
+            ("v22_finite_maps", out/"finite-maps.jsonl"),
+            ("v22_finite_methods", out/"finite-methods.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_recursive_wholes",), ("v22_whole_trials",), ("v22_residual_processes",),
@@ -424,6 +429,9 @@ class Checks:
         self.bench("v22_round_audit", out)
         self.bench("v22_generated_routes", out/"generated_routes.json")
         self.bench("v22_binding_wake", "--issued", out/"binding-wake.jsonl")
+        self.bench("v22_finite_discovery", "--issued", out/"finite-discovery.jsonl")
+        self.bench("v22_finite_maps", "--issued", out/"finite-maps.jsonl")
+        self.bench("v22_method_receipts", "--issued", out/"finite-methods.jsonl")
         self.bench("v22_phase_branches", out/"phase_branches.json")
         self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")

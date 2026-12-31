@@ -189,6 +189,7 @@ include("FactorEdits.jl")
 include("FactorBindings.jl")
 include("FactorTrial.jl")
 include("FactorSelection.jl")
+include("FiniteDiscovery.jl")
 
 gap_key(order)=GAPS*T.semantic_hash((order.anchor,order.selected))
 
