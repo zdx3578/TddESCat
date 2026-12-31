@@ -177,15 +177,31 @@ def grade(frame, relations, frames, boundary, end_count, isolated):
 
 
 class EffectAudit:
-    def __init__(self):
+    def __init__(self, public=None):
+        from scripts.v22_effect_completion import Grants
+        self.public = public
+        self.producer = None
         self.history = []
-        self.effect_grants = {}
+        self.effect_grants = Grants()
         self.counts = Counter()
         self.by_command = defaultdict(Counter)
 
     def reset(self):
         self.history.clear()
         self.effect_grants.clear()
+
+    def completion_protocol(self, experiment):
+        """Select the reader from the sealed producer, never from a claimed result."""
+        from scripts.v22_phase_contract import producer_contract, supervision
+        from scripts.v22_effect_completion import supplied
+        if self.producer is None:
+            require(self.public is not None, "Missing terminal producer")
+            pin = supervision(self.public)
+            producer_contract(pin)
+            self.producer = pin["solver_source_sha256"], supplied(pin["implementation_commit"])
+        build, version = self.producer
+        require(experiment["build"] == build, "Changed terminal producer")
+        return version
 
     def prepare(self, contract, previous, action, frozen=False):
         event, prior = previous
@@ -239,10 +255,12 @@ class EffectAudit:
         prior = previous[1]
         frame, frames = prior["frame"][-1], response["frame"]
         experiment = decision.get("search_experiment")
-        if "completion" in contract:
+        if "completion" in contract or experiment and "placements" in experiment:
             import numpy as np
             require(not session["frozen"] and experiment, "unbound final application")
-            completion.verify_order(decision, experiment, np.asarray(frame, dtype=np.uint8), self.effect_grants, True)
+            protocol = self.completion_protocol(experiment)
+            completion.verify_order(decision, experiment, np.asarray(frame, dtype=np.uint8), self.effect_grants, protocol)
+        if "completion" in contract:
             outcome, changes = completion.grade_use(decision, experiment, check["search_experiment"],
                                                      prior, response, event)
         else:
@@ -256,6 +274,14 @@ class EffectAudit:
             use = outcome["completion"]
             self.counts["terminal_application"] += 1
             self.counts["terminal_"+use["status"]] += 1
+            if use.get("image") is not None:
+                image = use["image"]
+                require(image["added"] == outcome["verdicts"][0]["committed"],
+                        "Protected positions counted as new writes")
+                self.counts["terminal_protected"] += image["protected"]
+                self.counts["terminal_protection_errors"] += image["held"]
+                self.counts["terminal_external_errors"] += image["external"]
+                self.counts["terminal_whole_net"] += image["net"]
             if use["delta"] is not None:
                 self.counts["terminal_added"] += outcome["verdicts"][0]["committed"]
                 for k, net in use["delta"].items():

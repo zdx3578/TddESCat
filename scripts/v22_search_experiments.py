@@ -505,7 +505,7 @@ class ExperimentReview:
         self.recipes = {}
         self.usage = {}
         self.position_history = {}
-        self.effect_grants = {}
+        self.effect_grants = completion.Grants()
         self.pending = {} if self.waiting_protocol else None
 
     def observe(self, event, decision, prior, data):

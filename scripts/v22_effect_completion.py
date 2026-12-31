@@ -49,14 +49,78 @@ def baseline(task):
     return old
 
 
+class Grants:
+    """The active opening for each problem, with its complete proof ancestry."""
+
+    def __init__(self):
+        self.active = {}
+
+    def clear(self):
+        self.active.clear()
+
+    def revoke(self, removed):
+        for problem in [key for key, item in self.active.items() if not item["roots"].isdisjoint(removed)]:
+            del self.active[problem]
+
+    def opening(self, row, command):
+        item = self.active.get(row["problem"])
+        if item and item["binding"] == row["ancestor"] and item["command"] == tuple(command):
+            return item["grant"]
+        return None
+
+    def observe(self, order, receipt, qualified):
+        issue = order["placements"]
+        by_slot = defaultdict(list)
+        for p, r in zip(issue["rows"], receipt["placements"], strict=True):
+            require(r["binding"] == p["binding"], "changed placement source")
+            by_slot[p["slot"]].append((p, r))
+        for slot, members in by_slot.items():
+            p, r = members[0]
+            key = p["problem"]
+            require(all(q["problem"] == key and q["ancestor"] == p["ancestor"] and
+                        all(reply[k] == r[k] for k in ("status", "group", "equal", "separation"))
+                        for q, reply in members), "split a placement judgment")
+            if r["status"] == "withdrawn":
+                continue
+            old = self.active.get(key)
+            if p["path"] == "reuse":
+                require(old and old["binding"] == p["ancestor"] and old["command"] == tuple(order["selected"]),
+                        "expired placement ancestor")
+            if r["equal"] is False:
+                self.active.pop(key, None)
+                continue
+            if r["status"] != "supported" or (p["path"] == "reuse" and not promote_replacement(order, p)):
+                continue
+            require(r["separation"] == "separate" and r["equal"] is True and r["group"] is not None
+                    and r["group"] not in issue["origins"] and receipt["event"] not in order["reads"],
+                    "unconfirmed placement opening")
+            law = issue["programs"][slot-1]
+            reads = {order["seal"], key, law["digest"], receipt["event"], r["group"], *order["reads"]}
+            reads.update(origin for origin in issue["origins"] if origin is not None)
+            reads.update(q["binding"] for q, _ in members)
+            if "domain" in law:
+                reads.add(law["domain"])
+            if p["use"]:
+                reads.add(issue["consumer"]["seal"])
+            if p["path"] == "reuse":
+                reads.update(old["roots"])
+            grant = dict(seal=order["seal"], event=receipt["event"], group=r["group"]) if qualified else None
+            self.active[key] = dict(binding=p["binding"], roots=reads, command=tuple(order["selected"]), grant=grant)
+
+
 def remember(grants, order, receipt):
     if not receipt or receipt["boundary"] != "continuous":
         grants.clear()
         return
     issue = order.get("placements")
-    if (not issue or not issue["complete"] or issue["control"] or issue["state"] != "checked"
-            or not order["frontier"]["eligible"] or order["mode"] in ("no_retention", "shadow", "no_discovery")
-            or not placement_permitted(order["mode"], issue)):
+    if not issue or order["mode"] in ("no_retention", "shadow", "no_discovery"):
+        return
+    qualified = bool(issue["complete"] and not issue["control"] and issue["state"] == "checked"
+                     and order["frontier"]["eligible"] and placement_permitted(order["mode"], issue))
+    if isinstance(grants, Grants):
+        grants.observe(order, receipt, qualified)
+        return
+    if not qualified:
         return
     for p, r in zip(issue["rows"], receipt["placements"], strict=True):
         if ((p["path"] in ("trial", "reproof") or promote_replacement(order, p))
@@ -97,7 +161,7 @@ def complete(task, order, forecast, frame, grants, *, extensions=True, scored=Tr
         law = issue["programs"][p["slot"]-1]
         require(p["sites"] and all(law[k] == p[k] for k in ("problem", "prior", "value")),
                 "wrong effect target")
-        opening = grants.get(p["ancestor"])
+        opening = grants.opening(p, command) if isinstance(grants, Grants) else grants.get(p["ancestor"])
         if not opening or opening["event"] not in order["reads"]:
             return task
         providers.append(dict(binding=p["binding"], ancestor=p["ancestor"], **opening))

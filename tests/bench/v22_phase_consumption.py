@@ -415,7 +415,7 @@ def review(public, game, steps, last_prefix, *, methods=None):
     require(session.get("paid_check_version") == 1 and session.get("confirmation_source_version") == 2,
             "No signed payment or original group")
     audit = InventionAudit(compare_reads=methods is not None)
-    lineage, baseline = PhaseLineage(), EffectAudit()
+    lineage, baseline = PhaseLineage(), EffectAudit(public)
     segment = 0
     groups = confirmation_groups(session)
     issued, observed, actions = set(), set(), []
