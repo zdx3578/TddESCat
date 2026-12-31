@@ -51,3 +51,18 @@ class MemberEquations(unittest.TestCase):
                              *(i for pair in q["blocked"] for i in pair)])
         with kernel(runtime_config(ROOT).with_name("action-category.toml")) as (query, _):
             self.assertEqual(query(78, len(requests), "member_quotients", body), expected)
+
+    def test_independent_proof_inputs_preserve_rows_and_types(self):
+        from tests.bench.v22_member_proof import wire, examples
+
+        cases = dict(examples())
+        self.assertEqual((sum(cases.values()), len(cases)), (1101, 1118))
+        self.assertFalse(cases["4|1,4;2,3;3,4||1;2;2;1|1;2|1;2|"])
+        self.assertFalse(cases["3|1,2||1;1;1|1|1|"])
+        request = dict(width=4, pairs=[[1, 4], [2, 3], [3, 4]], excluded=[])
+        proof = solve(**request)
+        self.assertEqual(wire(request, proof), "4|1,4;2,3;3,4||1;1;1;1|1;2;3|1|")
+        for altered in (dict(proof, projection=["1;1;1;1"]), dict(proof, allowed=[True]),
+                        dict(proof, forest=[1.0]), dict(proof, blocked=[[1]]), dict(proof, extra=[])):
+            with self.assertRaises(ValueError):
+                wire(request, altered)
