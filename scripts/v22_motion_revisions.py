@@ -434,21 +434,26 @@ class MotionReview:
     def observe(self, event, command, before, after):
         require(event and event not in self.events and (self.frame is None or np.array_equal(self.frame, before))
                 and before.shape == after.shape, "motion evidence is not consecutive")
-        slot = len(self.history) + 1
         left = self.positions or sites(before)
         right = sites(after)
         evidence = []
-        for seed in discover(before, after, left, right, event=event, evidence=evidence):
+        seeds = discover(before, after, left, right, event=event, evidence=evidence)
+        self._record(event, command, before, after, left, right,
+                     ((seed, evidence[-1]) for seed in seeds), components=True)
+
+    def _record(self, event, command, before, after, left, right, proofs, *, components):
+        slot = len(self.history) + 1
+        for seed, origin in proofs:
             model = self.models.setdefault(identifier(seed), dict(seed=seed, roots={}, origins={}, rows=[],
                                                                   pieces=[], readings={}))
             require(slot not in model["roots"], "duplicate support")
             model["roots"][slot] = seed
-            model["origins"][slot] = evidence[-1]
+            model["origins"][slot] = origin
         for model in self.models.values():
             seed = model["seed"]
             source = bind(seed, before, left)
-            parts = tuple(displacement(left, right, c) for c in seed["colors"])
-            if seed["kind"] == "union" and None not in parts:
+            parts = tuple(displacement(left, right, c) for c in seed["colors"]) if components else None
+            if components and seed["kind"] == "union" and None not in parts:
                 model["pieces"].append(dict(slot=slot, event=event, command=command, parts=parts,
                                             shapes=shapes(left, seed["colors"])))
             if source:

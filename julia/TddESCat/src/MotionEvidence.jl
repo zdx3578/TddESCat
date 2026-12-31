@@ -30,10 +30,15 @@ function observe!(m,before,after,command,event)
         event!=m.anchor && event ∉ m.events || error("Invalid movement evidence")
     left=layers(before)
     right=layers(after)
-    new=String[]
-    slot=length(m.events)+1
     evidence=NamedTuple[]
     seeds=discover(before,after;left,right,event,cache=m.quotients,evidence)
+    record_supports!(m,before,after,command,event,left,right,seeds,evidence;components=true)
+end
+
+function record_supports!(m,before,after,command,event,left,right,seeds,evidence;components)
+    length(seeds)==length(evidence) || error("Incomplete support derivations")
+    new=String[]
+    slot=length(m.events)+1
     for (seed,origin) in zip(seeds,evidence)
         id=support_id(seed)
         if !haskey(m.known,id)
@@ -51,8 +56,8 @@ function observe!(m,before,after,command,event)
     for model in m.models
         seed=model.seed
         source=bind(seed,before,left)
-        parts=displacements(seed,left,right)
-        if seed.kind=="union" && all(!isnothing,parts)
+        parts=components ? displacements(seed,left,right) : nothing
+        if components && seed.kind=="union" && all(!isnothing,parts)
             # A decomposition must remain observable when the old support
             # ceases to bind. Keep the separate shapes, not their union.
             shapes=component_shapes(left,seed.colors)
