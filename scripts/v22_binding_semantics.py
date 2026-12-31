@@ -147,6 +147,7 @@ def questions(review, p, x, roots, before, at):
 
 def resolve(review, pairs, answers, actual, event, group, at, out):
     from scripts.v22_factor_bindings import ancestry, register
+    from scripts.v22_factor_implementations import link_for
     from scripts.v22_factor_edits import abstract, induction
     from python.compute.src.tddesc_compute.worker import digest as wire_digest
     best = {}
@@ -192,7 +193,7 @@ def resolve(review, pairs, answers, actual, event, group, at, out):
                 else:
                     rule = induction(a, b, d["width"], chain, composition=graph, published=at,
                                      decisions=d["decisions"])
-                    link = {k: v for k, v in rule.items() if k != "body"}
+                    link = link_for(review, schema, d["portable"], rule)
                     expected.update(state="generated", link=link)
                     register(review, schema, d["portable"], result["link"], rule, out)
         require(digest(expected) == digest(result), "changed binding decision")

@@ -38,9 +38,13 @@ end
 function live(state,invalid)
     isnothing(state) || isdisjoint(state.roots,invalid) && isdisjoint(state.support,invalid)
 end
+include("FactorImplementations.jl")
+
 function cleared(book,key,invalid)
     item=get(book.stats,key,nothing)
-    live(item,invalid) ? item : nothing
+    isnothing(item) && return nothing
+    startswith(key,EDITS) || startswith(key,EDIT_ARCHIVE) ?
+        implementation(item,invalid) : (live(item,invalid) ? item : nothing)
 end
 
 function preview_edit(book,r,index,snap,at,invalid;work,prefix)
@@ -128,22 +132,10 @@ function search_edit(k,snap,id,examples,prior,budget)
 end
 
 function publish!(k,book,schema,portable,rule,ancestor,support)
-    chain=isnothing(ancestor) ? NamedTuple[] : copy(ancestor.chain)
-    push!(chain,rule)
-    deps=unique(String[support;rule.id;rule.definition;rule.lineage;rule.definitions])
-    candidate=(;chain,rule.through,rule.roots,support=deps)
-    live(candidate,k.dependencies.invalid) || return nothing
-    reads=setdiff(unique([deps;rule.roots]),[rule.id])
-    T.register_consumer!(k.dependencies,rule.id,(;kind=:relation_edit,
-        rule.definition,rule.through,rule.prior);reads)
-    book.stats[EDITS*schema]=candidate
-    # Historical projections require the complete original signature.
-    if portable
-        registry=get(book.stats,PUBLISHED,(;schemas=String[]))
-        book.stats[PUBLISHED]=(;schemas=unique([registry.schemas;schema]))
-    end
+    proof=editor_publication!(k,book,schema,portable,rule,ancestor,support)
+    isnothing(proof) && return nothing
     (;rule.id,rule.definition,rule.depth,rule.prior,rule.roots,rule.parents,rule.through,
-        rule.lineage,rule.definitions)
+        rule.lineage,rule.definitions,proof)
 end
 
 function evolve!(k,book,witness,step,ancestor,support)
@@ -159,9 +151,10 @@ function evolve!(k,book,witness,step,ancestor,support)
         witness.predecessor,training=[r.at for r in witness.training],roots,
         ancestor=version)
     reason=isnothing(prior) ? "source" : "overlap"
-    portable=isnothing(step.extension) || isempty(step.extension.ports)
+    portable=portable_inputs(step,witness)
     if !isnothing(prior) && prior.witness.parent!=witness.parent &&
             isdisjoint(prior.roots,roots)
+        portable==prior.portable || (portable=false)
         rule=T.induce_relation_editor(prior.witness,witness;ancestor=parent)
         deps=unique(String[prior.support;support;step.id])
         if rule.status==:generated
@@ -183,7 +176,7 @@ function evolve!(k,book,witness,step,ancestor,support)
     end
     # Siblings from the same receipt provide no second confirmation.
     if isnothing(prior) || isempty(intersect(prior.roots,roots))
-        book.stats[key]=(;witness,roots,support=unique(String[step.id;support]))
+        book.stats[key]=(;witness,roots,portable,support=unique(String[step.id;support]))
     end
     (;state="waiting",ticket,reason)
 end

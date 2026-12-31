@@ -22,7 +22,8 @@ def supplied(commit):
     require(all(evidence) or not any(evidence), "partial factor consumer")
     if not all(evidence):
         return 0
-    exact = b"version=6,control=false" in files[src+"FactorUses.jl"]
+    portable = b"version=7,control=false" in files[src+"FactorUses.jl"]
+    exact = portable or b"version=6,control=false" in files[src+"FactorUses.jl"]
     binding = exact or b"version=5,control=false" in files[src+"FactorUses.jl"]
     if binding or b"version=4,control=false" in files[src+"FactorUses.jl"]:
         programs = {src+"FactorSelection.jl": b"function settle_selection!(",
@@ -37,10 +38,14 @@ def supplied(commit):
                              src+"FactorFibreChecks.jl": b"function fibre_check(",
                              "scripts/v22_binding_frontier.py": b"class Frontier:",
                              "scripts/v22_binding_semantics.py": b"def verify_certificate("})
+        if portable:
+            programs.update({src+"FactorImplementations.jl": b"function editor_publication!(",
+                             src+"FactorPortRebinding.jl": b"function transfer_columns(",
+                             "scripts/v22_factor_implementations.py": b"def portable_program("})
         observed = snapshot(commit, programs)
         require(all(tag in observed.get(path, b"") for path, tag in programs.items()) and
                 b"selection=settle_selection!(" in files[src+"FactorUses.jl"], "missing selection consumer")
-        return 6 if exact else 5 if binding else 4
+        return 7 if portable else 6 if exact else 5 if binding else 4
     if b"version=3,control=false" in files[src+"FactorUses.jl"]:
         return 3
     return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
@@ -449,7 +454,7 @@ def extension_for(previous, rows, witness, current, prefix, *, order=None, index
 
 
 class Review:
-    def __init__(self, version=6, *, observe_binding=None):
+    def __init__(self, version=7, *, observe_binding=None):
         self.version = version
         self.observe_binding = observe_binding
         self.language = {}
@@ -464,6 +469,9 @@ class Review:
         self.rules = {}
         self.live = {}
         self.published = {}
+        self.editor_paths = {}
+        self.port_programs = {}
+        self.portability = {}
         self.examined = set()
         self.comparisons = []
         self.parents = {}

@@ -2,6 +2,7 @@
 from scripts.v22_factor_edits import abstract, bind, induction, term
 from scripts.v22_factor_uses import conflict, evaluate, evaluate_mask, mask_inputs
 from scripts import v22_binding_semantics as semantics
+from scripts.v22_factor_implementations import link_for, portable_program
 from scripts.v22_operational import digest, require
 
 
@@ -12,8 +13,13 @@ def ancestry(review, prior):
 
 
 def register(review, schema, portable, link, rule, out):
-    require(rule["id"] not in review.rules and all(link[k] == v for k, v in rule.items() if k != "body"),
+    verified = link_for(review, schema, portable, rule)
+    require(rule["id"] not in review.rules and digest({k: link[k] for k in verified}) == digest(verified),
             "unproved or repeated editor")
+    if review.version >= 7:
+        proof = verified["proof"]
+        review.editor_paths[proof["usage"]] = proof["path_ids"]
+        review.port_programs[rule["id"]] = portable
     review.rules[rule["id"]] = review.live[schema] = rule
     if portable:
         review.published[schema] = rule
@@ -23,9 +29,13 @@ def register(review, schema, portable, link, rule, out):
 def verify_teaching(review, teaching, p, width, out):
     b = teaching["ticket"]
     schema, prior = p["schema"], b["ancestor"]
-    portable = not (p.get("extension") or {}).get("ports")
+    portable = portable_program(review, p, b, width)
     key = schema, prior
     a = review.latest.get(key)
+    if review.version >= 7:
+        review.portability[b["parent"], b["settled"]] = portable
+        if a and review.portability[a["parent"], a["settled"]] != portable:
+            portable = False
     independent = a and a["parent"] != b["parent"] and set(a["roots"]).isdisjoint(b["roots"])
     if not independent:
         require(teaching["state"] == "waiting" and teaching["reason"] == ("overlap" if a else "source"),
@@ -204,6 +214,6 @@ def verify_binding(review, paid, at, enabled, out, order=None):
         if wire_digest(body) in [q["definition"] for q in chain]:
             return check("unchanged", proof=proof, graphs=graphs)
     rule = induction(a, b, width, chain, composition=graphs[chosen], published=at)
-    link = {k: v for k, v in rule.items() if k != "body"}
+    link = link_for(review, schema, portable, rule)
     check("generated", proof=proof, graphs=graphs, link=link)
     register(review, schema, portable, link, rule, out)

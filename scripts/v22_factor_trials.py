@@ -1,5 +1,6 @@
 """Rebuild the editor and its bid from observations preceding arbitration."""
 from scripts.v22_factor_edits import rebind
+from scripts.v22_factor_implementations import legal, transfer_columns, transfer_shape
 from scripts.v22_factor_uses import evaluate, unique
 from scripts.v22_generated_routes import frozen_effects
 from scripts.v22_operational import action, digest, require
@@ -21,8 +22,8 @@ def peers(samples, command, roots, groups, needed):
     return None
 
 
-def reissue(chain, inputs):
-    x = dict(images=inputs)
+def reissue(chain, inputs, columns=()):
+    x = dict(images=inputs, extra=list(columns))
     result = rebind(chain, x, 2, inputs[1], None, evaluate)
     if not result or not result["different"]:
         return None
@@ -44,27 +45,24 @@ def propose(review, plan, samples, frame, commands, projections, offer, groups):
     choice = best = None
     for schema, rule in review.published.items():
         headers = rule["body"]["headers"]
-        n = len(headers)
+        program = review.port_programs.get(rule["id"], True)
+        needed = transfer_shape(headers, program)
         roots = set(rule["roots"])
         history = [e for e in reads[1:] if e in roots]
         confirmations = [groups.get(e) for e in history]
-        if (n < 3 or n % 2 == 0 or headers != [1]*n or rule["through"] >= 2*len(reads)
+        if (needed is None or rule["through"] >= 2*len(reads)
                 or not history or None in confirmations or set(history+confirmations) != roots):
             continue
         chain = [review.rules[h] for h in rule["lineage"]]+[rule]
         for slot, c in enumerate(commands):
             command = list(c)
             problem = digest([anchor, command, rule["id"]])
-            if c[0] == 7 or problem in review.examined:
+            if not legal(c) or problem in review.examined:
                 continue
-            donors = peers(samples, c, roots, groups, n//2)
+            donors = peers(samples, c, roots, groups, needed)
             if not donors:
                 continue
             events = [s.event for s in donors]
-            origins = unique(events+[groups[e] for e in events])
-            parent = digest([anchor, command, schema, origins])
-            if any(parent in r["parents"] for r in chain):
-                continue
             if c not in projections:
                 projections[c] = frozen_effects(samples, frame, command)
             initial = view.copy()
@@ -76,7 +74,16 @@ def propose(review, plan, samples, frame, commands, projections, offer, groups):
             if reference[0] == initial:
                 continue
             inputs = [initial, reference[0], view, *reference[1:]]
-            result = reissue(chain, inputs)
+            extra = transfer_columns(program, plan, samples, inputs, groups, roots)
+            if extra is None:
+                continue
+            columns, extra_events = extra
+            evidence = unique(events+extra_events)
+            origins = unique(evidence+[groups[e] for e in evidence])
+            parent = digest([anchor, command, schema, origins])
+            if any(parent in r["parents"] for r in chain):
+                continue
+            result = reissue(chain, inputs, columns)
             if not result:
                 continue
             test, guaranteed = result
@@ -88,11 +95,11 @@ def propose(review, plan, samples, frame, commands, projections, offer, groups):
             opportunity = mode != "no_opportunity" and test["opportunity"]
             if not (opportunity or failed):
                 continue
-            work = len(test["graph"])*len(initial)
+            work = (len(test["graph"])+len(columns))*len(initial)
             score = -guaranteed, work, slot
             if best is not None and score >= best:
                 continue
-            support = unique(history+events+([gaps["event"]] if failed else []))
+            support = unique(history+evidence+([gaps["event"]] if failed else []))
             basis = dict(problem=problem, command=command, schema=schema, events=events, sources=support,
                          failed=failed, opportunity=opportunity, guaranteed=guaranteed, work=work,
                          sites=sites, parent=parent, id=test["id"], definition=test["definition"],
@@ -100,6 +107,9 @@ def propose(review, plan, samples, frame, commands, projections, offer, groups):
                          prior=test["before"], after=test["after"], original=digest(initial),
                          without=digest(old), result=digest(image), predicted=[image[k-1] for k in sites],
                          removed=[old[k-1] for k in sites])
+            if columns:
+                basis.update(extension=dict(program=program, events=extra_events, columns=digest(columns)),
+                             roles=digest([inputs, program, columns]))
             choice = dict(basis, binding=digest([plan["before"], basis]))
             best = score
     return choice

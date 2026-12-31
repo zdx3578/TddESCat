@@ -4,9 +4,11 @@
 const PUBLISHED=SPACE*"published"
 const EXAMINED=SPACE*"examined/"
 
-function transferred_call(archive,schema,snap,c,inputs,origins,invalid)
+include("FactorPortRebinding.jl")
+
+function transferred_call(archive,schema,snap,c,inputs,origins,invalid;columns=BitVector[])
     x=(;images=inputs)
-    view=mask_view(x,2)
+    view=refine_view(mask_view(x,2),columns)
     rule=last(archive.chain)
     parent=T.semantic_hash((snap.anchor,c,schema,origins))
     graph=initial_mask(view)
@@ -77,27 +79,30 @@ function proposal(book,d,commands,forecasts,route,groups,snap,invalid)
         archive=cleared(book,EDITS*schema,invalid)
         isnothing(archive) && continue
         rule=last(archive.chain)
-        n=length(rule.body.headers)
-        all(==(1),rule.body.headers) && isodd(n) && n>=3 && rule.through<2length(reads) || continue
+        shape=transfer_shape(archive)
+        (isnothing(shape) || rule.through>=2length(reads)) && continue
         sources=intersect(reads[2:end],archive.roots)
         isempty(sources) && continue
         confirmations=[T.confirmation_group(groups,v) for v in sources]
         any(isnothing,confirmations) && continue
         issetequal(unique([sources;confirmations]),archive.roots) || continue
         for (slot,c) in pairs(commands)
-            first(c)==7 && continue
-            peers=trial_peers(d,c,(n-1)÷2,groups,archive.roots)
+            D.legal(c) && haskey(tables,c) || continue
+            peers=trial_peers(d,c,shape.peers,groups,archive.roots)
             isnothing(peers) && continue
             problem=T.semantic_hash((d.anchor,c,rule.id))
             !isnothing(cleared(book,EXAMINED*problem,invalid)) && continue
             events=String[d.samples[i].event for i in peers]
-            origins=unique(String[events;[T.confirmation_group(groups,e) for e in events]])
-            isdisjoint(origins,invalid) || continue
             initial=provisional(d,tables[c])
             other=[terminal(d.samples[i]) for i in peers]
             first(other)==initial && continue
             inputs=[ [initial,first(other),D.raster(d.frame)];other[2:end] ]
-            test=transferred_call(archive,schema,stage,c,inputs,origins,invalid)
+            extra=transfer_columns(d,inputs,shape.program,groups,archive.roots,invalid)
+            isnothing(extra) && continue
+            evidence=unique([events;extra.events])
+            origins=unique(String[evidence;[T.confirmation_group(groups,e) for e in evidence]])
+            isdisjoint(origins,invalid) || continue
+            test=transferred_call(archive,schema,stage,c,inputs,origins,invalid;columns=extra.columns)
             isnothing(test) && continue
             sites=findall(test.image .!= test.old)
             missing=cleared(book,GAPS*T.semantic_hash((d.anchor,c)),invalid)
@@ -109,13 +114,16 @@ function proposal(book,d,commands,forecasts,route,groups,snap,invalid)
             # Every entry is a complete possible effect. At most one
             # distinct image can survive the same complete observation.
             guaranteed=length(test.alternatives)+Int(novel)-1
-            work=length(test.graph)*length(initial)
+            work=(length(test.graph)+length(extra.columns))*length(initial)
             score=(-guaranteed,work,slot)
             !isnothing(best) && score>=best && continue
-            support=unique(String[sources;events;failed ? [missing.event] : String[]])
-            basis=(;problem,command=c,schema,events,sources=support,failed,opportunity,
+            support=unique(String[sources;evidence;failed ? [missing.event] : String[]])
+            ports=isnothing(shape.program) ? (;) :
+                (;extension=(;shape.program,extra.events,columns=T.semantic_hash(extra.columns)))
+            basis=(;problem,command=c,schema,events,sources=support,failed,opportunity,ports...,
                 guaranteed,work,sites,test.parent,test.id,test.definition,test.depth,test.graph,
-                roles=T.semantic_hash(inputs),prior=T.semantic_hash(test.alternatives),
+                roles=T.semantic_hash(isempty(ports) ? inputs : (inputs,shape.program,extra.columns)),
+                prior=T.semantic_hash(test.alternatives),
                 after=T.semantic_hash(unique([test.alternatives;[test.image]])),
                 original=T.semantic_hash(initial),without=T.semantic_hash(test.old),result=T.semantic_hash(test.image),
                 predicted=test.image[sites],removed=test.old[sites])
