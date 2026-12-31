@@ -133,6 +133,8 @@ function execute_relation(graph,view,output;adapters=relation_adapters(view.head
     BitVector(vec(last(values)))
 end
 
+include("BindingSemantics.jl")
+
 # next_derivation! is shared with the typed relation builder. Its products
 # are cursors into buckets, not materialized lists of candidate programs.
 mutable struct RelationEditorSearch

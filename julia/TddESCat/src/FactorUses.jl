@@ -127,6 +127,9 @@ function interface(sites,paths,images)
 end
 
 function check_order(images,order,actual)
+    n=length(actual)
+    n>0 && length(order)==n && all(i->i isa Int,order) && isperm(order) &&
+        all(v->length(v)==n,images) || throw(ArgumentError("Incomplete verification order or image"))
     comparisons=0
     verdict=Dict{Vector{Int},Bool}()
     allowed=Int[]
