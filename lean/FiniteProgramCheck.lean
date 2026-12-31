@@ -33,7 +33,7 @@ def readState : String → Option State
   | _ => none
 
 def check (text : String) : Bool := Id.run do
-  let ["typed/visible-pure/1","receipt","complete",consumer,wire,table] :=
+  let "typed/visible-pure/1" :: "receipt" :: "complete" :: consumer :: wire :: table :: rest :=
       text.splitOn "|" | return false
   if consumer != "agreement" && consumer != "changed" then return false
   let some m := decodeGraph wire (consumer == "agreement") | return false
@@ -41,7 +41,11 @@ def check (text : String) : Bool := Id.run do
   let a := step m initial false
   let b := step m initial true
   let reach := [a,b,step m a true]
-  return rows.eraseDups == rows && rows.all reach.contains && closed m rows
+  if rows.eraseDups != rows || !rows.all reach.contains || !reach.all rows.contains then return false
+  match rest with
+  | [] => return closed m rows
+  | ["one"] => return singleton m
+  | _ => return false
 
 def main : IO Unit := do
   let stdin ← IO.getStdin

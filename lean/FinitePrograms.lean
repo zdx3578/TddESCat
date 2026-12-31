@@ -75,4 +75,18 @@ theorem complete (m : Query) (rows : List State) (h : closed m rows = true)
   rw [observed] at ok
   simpa [accepts, initial] using ok
 
+def singleton (m : Query) : Bool :=
+  accepts m (step m initial false) && accepts m (step m initial true)
+
+theorem one (m : Query) :
+    singleton m = true ↔ ∀ x : Bool,
+      xor (xor x m.inner) m.outer = xor (!x) m.agreement := by
+  simp [singleton, accepts, step, initial, Bool.forall_bool]
+
+theorem restriction (m : Query) (rows : List State) (h : closed m rows = true) :
+    singleton m = true := by
+  apply (one m).mpr
+  intro x
+  simpa using complete m rows h [x] (by simp)
+
 end FinitePrograms

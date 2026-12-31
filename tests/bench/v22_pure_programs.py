@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 from scripts.v22_operational import digest, require
-from scripts.v22_pure_programs import evaluate, machine, verify
+from scripts.v22_pure_programs import audit_edit, demand, evaluate, machine, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,6 +33,11 @@ def revision_source(nodes, width):
 
 
 def replay(row):
+    if row["kind"] == "contract":
+        request = demand(row["view"], "agreement", **row["bind"], scope=row["scope"], build="current")
+        audit = audit_edit(row["before"], row["after"], row["view"], request, row["editor"])
+        require(digest(row["audit"]) == digest(audit), "scope or editor evidence changed")
+        return
     projection = row["kind"] == "projection"
     source = row["stage"] if projection else row
     proof = source["proof"]
@@ -84,6 +89,16 @@ def corpus(rows):
         else:
             modified["proof"]["body"]["phase"] = "before"
         lines.append((encode(modified), False))
+    for r in rows:
+        if r["kind"] != "contract":
+            continue
+        for part in ("before", "after"):
+            claim, proof = r["audit"][part], r[part]
+            stage = dict(proof=proof, graph=verify(proof), report=claim["report"])
+            line = encode(stage)
+            if r["scope"] == "one":
+                line += "|one"
+            lines.append((line, claim["status"] == "proved"))
     return lines
 
 
@@ -100,7 +115,7 @@ def kernel(exe, out, records):
     obj = out.resolve() / "FinitePrograms.olean"
     run("-o", str(obj), sources[0])
     axioms = run(sources[1])
-    require(len(axioms.splitlines()) == 6 and "sorry" not in axioms, "unverified theorem")
+    require(len(axioms.splitlines()) == 8 and "sorry" not in axioms, "unverified theorem")
     tests = corpus(records)
     inputs = "".join(line+"\n" for line, _ in tests)
     answers = run("--run", sources[2], stdin=inputs)
@@ -152,7 +167,28 @@ def audit(rows):
         except ValueError:
             continue
         raise ValueError(f"accepted forged producer {i}")
-    return dict(issued=Counter(r["kind"] for r in rows), rejected=10, corpus=digest(rows))
+    contracts = [r for r in rows if r["kind"] == "contract"]
+    if contracts:
+        require([r["audit"]["after"]["status"] for r in contracts] == ["proved", "proved", "refuted"],
+                "lost scope rejection")
+        for i in range(5):
+            row = deepcopy(contracts[0])
+            if i == 0:
+                row["scope"] = "nonempty"
+            elif i == 1:
+                row["bind"]["at"] += 1
+            elif i == 2:
+                row["audit"]["after"]["report"]["rows"].pop()
+            elif i == 3:
+                row["view"]["roles"][0] += 1
+            else:
+                row["editor"] += "!"
+            try:
+                replay(row)
+            except ValueError:
+                continue
+            raise ValueError(f"accepted forged use {i}")
+    return dict(issued=Counter(r["kind"] for r in rows), rejected=15 if contracts else 10, corpus=digest(rows))
 
 
 if __name__ == "__main__":

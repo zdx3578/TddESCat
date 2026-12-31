@@ -417,7 +417,7 @@ function induce_relation_editor(a,b;ancestor=nothing,composition=nothing,publish
     (;status=:generated,body,claim...,id="relation-editor/"*semantic_hash(claim))
 end
 
-function materialize_editor(rule,view,graph;at,parent,roots,invalid=())
+function materialize_editor(rule,view,graph;at,parent,roots,invalid=(),demand=nothing)
     (;body,definition,parents,through,depth,prior)=rule
     check_relation_data(view)
     rule.id=="relation-editor/"*semantic_hash((;definition,parents,through,depth,prior,
@@ -443,25 +443,41 @@ function materialize_editor(rule,view,graph;at,parent,roots,invalid=())
     proof=PurePrograms.relation(result,view,body.output;adapters=interface.adapters)
     proof.status=="verified" && PurePrograms.run(proof.body,view.inputs,view.domain)==value ||
         error("Relation translation failed before use")
+    if !isnothing(demand)
+        prior=PurePrograms.relation(graph,view,body.output;adapters=interface.adapters)
+        outcome=PurePrograms.check_edit(prior,proof,rule,view,value,demand;at,parent,roots,invalid)
+        outcome.status==:proved || return outcome
+        return (;status=:generated,graph=result,value,outcome.audit,authority=false)
+    end
     (;status=:generated,graph=result,value)
 end
 
 # Rebuild each predecessor on the very same unseen parent. Removing one
 # editor removes all of its descendants, not other ways of proving a value.
-function reconstruct_editors(chain,view,graph;at,parent,roots,invalid=())
+function reconstruct_editors(chain,view,graph;at,parent,roots,invalid=(),demands=nothing)
     stages=NamedTuple[]
+    if !isnothing(demands)
+        length(demands)==length(chain) && all(!isnothing,demands) ||
+            return (;status=:unproved,stages,obligation="incomplete contracts",authority=false)
+    end
     lineage=String[]
     current=graph
-    for rule in chain
+    for (i,rule) in enumerate(chain)
         rule.lineage==lineage || return (;status=:missing_ancestor,stages)
-        outcome=materialize_editor(rule,view,current;at,parent,roots,invalid)
-        outcome.status==:generated || return (;outcome.status,stages)
+        demand=isnothing(demands) ? nothing : demands[i]
+        outcome=materialize_editor(rule,view,current;at,parent,roots,invalid,demand)
+        if outcome.status!=:generated
+            isnothing(demands) && return (;outcome.status,stages)
+            return (;outcome.status,stages,failed=i,reason=outcome,authority=false)
+        end
         current=outcome.graph
         push!(lineage,rule.id)
-        push!(stages,(;rule.id,rule.definition,outcome.value,graph=current))
+        stage=(;rule.id,rule.definition,outcome.value,graph=current)
+        push!(stages,isnothing(demand) ? stage : (;stage...,outcome.audit))
     end
     isempty(stages) && return (;status=:missing_ancestor,stages)
-    (;status=:generated,stages,graph=current,value=last(stages).value)
+    result=(;status=:generated,stages,graph=current,value=last(stages).value)
+    isnothing(demands) ? result : (;result...,authority=false)
 end
 
 # A synthesis request is downstream of a settled use. Its caller owns the

@@ -9,6 +9,9 @@ const N=T.NativeActionCategory
 const ADAPTERS=T.relation_adapters([3],2)
 const EXPECTED="1e6c1e8c0e6f226fe06a1e419b794a348cdfe6531f58a644b441dc26d01dbc05"
 
+const SOURCES=("RelationEditors.jl","PurePrograms.jl","PureEvaluation.jl","PureProduct.jl","PureContracts.jl")
+const BUILD=T.semantic_hash([bytes2hex(sha256(read(joinpath(dirname(pathof(T)),name)))) for name in SOURCES])
+
 function read_case(f,epoch)
     game,tick,action,x,y,level,n=Int.(ltoh.(read!(f,Vector{Int32}(undef,7))))
     n>1 && 1<=action<=6 || error("Invalid continuous observation")
@@ -63,6 +66,7 @@ function run(path,out)
     weak=strong=nothing
     epoch=0
     seen=Set{String}()
+    timings=NTuple{3,Int}[]
     open(out,"w") do sink
         open(path) do f
             while !eof(f)
@@ -91,15 +95,28 @@ function run(path,out)
                 call=nothing
                 if ready && !isnothing(rule) && string(game) ∉ rule.parents && fresh
                     original=seeds[game].provisional
-                    function transfer(invalid)
-                        T.materialize_editor(rule,view,original;at=2epoch-1,parent=string(game),
-                            roots=[origin],invalid)
+                    binding=(;at=2epoch-1,parent=string(game),roots=[origin])
+                    function transfer(checked,invalid=String[])
+                        started=time_ns()
+                        demand=checked ? P.demand(view,"agreement";binding...,build=BUILD) : nothing
+                        result=T.materialize_editor(rule,view,original;binding...,invalid,demand)
+                        (result,Int(time_ns()-started))
                     end
-                    proposed=transfer(String[])
-                    proposed.status==:generated && proposed.graph==strong &&
-                        proposed.value==sample.truth || error("Invalid reinstantiation")
-                    transfer([first(rule.roots)]).status==:withdrawn || error("Incomplete withdrawal")
-                    call=(;rule=rule.id,base=compare(original,sample),
+                    if isodd(epoch)
+                        basic,basic_time=transfer(false)
+                        proposed,checked_time=transfer(true)
+                    else
+                        proposed,checked_time=transfer(true)
+                        basic,basic_time=transfer(false)
+                    end
+                    basic.status==proposed.status==:generated && basic.graph==proposed.graph==strong &&
+                        !proposed.authority && proposed.audit.before.status==:refuted &&
+                        proposed.audit.after.status==:proved && basic.value==proposed.value==sample.truth ||
+                        error("Invalid reinstantiation")
+                    gone,revoke_time=transfer(true,[first(rule.roots)])
+                    gone.status==:withdrawn || error("Incomplete withdrawal")
+                    push!(timings,(basic_time,checked_time,revoke_time))
+                    call=(;rule=rule.id,base=compare(original,sample),acceptance=proposed.audit.id,
                         output=T.content_hash(UInt8.(proposed.value)))
                 end
                 publication=nothing
@@ -131,7 +148,9 @@ function run(path,out)
         end
     end
     epoch==6954 && !isnothing(rule) || error("Incomplete history")
-    println((;epoch,parents=length(seeds),unique=length(seen),rule.id))
+    warm=[sum(t->t[i],Iterators.drop(timings,1)) for i in 1:3]
+    println((;epoch,parents=length(seeds),unique=length(seen),rule.id,build=BUILD,
+        n=length(timings),cold=first(timings),warm))
 end
 N.with_backend(N.contract()) do
     run(ARGS...)

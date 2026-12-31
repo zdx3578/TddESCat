@@ -180,3 +180,48 @@ def machine(proof, consumer):
     return dict(status="refuted" if bad else "closed", definition=proof["definition"], consumer=consumer,
                 query=dict(inner=inner, outer=outer, axis=1), start=[state([False]), state([True])],
                 rows=rows, bad=bad, canonical=representatives, authority=False)
+
+
+def demand(view, consumer, *, at, parent, roots, build, scope="nonempty"):
+    require(consumer in ("agreement", "changed") and scope in ("one", "nonempty"), "unknown scope")
+    require(view["phase"] == "receipt" and view["complete"] is True
+            and view["headers"] == [3] and len(view["roles"]) == 1
+            and len(view["inputs"]) == 1, "bad projection request")
+    n, m = view["domain"]
+    require(type(n) is int and type(m) is int and n > 0 and m > 0 and len(view["inputs"][0]) == n*m
+            and all(type(bit) is bool for bit in view["inputs"][0])
+            and (scope == "nonempty" or n == 1), "unlicensed domain")
+    require(type(at) is int and at > 0 and roots and len(roots) == len(set(roots))
+            and all(isinstance(x, str) and x for x in [parent, *roots, build]), "unpaid request")
+    binding = dict(version="unary-product/1", phase="receipt", role=view["roles"][0], axis=1, output=2,
+                   consumer=consumer, scope=scope, domain=view["domain"], input=digest(view["inputs"]),
+                   at=at, parent=parent, roots=roots, build=build)
+    return dict(status="ready", binding=binding, seal=digest(binding), authority=False)
+
+
+def inspect(proof, view, request):
+    binding = request["binding"]
+    evidence = {k: binding[k] for k in ("consumer", "scope", "at", "parent", "roots", "build")}
+    require(digest(request) == digest(demand(view, **evidence)), "changed demand")
+    report = machine(proof, binding["consumer"])
+    result = evaluate(proof, view["inputs"], request["seal"], roots=binding["roots"], build=binding["build"],
+                      roles=view["roles"], phase=view["phase"], domain=view["domain"])
+    bad = report["bad"]
+    if binding["scope"] == "one":
+        bad = next((r["word"] for r in report["canonical"]
+                    if len(r["word"]) == 1 and r["goal"] != r["value"]), None)
+    claim = dict(status="refuted" if bad else "proved", request=request["seal"], definition=proof["definition"],
+                 application=result["application"], output=result["output"], bad=bad, report=report, authority=False)
+    return dict(**claim, seal=digest(claim))
+
+
+def audit_edit(before, after, view, request, editor, invalid=()):
+    prior = inspect(before, view, request)
+    current = inspect(after, view, request)
+    identity = digest(dict(editor=editor, before=prior["seal"], after=current["seal"]))
+    binding = request["binding"]
+    support = {request["seal"], identity, editor, binding["parent"], binding["build"], *binding["roots"]}
+    for approval in (prior, current):
+        support.update(approval[k] for k in ("definition", "seal", "application"))
+    require(support.isdisjoint(invalid), "withdrawn")
+    return dict(id=identity, request=request, before=prior, after=current, editor=editor)

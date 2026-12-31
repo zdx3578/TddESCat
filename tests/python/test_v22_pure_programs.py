@@ -2,7 +2,7 @@ from copy import deepcopy
 import unittest
 
 from scripts.v22_operational import digest
-from scripts.v22_pure_programs import evaluate, machine, verify, VERSION
+from scripts.v22_pure_programs import audit_edit, demand, evaluate, machine, verify, VERSION
 
 
 def weak():
@@ -30,6 +30,27 @@ class PureProgramTests(unittest.TestCase):
         for change in (dict(roots=[]), dict(phase="before"), dict(roles=[2])):
             with self.assertRaises(ValueError):
                 evaluate(graph, values, "first", domain=[2, 1], **(scope | change))
+
+    def test_request_scope(self):
+        graph = weak()
+        view = dict(roles=[1], phase="receipt", domain=[1, 2], inputs=[[True, False]],
+                    complete=True, headers=[3])
+        context = dict(at=2, parent="p", roots=["o"], build="b")
+        narrow = demand(view, "agreement", **context, scope="one")
+        wide = demand(view, "agreement", **context)
+        issued = audit_edit(graph, graph, view, narrow, "ed")
+        rejected = audit_edit(graph, graph, view, wide, "ed")
+        self.assertEqual(issued["after"]["status"], "proved")
+        self.assertEqual(rejected["after"]["bad"], (False, True))
+        self.assertNotEqual(issued["id"], rejected["id"])
+        for key in ("o", "p", "b", "ed", issued["id"], issued["after"]["seal"],
+                    narrow["seal"], issued["after"]["application"], graph["definition"]):
+            with self.assertRaises(ValueError):
+                audit_edit(graph, graph, view, narrow, "ed", invalid=[key])
+        with self.assertRaises(ValueError):
+            demand(dict(view, domain=[2, 1]), "agreement", **context, scope="one")
+        with self.assertRaises(ValueError):
+            audit_edit(graph, graph, dict(view, roles=[2]), narrow, "ed")
 
     def test_reject_unknown_or_untyped(self):
         good = weak()

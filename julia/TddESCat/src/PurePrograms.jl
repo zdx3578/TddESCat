@@ -132,4 +132,5 @@ end
 
 include("PureEvaluation.jl")
 include("PureProduct.jl")
+include("PureContracts.jl")
 end

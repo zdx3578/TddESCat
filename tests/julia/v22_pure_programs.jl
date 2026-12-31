@@ -137,6 +137,8 @@ function partitions()
     end
 end
 
+include("v22_pure_contracts.jl")
+
 @testset "统一纯程序、逆向前提、二次使用及最短反例" begin
     cases=NamedTuple[]
     word_proofs(cases,[isodd(i) for i in 1:9],"finite")
@@ -144,6 +146,7 @@ end
     keys(cases)
     binary(cases)
     partitions()
+    contract_tests(cases)
     if length(ARGS)==2
         open(last(ARGS)) do stream
             while !eof(stream)

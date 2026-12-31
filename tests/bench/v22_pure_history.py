@@ -11,8 +11,31 @@ import numpy as np
 from python.compute.src.tddesc_compute.worker import digest as wire_digest
 from scripts.v22_factor_edits import abstract
 from scripts.v22_operational import digest, require
+from scripts.v22_pure_programs import RELATION, VERSION, audit_edit, demand, verify
 
 ARCHIVE = "1e6c1e8c0e6f226fe06a1e419b794a348cdfe6531f58a644b441dc26d01dbc05"
+
+
+SOURCES = ("RelationEditors.jl", "PurePrograms.jl", "PureEvaluation.jl", "PureProduct.jl", "PureContracts.jl")
+CODE = Path(__file__).resolve().parents[2] / "julia" / "TddESCat" / "src"
+BUILD = digest([sha256((CODE / name).read_bytes()).hexdigest() for name in SOURCES])
+
+
+def projection_proof(graph, role):
+    nodes, uses = [], []
+    for n in graph:
+        op, args, out, axis = n["symbol"].split("/")
+        types = ["finite/"+k for k in args.split(".") if k]
+        nodes.append(dict(op=op, port=n["port"], axis=int(axis), args=n["args"], inputs=types,
+                          result="finite/"+out, version=1, effect="pure"))
+    for i, node in enumerate(nodes, 1):
+        uses.append([dict(consumer=i+1 if i < len(nodes) else 0, port=1, sort=node["result"])])
+    ports = [dict(slot=1, sort="finite/3", role=role)]
+    body = dict(version=VERSION, phase="receipt", handler=RELATION, ports=ports, nodes=nodes,
+                root=len(nodes), output="finite/2")
+    proof = dict(status="verified", body=body, uses=uses, reads=[[1]], definition=digest(body))
+    require(verify(proof) == graph, "wire mismatch")
+    return proof
 
 
 def observations(stream):
@@ -62,7 +85,7 @@ def audit(source, issued):
         require(sha256(stream.read()).hexdigest() == ARCHIVE, "wrong public input")
     counts, gains = Counter(), Counter()
     parents, seen, failures, teachings, tested = {}, set(), {}, {}, set()
-    rule = None
+    rule, proof, programs = None, None, {}
     first = None
     with source.open("rb") as stream, issued.open() as log:
         for epoch, (raw, row) in enumerate(zip(observations(stream), map(json.loads, log), strict=True), 1):
@@ -86,7 +109,17 @@ def audit(source, issued):
             require(bool(row["call"]) == transfer, "wrong application scope")
             if transfer:
                 answer = sha256(desired.astype(np.uint8).tobytes(order="F")).hexdigest()
-                require(row["call"] == dict(rule=rule, base=wrong, output=answer), "wrong editor application")
+                if game not in programs:
+                    programs[game] = [projection_proof(proof[k], game) for k in ("weak", "strong")]
+                view = dict(roles=[game], phase="receipt", headers=[3], complete=True,
+                            domain=[len(equal), desired.size], inputs=[equal.ravel(order="F").tolist()])
+                request = demand(view, "agreement", at=2*epoch-1, parent=str(game), roots=[origin], build=BUILD)
+                audit = audit_edit(*programs[game], view, request, rule)
+                require(audit["before"]["status"] == "refuted" and audit["after"]["status"] == "proved"
+                        and audit["after"]["output"] == digest(desired.ravel(order="F").tolist()),
+                        "wrong scope or result")
+                require(row["call"] == dict(rule=rule, base=wrong, output=answer, acceptance=audit["id"]),
+                        "wrong editor application")
                 tested.add(game)
                 gains[game] += int(wrong > 0)
                 counts.update(calls=1, transfer_errors_removed=wrong, transfer_events_changed=wrong > 0)
@@ -109,7 +142,7 @@ def audit(source, issued):
                 rule = proof["id"]
     require(rule and counts["events"] == 6954 and counts["singleton_errors"] == 0, "missing repair")
     return dict(**counts, rule=rule, first=first, taught=list(teachings), heldout_parents=len(tested),
-                public_roots=len(seen), corrections_by_game=gains,
+                public_roots=len(seen), corrections_by_game=gains, build=BUILD,
                 without_largest_gain=gains.total()-max(gains.values(), default=0),
                 artifact=sha256(issued.read_bytes()).hexdigest())
 
