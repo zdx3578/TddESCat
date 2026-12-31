@@ -8,6 +8,7 @@ from scripts import v22_application_evidence as evidence
 from scripts import v22_effect_completion as completion
 from scripts import v22_factor_uses as factor_uses
 from scripts import v22_factor_trials as factor_trials
+from scripts import v22_recursive_trials as whole_trials
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_discrimination as contrasts
@@ -389,6 +390,9 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
                 and (not served or selected == probe["command"]), "altered binding removal")
     body = dict(plan, selected=selected, question=question, ranked=ranked, served=served, without=without,
                 changed=changed, changed_question=changed_question, authority=False)
+    whole = whole_trials.admission(arb, plan, selected)
+    if whole:
+        body["whole_admission"] = whole
     factor = factor_trials.admission(arb, plan, selected)
     if factor:
         body["factor_admission"] = factor
@@ -430,6 +434,8 @@ def measure(order, event, boundary, data, groups, *, prior=None):
                    selected=order["selected"], question=order["question"], status=status, boundary=boundary,
                    separation=separation, actual=actual, errors=errors, reference=reference, net=net,
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
+    if "whole_trial" in order:
+        payment["whole_trial"] = whole_trials.measure(order, event, boundary, data, groups, prior)
     if "factor_trial" in order:
         payment["factor_trial"] = factor_trials.measure(order, event, boundary, data, groups)
     if order.get("frontier", {}).get("extensions"):
@@ -453,7 +459,7 @@ class ExperimentReview:
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  discrimination=False, readers=False, reachability=False, composition=False, extensions=False, definitions=False,
                  applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
-                 placements=False, fill_effects=False, factor_protocol=False):
+                 placements=False, fill_effects=False, factor_protocol=False, whole_protocol=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -472,12 +478,14 @@ class ExperimentReview:
         self.placements = placements
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
+        self.whole_protocol = whole_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
 
     def reset(self):
         self.factors = factor_uses.Review(self.factor_protocol) if self.factor_protocol else None
+        self.wholes = {}
         self.last = None
         self.cursors = []
         self.tests = {} if self.extensions else None
@@ -541,6 +549,11 @@ class ExperimentReview:
         protection = dict(remaining=remaining, image=digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()]))
         plan = dict(version=1, before=before, anchor=anchor, build=self.build, catalog=CATALOG, mode=self.mode, menu=menu,
                     protection=protection, reads=reads, origins=origins, **explored)
+        if self.whole_protocol and samples and route["rebind"] != {"status": "withdrawn"}:
+            whole = whole_trials.propose(self.wholes, plan, samples, frame, representatives(samples, frame, commands),
+                                         route["offer"], self.groups)
+            if whole:
+                plan["whole_trial"] = whole
         if self.factor_protocol >= 3 and self.factors.published:
             trial = factor_trials.propose(self.factors, plan, samples, frame, representatives(samples, frame, commands),
                                           projections, route["offer"], self.groups)
@@ -578,6 +591,8 @@ class ExperimentReview:
         self.observe(event, decision, prior, data)
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel())
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
+        if self.whole_protocol:
+            whole_trials.retain(self.wholes, order, result)
         if self.factor_protocol:
             factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
             if boundary != "continuous":
@@ -650,6 +665,8 @@ class ExperimentReview:
                              latest_event=None if peer is None else peer.event)
         return dict(event=received, before=before, mode=self.mode, status=plan["status"], seal=order["seal"],
                     **({"factors": factors} if self.factor_protocol else {}),
+                    **({"whole": dict(trial=order["whole_trial"], issued=order["whole_admission"],
+                                    payment=result["whole_trial"])} if "whole_trial" in order else {}),
                     **({"frontier": plan["frontier"]} if self.waiting_protocol else {}),
                     candidates=candidates, missing=plan["unresolved"], confirmation=self.groups[received],
                     origins=origins, errors=result["errors"], actual=result["actual"], peers=reference,
@@ -684,6 +701,8 @@ def summary(rows):
             counts["out_of_scope"] += 1
             continue
         counts["reviewed"] += 1
+        if "whole" in trial:
+            counts.update(whole_trials.counts(trial["whole"]))
         counts["state_"+trial["status"]] += 1
         counts["program_executions"] += trial["executed"]
         counts["implementations"] += trial["implementations"]
