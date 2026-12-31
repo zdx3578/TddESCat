@@ -345,8 +345,13 @@ function repeated_claim_columns(table::ScalarClaimTable,old,owners,pack,edges=no
         ref isa AbstractVector && length(ref)==2 && ref[1]=="ref" ||
             error("Invalid scalar palette reference")
         i=ref[2]
-        strict_integer(i) && 1<=i<=length(owners) || error("Invalid scalar palette index")
-        owner=owners[Int(i)]
+        if i isa Int
+            1<=i<=length(owners) || error("Invalid scalar palette index")
+        else
+            strict_integer(i) && 1<=i<=length(owners) || error("Invalid scalar palette index")
+            i=Int(i)
+        end
+        owner=owners[i::Int]
         isnothing(owner) && error("Missing scalar palette owner")
         owner
     end
@@ -618,7 +623,7 @@ function finish_scalar_columns!(pending,epoch,pack,enclosing,changed_slots;full_
         # Cache its slot only during this table visit. The history identities
         # have already been checked individually for external aliases above.
         images=IdDict{Dict{String,Symbol},Int}()
-        column=kind[6]
+        column=kind[6]::Vector{Any}
         sizehint!(column,length(table))
         for i in offset+1:offset+length(table)
             m=private.values[i]
@@ -966,7 +971,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             push!(nodes,nothing)
             objects[x] = slot
         else
-            frozen_suffix=x isa NamedTuple && keys(x) in ((:numeric_cover,),(:cover_only,:numeric_cover)) &&
+            frozen_suffix=x isa Union{NamedTuple{(:numeric_cover,)},NamedTuple{(:cover_only,:numeric_cover)}} &&
                 x.numeric_cover isa FrozenNumericBody && get(x,:cover_only,false) isa Bool
             if frozen_suffix
                 proof_references[]+=1
@@ -988,11 +993,17 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
             edge_slot!=0 || isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return cognitive_slot(slot,compact)
+            # Only a previously validated, immutable proof suffix can take this branch.
+            if frozen_suffix && !full_walk && !isnothing(nodes[slot])
+                push!(reused,slot)
+                sealed[]+=1
+                return cognitive_slot(slot,compact)
+            end
             # Observations, historical samples, and owned receipt claims are sealed.
             # Scalar records cannot reach mutable owners, even if they carry strings.
             action=(!full_walk && !isnothing(nodes[slot]) && x isa NamedTuple{(:origin,:reads,:watches,:proofs)}) ?
                 frozen_reader_action(x) : nothing
-            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || frozen_suffix || !isnothing(action) ||
+            if !full_walk && !isnothing(nodes[slot]) && (isbits(x) || !isnothing(action) ||
                     x isa Union{PublicObservation,PublicEffects,RelationSample,FrozenReceiptClaims,SharedReceiptClaims,CognitiveScalarRecord,FrozenProofColumn,FrozenReadColumn,FrozenNumericBody,FrozenNumericCover} ||
                     x===dispatch_forecasts ||
                     !isnothing(stable_owners) && x in stable_owners)

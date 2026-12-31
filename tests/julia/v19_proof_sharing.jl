@@ -17,6 +17,16 @@ using Test,TddESCat
     a,b=left.claims[key],right.claims[key]
     @test a.answers !== b.answers
     @test Base.tail(a.numeric_cover) isa T.FrozenNumericBody
+    for suffix in ((;numeric_cover=Base.tail(a.numeric_cover)),
+                   (;cover_only=false,numeric_cover=Base.tail(a.numeric_cover)))
+        byref=T.CognitiveEpoch()
+        T.pack_cognition(suffix;epoch=byref)
+        repeated=T.pack_cognition(suffix;epoch=byref)
+        @test repeated.incremental.proof_reuses==repeated.incremental.proof_references==1
+        @test repeated.sealed==1 && repeated.examined==0
+        complete=T.pack_cognition(suffix;epoch=byref,full_walk=true)
+        @test complete.root==repeated.root && complete.examined>0 && complete.sealed==0
+    end
     @test a.numeric_cover===b.numeric_cover
     @test_throws Exception setindex!(a.numeric_cover.negatives,"another",1)
     @test_throws Exception push!(a.numeric_cover.cover.requirements[1].columns,2)

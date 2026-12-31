@@ -275,6 +275,19 @@ end
     repeated_entry=T.repeated_claim_columns(table,live,epoch.by_slot,visit_known,checked)
     @test checked==visited==canonical
     @test all(repeated_entry[i]===live[i] for i in 2:5)
+    # Reopened references can use a valid non-native integer. They must
+    # retain every edge just like the writer's ordinary Int representation.
+    for cast in (Int32,UInt,BigInt)
+        wide=deepcopy(live)
+        for column in wide[2:4], ref in column
+            ref[2]=cast(ref[2])
+        end
+        empty!(checked)
+        empty!(visited)
+        restored=T.repeated_claim_columns(table,wide,epoch.by_slot,visit_known,checked)
+        @test all(restored[i]===wide[i] for i in 2:5)
+        @test checked==visited==canonical
+    end
     for bad in (Any["bad",1],Any["ref",0],Any["ref",true],
                 Any["ref",1.0],Any["ref",big(typemax(UInt))+2],Any["ref",1,1])
         altered=deepcopy(live)
