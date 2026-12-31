@@ -96,7 +96,7 @@ end
     together=(;version=2,control=false,models=profiles)
     verdict=M.commitment(together,c)
     @test verdict.proof_paths==[["e1"],["e2"]]
-    @test last(verdict.witnesses)==(;id="m2",ref="r2",sources=["e2"])
+    @test last(verdict.witnesses)==(;id="m2",ref="r2",sources=["e2"],refs=String[])
     push!(profiles[2].predictions[1].composition.forecast,(0,4,8,1,2))
     @test isnothing(M.commitment(together,c)) && isempty(verdict.forecast)
     if !isnothing(issued.trial)

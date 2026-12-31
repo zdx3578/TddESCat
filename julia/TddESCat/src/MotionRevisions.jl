@@ -18,5 +18,6 @@ include("MotionEquations.jl")
 include("MotionDomains.jl")
 include("MotionEvidence.jl")
 include("MotionParts.jl")
+include("MotionComposition.jl")
 include("MotionPrograms.jl")
 end
