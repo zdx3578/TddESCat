@@ -94,6 +94,7 @@ include("NativeSections.jl")
 import ..AdjacentEffects: goal_block, goal_fiber
 include("NativeProjection.jl")
 include("NativeStructure.jl")
+include("NativeMembers.jl")
 
 function exchange(w,request,tag,::Type{T}=Int) where T<:Integer
     start=time_ns()

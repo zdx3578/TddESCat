@@ -191,7 +191,7 @@ class TransferKernel(unittest.TestCase):
                          "4\n2 3 1 1 1 5", "5\n1 3 2 0\n0 1 0 1 0 2 2",
                          "6\n0 0 0 0\n1 0 1 0", "7\n0 0\n1 1 66 1 2 0 -1 -1 0 0 0",
                          "8\n1 2 0 0\n1 2 3 4", "8\n2 1 2 2\n1 2 3 4 2 5"):
-            result = subprocess.run(argv, input=f"25 9 0 0 0\n25 9 1 40 1\n{question}\n25 9 2 0 0\n",
+            result = subprocess.run(argv, input=f"26 9 0 0 0\n26 9 1 40 1\n{question}\n26 9 2 0 0\n",
                                     text=True, capture_output=True, timeout=60)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("finished", result.stdout)

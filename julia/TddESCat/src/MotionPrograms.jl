@@ -180,18 +180,46 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false)
                 call.guaranteed>0 && remaining>1 && !protected &&
                     mode ∉ ("shadow","no_retention","no_discovery") &&
                     (call.failure ? mode!="no_failure" : mode!="no_opportunity") || continue
-                all(r->!isnothing(T.confirmation_group(groups,r.event)),rows) || continue
+                sources=String[r.event for r in rows]
+                isempty(sources) && continue
+                origins=[T.confirmation_group(groups,e) for e in sources]
+                all(!isnothing,origins) && length(unique(origins))>=2 || continue
                 score=(-call.guaranteed,length(seed.offsets),j,id)
                 !isnothing(best) && best<=score && continue
                 problem=T.semantic_hash((d.anchor,id,c))
-                binding=T.semantic_hash((before,problem,slots,call))
-                trial=(;problem,binding,id,command=c,call.guaranteed)
+                binding=T.semantic_hash((before,problem,slots,sources,call))
+                trial=(;problem,binding,id,command=c,call.guaranteed,kind=call.purpose,
+                    sources,proof_paths=[copy(sources)],forecast=NTuple{5,Int}[])
                 best=score
             end
         end
         push!(models,(;id,born,roots,seed,state,slots,coupling,predictions))
     end
     (;version=VERSION,control=false,models,trial)
+end
+
+# Issue one complete image at most. Equal full predictions can survive
+# independent withdrawals, so keep their source sets as separate paths.
+function commitment(plan,command)
+    plan.version==VERSION && plan.control===false && D.legal(command) || error("Invalid image request")
+    options=NamedTuple[]
+    for model in plan.models, call in model.predictions
+        call.command==command || continue
+        c=get(call,:composition,nothing)
+        isnothing(c) && continue
+        c.status=="disagreement" && return nothing
+        c.status=="defined" && !isempty(c.sources) || continue
+        push!(options,(;model.id,c.ref,c.forecast,c.sources))
+    end
+    isempty(options) && return nothing
+    allequal(x.forecast for x in options) || return nothing
+    paths=unique([copy(x.sources) for x in options])
+    sources=unique!(reduce(vcat,paths;init=String[]))
+    id=first(options).id
+    forecast=copy(first(options).forecast)
+    binding=T.semantic_hash((command,[(o.id,o.ref) for o in options],forecast,paths))
+    witnesses=[(;o.id,o.ref,sources=copy(o.sources)) for o in options]
+    (;id,binding,kind="composition",sources,proof_paths=paths,forecast,witnesses)
 end
 
 # Collapse only the unconditional co-motion assertion, keeping each
