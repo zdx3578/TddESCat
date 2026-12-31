@@ -311,7 +311,17 @@ def placement_supplied(commit):
                "scripts/v22_placement_evidence.py": b'in (3, 4, 5, 6, 7) and hits'}
     folded = snapshot(commit, indexed)
     shares = [tag in folded.get(path, b"") for path, tag in indexed.items()]
-    challenge = {current: b"version=10,control=false",
+    partitions = {current: b"version=11,control=false",
+                  SRC+"EffectCompletion.jl": b"issubset(claim.omitted,protected)",
+                  "scripts/v22_experiment_placements.py": b"def placement_obligation(",
+                  "scripts/v22_placement_evidence.py": b"altered pre-filter domain",
+                  "scripts/v22_effect_completion.py": b"not set(claim[\"omitted\"]) <= set(protected)"}
+    complete = snapshot(commit, partitions)
+    domains = [tag in complete.get(path, b"") for path, tag in partitions.items()]
+    if any(domains):
+        require(all(domains) and b"obligation=placement_obligation(" in complete[current]
+                and b"version=10,control=false" not in complete[current], "partial strict extension")
+    challenge = {current: partitions[current] if all(domains) else b"version=10,control=false",
                  SRC+"EffectCompletion.jl": b"ExperimentSearch.promote_replacement(",
                  "scripts/v22_experiment_placements.py": b"def endpoint_contrast(",
                  "scripts/v22_placement_evidence.py": b"unearned endpoint replacement",
@@ -348,7 +358,8 @@ def placement_supplied(commit):
                 not shares[0] and not shares[-1] and all(shares[1:-1]) and
                 b"masked=masked_trigger(Symbol(plan.mode),trigger)" in sources[current] and
                 b"repair=version >= 8 or pool.mode" in sources["scripts/v22_experiment_placements.py"] and
-                (b"in (3, 4, 5, 6, 7, 8, 9, 10) and hits" if all(promotions) else
+                (b"in (3, 4, 5, 6, 7, 8, 9, 10, 11) and hits" if all(domains) else
+                 b"in (3, 4, 5, 6, 7, 8, 9, 10) and hits" if all(promotions) else
                  b"in (3, 4, 5, 6, 7, 8, 9) and hits" if all(inverses) else
                  b"in (3, 4, 5, 6, 7, 8) and hits") in sources["scripts/v22_placement_evidence.py"],
                 "partial placement driver separation")
@@ -373,7 +384,7 @@ def placement_supplied(commit):
                         if path not in (current, "scripts/v22_placement_evidence.py")),
                     "partial arrival timing contrast")
             if all(promotions):
-                return 10
+                return 11 if all(domains) else 10
             return 9 if all(inverses) else 8 if all(split) else 7 if all(shares) else 6 if any(linked) else 5
         if any(narrowed):
             require(all(narrowed) and continuation[current] not in data.get(current, b""),

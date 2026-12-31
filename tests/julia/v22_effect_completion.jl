@@ -75,15 +75,126 @@ end
         extended=supplement(;issue,screen)
         @test only(extended.relations).writes==[(1,0,2,3)]
         @test only(extended.completion.partitions).protected==[3]
+        function projected(claim;domain=T.semantic_hash(claim))
+            supplier=merge(source,(;domain))
+            obstacle=(;slot=1,obligation=claim)
+            placements=merge(issue.placements,(;version=11,obstacles=[obstacle],programs=[supplier]))
+            supplement(;issue=merge(issue,(;placements)),screen)
+        end
+        gate=Dict(3=>3)
+        taken=BitSet(setdiff([2,3],sites))
+        claim=X.placement_obligation(source,gate,taken,BitSet(),Dict(2=>3,3=>3))
+        @test projected(claim)==extended
+        @test projected(claim;domain="borrowed")==base
+        for changes in ((;protected=[2]),(;omitted=[2]),(;foreign=[2]),(;contested=[3]),(;targets=[2]))
+            @test projected(merge(claim,changes))==base
+        end
+        rival=X.placement_obligation(source,gate,taken,BitSet(),Dict(2=>3,3=>-1))
+        @test projected(rival)==base
         @test supplement(;issue,screen,invalid=Set(["old"]))==base
         @test supplement(;issue=certified(record,merge(source,(;contrast=merge(contrast,(;reference=[2]))))),screen)==base
-        r=(;binding="new",actual=fill(3,length(sites)),status="supported",equal=true,separation="separate")
-        payment=T.effect_completion_receipt(extended,issue,(;placements=[r],boundary="continuous"),Set{String}())
+        r=(;binding="new",actual=fill(3,length(sites)),group="h",status="supported",equal=true,separation="separate")
+        paid=(;event="e5",placements=[r],boundary="continuous")
+        payment=T.effect_completion_receipt(extended,issue,paid,Set{String}())
         @test payment.delta.unchanged==payment.delta.final==1
+        function judge(frame;r0=r,lost=String[],boundary="continuous")
+            result=entry(5,[image,frame];level=Int(boundary!="continuous"))
+            T.judge_completed_effect(extended,issue,merge(paid,(;placements=[r0],boundary)),a,result,
+                T.receipt_pattern(a,result),Set(lost)).completion
+        end
+        correct=UInt8[1 3 3;1 1 1]
+        ok=judge(correct)
+        @test ok.status=="supported" && ok.image==(;protected=1,added=1,outside=4,
+            held=0,before=1,after=0,external=0,previous=1,current=0,net=1)
+        extra=judge(UInt8[4 3 3;1 1 1])
+        @test extra.image.held==extra.image.after==extra.image.net==0 && extra.image.external==1
+        row0=merge(r,(;actual=fill(2,length(sites)),status="refuted",equal=false))
+        damage=judge(image;r0=row0)
+        @test damage.image.held==damage.image.after==1 && damage.image.before==0
+        @test_throws ErrorException judge(image)
+        wrong=merge(r,(;actual=[k==2 ? 2 : 3 for k in sites],status="refuted",equal=false))
+        @test judge(UInt8[1 2 3;1 1 1];r0=wrong).image.net == -1
+        @test isnothing(judge(correct;boundary="level_boundary").image)
+        @test isnothing(judge(correct;r0=merge(r,(;group="g"))).image)
+        for lost in ("problem","e2","e3","g","h","e5","earlier","new","old")
+            revoked=judge(correct;lost=[lost])
+            @test revoked.status=="withdrawn" && isnothing(revoked.image)
+        end
         empty!(only(extended.completion.partitions).protected)
         @test_throws ErrorException T.check_effect_completion(extended,base,input,issue,screen,book,Set{String}())
     end
     @test supplement(issue=merge(uses,(;mode="shadow")))==base
+    @testset "整组保护、空集与真子集的双向枚举" begin
+        valid=empty=0
+        for n in 2:8
+            targets=collect(1:n)
+            frame=fill(UInt8(2),1,n+1)
+            before=T.freeze_effect_input(entry(4,[frame]),action)
+            blank=T.freeze_effect_contract(before,[T.phase_write_relation(before,T.effect_phase(),[])];
+                trace=(;reason="observational"))
+            for bits in 0:(2^n-1)
+                same=Int[k for k in targets if !iszero(bits & (1<<(k-1)))]
+                more=setdiff(targets,same)
+                terminal=(;command=C,edits=[(0,k-1,0,2,3) for k in same],expects_empty=isempty(same))
+                profile=(;state=isempty(same) ? "proved" : "extension",reference=same,foreign=Int[])
+                program=merge(source,(;targets,contrast=profile))
+                for sites in ((isempty(more) || isempty(same)) ? (targets,) : (targets,more))
+                    values=Int[k in same ? 3 : 2 for k in sites]
+                    record=merge(row,(;sites,final=values,reference=fill(2,length(sites)),latest=values,
+                        cold=3,domain_last=2))
+                    order=certified(record,program)
+                    subset_task=T.complete_effect_task(blank,before,order,terminal,book,Set{String}())
+                    if isempty(more)
+                        @test subset_task==blank
+                        continue
+                    end
+                    @test only(subset_task.relations).writes==[(k-1,0,2,3) for k in more]
+                    if isempty(same)
+                        empty+=1
+                        @test subset_task.completion.version==1
+                        continue
+                    end
+                    valid+=Int(sites==targets)
+                    @test only(subset_task.completion.partitions).protected==same
+                    check=(;group="h",actual=fill(3,length(sites)))
+                    paid=(;placements=[check])
+                    stats=T.extension_score(subset_task,order,paid,frame,permutedims(UInt8[fill(3,n);2]))
+                    @test stats.before==length(more) && stats.held==0 && stats.net==1
+                    for bad in ((;state="challenge"),(;reference=Int[]),(;foreign=more))
+                        corrupted=merge(program,(;contrast=merge(profile,bad)))
+                        @test T.complete_effect_task(blank,before,certified(record,corrupted),
+                            terminal,book,Set{String}())==blank
+                    end
+                    @test T.complete_effect_task(blank,before,order,terminal,book,Set(["e3"]))==blank
+                end
+            end
+        end
+        @test valid==494 && empty==7
+    end
+    @testset "两个同令申请按整项核准，保护重叠或前件撤回阻断本次提交" begin
+        peer=merge(prior,(;binding="same-visit"))
+        book.stats[X.placement_key("second")]=peer
+        book.stats[X.REACH*"e3"]=merge(opening,(;qualified=["old","same-visit"]))
+        a1=merge(row,(;sites=[2],final=[2],reference=[2],latest=[2],cold=3,domain_last=2))
+        a2=merge(a1,(;sites=[5],final=[1],problem="second",slot=2,ancestor=peer.binding,
+            previous=X.application_stamp(peer),prior=1,value=4,binding="b2",execution=(;value=4),cold=4))
+        p2=merge(source,(;problem="second",prior=1,value=4,targets=[4,5],contrast=merge(contrast,(;reference=[4]))))
+        terminal=merge(screen,(;edits=[(0,2,0,2,3),(0,0,1,1,4)]))
+        function joint(program=p2;lost=Set{String}())
+            rows=[a1,a2]
+            placements=merge(certified(a1).placements,(;rows,programs=[source,program],
+                consumer=X.placement_forecast("e4",C,true,rows)))
+            supplement(;issue=merge(uses,(;placements)),screen=terminal,invalid=lost)
+        end
+        both=joint()
+        @test length(both.completion.partitions)==2
+        @test only(both.relations).writes==[(1,0,2,3),(1,1,1,4)]
+        @test joint(merge(p2,(;targets=[3,4,5])))==base
+        @test joint(;lost=Set(["same-visit"]))==base
+        @test joint(;lost=Set(["old"]))==base
+        book.stats[X.REACH*"e3"]=opening
+        delete!(book.stats,X.placement_key("second"))
+    end
     for id in ("old","earlier","e3","g","current","new")
         @test supplement(invalid=Set([id]))==base
     end

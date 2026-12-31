@@ -283,8 +283,10 @@ class PlacementDrives(TestCase):
             return {k: (tree/k).read_bytes().replace(remove.encode(), b"removed") for k in paths}
 
         with patch("scripts.v22_capabilities.snapshot", side_effect=snapshot):
-            self.assertEqual(placement_supplied("complete_drivers"), 10)
-            for marker in ("version=10,control=false", "ExperimentSearch.promote_replacement(",
+            self.assertEqual(placement_supplied("complete_drivers"), 11)
+            for marker in ("version=11,control=false", "obligation=placement_obligation(",
+                           "def placement_obligation(", "altered pre-filter domain", "issubset(claim.omitted,protected)",
+                           "ExperimentSearch.promote_replacement(",
                            "contrast=endpoint_contrast(", "def endpoint_contrast(", "unearned endpoint replacement",
                            "detached replacement authority", "not promote_replacement(order, p)",
                            "or promote_replacement(order, p)", "function complete_reciprocals!(", "reciprocal.extend(",

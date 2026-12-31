@@ -70,13 +70,14 @@ function complete_effect_task(base,input,order,forecast,book,invalid)
     X=ExperimentSearch
     s.consumer==X.placement_forecast(order.before,order.selected,true,s.rows) ||
         error("Unbound terminal supplier")
-    isdisjoint((order.seal,s.consumer.seal),invalid) || return base
+    isdisjoint((order.seal,s.consumer.seal),invalid) && isdisjoint(order.reads,invalid) || return base
     covered=Dict{Int,Vector{Int}}()
     rows=Tuple{Int,Int,Int,String}[]
     grants=NamedTuple[]
     for p in s.rows
         p.use || continue
         law=s.programs[p.slot]
+        isdisjoint((law.problem,get(law,:digest,"")),invalid) || return base
         law.problem==p.problem && law.prior==p.prior && law.value==p.value &&
             length(p.sites)==length(p.final)>0 || error("Unbound effect members")
         old=get(book.stats,X.placement_key(p.problem),nothing)
@@ -113,6 +114,14 @@ function complete_effect_task(base,input,order,forecast,book,invalid)
         !isempty(added) && issubset(added,supplied) || return base
         isempty(protected) && continue
         get(s,:version,0)>=10 && hasproperty(law,:contrast) || return base
+        if s.version>=11
+            candidates=filter(o->get(o,:slot,0)==slot && hasproperty(o,:obligation),s.obstacles)
+            length(candidates)==1 || return base
+            claim=only(candidates).obligation
+            get(law,:domain,nothing)==semantic_hash(claim) && claim.targets==targets &&
+                claim.protected==protected && isempty(claim.foreign) && isempty(claim.contested) &&
+                issubset(claim.omitted,protected) && sort([supplied;claim.omitted])==targets || return base
+        end
         x=law.contrast
         x.state in ("extension","proved") && isempty(x.foreign) || return base
         x.state=="extension" && x.reference!=protected && return base
@@ -125,7 +134,10 @@ function complete_effect_task(base,input,order,forecast,book,invalid)
     r=phase_write_relation(input,effect_phase(),rows)
     completion=(;version=1,control=false,baseline=(;base.seal,relation=only(base.relations)),
         experiment=order.seal,consumer=s.consumer.seal,grants)
-    isempty(partitions) || (completion=merge(completion,(;version=2,partitions)))
+    if !isempty(partitions)
+        reference=sort!([(k,v) for (k,v) in endpoint])
+        completion=merge(completion,(;version=3,partitions,reference))
+    end
     body=(;scope,base.end_count,relations=[r],base.trace,completion)
     (;body...,seal=semantic_hash(body))
 end
@@ -169,7 +181,7 @@ function effect_completion_receipt(task,order,paid,invalid)
     for (p,r) in zip(s.rows,paid.placements)
         p.use || continue
         r.binding==p.binding || error("Changed placement result")
-        if completion.version==2 && paid.boundary=="continuous"
+        if completion.version>=2 && paid.boundary=="continuous"
             # The whole image still decides support. Score only new writes.
             idx=findall(!=(p.value),p.final)
             length(r.actual)==length(p.sites) || error("Incomplete terminal receipt")
@@ -181,13 +193,16 @@ function effect_completion_receipt(task,order,paid,invalid)
         end
         push!(checks,r)
     end
-    stale=any(g->!isdisjoint(values(g),invalid),issued) ||
-        !isdisjoint((order.seal,s.consumer.seal),invalid)
+    stale=any(g->!isdisjoint(values(g),invalid),issued) || !isdisjoint(order.reads,invalid) ||
+        !isdisjoint((order.seal,s.consumer.seal,paid.event),invalid) ||
+        any(p->p.use && !isdisjoint((p.problem,get(s.programs[p.slot],:digest,"")),invalid),s.rows) ||
+        any(r->r.group in invalid,checks)
     status=if paid.boundary!="continuous"
         "boundary"
     elseif stale || any(r->r.status=="withdrawn",checks)
         "withdrawn"
-    elseif any(r->r.separation!="separate" || r.status=="unknown",checks)
+    elseif any(r->r.separation!="separate" || r.status=="unknown" || isnothing(r.group),checks) ||
+            !allequal(r.group for r in checks) || any(g->g.group==first(checks).group,issued)
         "unknown"
     elseif all(r->r.status=="supported" && r.equal===true,checks)
         "supported"
@@ -204,6 +219,67 @@ function effect_completion_receipt(task,order,paid,invalid)
     (;completion.version,control=false,baseline=completion.baseline.seal,status,delta)
 end
 
+# The signed endpoint can change outside a strict extension. Preserve its
+# complete sparse image, never reward a protected site as a new write.
+function extension_score(task,order,paid,prior,observed)
+    c=task.completion
+    c.version==3 || error("Unscored endpoint contract")
+    width=size(prior,2)
+    size(observed)==size(prior)==task.scope.extent || error("Different terminal extent")
+    original=GeneratedReads.raster(prior)
+    actual=GeneratedReads.raster(observed)
+    signed=copy(original)
+    occupied=BitSet()
+    for (k,v) in c.reference
+        k in occupied && error("Repeated reference")
+        signed[k]!=v || error("Empty reference write")
+        push!(occupied,k)
+        signed[k]=v
+    end
+    completed=copy(signed)
+    added=BitSet()
+    for (x,y,a,b) in only(task.relations).writes
+        k=GeneratedReads.site(width,x,y)
+        k ∉ added && a==original[k] && signed[k]!=b || error("Detached terminal delta")
+        completed[k]=b
+        push!(added,k)
+    end
+    protected=BitSet()
+    for p in c.partitions
+        issorted(p.targets) && allunique(p.targets) && !isempty(p.added) && !isempty(p.protected) &&
+            p.targets==sort([p.protected;p.added]) && isdisjoint(p.protected,protected) &&
+            isdisjoint(p.protected,added) && issubset(p.added,added) &&
+            all(k->original[k]==p.prior && signed[k]==p.value,p.protected) &&
+            all(k->original[k]==signed[k]==p.prior && completed[k]==p.value,p.added) ||
+            error("Changed strict partition")
+        union!(protected,p.protected)
+    end
+    # Recheck every teaching payment against this one frame. In particular,
+    # a hidden protected point cannot inherit a positive child verdict.
+    claimed=BitSet()
+    observed_groups=Set{String}()
+    for (r,proof) in zip(order.placements.rows,paid.placements)
+        r.use || continue
+        proof.actual==actual[r.sites] && !isnothing(proof.group) || error("Detached terminal truth")
+        push!(observed_groups,proof.group)
+        union!(claimed,r.sites)
+    end
+    length(observed_groups)==1 && all(g->g.group ∉ observed_groups,c.grants) &&
+        issubset(added,claimed) && issubset(claimed,union(added,protected)) ||
+        error("Non-independent extension or incomplete union")
+    miss(ix,v)=count(k->actual[k]!=v[k],ix)
+    held=miss(protected,signed)
+    before=miss(added,signed)
+    after=miss(added,completed)
+    outside=miss(setdiff(eachindex(signed),union(protected,added)),signed)
+    previous=held+before+outside
+    current=held+after+outside
+    previous==count(signed .!= actual) && current==count(completed .!= actual) ||
+        error("Non-exhaustive effect partition")
+    (;protected=length(protected),added=length(added),outside=length(signed)-length(protected)-length(added),
+        held,before,after,external=outside,previous,current,net=Int(iszero(current))-Int(iszero(previous)))
+end
+
 # Settle through the original phase consumer exactly once. If the source
 # was lost, that consumer still has its original unanswered relation.
 function judge_completed_effect(task,order,paid,entry,resulting,pattern,invalid;endpoint_view=nothing)
@@ -211,6 +287,16 @@ function judge_completed_effect(task,order,paid,entry,resulting,pattern,invalid;
         task.seal==semantic_hash(Base.structdiff(task,(;seal=nothing))) ||
         error("Detached terminal receipt")
     completion=effect_completion_receipt(task,order,paid,invalid)
+    if completion.version>=3
+        image=isnothing(completion.delta) ? nothing : extension_score(task,order,paid,
+            last(entry.observation.frames),last(resulting.observation.frames))
+        if !isnothing(image)
+            image.before-image.after==completion.delta.final || error("Double counted extension")
+            completion.status=="supported" && image.held+image.after>0 &&
+                error("Unsupported terminal grant")
+        end
+        completion=merge(completion,(;image))
+    end
     baseline=effect_baseline(task)
     actual=isnothing(completion.delta) ? baseline : task
     result=judge_effect_relation(actual,entry,resulting,pattern;endpoint_view)

@@ -27,6 +27,10 @@ def supplied(commit):
     evidence.extend(tag in files.get(path, b"") for tag in (b"judge_completed_effect(", b"authorize_effect_completion("))
     require(all(evidence) or not any(evidence), "partial terminal effect consumer")
     if all(evidence) and b"push!(partitions," in files[src+"EffectCompletion.jl"]:
+        if b"function extension_score(" in files[src+"EffectCompletion.jl"]:
+            require(b"def extension_score(" in files["scripts/v22_effect_completion.py"],
+                    "missing terminal whole-image verifier")
+            return 3
         return 2
     return all(evidence)
 
@@ -62,7 +66,7 @@ def remember(grants, order, receipt):
             grants[p["binding"]] = dict(seal=order["seal"], event=receipt["event"], group=r["group"])
 
 
-def complete(task, order, forecast, frame, grants, *, extensions=True):
+def complete(task, order, forecast, frame, grants, *, extensions=True, scored=True):
     if (task["end_count"] is not None or len(task["relations"]) != 1
             or task["trace"]["reason"] != "observational"):
         return task
@@ -120,6 +124,15 @@ def complete(task, order, forecast, frame, grants, *, extensions=True):
             return task
         if not protected:
             continue
+        if issue.get("version", 0) >= 11:
+            claims = [o["obligation"] for o in issue["obstacles"] if o.get("slot") == slot and "obligation" in o]
+            if len(claims) != 1:
+                return task
+            claim = claims[0]
+            if (law.get("domain") != digest(claim) or claim["targets"] != targets or claim["protected"] != protected
+                    or claim["foreign"] or claim["contested"] or not set(claim["omitted"]) <= set(protected)
+                    or sorted(sites+claim["omitted"]) != targets):
+                return task
         proof = law.get("contrast", {})
         if (not extensions or issue.get("version", 0) < 10 or proof.get("state") not in ("extension", "proved")
                 or proof["foreign"] or (proof["state"] == "extension" and proof["reference"] != protected)
@@ -136,6 +149,8 @@ def complete(task, order, forecast, frame, grants, *, extensions=True):
                 experiment=order["seal"], consumer=consumer["seal"], grants=providers)
     if partitions:
         link.update(version=2, partitions=partitions)
+        if scored:
+            link.update(version=3, reference=sorted([1+x+y*frame.shape[1], v] for (x, y), v in final.items()))
     return sealed(dict(scope=scope, end_count=None, trace=task["trace"], completion=link,
                        relations=[dict(relation, writes=writes, proofs=proofs)]))
 
@@ -147,7 +162,8 @@ def verify_order(decision, order, frame, grants, enabled):
         return
     require(observed is not None, "missing original action effect consumer")
     original = baseline(observed)
-    expected = complete(original, order, decision["adjacent_effect"]["forecast"], frame, grants, extensions=enabled == 2)
+    expected = complete(original, order, decision["adjacent_effect"]["forecast"], frame, grants,
+                        extensions=enabled >= 2, scored=enabled >= 3)
     require(digest(expected) == digest(observed), "missing or changed terminal effect resolution")
 
 
@@ -161,7 +177,7 @@ def payment(task, order, paid):
     for p, result in zip(issue["rows"], paid["placements"], strict=True):
         if p["use"]:
             require(result["binding"] == p["binding"], "changed terminal settlement")
-            if use["version"] == 2 and paid["boundary"] == "continuous":
+            if use["version"] >= 2 and paid["boundary"] == "continuous":
                 actual = result["actual"]
                 require(len(actual) == len(p["sites"]), "missing terminal result")
                 new = [i for i, v in enumerate(p["final"]) if v != p["value"]]
@@ -179,7 +195,8 @@ def payment(task, order, paid):
         status = "boundary"
     elif any(r["status"] == "withdrawn" for r in clients):
         status = "withdrawn"
-    elif any(r["separation"] != "separate" or r["status"] == "unknown" for r in clients):
+    elif (any(r["separation"] != "separate" or r["status"] == "unknown" or r["group"] is None for r in clients)
+          or len({r["group"] for r in clients}) != 1 or any(g["group"] == clients[0]["group"] for g in use["grants"])):
         status = "unknown"
     else:
         status = "supported" if all(r["status"] == "supported" and r["equal"] for r in clients) else "refuted"
@@ -189,6 +206,52 @@ def payment(task, order, paid):
     return dict(version=use["version"], control=False, baseline=use["baseline"]["seal"], status=status, delta=delta)
 
 
+def extension_score(task, order, paid, prior, observed):
+    """Compare the same complete terminal image, even outside the credited writes."""
+    use = task["completion"]
+    size = len(prior)*len(prior[0])
+    require(use["version"] == 3 and task["scope"]["extent"] == [len(prior), len(prior[0])] and
+            len(prior) == len(observed) and all(len(row) == len(prior[0]) for row in [*prior, *observed]),
+            "changed extension domain")
+    start = {k: int(v) for k, v in enumerate((v for row in prior for v in row), 1)}
+    truth = {k: int(v) for k, v in enumerate((v for row in observed for v in row), 1)}
+    reference = dict(use["reference"])
+    require(len(reference) == len(use["reference"]) and all(start.get(k, v) != v for k, v in reference.items()),
+            "bad original reference")
+    signed = start | reference
+    delta = {}
+    for x, y, a, b in task["relations"][0]["writes"]:
+        k = 1+x+y*len(prior[0])
+        require(0 <= x < len(prior[0]) and 0 <= y < len(prior) and k not in delta and a == start[k]
+                and signed[k] != b, "unbound new terminal effect")
+        delta[k] = b
+    completed = signed | delta
+    held, added = set(), set(delta)
+    for p in use["partitions"]:
+        same, more = p["protected"], p["added"]
+        require(same and more and sorted(same+more) == p["targets"] == sorted(set(p["targets"]))
+                and set(more) <= added and (held | added).isdisjoint(same)
+                and all(start[k] == p["prior"] and signed[k] == p["value"] for k in same)
+                and all(start[k] == signed[k] == p["prior"] and completed[k] == p["value"] for k in more),
+                "changed strict partition")
+        held.update(same)
+    claimed, groups = set(), set()
+    for row, proof in zip(order["placements"]["rows"], paid["placements"], strict=True):
+        if row["use"]:
+            require(proof["actual"] == [truth[k] for k in row["sites"]], "unbound terminal observation")
+            groups.add(proof["group"])
+            claimed.update(row["sites"])
+    require(len(groups) == 1 and None not in groups and all(g["group"] not in groups for g in use["grants"])
+            and added <= claimed <= held | added, "non-independent or incomplete extension")
+    previous = {k for k in truth if signed[k] != truth[k]}
+    current = {k for k in truth if completed[k] != truth[k]}
+    other = set(truth) - added - held
+    require(previous-added == current-added and len(truth) == size, "outside of extension was altered")
+    return dict(protected=len(held), added=len(added), outside=len(other), held=len(held & previous),
+                before=len(added & previous), after=len(added & current), external=len(other & current),
+                previous=len(previous), current=len(current), net=int(not current)-int(not previous))
+
+
 def grade_use(decision, order, paid, prior, data, event):
     from scripts.v14_public_prefix import receipt_boundary
     from scripts.v21_effect_tasks import grade
@@ -196,6 +259,14 @@ def grade_use(decision, order, paid, prior, data, event):
     contract = decision["action_effect_task"]
     report = payment(contract, order, paid)
     require(paid["event"] == event["event_id"], "crossed terminal outcome")
+    if report["version"] >= 3:
+        image = None
+        if report["delta"] is not None:
+            image = extension_score(contract, order, paid, prior["frame"][-1], data["frame"][-1])
+            require(image["before"]-image["after"] == report["delta"]["final"] and
+                    (report["status"] != "supported" or image["held"] + image["after"] == 0),
+                    "unsupported or duplicated terminal improvement")
+        report["image"] = image
     task = baseline(contract) if report["delta"] is None else contract
     result, changes = grade(prior["frame"][-1], task["relations"], data["frame"], receipt_boundary(event, prior, data),
                             None, False)

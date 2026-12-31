@@ -183,6 +183,19 @@ function promote_replacement(order,p)
         replacement_grant(order,order.placements.programs[p.slot])
 end
 
+# Freeze the whole pullback *before* removing occupied or disputed ports.
+# An original promise may cover an excluded port but never cancel a rival.
+function placement_obligation(f,gate,used,covered,results)
+    isnothing(gate) && return nothing
+    (;prior,value,targets)=f
+    protected=Int[k for k in targets if get(gate,k,prior)==value]
+    0<length(protected)<length(targets) || return nothing
+    foreign=Int[k for k in targets if get(gate,k,prior) ∉ (prior,value)]
+    contested=Int[k for k in targets if results[k]<0]
+    omitted=Int[k for k in targets if k in used || k in covered || results[k]<0]
+    (;targets=copy(targets),protected,foreign,contested,omitted)
+end
+
 function placement_search(plan,c,pool,predictions,recursive,forecast)
     (;d,groups)=pool
     d.before==plan.before && D.source_ids(d)==plan.reads && d.anchor==pool.book.anchor ||
@@ -235,6 +248,8 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         # A previously unseen site belongs to the empty-history fibre.
         parts=Dict{Int,Vector{Int}}()
         covered=BitSet(get(f.context,:covered,Int[]))
+        obligation=placement_obligation(f,gate,used,covered,results)
+        isnothing(obligation) || (obstacles[end]=merge(obstacles[end],(;obligation)))
         for k in targets
             (k in used || k in covered || results[k]<0) && continue
             block=haskey(role,k) ? first(role[k]) : 0
@@ -270,6 +285,7 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
             permission=merge(permission,(;use=false))
         end
         definition=(;problem,prior,value,offset,targets,program,f.context,contrast)
+        isnothing(obligation) || (definition=merge(definition,(;domain=T.semantic_hash(obligation))))
         digest=T.semantic_hash((plan.before,c,origins,definition))
         push!(programs,(;definition...,digest))
         slot=length(programs)
@@ -307,13 +323,13 @@ function place_predictions(plan,c,pool,predictions,recursive,forecast;recorded=n
     cost=isnothing(recorded) ? T.search_charge(charge,nothing,"placements") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid placement cost")
-    (;version=10,control=false,charge.value...,cost)
+    (;version=11,control=false,charge.value...,cost)
 end
 
 function observed_placements(order,groups,event,prior,after,boundary)
     s=order.placements
     origins=[T.confirmation_group(groups,k) for k in order.reads[2:end]]
-    origins==s.origins && s.version===10 && s.control===false && event ∉ order.reads &&
+    origins==s.origins && s.version===11 && s.control===false && event ∉ order.reads &&
         placement_permitted(order.mode,s) ||
         error("Changed placement evidence")
     group=T.confirmation_group(groups,event)

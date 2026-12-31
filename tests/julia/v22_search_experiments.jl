@@ -769,7 +769,7 @@ function successor_consumers()
         @test isempty(extra_issue(x,arm;mode=:no_failure).placements.rows)
         @test only(extra_issue(x,arm;mode=:no_opportunity).placements.rows).sites==[3,10]
         first=extra_issue(x,arm).placements
-        @test first.version==10
+        @test first.version==11
         law=only(first.programs)
         @test law.context.state=="successor" && law.context.hits==[1,3]
         @test law.context.shape==[(0,0),(0,1)] && law.context.period==2

@@ -71,6 +71,18 @@ def permission(history, pool, prefix, problem, fit, sources, solution, program, 
     return data
 
 
+def placement_obligation(fit, final, unavailable, covered, answers):
+    """Enumerate the signed domain before projecting onto the free roles."""
+    a, b, targets = fit["prior"], fit["value"], fit["targets"]
+    held = [k for k in targets if final.get(k, a) == b]
+    if not held or len(held) == len(targets):
+        return None
+    return dict(targets=targets[:], protected=held,
+                foreign=[k for k in targets if final.get(k, a) not in (a, b)],
+                contested=[k for k in targets if k not in answers],
+                omitted=[k for k in targets if k in unavailable or k in covered or k not in answers])
+
+
 def endpoint_contrast(fit, parts, known, final, baseline, signed, changes, left, width):
     """Determine whether a new answer strictly extends the original positive image."""
     a, b = fit["prior"], fit["value"]
@@ -187,7 +199,7 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
     signed = bool(changes or forecast and forecast.get("expects_empty"))
     final = {1+x+prefix.width*y: a for x, y, _, a in changes}
     baseline = []
-    require(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "unknown incidence version")
+    require(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "unknown incidence version")
     flags = dict(contextual=version >= 2, repair=version >= 8 or pool.mode != "no_failure", ordered=version >= 3,
                  groups=origins, timing=version >= 5, contacts=version >= 6, indexed=version >= 7,
                  invert=version >= 9, endpoint=final if signed else None)
@@ -220,6 +232,10 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
                 continue
         parts = defaultdict(list)
         covered = set((fit.get("context") or {}).get("covered", []))
+        if version >= 11 and signed:
+            obligation = placement_obligation(fit, final, seen, covered, answers)
+            if obligation:
+                obstacles[-1]["obligation"] = obligation
         for k in fit["targets"]:
             if k not in seen and k not in covered and k in answers:
                 parts[role.get(k, [0])[0]].append(k)
@@ -263,6 +279,8 @@ def discover(pool, history, frame, plan, predictions, recursive, forecast, *, ve
             definition["contrast"] = contest
             if contest["state"] == "challenge":
                 status["use"] = False
+        if "obligation" in obstacles[-1]:
+            definition["domain"] = digest(obstacles[-1]["obligation"])
         seal = digest([sources[-1], command, origins, definition])
         programs.append(dict(**definition, digest=seal))
         if version >= 8:

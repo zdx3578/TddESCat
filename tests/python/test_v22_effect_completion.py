@@ -6,6 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from scripts import v22_effect_completion as use
+from scripts.v22_experiment_placements import placement_obligation
 from scripts.v22_operational import digest
 from scripts.v22_placement_contexts import forecast_edits
 
@@ -168,8 +169,34 @@ class TerminalEffect(TestCase):
                     task = self.complete()
                     self.assertEqual(task["relations"][0]["writes"], [[k-1, 0, 2, 3] for k in added])
                     self.assertEqual(task["completion"]["partitions"][0]["protected"], protected)
+                    claim = placement_obligation(law, dict.fromkeys(protected, 3), set(targets)-set(sites),
+                                                 set(), dict.fromkeys(targets, 3))
+
+                    def projected(row, stamp=None):
+                        issue = dict(self.issue, version=11, obstacles=[dict(slot=1, obligation=row)],
+                                     programs=[dict(law, domain=stamp or digest(row))])
+                        return self.complete(order=dict(self.order, placements=issue))
+
+                    self.assertEqual(projected(claim), task)
+                    self.assertEqual(projected(claim, stamp="other"), self.task)
+                    for edits in (dict(targets=added), dict(protected=added), dict(omitted=added),
+                                  dict(contested=protected), dict(foreign=protected)):
+                        self.assertEqual(projected(dict(claim, **edits)), self.task)
                     self.paid["placements"][0]["actual"] = [3]*len(sites)
                     self.assertEqual(use.payment(task, self.order, self.paid)["delta"]["unchanged"], len(added))
+                    result = use.extension_score(task, self.order, self.paid, self.frame, [[3]*n+[2]])
+                    self.assertEqual(result, dict(protected=len(protected), added=len(added), outside=1, held=0,
+                                                  before=len(added), after=0, external=0, previous=len(added),
+                                                  current=0, net=1))
+                    other = use.extension_score(task, self.order, self.paid, self.frame, [[3]*n+[7]])
+                    self.assertEqual((other["external"], other["net"]), (1, 0))
+                    held = deepcopy(self.paid)
+                    held["placements"][0].update(group="g")
+                    self.assertEqual(use.payment(task, self.order, held)["status"], "unknown")
+                    with self.assertRaises(ValueError):
+                        use.extension_score(task, self.order, held, self.frame, [[3]*n+[2]])
+                    with self.assertRaises(ValueError):
+                        use.extension_score(task, self.order, self.paid, self.frame, [[2]*(n+1)])
                     self.assertEqual(use.complete(self.task, self.order, self.forecast, self.frame, self.grants,
                                                   extensions=False), self.task)
                     self.assertEqual(self.complete(grant={}), self.task)
