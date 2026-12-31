@@ -178,10 +178,11 @@ def grade(frame, relations, frames, boundary, end_count, isolated):
 
 class EffectAudit:
     def __init__(self, public=None):
+        from scripts.v22_effect_completion import Grants
         self.public = public
         self.producer = None
         self.history = []
-        self.effect_grants = {}
+        self.effect_grants = Grants()
         self.counts = Counter()
         self.by_command = defaultdict(Counter)
 

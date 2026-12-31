@@ -36,6 +36,11 @@ function placement_problem(d,c,fit)
     isempty(fit.context.misses) ? base : T.semantic_hash((base,fit.context.required))
 end
 
+function live_placement(old,invalid)
+    old.event ∉ invalid && old.binding ∉ invalid && old.problem ∉ invalid &&
+        (!old.authorized || (!isnothing(old.group) && old.group ∉ invalid))
+end
+
 function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_BUDGET))
     (;book,d,invalid)=pool
     old=plan.mode=="no_retention" ? nothing : get(book.stats,placement_key(problem),nothing)
@@ -57,7 +62,9 @@ function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_
             old.support==T.semantic_hash(plan.reads[1:i]) && old.problem==problem ||
             error("Detached placement receipt")
         path="reproof"
-        if old.authorized
+        if !live_placement(old,invalid)
+            path="withdrawn"
+        elseif old.authorized
             T.confirmation_group(pool.groups,old.event)==old.group && old.offset==fit.offset &&
                 old.value==fit.value || error("Placement role changed")
             isnothing(test)==isnothing(old.test) || error("Changed placement condition")
@@ -92,8 +99,8 @@ function placement_use(pool,plan,c,fit,program,problem,graph,budget=Ref(COMMAND_
             path="reuse"
             ancestor=old.binding
         end
-        (old.event in invalid || old.binding in invalid) && (path="withdrawn")
     end
+    problem in invalid && (path="withdrawn")
     use=path=="reuse" && placement_supported(fit.context)
     (;path,previous=application_stamp(old),ancestor,execution,use,revision)
 end
@@ -287,6 +294,9 @@ function placement_search(plan,c,pool,predictions,recursive,forecast)
         definition=(;problem,prior,value,offset,targets,program,f.context,contrast)
         isnothing(obligation) || (definition=merge(definition,(;domain=T.semantic_hash(obligation))))
         digest=T.semantic_hash((plan.before,c,origins,definition))
+        if digest in pool.invalid || get(definition,:domain,nothing) in pool.invalid
+            permission=merge(permission,(;path="withdrawn",use=false))
+        end
         push!(programs,(;definition...,digest))
         slot=length(programs)
         obstacles[end]=merge(obstacles[end],(;slot))
@@ -380,17 +390,48 @@ end
 function allowed_placements(order,measured,live,invalid,book)
     rows=order.placements.rows
     denied=Set{String}()
-    for p in rows
+    s=order.placements
+    length(rows)==length(measured.placements) || error("Incomplete placement judgment")
+    live &= order.seal ∉ invalid && isdisjoint(s.origins,invalid)
+    for (p,r) in zip(rows,measured.placements)
+        law=s.programs[p.slot]
         old=order.mode=="no_retention" ? nothing : get(book.stats,placement_key(p.problem),nothing)
-        live && p.binding ∉ invalid && p.previous==application_stamp(old) &&
-            (isnothing(old) || (old.event ∉ invalid && old.binding ∉ invalid)) || push!(denied,p.problem)
+        live && p.binding==r.binding && p.previous==application_stamp(old) &&
+            isdisjoint((p.problem,p.binding,p.ancestor,r.group,law.digest,get(law,:domain,nothing)),invalid) &&
+            (!p.use || s.consumer.seal ∉ invalid) &&
+            (isnothing(old) || live_placement(old,invalid)) || push!(denied,p.problem)
     end
     [p.problem in denied ? merge(r,(;status="withdrawn")) : r for (p,r) in zip(rows,measured.placements)]
 end
 
-function update_placements!(updates,book,order,paid,event)
+# Each authorization owns one complete action. A later promotion consumes the
+# earlier authorization, never just its event ID. Keep the original observation
+# separate so losing a grant cannot erase a counterexample or change its score.
+function register_placement!(index,order,paid,p,r,law,siblings)
+    r.status=="supported" && r.equal===true && r.separation=="separate" &&
+        !isnothing(r.group) && r.group ∉ order.placements.origins &&
+        r.binding==p.binding && paid.event ∉ order.reads || error("Detached placement evidence")
+    required=String[order.seal,p.problem,law.digest,paid.event,r.group]
+    append!(required,order.reads)
+    append!(required,filter(!isnothing,order.placements.origins))
+    append!(required,(ref for ref in siblings if ref!=p.binding))
+    hasproperty(law,:domain) && push!(required,law.domain)
+    isnothing(p.ancestor) || push!(required,p.ancestor)
+    p.use && push!(required,order.placements.consumer.seal)
+    origin=(;kind=:placement_grant,source=order.seal,event=paid.event,p.problem,p.slot,r.group)
+    !haskey(index.owners,p.binding) && p.binding ∉ index.invalid && isdisjoint(required,index.invalid) ||
+        error("Repeated or withdrawn placement evidence")
+    T.register_consumer!(index,p.binding,origin;reads=required)
+    p.binding ∉ index.invalid || error("Unrooted placement evidence")
+end
+
+function update_placements!(updates,book,order,paid,event,index)
     hasproperty(order,:placements) || return
     seen=BitSet()
+    siblings=Dict{Int,Vector{String}}()
+    for p in order.placements.rows
+        push!(get!(Vector{String},siblings,p.slot),p.binding)
+    end
     for (p,r) in zip(order.placements.rows,paid.placements)
         (r.status=="withdrawn" || p.slot in seen) && continue
         push!(seen,p.slot)
@@ -410,6 +451,7 @@ function update_placements!(updates,book,order,paid,event)
         item=(;event,p.problem,p.binding,p.offset,p.value,r.group,body,test,rivals,authorized=!invalid,
             retired=invalid ? (isnothing(old) ? p.binding : old.binding) : nothing,
             support=T.semantic_hash(order.reads))
+        invalid || register_placement!(index,order,paid,p,r,law,siblings[p.slot])
         push!(updates,key=>item)
     end
 end

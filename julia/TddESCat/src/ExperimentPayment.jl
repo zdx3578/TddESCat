@@ -318,7 +318,7 @@ function receipt!(knowledge,snapshot,event)
         # Both the use and the opening it cites must still be current before
         # either can change the ledger, including after a restart.
         updates=retained_predictions(book,order,paid,event.origin)
-        update_placements!(updates,book,order,paid,event.origin)
+        update_placements!(updates,book,order,paid,event.origin,knowledge.dependencies)
         update_recipes!(updates,book,order,paid,event.origin)
         update_applications!(updates,book,order,paid,event.origin)
         live && settle_prerequisites!(book,order,event.origin)
@@ -329,7 +329,8 @@ function receipt!(knowledge,snapshot,event)
         if !isempty(invalid)
             filter!(book.stats) do pair
                 app=startswith(pair.first,APPLICATION)
-                !(app || startswith(pair.first,PLACEMENT) || startswith(pair.first,TRANSPORT) || startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
+                startswith(pair.first,PLACEMENT) && return live_placement(pair.second,invalid)
+                !(app || startswith(pair.first,TRANSPORT) || startswith(pair.first,PREDICTION) || startswith(pair.first,RECIPE)) ||
                     (pair.second.event ∉ invalid && pair.second.binding ∉ invalid &&
                      (!app || live_application(pair.second,invalid)))
             end
