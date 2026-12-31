@@ -33,6 +33,10 @@ function offered(order,base,signed,missing)
         p=order.choice
         submit("ballot",p,p.values;extras=(("reference",p.reference),("history",last(p.answers))))
     end
+    if hasproperty(order,:factor_trial) && order.factor_admission.served
+        p=order.factor_trial
+        submit("rebound",p,[p.predicted];extras=(("removed",p.removed),))
+    end
     for p in get(get(order,:predictions,(;)),:rows,())
         submit("read",p,p.values;extras=(("reference",p.reference),("latest",p.latest),
             ("history",last(p.answers)),("cold",p.fallback)))

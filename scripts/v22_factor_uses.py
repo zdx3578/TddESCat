@@ -20,7 +20,11 @@ def supplied(commit):
     files = snapshot(commit, tags)
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial factor consumer")
-    return 0 if not all(evidence) else 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
+    if not all(evidence):
+        return 0
+    if b"version=3,control=false" in files[src+"FactorUses.jl"]:
+        return 3
+    return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
 
 
 def unique(rows):
@@ -74,6 +78,9 @@ def suppliers(order, initial, signed, pending):
     if order["served"]:
         p = order["choice"]
         yield emit("ballot", p, p["values"], [("reference", p["reference"]), ("history", p["answers"][-1])])
+    if order.get("factor_admission", {}).get("served"):
+        p = order["factor_trial"]
+        yield emit("rebound", p, [p["predicted"]], [("removed", p["removed"])])
     for p in order.get("predictions", {}).get("rows", ()):
         yield emit("read", p, p["values"], [("reference", p["reference"]), ("latest", p["latest"]),
                                               ("history", p["answers"][-1]), ("cold", p["fallback"])])
@@ -397,7 +404,7 @@ def extension_for(previous, rows, witness, current, prefix):
 
 
 class Review:
-    def __init__(self, version=2):
+    def __init__(self, version=3):
         self.version = version
         self.language = {}
         self.rows = defaultdict(list)
@@ -410,6 +417,8 @@ class Review:
         self.tested = {}
         self.rules = {}
         self.live = {}
+        self.published = {}
+        self.examined = set()
         self.parents = {}
         self.retired = set()
 
@@ -493,6 +502,9 @@ class Review:
         require(paid["state"] == state and paid["seal"] == plan["seal"] and paid["event"] == event,
                 "detached receipt")
         out["factor_"+state] += 1
+        if "factor_trial" in order:
+            from scripts.v22_factor_trials import settle
+            settle(self, order, payment, out)
         if state != "checked":
             return dict(out)
         group = groups[event]
@@ -621,6 +633,8 @@ class Review:
                 require(rule["id"] not in self.rules and all(teaching[k] == v for k, v in rule.items() if k != "body"),
                         "unproved or repeated generation")
                 self.rules[rule["id"]] = self.live[p["schema"]] = rule
+                if not (p.get("extension") or {}).get("ports"):
+                    self.published[p["schema"]] = rule
                 del self.parents[(p["schema"], prior, w["ancestor"])]
                 out["factor_learned"] += 1
             else:

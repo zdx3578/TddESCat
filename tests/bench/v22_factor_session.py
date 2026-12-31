@@ -12,7 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
+from scripts.v22_factor_trials import propose
 from scripts.v22_factor_uses import Review
+from scripts.v22_generated_reads import original
 from scripts.v22_operational import action, digest, require
 
 
@@ -55,6 +57,7 @@ def contrast(frozen, observed, scores, counts):
 def check_one(path, folder, limit):
     name = path.name.split("-")[0]
     review, groups, counts, frames = Review(), {}, Counter(), []
+    history = []
     before, prefix, i, clock = None, [], 0, -1
     with gzip.open(path) as stream, gzip.open(folder/path.name) as recorded:
         raw, issued = map(json.loads, stream), map(json.loads, recorded)
@@ -68,6 +71,7 @@ def check_one(path, folder, limit):
             ref = f"{name}/{i}"
             require(i == dispatch["number"] and clock < dispatch["time_ns"], "dispatch identity")
             frozen = None
+            trial = None
             if not reset:
                 counts["actions"] += 1
                 d = dispatch["value"]
@@ -86,6 +90,10 @@ def check_one(path, folder, limit):
                             f"detached order {ref}")
                     frozen = review.prepare(order, np.asarray(before["frame"][-1], dtype=np.uint8), request,
                                             prefix=frames)
+                    if review.published:
+                        trial = propose(review, order, history, np.asarray(before["frame"][-1], dtype=np.uint8),
+                                        [tuple(cmd)], {}, None, groups)
+                    require(digest(request["unissued"]) == digest(trial), "wrong pre-issue experiment")
             receipt, closed = next(raw), next(raw)
             require(receipt["kind"] == "receipt" and closed["kind"] == "settlement"
                     and receipt["number"] == closed["number"] == i
@@ -100,6 +108,15 @@ def check_one(path, folder, limit):
                                    and before["levels_completed"] == data["levels_completed"]), "boundary")
             groups[ref] = ref
             counts["continuous"] += int(ok)
+            if trial:
+                counts["unissued"] += 1
+                counts["unissued_novel"] += trial["opportunity"]
+                counts["unissued_failure"] += trial["failed"]
+                if ok:
+                    actual = digest([v for row in data["frame"][-1] for v in row])
+                    counts["unissued_exact"] += actual == trial["result"]
+                    counts["unissued_removed"] += actual == trial["without"]
+                    counts["unissued_initial"] += actual == trial["original"]
             if frozen is not None:
                 paid = packet["payment"]
                 require(paid == dict(event=ref, before=prefix[-1], selected=cmd, seal=order["seal"],
@@ -120,8 +137,11 @@ def check_one(path, folder, limit):
                             counts[role+"_correct"] += hit is True
             if not ok:
                 review, prefix, frames = Review(), [], []
+                history.clear()
             else:
                 frames.append(np.asarray(before["frame"][-1], dtype=np.uint8).ravel())
+                history.append(original(dict(event_id=ref, before_ref=prefix[-1]), cmd, frames[-1],
+                                        [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]]))
             prefix.append(ref)
             before = data
             if i == limit:

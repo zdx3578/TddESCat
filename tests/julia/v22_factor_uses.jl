@@ -51,6 +51,79 @@ function drive(k,book,groups,s;mutate=false)
     (;p,feedback)
 end
 
+function bid(book,groups)
+    c=(3,-1,-1)
+    base=ones(UInt8,1,3)
+    # A separate caller supplies all seven unlabelled Boolean inputs.
+    # Its program and image have no coordinate or answer in common with
+    # the two teaching applications beyond the abstract equality test.
+    samples=[(;event="e$i",command=c,frame=fill(UInt8(i==12 ? 8 : 9),1,3),
+               writes=Dict{Int,Int}()) for i in 2:12]
+    d=(;anchor="e1",before="e12",frame=base,samples)
+    forecasts=[(;command=c,effects=[(;phase=0,members=[(1,0),(2,0)],value=6)])]
+    snapshot=(;anchor=d.anchor,prefix=d.before,permissions=(;mode="full"),protection=(;remaining=2))
+    probe(;store=book,commands=[c],input=d,mode="full",remaining=2,offer=nothing,invalid=Set{String}(),roots=groups)=
+        F.proposal(store,input,commands,forecasts,(;offer),roots,merge(snapshot,(;permissions=(;mode),
+            protection=(;remaining,))),invalid)
+    q=probe()
+    @test !isnothing(q)
+    isnothing(q) && return
+    @test q.events==["e12","e11","e10"] && q.opportunity && !q.failed
+    @test q.result==T.semantic_hash([8,6,6]) && q.sites==[2,3] && q.predicted==[6,6]
+    @test q.guaranteed==4 && q==probe(store=restore(book))
+    @test q==probe(mode="no_failure")
+    @test isnothing(probe(remaining=1))
+    @test isnothing(probe(commands=[(7,-1,-1)]))
+    @test isnothing(probe(offer=(;kind="prepare")))
+    @test isnothing(probe(offer=(;kind="continue")))
+    @test isnothing(probe(invalid=Set([q.id])))
+    @test isnothing(probe(invalid=Set(["g3"])))
+    @test isnothing(probe(roots=Dict("e$i"=>"g3" for i in 1:12)))
+    for mode in ("shadow","no_opportunity","no_retention","no_discovery")
+        @test isnothing(probe(;mode))
+    end
+    plan=(;d.before,factor_trial=q)
+    ballot=F.ballot(d.before,q)
+    G=T.GeneratedRoutes
+    basecmd=(2,-1,-1)
+    service=T.ServiceRound()
+    push!(service.remaining,ballot.factor_probe.question)
+    service.number=2
+    ar=T.task_arbitration((;action=G.action(basecmd),reason="coverage"),nothing,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false,
+        open_questions=(ballot,),compatible_service_votes=true,source_routes=true,service)
+    contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action),d.before,(),nothing)
+    decision=F.admission(plan,ar,contracts)
+    @test decision.ranked && decision.served && decision.changed && decision.without==basecmd
+    order=(;plan...,selected=c,served=false,seal="test",reads=F.D.source_ids(d),factor_admission=decision)
+    arb=(;ar.ranking_ready,ar.served,contracts)
+    F.check_admission(restore(order),arb)
+    @test_throws ErrorException F.check_admission(merge(order,(;selected=basecmd)),arb)
+    @test_throws ErrorException F.check_admission(merge(order,(;factor_admission=merge(decision,(;ranked=false)))),arb)
+    @test_throws ErrorException F.admission((;d.before),ar,contracts)
+    @test_throws ErrorException F.admission(plan,ar,())
+    observe(v;roots=groups,edge="continuous",request=order)=
+        F.payment(request,"e13",(;frames=[v]),roots,edge)
+    ok=observe(UInt8[8 6 6])
+    @test ok.status=="supported" && ok.exact && !ok.original && !ok.removed
+    @test ok.errors==0 && ok.previous==2
+    outside=observe(UInt8[7 6 6])
+    @test outside.errors==0 && outside.status=="refuted" && !outside.exact
+    @test observe(UInt8[8 6 6];roots=merge(groups,Dict("e13"=>"g11"))).status=="unknown"
+    @test observe(UInt8[8 6 6];edge="boundary").status=="unknown"
+    @test observe(UInt8[8 6 6];request=merge(order,(;factor_admission=merge(decision,(;served=false))))).status=="not_issued"
+    paid=(;event=ok.event,selected=c,factor_trial=ok)
+    contract=only(filter(t->hasproperty(t,:factor_probe),contracts))
+    @test T.question_result(contract,(),(;search_experiment=paid);event=ok.event)==(:resolved,:factor_measured)
+    @test_throws ErrorException T.question_result(contract,(),(;search_experiment=paid);event="e14")
+    fresh=restore(book)
+    F.settle_trial!(fresh,order,paid,Set{String}())
+    @test isnothing(probe(store=fresh))
+    @test_throws ErrorException F.settle_trial!(fresh,order,paid,Set{String}())
+    @test only(F.offered(merge(order,(;d.anchor)),[1,1,1],[1,1,1],nothing)).owner=="rebound"
+    (;plan,order,ar,contract,paid,forecasts,d)
+end
+
 function scenario()
     k=T.OnlineKnowledge()
     book=T.GeneratedRoutes.Memory(anchor="e1")
@@ -65,6 +138,7 @@ function scenario()
         @test_throws ErrorException F.feedback!(k,book,s.record,s.a,s.b,groups,s.paid)
         if i==4
             book=restore(book)
+            bid(book,groups)
             # A new, disjoint row must not suppress the previous unsolved
             # members of the same command.
             other=scene(6,[7,8,9];button=2)

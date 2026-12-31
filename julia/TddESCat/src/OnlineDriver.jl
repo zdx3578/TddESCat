@@ -1178,6 +1178,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary,readers=search_readers) : nothing
         search_questions=isnothing(search_plan) || isempty(search_plan.offers) ? open_questions :
             (open_questions...,search_plan.offers...)
+        if hasproperty(search_plan,:factor_trial)
+            question=TddESCat.FactorUses.ballot(rec.before_ref,search_plan.factor_trial)
+            search_questions=(search_questions...,question)
+        end
         phase_methods=get(session_contract,"effect_invention_version",0)===EFFECT_CONSTRUCTION_VERSION ?
             effect_menu(knowledge,entry,decision.ranked;frozen,release=get(session_contract,"effect_transport_version",0)===6,
                 admitted_only=get(session_contract,"phase_branch_version",0) in (1,2),

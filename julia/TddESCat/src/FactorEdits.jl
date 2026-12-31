@@ -150,6 +150,12 @@ function evolve!(k,book,witness,step,ancestor,support)
                 T.register_consumer!(k.dependencies,rule.id,(;kind=:relation_edit,
                     rule.definition,rule.through,rule.prior);reads)
                 book.stats[EDITS*step.schema]=candidate
+                # A new caller must supply the entire signature. Historical
+                # projections cannot be silently rebound as ordinary peers.
+                if isnothing(step.extension) || isempty(step.extension.ports)
+                    registry=get(book.stats,PUBLISHED,(;schemas=String[]))
+                    book.stats[PUBLISHED]=(;schemas=unique([registry.schemas;step.schema]))
+                end
                 delete!(book.stats,key)
                 return (;state="generated",ticket,rule.id,rule.definition,rule.depth,rule.prior,
                     rule.roots,rule.parents,rule.through,rule.lineage,rule.definitions)

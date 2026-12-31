@@ -7,6 +7,7 @@ import numpy as np
 from scripts import v22_application_evidence as evidence
 from scripts import v22_effect_completion as completion
 from scripts import v22_factor_uses as factor_uses
+from scripts import v22_factor_trials as factor_trials
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_discrimination as contrasts
@@ -388,6 +389,9 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
                 and (not served or selected == probe["command"]), "altered binding removal")
     body = dict(plan, selected=selected, question=question, ranked=ranked, served=served, without=without,
                 changed=changed, changed_question=changed_question, authority=False)
+    factor = factor_trials.admission(arb, plan, selected)
+    if factor:
+        body["factor_admission"] = factor
     if passive:
         body["companion"] = True
         passive_search(body, arb)
@@ -426,6 +430,8 @@ def measure(order, event, boundary, data, groups, *, prior=None):
                    selected=order["selected"], question=order["question"], status=status, boundary=boundary,
                    separation=separation, actual=actual, errors=errors, reference=reference, net=net,
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
+    if "factor_trial" in order:
+        payment["factor_trial"] = factor_trials.measure(order, event, boundary, data, groups)
     if order.get("frontier", {}).get("extensions"):
         image = np.asarray(data["frame"][-1], dtype=np.uint8).ravel() if boundary == "continuous" else None
         payment["extensions"] = reach.observe_extensions(order, groups, event, image)
@@ -535,6 +541,11 @@ class ExperimentReview:
         protection = dict(remaining=remaining, image=digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()]))
         plan = dict(version=1, before=before, anchor=anchor, build=self.build, catalog=CATALOG, mode=self.mode, menu=menu,
                     protection=protection, reads=reads, origins=origins, **explored)
+        if self.factor_protocol >= 3 and self.factors.published:
+            trial = factor_trials.propose(self.factors, plan, samples, frame, representatives(samples, frame, commands),
+                                          projections, route["offer"], self.groups)
+            if trial:
+                plan["factor_trial"] = trial
         if self.bound_competition:
             slot = ranked.index(tuple(selected))+1 if tuple(selected) in ranked else 0
             plan["competition"] = dict(version=1,slot=slot,seal=digest(ranked))

@@ -74,6 +74,8 @@ function freeze(plan,ar,contracts;readers=nothing,forecast=nothing)
           selected,question,ranked,served,without,
           changed,changed_question,authority=false)
     served && !ranked && (body=merge(body,(;companion=true)))
+    factor=T.FactorUses.admission(plan,ar,contracts)
+    isnothing(factor) || (body=merge(body,(;factor_admission=factor)))
     predictions=extra_predictions(plan,selected,readers)
     isnothing(predictions) || (body=merge(body,(;predictions)))
     recursive=compose_predictions(plan,selected,readers,predictions,forecast)
@@ -141,9 +143,10 @@ function authorize(knowledge,book,history,groups,ticket,obs,before,action)
     placements=get(order,:placements,nothing)
     placements==place_predictions(plan,order.selected,readers[],signed,recursive,forecast;
         recorded=isnothing(placements) ? nothing : placements.cost) || error("Detached placement program")
-    Base.structdiff(order,(;placements=nothing,predictions=nothing,recursive=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
+    Base.structdiff(order,(;factor_admission=nothing,placements=nothing,predictions=nothing,recursive=nothing,companion=nothing,competition=nothing,selected=nothing,question=nothing,ranked=nothing,served=nothing,
         without=nothing,changed=nothing,changed_question=nothing,authority=nothing,seal=nothing))==
         Base.structdiff(plan,(;offers=nothing,proposal_inventory=nothing)) || error("Experimental binding changed before issue")
+    T.FactorUses.check_admission(order,ticket.arbitration)
     paid=filter(c->hasproperty(c,:search_probe),ticket.arbitration.contracts)
     question=isempty(plan.offers) ? nothing : only(plan.offers).search_probe.question
     question==order.question && order.served==(question in ticket.arbitration.served) &&
@@ -197,6 +200,10 @@ function measure(order,entry,resulting,groups)
     end
     payment=(;version=VERSION,event,order.before,order.seal,order.served,order.selected,order.question,
       status,boundary,separation,actual,errors,reference,net,feedback,withdrawn,retained)
+    if hasproperty(order,:factor_trial)
+        trial=T.FactorUses.payment(order,event,after,groups,boundary)
+        payment=merge(payment,(;factor_trial=trial))
+    end
     if !isempty(order.frontier.extensions)
         extensions=observe_extensions(order,groups,event,after,boundary)
         payment=merge(payment,(;extensions))
@@ -282,6 +289,7 @@ function receipt!(knowledge,snapshot,event)
     if measured.boundary=="continuous" && order.mode ∉ ("shadow","no_discovery","no_retention")
         book.anchor==order.anchor && (isnothing(previous) || previous.event==order.before) ||
             error("Discontinuous experimental payment")
+        live && hasproperty(paid,:factor_trial) && T.FactorUses.settle_trial!(book,order,paid,knowledge.dependencies.invalid)
         if permitted && assessed
             p=order.choice
             key=ROLE*p.problem

@@ -44,6 +44,9 @@ function issue(k,d,book,a,dispatch,groups,remaining,compose)
     end
     order=merge(order,(;seal=T.semantic_hash(order)))
     record=Dict{String,Any}("search_experiment"=>order,"action"=>G.action(command),"adjacent_effect"=>(;forecast))
+    # A proposal observed on a fixed command has no competition, service,
+    # confirmation or authority. Leave the ordinary order unchanged.
+    record["unissued"]=get(plan,:factor_trial,nothing)
     q=F.freeze(k,book,record,a;prefix=d)
     record["factor_uses"]=q
     record["step_review"]=(;factors=q.seal)

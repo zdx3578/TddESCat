@@ -411,6 +411,10 @@ function before_use(knowledge,snapshot,event)
     capture=get(event.data,:readers,nothing)
     readers=isnothing(capture) ? nothing : reader_pool(d,book,route.offer,groups,index.invalid,knowledge,snapshot)
     result=discover(d,book,obs,commands,forecasts,route,remaining,mode,index.invalid;readers,groups)
+    if haskey(book.stats,T.FactorUses.PUBLISHED)
+        trial=T.FactorUses.proposal(book,d,representatives(d,commands,obs),forecasts,route,groups,snapshot,index.invalid)
+        isnothing(trial) || (result=merge(result,(;factor_trial=trial)))
+    end
     isnothing(capture) || (capture[]=readers)
     offers=result.status=="proposal" ? (offer(d.before,result.choice),) : ()
     origins=isnothing(result.choice) ? Union{Nothing,String}[] :

@@ -1,10 +1,13 @@
+from collections import Counter
 from copy import deepcopy
 from itertools import combinations, product
+from types import SimpleNamespace
 from unittest import TestCase
 
 import numpy as np
 
 from scripts import v22_factor_uses as F
+from scripts import v22_factor_trials as trials
 from scripts.v22_factor_edits import abstract, bind, induction, rebind
 from scripts.v22_operational import digest
 
@@ -14,6 +17,73 @@ def read(i):
 
 
 class FactorUses(TestCase):
+    def test_transferred_proposal_is_pre_issue_and_disjoint(self):
+        def witness(e, at):
+            return dict(old=read(1), replacement=read(2), parent=e, roots=[e], settled=at, ancestor=None)
+        r = F.Review()
+        role = induction(witness("a", 5), witness("b", 9), 7, [])
+        r.published["S"] = role
+        c = (6, 2, 0)
+        frame = np.uint8([[1, 1, 1]])
+        group = {e: e for e in "abcdefg"}
+        samples = [SimpleNamespace(command=c, event=e, windows=[[8, 8, 8] if e == "f" else [9, 9, 9]])
+                   for e in "abcdef"]
+        origin = dict(anchor="o", before="f", mode="full", reads=list("oabcdef"), protection=dict(remaining=2))
+        table = {c: {"x": dict(phase=0, members=[[1, 0], [2, 0]], value=6)}}
+
+        def bid(plan=origin, commands=None, offer=None, groups=group):
+            return trials.propose(r, plan, samples, frame, commands or [c], table, offer, groups)
+
+        q = bid()
+        self.assertEqual(q["events"], list("fed"))
+        self.assertEqual(q["guaranteed"], 4)
+        self.assertEqual(q["predicted"], [6, 6])
+        self.assertEqual(q["result"], digest([8, 6, 6]))
+        self.assertIsNone(bid(commands=[(6, 1, 0)]))
+        self.assertIsNone(bid(offer=dict(kind="continue")))
+        self.assertIsNone(bid(groups=dict(group, d="a", c="a")))
+        self.assertIsNone(bid(dict(origin, protection=dict(remaining=1))))
+        for mode in ("no_discovery", "shadow", "no_retention", "no_opportunity"):
+            self.assertIsNone(bid(dict(origin, mode=mode)))
+        plan = dict(origin, factor_trial=q)
+        probe = trials.probe_for("f", q)
+        key = probe["question"]
+        action = dict(id=6, x=2, y=0)
+        offer = dict(question=key, action=action, subject=[q["problem"]], factor_probe=probe, control=False,
+                     ready=True, reason="test_factor_program", source="effect_discrimination")
+        cut = dict(source="factor_experiment", removed=[1], changed_command=True, changed_question=True,
+                   replay=dict(choice=dict(action=dict(id=2), question="q")))
+        ar = dict(candidates=[offer], source_replay=dict(contrasts=[cut]), choice=offer,
+                  ranking_ready=[key], ready=[key], served=[key])
+        vote = trials.admission(ar, plan, list(c))
+        for changes in (dict(source_replay={}), dict(candidates=[]), dict(ranking_ready=[]),
+                        dict(candidates=[dict(offer, control=True)]), dict(candidates=[dict(offer, search_probe={})])):
+            with self.assertRaises(ValueError):
+                trials.admission(dict(ar, **changes), plan, list(c))
+        order = dict(plan, factor_admission=vote, selected=list(c), authority=False, seal="test")
+
+        def receipt(color=8, edge="continuous", roots=group):
+            return trials.measure(order, "g", edge, dict(frame=[[[color, 6, 6]]]), roots)
+
+        self.assertEqual(receipt(7)["status"], "refuted")
+        self.assertEqual(receipt(7)["errors"], 0)
+        self.assertEqual(receipt(edge="reset")["status"], "unknown")
+        self.assertEqual(receipt(roots=dict(group, g="f"))["status"], "unknown")
+        paid = dict(event="g", before="f", seal="test", factor_trial=receipt())
+        event = dict(event_id="g", before_ref="f", action=action)
+        contract = dict(offer, before_ref="f", queries=[])
+        record = dict(search_experiment=order, action=action)
+        proof = dict(search_experiment=paid)
+        self.assertEqual(trials.verify_service(record, contract, event, proof), ("resolved", "factor_measured"))
+        with self.assertRaises(ValueError):
+            trials.verify_service(record, dict(contract, before_ref="e"), event, proof)
+        out = Counter()
+        trials.settle(r, order, paid, out)
+        self.assertEqual(out["factor_trial_added"], 1)
+        self.assertIsNone(bid())
+        with self.assertRaises(ValueError):
+            trials.settle(r, order, paid, out)
+
     def test_frozen_prefix_only_and_cross_table_expression_failure(self):
         x = F.profile([1, 2], ["u", "v", "s"], [[1, 1], [2, 2], [3, 3]])
         rows = [(x, [True, False])]
@@ -68,7 +138,7 @@ class FactorUses(TestCase):
         cost = dict(elapsed_ns=1, allocated=0, compile_ns=0)
         order = dict(seal="s", before="e", anchor="a", reads=["a", "e"], selected=[1, -1, -1],
                      served=False, mode="full")
-        plan = dict(order="s", at=4, version=2, control=False, uses=[], state="signed", pending=None, cost=cost)
+        plan = dict(order="s", at=4, version=3, control=False, uses=[], state="signed", pending=None, cost=cost)
         plan["seal"] = digest(plan)
         issue = dict(factor_uses=plan, step_review=dict(factors=plan["seal"]),
                      adjacent_effect=dict(forecast=dict(edits=[], expects_empty=True)))

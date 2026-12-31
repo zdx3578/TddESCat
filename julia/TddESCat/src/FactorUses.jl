@@ -175,6 +175,7 @@ end
 include("FactorInputs.jl")
 include("FactorLanguage.jl")
 include("FactorEdits.jl")
+include("FactorTrial.jl")
 
 gap_key(order)=GAPS*T.semantic_hash((order.anchor,order.selected))
 
@@ -233,7 +234,7 @@ function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=2,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=3,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -245,7 +246,7 @@ function authorize(k,book,record,entry;prefix=nothing)
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===2 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===3 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&
