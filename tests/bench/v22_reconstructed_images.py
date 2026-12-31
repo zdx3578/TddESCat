@@ -35,6 +35,27 @@ def difference(stats, event, before, after, c, plan, ordinary, hit):
     print("extra", json.dumps(dict(event=event, needs=needs, ordinary=other, generated=terms), sort_keys=True))
 
 
+def abstention(stats, event, c, plan, ordinary, correct):
+    """Keep a gap even if its missing witness has no reconstructed peer."""
+    attempts = []
+    for m in plan["models"]:
+        for call in m["predictions"]:
+            if tuple(call["command"]) != c:
+                continue
+            t = call["composition"]
+            proof = t["external"]["proof"]
+            cert = proof["certificate"] if proof else {}
+            answers = sorted({term["answer"] for term in cert.get("terms", [])})
+            attempts.append(dict(stage=t["status"], reason=cert.get("reason"), layer=cert.get("layer"),
+                                 answers=answers))
+    reasons = sorted({t["stage"] for t in attempts})
+    stage = "+".join(reasons) or plan["state"]
+    stats["missing_" + stage] += 1
+    stats.update(missing=1, missing_correct=int(correct))
+    print("missing", json.dumps(dict(event=event, correct=bool(correct), attempts=attempts,
+                                     support=ordinary["seal"]), sort_keys=True))
+
+
 def run(path, issued, ordinary, n):
     previous = before = None
     trial = Reconstruction()
@@ -123,11 +144,19 @@ def run(path, issued, ordinary, n):
                         stats.update(paired=1, old=int(normal), new=int(hit),
                                      gained=int(hit and not normal), lost=int(normal and not hit),
                                      changed=int(digest(answer["forecast"]) != digest(image["forecast"])))
+                    else:
+                        abstention(stats, event, c, plan, row, normal)
                 elif hit is not None:
                     stats.update(extra=1, extra_correct=int(hit))
                     difference(stats, event, before, after, c, plan, row["plan"], hit)
             previous, before = current, after
         require(serial == n and next(baseline, None) is None, "incomplete archive")
+        require(stats["normal"] == stats["paired"] + stats["missing"] and
+                stats["issued"] == stats["paired"] + stats["extra"] and
+                stats["normal_correct"] == stats["old"] + stats["missing_correct"] and
+                stats["correct"] == stats["new"] + stats["extra_correct"] and
+                stats["new"] - stats["old"] == stats["gained"] - stats["lost"],
+                "unbalanced issue or result count")
     return stats
 
 
