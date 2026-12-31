@@ -28,13 +28,47 @@ const N=TddESCat.NativeActionCategory
                         excluded=rand(rng,1:n,rand(rng,0:n))))
     end
     expected=N.member_quotients!(nothing,queries)
-    N.with_backend(N.contract()) do
+    session=N.with_backend(N.contract()) do
         @test_throws ErrorException N.member_quotients!(nothing,[counter])
         response=N.member_quotients!(N.CHANNEL[],queries)
         @test response==expected
         @test response[2].allowed==[2] && response[2].blocked==[(1,1),(3,3)]
         pop!(response[1].projection)
         @test response[3]==expected[3]
+        worker=N.CHANNEL[]
+        cache=worker.members
+        sent=cache.sent
+        @test sent==length(unique(queries)) && cache.requested==length(queries)
+        # Every occurrence, even a duplicate within a batch, has fresh
+        # storage. Mutating the caller's inputs and outputs cannot poison
+        # another occurrence of the same proof.
+        copied=deepcopy(counter)
+        hits=N.member_quotients!(worker,[copied,isolated,counter])
+        @test hits==expected[1:3] && cache.sent==sent && cache.batches==1 && cache.reused==2
+        pop!(copied.pairs)
+        empty!(hits[1].forest)
+        @test hits[3]==expected[3] && only(N.member_quotients!(worker,[counter]))==expected[1]
+        # Identical quotient sets do not imply the same ordered forest,
+        # exclusion reasons or witnesses.
+        changed=merge(counter,(;pairs=[(1,4),(1,4),(2,3),(3,4)]))
+        other=merge(counter,(;excluded=[5,1]))
+        mix=[counter,changed,isolated,other]
+        @test N.member_quotients!(worker,mix)==N.member_reference.(N.member_request.(mix))
+        @test cache.sent==sent+2 && cache.batches==2 && cache.reused+cache.sent==cache.unique_rows
+        @test cache.words<=N.MEMBER_CACHE_WORDS
+        cache.rows[counter].projection[1]=2
+        @test_throws ErrorException N.member_quotients!(worker,[counter])
+        worker
     end
+    @test_throws ErrorException N.member_quotients!(session,[counter])
+    # Eviction only changes the cost of a later query, never admissibility.
+    cache=N.MemberCache()
+    cache.words=N.MEMBER_CACHE_WORDS
+    cache.rows[isolated]=expected[2]
+    N.store_members!(cache,counter,expected[1])
+    @test length(cache.rows)==1 && haskey(cache.rows,counter) && cache.words<=N.MEMBER_CACHE_WORDS
+    huge=merge(isolated,(;pairs=fill((1,1),N.MEMBER_CACHE_WORDS÷2+1)))
+    N.store_members!(cache,huge,expected[2])
+    @test length(cache.rows)==1 && haskey(cache.rows,counter)
 end
 end

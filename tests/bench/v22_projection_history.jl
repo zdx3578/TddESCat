@@ -35,6 +35,10 @@ mode,path,out=ARGS
 if mode=="--native"
     N.with_backend(N.contract()) do
         run(path,out)
+        cache=N.CHANNEL[].members
+        @assert cache.reused+cache.sent==cache.unique_rows<=cache.requested
+        println(T.JSON.json((;cache.requested,cache.unique_rows,cache.reused,cache.sent,cache.batches,
+            retained=length(cache.rows),cache.words,limit=N.MEMBER_CACHE_WORDS)))
     end
 elseif mode=="--reference"
     run(path,out)

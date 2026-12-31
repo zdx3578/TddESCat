@@ -83,6 +83,71 @@ function member_reply(wire,requests)
     answers
 end
 
+# A reply is reusable inside this GAP worker precisely for the original
+# member domain, ordered equations and exclusions. No frame, colour,
+# source, decision or credit is stored. Limit the number of integers
+# retained; the limit only controls storage, never coverage.
+const MEMBER_CACHE_WORDS=131072
+mutable struct MemberCache
+    rows::Dict{MemberRequest,MemberProof}
+    words::Int
+    requested::Int
+    unique_rows::Int
+    reused::Int
+    sent::Int
+    batches::Int
+end
+MemberCache()=MemberCache(Dict{MemberRequest,MemberProof}(),0,0,0,0,0,0)
+
+function store_members!(cache,r,p)
+    cost=1+2*length(r.pairs)+length(r.excluded)+length(p.projection)+
+        length(p.forest)+length(p.allowed)+2*length(p.blocked)
+    cost>MEMBER_CACHE_WORDS && return
+    if cache.words+cost>MEMBER_CACHE_WORDS
+        empty!(cache.rows)
+        cache.words=0
+    end
+    cache.rows[r]=deepcopy(p)
+    cache.words+=cost
+end
+
+function witnessed_members!(w,rows,count)
+    w===CHANNEL[] && AdjacentEffects.ACTIVE_QUOTIENT[]===w.kernel &&
+        process_running(w.kernel.process) || error("Inactive member kernel")
+    cache=w.members
+    cache.requested+=count
+    cache.unique_rows+=length(rows)
+    proofs=Vector{MemberProof}(undef,length(rows))
+    pending=Int[]
+    for (i,r) in pairs(rows)
+        p=get(cache.rows,r,nothing)
+        if isnothing(p)
+            push!(pending,i)
+        else
+            p==member_reference(r) || error("Changed native member certificate")
+            proofs[i]=deepcopy(p)
+            cache.reused+=1
+        end
+    end
+    isempty(pending) && return proofs
+    fresh=rows[pending]
+    message=IOBuffer()
+    println(message,length(fresh))
+    for r in fresh
+        println(message,r.width,' ',length(r.pairs),' ',length(r.excluded))
+        isempty(r.pairs) || println(message,join(Iterators.flatten(r.pairs),' '))
+        isempty(r.excluded) || println(message,join(r.excluded,' '))
+    end
+    reply=member_reply(exchange(w,message,"member_quotients"),fresh)
+    cache.sent+=length(reply)
+    cache.batches+=1
+    for (i,p) in zip(pending,reply)
+        store_members!(cache,rows[i],p)
+        proofs[i]=p
+    end
+    proofs
+end
+
 function member_quotients!(worker,requests)
     !isnothing(CHANNEL[]) && worker!==CHANNEL[] && error("Missing active member kernel")
     unique_rows=MemberRequest[]
@@ -97,17 +162,7 @@ function member_quotients!(worker,requests)
         push!(order,i)
     end
     isempty(order) && return MemberProof[]
-    proofs=if isnothing(worker)
-        member_reference.(unique_rows)
-    else
-        message=IOBuffer()
-        println(message,length(unique_rows))
-        for r in unique_rows
-            println(message,r.width,' ',length(r.pairs),' ',length(r.excluded))
-            isempty(r.pairs) || println(message,join(Iterators.flatten(r.pairs),' '))
-            isempty(r.excluded) || println(message,join(r.excluded,' '))
-        end
-        member_reply(exchange(worker,message,"member_quotients"),unique_rows)
-    end
+    proofs=isnothing(worker) ? member_reference.(unique_rows) :
+        witnessed_members!(worker,unique_rows,length(order))
     length(proofs)==length(order) ? proofs : [deepcopy(proofs[i]) for i in order]
 end
