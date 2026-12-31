@@ -9,6 +9,7 @@ from scripts import v22_effect_completion as completion
 from scripts import v22_factor_uses as factor_uses
 from scripts import v22_factor_trials as factor_trials
 from scripts import v22_recursive_trials as whole_trials
+from scripts import v22_revision_trials as revision_trials
 from scripts import v22_experiment_placements as placement, v22_placement_evidence as positions
 from scripts import v22_experiment_applications as consumer
 from scripts import v22_experiment_discrimination as contrasts
@@ -361,7 +362,8 @@ def verify_service(decision, contract, event, check):
             else ("pending", "search_unread"))
 
 
-def admission(arb, plan, selected, *, companions=False, predictions=None, recursive=None, placements=None):
+def admission(arb, plan, selected, *, companions=False, predictions=None, recursive=None, placements=None,
+              revision_preview=None):
     offers = [(i, c) for i, c in enumerate(arb["candidates"], 1) if "search_probe" in c]
     trials = [c for c in (arb.get("source_replay") or {}).get("contrasts", []) if c["source"] == "search_experiment"]
     require(len(offers) == len(trials) == int(plan["status"] == "proposal"), "unreplayed experiment")
@@ -390,6 +392,9 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
                 and (not served or selected == probe["command"]), "altered binding removal")
     body = dict(plan, selected=selected, question=question, ranked=ranked, served=served, without=without,
                 changed=changed, changed_question=changed_question, authority=False)
+    revision = revision_trials.admission(arb, plan["before"], selected, revision_preview)
+    if revision:
+        body["revision"] = revision
     whole = whole_trials.admission(arb, plan, selected)
     if whole:
         body["whole_admission"] = whole
@@ -434,6 +439,8 @@ def measure(order, event, boundary, data, groups, *, prior=None):
                    selected=order["selected"], question=order["question"], status=status, boundary=boundary,
                    separation=separation, actual=actual, errors=errors, reference=reference, net=net,
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
+    if "revision" in order:
+        payment["revision"] = revision_trials.measure(order, event, boundary, data, groups, prior)
     if "whole_trial" in order:
         payment["whole_trial"] = whole_trials.measure(order, event, boundary, data, groups, prior)
     if "factor_trial" in order:
@@ -459,7 +466,8 @@ class ExperimentReview:
     def __init__(self, mode, build, *, bound_competition=False, waiting_protocol=False, companions=False,
                  discrimination=False, readers=False, reachability=False, composition=False, extensions=False, definitions=False,
                  applications=False, products=False, challenges=False, scopes=False, trial_reuse=False, transport=False,
-                 placements=False, fill_effects=False, factor_protocol=False, whole_protocol=False):
+                 placements=False, fill_effects=False, factor_protocol=False, whole_protocol=False,
+                 revision_protocol=False):
         self.mode, self.build = mode, build
         self.bound_competition = bound_competition
         self.waiting_protocol = waiting_protocol
@@ -479,6 +487,7 @@ class ExperimentReview:
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
         self.whole_protocol = whole_protocol
+        self.revision_protocol = revision_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -486,6 +495,8 @@ class ExperimentReview:
     def reset(self):
         self.factors = factor_uses.Review(self.factor_protocol) if self.factor_protocol else None
         self.wholes = {}
+        self.revisions = {}
+        self.motion = revision_trials.motion.MotionReview() if self.revision_protocol else None
         self.last = None
         self.cursors = []
         self.tests = {} if self.extensions else None
@@ -554,6 +565,10 @@ class ExperimentReview:
                                          route["offer"], self.groups)
             if whole:
                 plan["whole_trial"] = whole
+        revision_preview = None
+        if self.revision_protocol:
+            revision_preview = revision_trials.propose(self.motion, self.revisions, plan, samples, frame,
+                                                       representatives(samples, frame, commands), route, self.groups)
         if self.factor_protocol >= 3 and self.factors.published:
             trial = factor_trials.propose(self.factors, plan, samples, frame, representatives(samples, frame, commands),
                                           projections, route["offer"], self.groups)
@@ -578,7 +593,8 @@ class ExperimentReview:
                                               decision["search_experiment"].get("placements"),
                                               version=int(self.placements))
         order = admission(arb, plan, selected, companions=self.companions,
-                          predictions=predictions, recursive=recursive, placements=placements)
+                          predictions=predictions, recursive=recursive, placements=placements,
+                          revision_preview=revision_preview)
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         completion.verify_order(decision, order, frame, self.effect_grants, self.fill_effects)
@@ -593,6 +609,10 @@ class ExperimentReview:
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         if self.whole_protocol:
             whole_trials.retain(self.wholes, order, result)
+        if self.revision_protocol:
+            revision_trials.retain(self.revisions, order, result)
+            if boundary != "continuous":
+                self.motion = revision_trials.motion.MotionReview()
         if self.factor_protocol:
             factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
             if boundary != "continuous":
@@ -665,6 +685,8 @@ class ExperimentReview:
                              latest_event=None if peer is None else peer.event)
         return dict(event=received, before=before, mode=self.mode, status=plan["status"], seal=order["seal"],
                     **({"factors": factors} if self.factor_protocol else {}),
+                    **({"revision": dict(issue=order["revision"], payment=result["revision"])}
+                       if "revision" in order else {}),
                     **({"whole": dict(trial=order["whole_trial"], issued=order["whole_admission"],
                                     payment=result["whole_trial"])} if "whole_trial" in order else {}),
                     **({"frontier": plan["frontier"]} if self.waiting_protocol else {}),
@@ -703,6 +725,8 @@ def summary(rows):
         counts["reviewed"] += 1
         if "whole" in trial:
             counts.update(whole_trials.counts(trial["whole"]))
+        if "revision" in trial:
+            counts.update(revision_trials.counts(trial["revision"]))
         counts["state_"+trial["status"]] += 1
         counts["program_executions"] += trial["executed"]
         counts["implementations"] += trial["implementations"]

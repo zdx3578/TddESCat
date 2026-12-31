@@ -189,6 +189,14 @@ class Growth:
         def remember(name, record):
             self.first.setdefault(name, record)
             self.window_first.setdefault(name, record)
+        if "revision" in q:
+            from scripts.v22_revision_trials import counts as revision_counts
+            revision = q["revision"]
+            self.counts.update(revision_counts(revision))
+            for role in ("trial", "prediction"):
+                record = revision["payment"][role]
+                if record is not None:
+                    remember("revision_"+role+"_"+record["status"], dict(event=locate(row), **revision))
         if "whole" in q:
             from scripts.v22_recursive_trials import counts
             item = q["whole"]

@@ -1182,6 +1182,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             question=TddESCat.RecursiveWholes.ballot(rec.before_ref,search_plan.whole_trial)
             search_questions=(search_questions...,question)
         end
+        if hasproperty(search_plan,:revision_preview) && !isnothing(search_plan.revision_preview.trial)
+            question=TddESCat.RevisionTrials.ballot(rec.before_ref,search_plan.revision_preview.trial)
+            search_questions=(search_questions...,question)
+        end
         if hasproperty(search_plan,:factor_trial)
             question=TddESCat.FactorUses.ballot(rec.before_ref,search_plan.factor_trial)
             search_questions=(search_questions...,question)

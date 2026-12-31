@@ -1,0 +1,365 @@
+"""Rebuild revision ballots, endpoint commitments and independent receipts."""
+from collections import Counter
+from functools import lru_cache
+from hashlib import sha256
+
+import numpy as np
+
+from scripts import v22_motion_revisions as motion
+from scripts.v22_operational import action, digest, require
+
+REASON = "test_revision_alternatives"
+KEY = "revision/use/"
+PAID = {"distinguished", "refuted", "supported"}
+
+
+@lru_cache(maxsize=32)
+def supplied(commit):
+    from scripts.v22_capabilities import snapshot
+    src = "julia/TddESCat/src/"
+    tags = {src+"RevisionTrials.jl": b"function proposal(",
+            src+"RevisionReceipts.jl": b"function observe_prediction(",
+            src+"ExperimentSearch.jl": b"T.RevisionTrials.proposal(",
+            src+"OnlineDriver.jl": b"TddESCat.RevisionTrials.ballot(",
+            src+"ExperimentPayment.jl": b"T.RevisionTrials.retain!(",
+            src+"ActionAgenda.jl": b"without_source(:revision_experiment)",
+            src+"QuestionContracts.jl": b":revision_measured",
+            "scripts/v22_search_experiments.py": b"revision_trials.propose("}
+    files = snapshot(commit, tags)
+    evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
+    require(all(evidence) or not any(evidence), "partial revision consumer")
+    return all(evidence)
+
+
+def endpoints(frame, forecast):
+    edits = {}
+    height, width = frame.shape
+    for t, x, y, old, new in forecast:
+        p = y*width+x+1
+        require(t == 0 and 0 <= x < width and 0 <= y < height and frame[y, x] == old and old != new
+                and 0 <= new < 256 and p not in edits, "invalid or repeated revision write")
+        edits[p] = new
+    return edits
+
+
+def live(record, invalid):
+    return (record["grant"] not in invalid and not set(record["required"]).intersection(invalid)
+            and any(not set(path).intersection(invalid) for path in record["paths"]))
+
+
+def bind(ledger, plan, groups, frame, candidate, command, role, invalid):
+    if candidate is None:
+        return None
+    sources = candidate["sources"]
+    paths = candidate["proof_paths"]
+    require(candidate["id"] and candidate["kind"] and candidate["binding"] and sources and
+            tuple(candidate.get("command", command)) == tuple(command) and len(sources) == len(set(sources))
+            and paths and all(paths) and set(sources) == set().union(*paths) <= set(plan["reads"][1:]),
+            "unbound revision source")
+    endpoints(frame, candidate["forecast"])
+    origins = [groups.get(e) for e in sources]
+    problem = candidate.get("problem", digest([plan["anchor"], candidate["id"], command]))
+    if not problem or candidate["binding"] in invalid or problem in invalid:
+        return None
+    if role == "trial":
+        if (candidate["id"] in invalid or None in origins or any(e in invalid for e in origins) or
+                groups.get(plan["before"]) is None):
+            return None
+    else:
+        witnesses = candidate["witnesses"]
+        require(witnesses and witnesses[0]["id"] == candidate["id"] and
+                all(w["id"] and w["ref"] and w["sources"] in paths for w in witnesses) and
+                all(any(w["sources"] == p for w in witnesses) for p in paths), "missing revision witness")
+        require(all(all(w.get("refs", [])) for w in witnesses), "empty revision certificate")
+        if not any(w["id"] not in invalid and w["ref"] not in invalid and not set(w.get("refs", ())).intersection(invalid)
+                   and all(groups.get(e) not in invalid for e in w["sources"]) for w in witnesses):
+            return None
+    key = KEY+digest([plan["anchor"], role, candidate["id"], command])
+    old = ledger.get(key)
+    parent, stage = None, "new"
+    prior = digest([list(frame.shape), sha256(frame.tobytes(order="F")).hexdigest()])
+    prediction = digest(candidate["forecast"])
+    if (old and live(old, invalid) and all(old["event"] in path for path in paths) and
+            not (plan["mode"] == "no_failure" and old["status"] == "refuted")):
+        parent = old["grant"]
+        if old["status"] == "refuted":
+            stage = "revised"
+            if role == "prediction" and (old["prior"], old["prediction"]) == (prior, prediction):
+                if old["event"] == plan["before"]:
+                    return None
+                stage = "retested"
+        else:
+            stage = "followup" if old["status"] == "distinguished" else "reused"
+    return dict(candidate, command=list(command), problem=problem, origins=origins, role=role,
+                key=key, stage=stage, parent=parent, prior=prior, prediction=prediction)
+
+
+def propose(review, ledger, plan, samples, frame, commands, route, groups, invalid=()):
+    mode = plan["mode"]
+    remaining = plan["protection"]["remaining"]
+    offer = route["offer"]
+    if (mode in ("shadow", "no_discovery", "no_retention") or remaining <= 1 or not samples or
+            (route["rebind"] or {}).get("status") == "withdrawn" or offer and offer["kind"] in ("prepare", "continue")
+            or set(plan["reads"]).intersection(invalid)):
+        return None
+    require(review.events == [s.event for s in samples[:len(review.events)]], "moved revision history")
+    for sample in samples[len(review.events):]:
+        review.observe(sample.event, tuple(sample.command),
+                       sample.prior.reshape(frame.shape), sample.windows[-1].reshape(frame.shape))
+    full = review.plan(plan["anchor"], plan["before"], frame, commands, groups, invalid,
+                       mode=mode, remaining=remaining, protected=False)
+    require(full["version"] == 2 and full["control"] is False, "invalid movement contract")
+    trial = model = None
+    if full["trial"]:
+        x = full["trial"]
+        require(tuple(x["command"]) in commands and x["guaranteed"] > 0, "unavailable revision proposal")
+        trial = bind(ledger, plan, groups, frame, x, x["command"], "trial", invalid)
+        if trial:
+            row, = [r for r in full["models"] if r["id"] == trial["id"]]
+            call, = [p for p in row["predictions"] if tuple(p["command"]) == tuple(trial["command"])]
+            evidence = row["evidence"]
+            require(row["state"] == "ready" and evidence and evidence["ref"] and evidence["ref"] not in invalid,
+                    "lost revision model")
+            trial["evidence"] = evidence["ref"]
+            model = dict(row, predictions=[call])
+    seen = {tuple(s.command) for s in samples}
+    predictions = []
+    for command in commands:
+        if command not in seen:
+            continue
+        x = motion.commitment(full, command)
+        candidate = bind(ledger, plan, groups, frame, x, command, "prediction", invalid)
+        if candidate is not None:
+            predictions.append(candidate)
+    if trial is None and not predictions:
+        return None
+    return dict(version=2, seal=digest(full), trial=trial, model=model, predictions=predictions)
+
+
+def probe_for(before, trial):
+    identity = ["revision_experiment", trial["problem"], trial["command"]]
+    return dict(before=before, question=digest(["effect_discrimination", identity]),
+                command=trial["command"], problem=trial["problem"], binding=trial["binding"])
+
+
+def admission(arb, before, selected, preview):
+    offers = [(i, p) for i, p in enumerate(arb["candidates"], 1) if "revision_probe" in p]
+    cuts = [r for r in (arb.get("source_replay") or {}).get("contrasts", []) if r["source"] == "revision_experiment"]
+    trial = preview and preview["trial"]
+    require(len(offers) == len(cuts) == int(trial is not None), "missing or unreported revision proposal")
+    if preview is None:
+        return None
+    admission = model = None
+    if trial is not None:
+        i, p = offers[0]
+        cut, = cuts
+        probe = probe_for(before, trial)
+        q = probe["question"]
+        other = cut["replay"]["choice"]
+        without = list(action(other["action"]))
+        changed = selected != without
+        changed_question = other["question"] != arb["choice"]["question"]
+        ranked, served = q in arb["ranking_ready"], q in arb["served"]
+        companion = (not ranked and arb.get("service_vote_version") == 1 and not changed and not changed_question
+                     and selected == trial["command"] and arb["choice"]["question"] != q)
+        require(p["revision_probe"] == probe and p["question"] == q and p["ready"] is True and p["control"] is False
+                and p["source"] == "effect_discrimination" and p["reason"] == REASON and p["subject"] == [trial["problem"]]
+                and list(action(p["action"])) == trial["command"] and cut["removed"] == [i]
+                and cut["changed_command"] is changed and cut["changed_question"] is changed_question
+                and (served and not ranked) == companion and (not companion or "control_use" not in p)
+                and (not served or selected == trial["command"] and q in arb["ready"]), "unbound revision vote")
+        admission = dict(question=q, ranked=ranked, served=served, without=without, changed=changed,
+                         changed_question=changed_question, companion=companion)
+        if served:
+            model = preview["model"]
+    matches = [c for c in preview["predictions"] if c["command"] == selected]
+    require(len(matches) <= 1, "duplicate selected commitment")
+    if not trial and not matches:
+        return None
+    return dict(version=preview["version"], seal=preview["seal"], trial=trial, admission=admission,
+                model=model, prediction=matches[0] if matches else None)
+
+
+def separation(order, event, call, groups):
+    require(event not in order["reads"] and set(call["sources"]) <= set(order["reads"]) and
+            [groups.get(e) for e in call["sources"]] == call["origins"] and call["prior"] == order["protection"]["image"],
+            "stale revision basis")
+    root = groups.get(event)
+    overlap = root is not None and any(groups.get(e) == root for e in order["reads"])
+    status = "overlap" if overlap else "unknown" if root is None or None in call["origins"] else "separate"
+    return dict(group=root, separation=status)
+
+
+def motion_slice(model):
+    """Restore coordinates lost by JSON without changing the signed record."""
+    call, = model["predictions"]
+    if isinstance(call["command"], tuple):
+        return model
+    seed = dict(model["seed"])
+    for field in ("offsets", "marker"):
+        seed[field] = list(map(tuple, seed[field]))
+    prediction = dict(call, command=tuple(call["command"]), nominal=tuple(call["nominal"]),
+                      step=tuple(call["step"]) if call["step"] is not None else None)
+    coupling = model["coupling"]
+    if coupling is not None:
+        hypotheses = []
+        for h in coupling["hypotheses"]:
+            parts = h["parts"]
+            hypotheses.append(dict(h, parts=None if parts is None else tuple(map(tuple, parts))))
+        coupling = dict(coupling, hypotheses=hypotheses)
+    return dict(model, seed=seed, coupling=coupling, predictions=[prediction])
+
+
+def measure(order, event, boundary, data, groups, prior):
+    revision = order["revision"]
+    frames = [np.asarray(f, dtype=np.uint8) for f in data["frame"]]
+    if boundary == "continuous":
+        prior = np.asarray(prior, dtype=np.uint8).reshape(frames[-1].shape)
+        require(order["protection"]["image"] == digest([list(prior.shape), sha256(prior.tobytes(order="F")).hexdigest()]),
+                "wrong revision prefix")
+    require(revision["version"] == 2 and order["authority"] is False and frames, "invalid revision response")
+    selected = order["selected"]
+    trial = prediction = None
+    use, issued = revision["trial"], revision["admission"]
+    if use is not None:
+        origin = separation(order, event, use, groups)
+        served = issued["served"]
+        require(issued["question"] == probe_for(order["before"], use)["question"] and
+                served == (revision["model"] is not None) and
+                (not served or (issued["ranked"] or issued["companion"]) and
+                 selected == use["command"] and revision["model"]["id"] == use["id"]
+                 and revision["model"]["evidence"]["ref"] == use["evidence"]), "unserved revision")
+        status = "unknown" if served else "not_issued"
+        observation = None
+        if served and boundary == "continuous":
+            subset = dict(version=2, control=False, models=[motion_slice(revision["model"])])
+            measured = motion.measure(subset, tuple(selected), prior, frames)
+            row, = measured["details"]
+            require(row["id"] == use["id"], "detached revision result")
+            actual, failed = row.get("actual"), row.get("failed")
+            observation = dict(seal=digest(measured), status=row["status"], failed=failed, actual=actual,
+                               group=row.get("group"), bridges=len(measured["bridges"]))
+            if origin["separation"] == "separate":
+                status = "refuted" if failed is not None else "unknown" if actual is None else "distinguished"
+        trial = dict(event=event, selected=selected, binding=use["binding"], problem=use["problem"],
+                     question=issued["question"], served=served, **origin, status=status, observation=observation)
+    use = revision["prediction"]
+    if use is not None:
+        require(use["command"] == selected, "different selected command")
+        origin = separation(order, event, use, groups)
+        status, correct = "unknown", None
+        missed, wrong, extra = [], [], []
+        if boundary == "continuous":
+            expected = endpoints(prior, use["forecast"])
+            actual = {i+1: int(frames[-1].flat[i]) for i in np.flatnonzero(prior != frames[-1]).tolist()}
+            missed = sorted(actual.keys()-expected.keys())
+            wrong = sorted(k for k in actual.keys() & expected.keys() if actual[k] != expected[k])
+            extra = sorted(expected.keys()-actual.keys())
+            correct = not (missed or wrong or extra)
+            if origin["separation"] == "separate":
+                status = "supported" if correct else "refuted"
+        prediction = dict(event=event, selected=selected, binding=use["binding"], problem=use["problem"], **origin,
+                          status=status, correct=correct, missed=missed, wrong=wrong, extra=extra)
+    return dict(event=event, selected=selected, seal=revision["seal"], trial=trial, prediction=prediction,
+                authority=False)
+
+
+def dependencies(order, use, result):
+    grant = KEY+digest([use["role"], use["binding"], result["event"]])
+    required = [order["seal"], use["binding"], use["problem"], result["event"], result["group"]]
+    if use["parent"] is not None:
+        required.append(use["parent"])
+    origins = dict(zip(use["sources"], use["origins"], strict=True))
+    if use["role"] == "prediction":
+        paths = [list(dict.fromkeys([w["id"], w["ref"], *w.get("refs", []), *w["sources"],
+                                     *(origins[e] for e in w["sources"])]))
+                 for w in use["witnesses"]]
+    else:
+        required.extend([use["id"], use["evidence"]])
+        paths = [list(dict.fromkeys([*path, *(origins[e] for e in path)])) for path in use["proof_paths"]]
+    return dict(grant=grant, required=list(dict.fromkeys(required)), paths=paths)
+
+
+def retain(ledger, order, paid, invalid=()):
+    if paid["boundary"] != "continuous":
+        ledger.clear()
+        return
+    if "revision" not in order:
+        return
+    result = paid["revision"]
+    require(result["authority"] is False and result["event"] == paid["event"] and
+            result["selected"] == paid["selected"] and result["seal"] == order["revision"]["seal"],
+            "unbound revision receipt")
+    for role in ("trial", "prediction"):
+        row = result[role]
+        if row is None or row["status"] not in PAID:
+            continue
+        use = order["revision"][role]
+        prev = ledger.get(use["key"])
+        require(row["event"] == paid["event"] and row["selected"] == use["command"] == paid["selected"]
+                and row["binding"] == use["binding"] and row["problem"] == use["problem"]
+                and row["separation"] == "separate" and paid["event"] not in use["sources"] and row.get("served", True)
+                and (not prev or prev["event"] != paid["event"])
+                and (not use["parent"] or prev and prev["grant"] == use["parent"] and live(prev, invalid)),
+                "duplicate revision or expired parent")
+        deps = dependencies(order, use, row)
+        require(live(deps, invalid), "withdrawn revision evidence")
+        ledger[use["key"]] = dict(deps, event=paid["event"], status=row["status"], prior=use["prior"],
+                                  prediction=use["prediction"], stage=use["stage"])
+
+
+def companion(revision, arb):
+    issued = revision["admission"]
+    require(issued["companion"] is True and issued["ranked"] is False and issued["served"] is True
+            and issued["question"] not in arb["ranking_ready"] and issued["question"] in arb["served"]
+            and arb["choice"]["question"] != issued["question"] and arb.get("service_vote_version") == 1
+            and issued["changed"] is False and issued["changed_question"] is False
+            and list(action(arb["choice"]["action"])) == issued["without"] == revision["trial"]["command"],
+            "unbound passive revision")
+    return True
+
+
+def verify_service(decision, contract, event, check):
+    order, payment = decision["search_experiment"], check["search_experiment"]
+    revision = order["revision"]
+    probe = probe_for(event["before_ref"], revision["trial"])
+    issued, row = revision["admission"], payment["revision"]["trial"]
+    require(issued["served"] is True and row["served"] is True and
+            (issued["ranked"] is True and not issued["companion"] or companion(revision, decision["task_arbitration"]))
+            and order["authority"] is False and payment["revision"]["authority"] is False
+            and contract["source"] == "effect_discrimination" and contract["reason"] == REASON
+            and contract["subject"] == [probe["problem"]] and contract["queries"] == []
+            and contract["before_ref"] == order["before"] == payment["before"] == event["before_ref"]
+            and contract["question"] == issued["question"] == row["question"] == probe["question"]
+            and contract["revision_probe"] == probe and order["seal"] == payment["seal"]
+            and revision["seal"] == payment["revision"]["seal"] and row["binding"] == probe["binding"]
+            and row["problem"] == probe["problem"] and row["event"] == payment["event"] == event["event_id"]
+            and contract["action"] == decision["action"] == event["action"]
+            and list(action(event["action"])) == order["selected"] == row["selected"] == probe["command"],
+            "invalid revision service")
+    return (("resolved", "revision_measured") if row["status"] in ("distinguished", "refuted")
+            else ("pending", "revision_unread"))
+
+
+def counts(item):
+    order, payment = item["issue"], item["payment"]
+    out = Counter()
+    issued = order["admission"]
+    if issued:
+        out["revision_proposed"] += 1
+        for field in ("ranked", "served", "changed", "changed_question", "companion"):
+            out["revision_"+field] += int(issued[field])
+    used = False
+    for role in ("trial", "prediction"):
+        row = payment[role]
+        if row is not None:
+            prefix = "revision_"+role+"_"
+            out[prefix+row["status"]] += 1
+            out[prefix+order[role]["stage"]+"_"+row["status"]] += 1
+            if row["status"] in PAID:
+                used = True
+                if role == "prediction":
+                    for field in ("missed", "wrong", "extra"):
+                        out[prefix+field] += len(row[field])
+    out["revision_independent_receipts"] += used
+    return out
