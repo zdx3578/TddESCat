@@ -33,19 +33,6 @@ function apply_mask(x,index,mask)
     ifelse.(mask,chosen,original)
 end
 
-function gaps_in_view(view,truth)
-    # Finite relational operations are equivariant under every row
-    # permutation. Identical input rows with incompatible outcomes force
-    # another observation; no larger expression over those rows can help.
-    seen=Dict{Tuple,Int}()
-    for i in eachindex(truth)
-        key=Tuple(col[i] for col in view.inputs)
-        j=get!(seen,key,i)
-        truth[i]==truth[j] || return [j,i]
-    end
-    Int[]
-end
-
 # A lost definition, receipt, confirmation group or editor invalidates
 # every transfer downstream of it. No negative result is learned here.
 function live(state,invalid)
@@ -56,14 +43,18 @@ function cleared(book,key,invalid)
     live(item,invalid) ? item : nothing
 end
 
-function preview_edit(book,r,index,snap,at,invalid)
+function preview_edit(book,r,index,snap,at,invalid;work,prefix)
     x=r.definition
     view=mask_view(x,index)
     id=T.semantic_hash((r.id,index))
     # Role names, values, case identifiers and coordinates are excluded
     # from transferable bodies. The caller still checks port order/types.
-    schema=T.semantic_hash((view.headers,view.phase,x.paths[index],x.paths[2:end]))
     prior=cleared(book,WORK*id,invalid)
+    extension=language(work,prefix,x,snap,prior)
+    ports=isnothing(extension) ? Tuple{Int,Int}[] : extension.ports
+    isnothing(extension) || (view=refine_view(view,extension.columns))
+    base=(view.headers,view.phase,x.paths[index],x.paths[2:end])
+    schema=T.semantic_hash(isempty(ports) ? base : (base,ports))
     parent=initial_mask(view)
     known=isnothing(prior) ? nothing : prior.repair
     current=isnothing(known) ? first(view.inputs) : predicted_mask(known.programs,view)
@@ -103,17 +94,17 @@ function preview_edit(book,r,index,snap,at,invalid)
     end
     previous=isnothing(prior) ? nothing : prior.event
     program=isnothing(known) ? nothing : known.id
-    (;id,index,schema,previous,program,old,generated)
+    (;id,index,schema,previous,program,old,generated,extension)
 end
 
-function new_edits(book,r,snap,at,invalid)
+function new_edits(book,r,snap,at,invalid;work,prefix)
     unique_images=Set{Vector{Int}}([first(r.definition.images)])
     items=NamedTuple[]
     for index in 2:r.candidates+1
         v=r.definition.images[index]
         v in unique_images && continue
         push!(unique_images,v)
-        push!(items,preview_edit(book,r,index,snap,at,invalid))
+        push!(items,preview_edit(book,r,index,snap,at,invalid;work,prefix))
     end
     items
 end
@@ -178,15 +169,18 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
     x=r.definition
     (;index,id,schema)=step
     view=mask_view(x,index)
+    extension=step.extension
+    ports=isnothing(extension) ? Tuple{Int,Int}[] : extension.ports
+    isnothing(extension) || (view=refine_view(view,extension.columns))
     truth=BitVector((x.images[index] .== actual) .& first(view.inputs))
     sample=T.relation_example(view,1,truth)
-    item=(;at=snap.at,roots=unique([snap.prefix,group]),sample)
+    item=(;at=snap.at,roots=unique([snap.prefix,group]),sample,raw=map(v->UInt8.(v),x.images))
     parent=initial_mask(view)
     invalid=k.dependencies.invalid
     prior=cleared(book,WORK*id,invalid)
     step.previous==(isnothing(prior) ? nothing : prior.event) ||
         return (;id,state="withdrawn")
-    examples=isnothing(prior) ? NamedTuple[] : copy(prior.examples)
+    examples=isnothing(prior) ? NamedTuple[] : refined_examples(prior.examples,extension)
     repair=isnothing(prior) ? nothing : prior.repair
     pending=isnothing(prior) ? nothing : prior.pending
     teaching=nothing
@@ -243,10 +237,12 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
         end
     end
     push!(examples,item)
-    core=gaps_in_view(view,truth)
+    obstruction=indistinguishable(examples)
+    blocked=!isempty(obstruction) && !isnothing(prior) &&
+        (prior.blocked || (!isnothing(extension) && !isnothing(extension.proof) && isnothing(extension.proof.port)))
     state="supported"
     proof=nothing
-    if !isempty(core)
+    if !isempty(obstruction)
         state="reading"
         pending=nothing
         repair=nothing
@@ -286,6 +282,13 @@ function settle_edit!(k,book,snap,r,step,actual,group,budget,frozen)
         append!(support,repair.ancestor.support)
         append!(support,repair.ancestor.roots)
     end
-    book.stats[WORK*id]=(;examples,roots,support=unique!(support),repair,pending,retired,tested,event=snap.prefix)
-    (;id,state,core,proof,teaching,changed)
+    if !isempty(ports)
+        lag=maximum(p->max(0,-minimum(p)),ports)
+        for t in examples, i in t.at÷2-lag:t.at÷2
+            push!(support,snap.permissions[i])
+        end
+    end
+    book.stats[WORK*id]=(;examples,roots,support=unique!(support),repair,pending,retired,tested,
+        event=snap.prefix,ports,obstruction,blocked)
+    (;id,state,obstruction,blocked,proof,teaching,changed)
 end

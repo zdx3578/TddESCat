@@ -173,6 +173,7 @@ function observe(x,execution,actual)
 end
 
 include("FactorInputs.jl")
+include("FactorLanguage.jl")
 include("FactorEdits.jl")
 
 gap_key(order)=GAPS*T.semantic_hash((order.anchor,order.selected))
@@ -191,7 +192,7 @@ function terminal_inputs(order,entry,action,forecast)
     (;base,signed)
 end
 
-function questions(k,book,order,entry,action,forecast)
+function questions(k,book,order,entry,action,forecast;prefix=nothing)
     snap=snapshot(order)
     at=2length(order.reads)
     invalid=k.dependencies.invalid
@@ -219,32 +220,32 @@ function questions(k,book,order,entry,action,forecast)
         valid=r.binding ∉ invalid && r.id ∉ invalid && purpose ∉ invalid
         layers=valid ? [factor!(work,snap,purpose,history,j,x.readings[j]) for j in eachindex(x.readings)] : NamedTuple[]
         execution=valid ? consume(x,layers) : nothing
-        edits=valid && retain && order.mode!="no_failure" ? new_edits(book,r,snap,at,invalid) : NamedTuple[]
+        edits=valid && retain && order.mode!="no_failure" ? new_edits(book,r,snap,at,invalid;work,prefix) : NamedTuple[]
         push!(uses,(;purpose,r.id,r.owner,r.problem,r.binding,valid,sources,origins=T.semantic_hash(r.origins),
             input=T.semantic_hash(x),evidence=T.semantic_hash(history),effect,layers,execution,edits))
     end
     (;state="signed",pending,uses)
 end
 
-function freeze(k,book,record,entry;recorded=nothing)
+function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     order=record["search_experiment"]
-    timed=@timed questions(k,book,order,entry,record["action"],record["adjacent_effect"].forecast)
+    timed=@timed questions(k,book,order,entry,record["action"],record["adjacent_effect"].forecast;prefix)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=1,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=2,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
-function authorize(k,book,record,entry)
+function authorize(k,book,record,entry;prefix=nothing)
     plan=record["factor_uses"]
-    actual=freeze(k,book,record,entry;recorded=plan.cost)
+    actual=freeze(k,book,record,entry;recorded=plan.cost,prefix)
     plan==actual || error("Changed factor use before issue")
     true
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===1 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===2 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&

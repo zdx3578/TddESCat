@@ -471,7 +471,7 @@ class ExperimentReview:
         self.reset()
 
     def reset(self):
-        self.factors = factor_uses.Review() if self.factor_protocol else None
+        self.factors = factor_uses.Review(self.factor_protocol) if self.factor_protocol else None
         self.last = None
         self.cursors = []
         self.tests = {} if self.extensions else None
@@ -558,7 +558,8 @@ class ExperimentReview:
         require(reads == decision["generated_reads"]["reads"] and reads[-1] == before
                 and digest(order) == digest(decision["search_experiment"]), "altered prospective search")
         completion.verify_order(decision, order, frame, self.effect_grants, self.fill_effects)
-        frozen = self.factors.prepare(order, frame, decision) if self.factor_protocol else None
+        frozen = self.factors.prepare(order, frame, decision,
+                                      prefix=[s.prior for s in samples]) if self.factor_protocol else None
         # Freeze the peers before looking at the response. Exact commands include both click axes.
         peer = next((s for s in reversed(samples) if choice and list(s.command) == choice["command"]), None)
         latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
@@ -569,7 +570,7 @@ class ExperimentReview:
         if self.factor_protocol:
             factors = self.factors.settle(frozen, order, result, check["factor_uses"], data, self.groups)
             if boundary != "continuous":
-                self.factors = factor_uses.Review()
+                self.factors = factor_uses.Review(self.factor_protocol)
         if self.fill_effects:
             completion.verify_use(decision, order, result, prior, data, event, check)
             completion.remember(self.effect_grants, order, result)

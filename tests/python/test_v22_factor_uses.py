@@ -14,6 +14,24 @@ def read(i):
 
 
 class FactorUses(TestCase):
+    def test_frozen_prefix_only_and_cross_table_expression_failure(self):
+        x = F.profile([1, 2], ["u", "v", "s"], [[1, 1], [2, 2], [3, 3]])
+        rows = [(x, [True, False])]
+        core = F.obstruction(rows, 2)
+        self.assertEqual(core, [[1, 1], [1, 2]])
+        self.assertEqual(F.obstruction([(x, [True, True]), (x, [False, False])], 2),
+                         [[1, 1], [2, 1]])
+        w = ([], core, False)
+        frames = [[1, 4], [5, 6], [4, 1]]
+        out = F.extension_for(w, rows, [5], x, frames)
+        self.assertEqual(out["ports"], [[1, -1]])
+        self.assertEqual(out["proof"]["columns"], [[True, False]])
+        self.assertEqual(out["columns"], [[False, True]])
+        self.assertIsNone(F.extension_for(w, rows, [3], x, frames)["proof"]["port"])
+        self.assertIsNone(F.extension_for(([], core, True), rows, [5], x, frames)["proof"])
+        with self.assertRaises(ValueError):
+            F.extension_for(([[1, -5]], [], False), rows, [5], x, frames)
+
     def test_all_joint_classes_including_three_way_failure(self):
         subsets = [list(a) for n in range(4) for a in combinations(range(3), n)]
         cols = [[0, 1, 0, 1], [0, 0, 1, 1]]
@@ -50,7 +68,7 @@ class FactorUses(TestCase):
         cost = dict(elapsed_ns=1, allocated=0, compile_ns=0)
         order = dict(seal="s", before="e", anchor="a", reads=["a", "e"], selected=[1, -1, -1],
                      served=False, mode="full")
-        plan = dict(order="s", at=4, version=1, control=False, uses=[], state="signed", pending=None, cost=cost)
+        plan = dict(order="s", at=4, version=2, control=False, uses=[], state="signed", pending=None, cost=cost)
         plan["seal"] = digest(plan)
         issue = dict(factor_uses=plan, step_review=dict(factors=plan["seal"]),
                      adjacent_effect=dict(forecast=dict(edits=[], expects_empty=True)))

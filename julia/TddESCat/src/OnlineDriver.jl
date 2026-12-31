@@ -2332,7 +2332,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts;
                     readers=search_readers[],forecast=decision_record["adjacent_effect"].forecast)
                 bind_effect_completion!(decision_record,entry,generated_routes,knowledge.dependencies.invalid)
-                decision_record["factor_uses"]=TddESCat.FactorUses.freeze(knowledge,generated_routes,decision_record,entry)
+                decision_record["factor_uses"]=TddESCat.FactorUses.freeze(knowledge,generated_routes,decision_record,entry;prefix=discovery)
             end
             route=isnothing(generated_record) ? nothing : GeneratedRoutes.route_contract(
                 generated,generated_record,arbitration,contracts,obs,remaining;

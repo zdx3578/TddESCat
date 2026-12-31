@@ -54,7 +54,7 @@ def contrast(frozen, observed, scores, counts):
 
 def check_one(path, folder, limit):
     name = path.name.split("-")[0]
-    review, groups, counts = Review(), {}, Counter()
+    review, groups, counts, frames = Review(), {}, Counter(), []
     before, prefix, i, clock = None, [], 0, -1
     with gzip.open(path) as stream, gzip.open(folder/path.name) as recorded:
         raw, issued = map(json.loads, stream), map(json.loads, recorded)
@@ -84,7 +84,8 @@ def check_one(path, folder, limit):
                             and digest({k: v for k, v in order.items() if k != "seal"}) == order["seal"]
                             and all(expected[k] == forecast[k] for k in ("command", "edits", "expects_empty")),
                             f"detached order {ref}")
-                    frozen = review.prepare(order, np.asarray(before["frame"][-1], dtype=np.uint8), request)
+                    frozen = review.prepare(order, np.asarray(before["frame"][-1], dtype=np.uint8), request,
+                                            prefix=frames)
             receipt, closed = next(raw), next(raw)
             require(receipt["kind"] == "receipt" and closed["kind"] == "settlement"
                     and receipt["number"] == closed["number"] == i
@@ -118,7 +119,9 @@ def check_one(path, folder, limit):
                             counts[role+"_decided"] += hit is not None
                             counts[role+"_correct"] += hit is True
             if not ok:
-                review, prefix = Review(), []
+                review, prefix, frames = Review(), [], []
+            else:
+                frames.append(np.asarray(before["frame"][-1], dtype=np.uint8).ravel())
             prefix.append(ref)
             before = data
             if i == limit:

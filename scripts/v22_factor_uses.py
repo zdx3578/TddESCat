@@ -20,7 +20,7 @@ def supplied(commit):
     files = snapshot(commit, tags)
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial factor consumer")
-    return all(evidence)
+    return 0 if not all(evidence) else 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
 
 
 def unique(rows):
@@ -230,7 +230,7 @@ def mask_inputs(x, index):
     for i, v in enumerate(x["images"], 1):
         if i not in (1, index):
             inputs.extend([[a == b for a, b in zip(v, image, strict=True)] for image in (first, target)])
-    return inputs
+    return inputs + x.get("extra", [])
 
 
 def evaluate(x, index, graph):
@@ -340,8 +340,66 @@ def obligations(pairs, signed, actual):
     return gaps
 
 
+def obstruction(rows, index):
+    seen = {}
+    for j, (x, target) in enumerate(rows, 1):
+        labels = list(zip(*mask_inputs(x, index), strict=True))
+        context = frozenset(labels)
+        for i, (label, answer) in enumerate(zip(labels, target, strict=True), 1):
+            a, b, old = seen.setdefault((context, label), (j, i, answer))
+            if old != answer:
+                return [[a, b], [j, i]]
+    return []
+
+
+def extension_for(previous, rows, witness, current, prefix):
+    if previous is None:
+        return None
+    ports, core, blocked = previous
+    if not ports and not core:
+        return None
+    ports = ports.copy()
+    stamps = [i//2 for i in witness]
+    require(len(stamps) == len(rows), "unbound observation row")
+    width = len(current["images"])
+
+    def values(x, at, p):
+        if p > 0:
+            return x["images"][p-1]
+        require(1 <= at+p <= len(prefix), "unbound predecessor")
+        return [int(prefix[at+p-1][k-1]) for k in x["sites"]]
+
+    def column(x, at, port):
+        return [a == b for a, b in zip(*(values(x, at, p) for p in port), strict=True)]
+
+    proof = None
+    if core and not blocked:
+        limit = min(stamps)-1 if prefix else 0
+        first, second = {}, {}
+        pair = None
+        tests = [*range(1, width+1), *range(-1, -limit-1, -1)]
+        for scanned, p in enumerate(tests, 1):
+            a, b = (values(rows[j-1][0], stamps[j-1], p)[i-1] for j, i in core)
+            if a in first and first[a][0] != b:
+                pair = [first[a][1], p]
+                break
+            if b in second and second[b][0] != a:
+                pair = [second[b][1], p]
+                break
+            first.setdefault(a, (b, p))
+            second.setdefault(b, (a, p))
+        columns = []
+        if pair:
+            ports.append(pair)
+            columns = [column(x, t, pair) for (x, _), t in zip(rows, stamps, strict=True)]
+        proof = dict(port=pair, scanned=scanned, columns=columns)
+    return dict(ports=ports, proof=proof, columns=[column(current, len(prefix)+1, port) for port in ports])
+
+
 class Review:
-    def __init__(self):
+    def __init__(self, version=2):
+        self.version = version
+        self.language = {}
         self.rows = defaultdict(list)
         self.missing = {}
         self.issued = {}
@@ -355,9 +413,9 @@ class Review:
         self.parents = {}
         self.retired = set()
 
-    def prepare(self, order, frame, decision_record):
+    def prepare(self, order, frame, decision_record, *, prefix=None):
         plan = decision_record["factor_uses"]
-        require(plan["version"] == 1 and plan["control"] is False and plan["order"] == order["seal"]
+        require(plan["version"] == self.version and plan["control"] is False and plan["order"] == order["seal"]
                 and plan["at"] == 2*len(order["reads"]) and plan["seal"] == decision_record["step_review"]["factors"]
                 and digest({k: v for k, v in plan.items() if k != "seal"}) == plan["seal"], "unbound factor plan")
         forecast = decision_record["adjacent_effect"]["forecast"]
@@ -395,13 +453,22 @@ class Review:
                         seen.add(images[j])
             for index, p in zip(slots, use["edits"], strict=True):
                 identity = digest([use["id"], index])
+                extra, ports = [], []
+                if self.version >= 2:
+                    ext = extension_for(self.language.get(identity), self.training[identity],
+                                        self.witnesses[identity], x, prefix)
+                    require(digest(p["extension"]) == digest(ext), "unproved expression extension")
+                    if ext:
+                        extra, ports = ext["columns"], ext["ports"]
+                surface = dict(x, extra=extra)
                 graphs = self.solver.get(identity)
                 old = list(images[index-1])
                 if graphs:
-                    masks = [evaluate(x, index, g) for g in graphs]
+                    masks = [evaluate(surface, index, g) for g in graphs]
                     old = masks[0][1] if all(t[0] == masks[0][0] for t in masks) else None
-                n = 2*len(images)-3
-                schema = digest([[1]*n, "before", x["paths"][index-1], x["paths"][1:]])
+                n = 2*len(images)-3+len(extra)
+                shape = [[1]*n, "before", x["paths"][index-1], x["paths"][1:]]
+                schema = digest([shape, ports] if ports else shape)
                 require(index == p["index"] and p["id"] == identity and old == p["old"] and p["schema"] == schema
                         and p["program"] == self.programs.get(identity) and p["previous"] == self.issued.get(identity),
                         "changed pre-action scope")
@@ -411,7 +478,7 @@ class Review:
                 if (rule and identity not in rule["parents"] and (identity, rule["id"]) not in self.retired
                         and set(rule["roots"]).isdisjoint(roots | set(origins) | {stamp["binding"]})):
                     expected = rebind([self.rules[h] for h in rule["lineage"]]+[rule],
-                                      x, index, old, self.tested.get(identity), evaluate)
+                                      surface, index, old, self.tested.get(identity), evaluate)
                 require(digest(expected) == digest(p["generated"]), "unbound transferred editor")
             pairs.append((x, use))
         return plan, key, base, signed, pairs
@@ -477,16 +544,29 @@ class Review:
         require(key == check["id"], "swapped scope")
         self.issued[key] = event
         sample = [a == b and a != c for a, b, c in zip(actual, x["images"][index-1], x["images"][0], strict=True)]
+        ext = p.get("extension")
+        proof = (ext or {}).get("proof")
+        if ext:
+            x = dict(x, extra=ext["columns"])
+            if proof and proof["port"]:
+                out["factor_new_readings"] += 1
+                for (row, _), column in zip(self.training[key], proof["columns"], strict=True):
+                    row["extra"] = row.get("extra", []) + [column]
+        else:
+            x = dict(x)
         self.training[key].append((x, sample))
         inputs = mask_inputs(x, index)
-        partition, core = {}, []
-        for i, bits in enumerate(zip(*inputs, strict=True)):
-            j = partition.setdefault(bits, i)
-            if sample[j] != sample[i]:
-                core = [j+1, i+1]
-                break
-        require(check["core"] == core and bool(core) == (check["state"] == "reading"),
-                "changed expression failure")
+        if self.version >= 2:
+            core = obstruction(self.training[key], index)
+            blocked = bool(core and (self.language.get(key, (None, None, False))[2] or
+                                     proof and proof["port"] is None))
+            self.language[key] = (ext or {}).get("ports", []), core, blocked
+            require(check["obstruction"] == core and check["blocked"] is blocked
+                    and bool(core) == (check["state"] == "reading"), "changed expression obstruction")
+        else:
+            core = obstruction([(x, sample)], index)
+            require(check["core"] == [i for _, i in core] and bool(core) == (check["state"] == "reading"),
+                    "changed expression failure")
         taken = self.solver.get(key, [])
         surviving = [g for g in taken if evaluate(x, index, g)[0] == sample]
         self.solver[key] = surviving

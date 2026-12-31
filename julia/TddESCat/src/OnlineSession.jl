@@ -2328,7 +2328,7 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
                 ExperimentSearch.authorize(context.knowledge,context.state.generated_routes,history,
                     context.state.confirmations.seen,ticket,obs,before,action)
                 authorize_effect_completion(record,context,action)
-                FactorUses.authorize(context.knowledge,context.state.generated_routes,record,context.entry)
+                FactorUses.authorize(context.knowledge,context.state.generated_routes,record,context.entry;prefix=history)
             end
         else
             StepReview.require_keys(record,("step_review_version","step_review","generated_objects",
