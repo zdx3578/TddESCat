@@ -24,13 +24,13 @@ function parameter_edits(term,counts)
     drops
 end
 
-function accelerator(program)
+function accelerator(program;screened=false)
     code=recipes(program.word)
     !isnothing(code) && code==program.code && program.passes>=1 ||
         error("Unreproducible verification program")
     Accelerator(program.role,program.goal,program.port,
         Int[only(findall(==(op),OPERATORS)) for op in program.word],
-        code,program.passes,Region[],0,0,0,0,0,coupling(program))
+        code,program.passes,Region[],0,0,0,0,0,coupling(program;screened))
 end
 
 function usable(method,parent,roots,epoch,invalid)
@@ -49,7 +49,7 @@ Roots must be the actual support of that input. Missing or shared roots
 suppress transfer. No receipt or next-count parameter exists here.
 """
 function propose(blocks;parent,roots,epoch=0,method=nothing,invalid=String[],extent=nothing,
-        frame=nothing,budget=65536)
+        frame=nothing,budget=65536,screened::Bool=false)
     parent isa String && !isempty(parent) || throw(ArgumentError("Unbound parent"))
     epoch isa Int && epoch>=0 || throw(ArgumentError("Invalid issue order"))
     known=epoch>0 && length(roots)==length(blocks) && all(x->x isa String && !isempty(x),roots) &&
@@ -57,7 +57,7 @@ function propose(blocks;parent,roots,epoch=0,method=nothing,invalid=String[],ext
     support=known ? String[roots...] : String[]
     state=known ? usable(method,parent,support,epoch,invalid) : "missing"
     active=state=="bound"
-    engine=active ? accelerator(method.program) : nothing
+    engine=active ? accelerator(method.program;screened) : nothing
     answer=search(blocks,engine;extent,frame,budget)
     usage=active ? projected_usage(engine,(;engine.calls,engine.contracted,engine.rejected,
         engine.inequalities,engine.tested,generated=length(engine.rows))) : nothing

@@ -100,6 +100,37 @@ class FiniteMethodTests(unittest.TestCase):
             self.assertFalse(rejected["fresh"])
             self.assertIsNone(rejected["lesson"])
 
+    def test_corner_screening(self):
+        from copy import deepcopy
+        from tests.bench.v22_screened_transfer import charge, check, screened
+        a = solve([2, 1, 1, 2, 1], 1)["receipt"]["lesson"]
+        b = solve([1, 2, 1, 1], 2)["receipt"]["lesson"]
+        first = induce(a, b)
+        c, d = solve([1, 1, 2, 1, 1, 1], 3, first), solve([2, 1, 1, 1, 2], 4, first)
+        left, right = c["receipt"]["lesson"], d["receipt"]["lesson"]
+        candidate = upgrade(induce(left, right, ancestor=first), left, right, c["counts"], d["counts"])
+        ledger = {candidate["seal"]: candidate}
+        counts = [2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2]
+        trial = solve(counts, 5, candidate)
+        stats = screened(candidate["program"], counts)
+        self.assertEqual(stats, dict(minimum=5, examined=11, combined=11, ordered=8, scalar=2, expanded=1))
+        base = dict(id=[1, "fresh", 1], packet=trial["trial"], retired="withdrawal",
+                    result=dict(learned=None, outcome=trial["receipt"]))
+        row = dict(base, projection=stats)
+        check(row, base, ledger)
+        for key in ("minimum", "combined", "examined", "ordered", "scalar", "expanded"):
+            corrupt = deepcopy(row)
+            corrupt["projection"][key] += 1
+            with self.assertRaises(ValueError):
+                check(corrupt, base, ledger)
+        for key in ("retired", "result", "packet"):
+            with self.assertRaises(ValueError):
+                check(dict(row, **{key: None}), base, ledger)
+        with self.assertRaises(ValueError):
+            charge(dict(order=[1, 2, 3, 4], issue=[]), None, 1)
+        with self.assertRaises(ValueError):
+            charge(dict(order=[1, 2, 3, 4]), None, 2)
+
     def test_different_lessons_on_one_parent(self):
         a = solve([2, 1, 1, 2, 1], 1)
         b = solve([1, 2, 1, 1], 2)

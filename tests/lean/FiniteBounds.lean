@@ -9,3 +9,7 @@ import FiniteBounds
 #print axioms FiniteBounds.radius
 #print axioms FiniteBounds.maximal
 #print axioms FiniteBounds.no_radius
+#print axioms FiniteBounds.dominant
+#print axioms FiniteBounds.ordered_corner
+#print axioms FiniteBounds.reduced_corner
+#print axioms FiniteBounds.no_stricter_radius

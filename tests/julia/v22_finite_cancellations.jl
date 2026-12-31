@@ -25,7 +25,28 @@ function recursive_transfer(;refine=true)
     @test packet.answer.state==base.answer.state=="solved"
     @test packet.answer.certificate.terms==base.answer.certificate.terms
     @test packet.answer.certificate.charged<base.answer.certificate.charged
+    @test D.propose(data(values);args...,method=second,screened=true)==packet
     budget=packet.answer.certificate.charged
+    for limit in (0,1,budget-1,budget,budget+1)
+        attempt(screened)=D.propose(data(values);args...,method=second,budget=limit,screened)
+        @test attempt(false)==attempt(true)
+    end
+    # A two-block witness shows that a nonzero projection count alone
+    # does not justify running the extra arithmetic. Order by the total
+    # count at the shortest admitted prefix, with both axes fixed.
+    empty_gain=Tuple{Int,Int}[]
+    for n in 3:7, a in 0:n
+        blocks=data([a,n-a])
+        scope=(;parent="case",epoch=7,roots=["x","y"])
+        old=D.propose(blocks;scope...,method=first)
+        plain=D.propose(blocks;scope...,method=second)
+        @test D.propose(blocks;scope...,method=second,screened=true)==plain
+        u=plain.usage.projection
+        if u.combined>0 && u.layers==0 && old.answer==plain.answer
+            push!(empty_gain,(a,n-a))
+        end
+    end
+    @test (5,2) in empty_gain && all(c->sum(c)==7,empty_gain)
     trial(m,b)=D.propose(data(values);args...,method=m,budget=b).answer
     @test trial(first,budget).state=="pending"
     @test trial(second,budget).state=="solved"
@@ -45,6 +66,14 @@ end
 
 function verify_cancellations()
     @test D.radius_bound(D.constant(-1),[1])==typemax(Int)
+    corner=(Int128(2),Int128(1),Int128(0))
+    @test D.corner_value(D.slot(typemax(Int128),1),corner)===nothing
+    @test D.corner_test(D.slot(typemax(Int128),1),D.constant(0),3,corner)===:expand
+    plus(x,y)=D.constant(x).+D.slot(y,3)
+    @test D.corner_test(plus(-1,4),plus(1,-3),3,corner)===:ordered
+    @test D.corner_test(plus(-1,3),plus(2,-4),3,corner)===:scalar
+    @test D.corner_test(plus(-2,3),plus(2,-4),3,corner)===:expand
+    @test D.corner_test(plus(-1,3),plus(typemax(Int128),-4),3,corner)===:expand
     @test D.radius_bound((typemin(Int128),Int128(1),Int128(0),Int128(0)),[1])==typemax(Int)
     for n in 1:3, tags in Iterators.product(ntuple(_->D.OPERATORS,n)...)
         ops=collect(tags)
@@ -58,6 +87,9 @@ function verify_cancellations()
             for slot in eachindex(ids), left in 1:2, right in 1:2
                 rule=(;slot,left,right)
                 b=D.derived_bound(rule,rows,ids)
+                screened=D.screened_bound(rule,rows,ids)
+                @test all(k->screened[k]==b[k],keys(b))
+                @test screened.expanded+screened.ordered+screened.scalar==b.combined
                 @test b.minimum<=maximum(args)
                 @test b.examined==length(input)-1 && b.combined<=b.examined
             end

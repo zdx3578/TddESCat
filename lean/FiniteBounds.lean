@@ -84,4 +84,39 @@ theorem no_radius (intercept r : Int) (h : intercept < 0) :
   rw [Int.zero_mul]
   omega
 
+
+/- A positive combination need not be materialized if a legal corner
+of this radius already satisfies it. The witness makes no claim about
+the original equations or compatibility with other projections. -/
+theorem dominant (a b u v : Int) (base : 0 ≤ u) (order : u ≤ v)
+    (sum : 0 ≤ a+b) (good : 0 ≤ b) : 0 ≤ u*a+v*b := by
+  have left := Int.mul_nonneg base sum
+  have right := Int.mul_nonneg (by omega : 0 ≤ v-u) good
+  rw [Int.mul_add] at left
+  rw [Int.sub_mul] at right
+  omega
+
+theorem ordered_corner (a b u v : Int) (hu : 0 ≤ u) (hv : 0 ≤ v)
+    (eligible : (0 ≤ a ∧ 0 ≤ b) ∨ (0 ≤ a ∧ v ≤ u ∧ -a ≤ b) ∨
+      (0 ≤ b ∧ u ≤ v ∧ -b ≤ a)) : 0 ≤ u*a+v*b := by
+  rcases eligible with ⟨ha,hb⟩ | ⟨ha,hv',hs⟩ | ⟨hb,hu',hs⟩
+  · exact Int.add_nonneg (Int.mul_nonneg hu ha) (Int.mul_nonneg hv hb)
+  · rw [Int.add_comm]
+    exact dominant b a v u hv hv' (by omega) ha
+  · exact dominant a b u v hu hu' (by omega) hb
+
+theorem reduced_corner (a b u v g bound : Int) (positive : 0 < g)
+    (test : 0 ≤ g*u*a + g*v*b) (maximum : u*a+v*b ≤ bound) : 0 ≤ bound := by
+  rw [Int.mul_assoc,Int.mul_assoc,← Int.mul_add] at test
+  exact Int.le_trans (Int.nonneg_of_mul_nonneg_right test positive) maximum
+
+theorem no_stricter_radius (c slope r : Int) (test : 0 ≤ c+slope*r) :
+    (slope = 0 → 0 ≤ c) ∧ (0 < slope → -(c / slope) ≤ r) := by
+  constructor
+  · intro eq
+    rw [eq,Int.zero_mul,Int.add_zero] at test
+    exact test
+  · intro positive
+    exact radius slope c r positive test
+
 end FiniteBounds
