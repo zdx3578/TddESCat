@@ -1,10 +1,18 @@
 # 脱离 Codex 实验 · 让系统自主发明认知构造方法
 
-台北时间 2026 年 12 月 31 日，星期四。供本地 Codex 执行。实现分支 `impl/2026-12-26-v22-cap-gap-cognition`，核对至 [fa4a80e8](https://github.com/zdx3578/TddESCat/commit/fa4a80e80719f608a7afb6c7fc7725a53131f72a)。文档分支 `docs/2026-12-26-v22-cap-gap-cognition`。这是[昨日第 16 篇](../2026-12-30-从结构失败发现认知需求与发明运算/16-从新增可达结构发明读数关系与运算的脱离Codex实施计划.md)与[今天第 03 篇](03-从不可达反例到生成方法改进的原生接入.md)的统一实施入口。仍只交付两次。旧的[实验协议](../2026-12-30-从结构失败发现认知需求与发明运算/05-开始脱离Codex实验的执行计划与验收.md)、[统一搜索](../2026-12-30-从结构失败发现认知需求与发明运算/09-统一搜索接口与本地Codex实施入口.md)及 [44 至 46 篇](https://github.com/zdx3578/TddESCat/tree/8feaf9532505f71d498bd326e56950cc66e04844/docs/changelog/2026-12-29-认知系统的多维架构与决策闭环)继续作为参照。
+台北时间 2026 年 12 月 31 日，星期四。供本地 Codex 执行。实现分支 `impl/2026-12-26-v22-cap-gap-cognition`，原始基线为 [fa4a80e8](https://github.com/zdx3578/TddESCat/commit/fa4a80e80719f608a7afb6c7fc7725a53131f72a)。文档分支 `docs/2026-12-26-v22-cap-gap-cognition`。这是[昨日第 16 篇](../2026-12-30-从结构失败发现认知需求与发明运算/16-从新增可达结构发明读数关系与运算的脱离Codex实施计划.md)与[今天第 03 篇](03-从不可达反例到生成方法改进的原生接入.md)的统一实施入口。仍只交付两次。旧的[实验协议](../2026-12-30-从结构失败发现认知需求与发明运算/05-开始脱离Codex实验的执行计划与验收.md)、[统一搜索](../2026-12-30-从结构失败发现认知需求与发明运算/09-统一搜索接口与本地Codex实施入口.md)及 [44 至 46 篇](https://github.com/zdx3578/TddESCat/tree/8feaf9532505f71d498bd326e56950cc66e04844/docs/changelog/2026-12-29-认知系统的多维架构与决策闭环)继续作为参照。
 
 **下一次开发先把“怎样构造”变成系统可以观察、替换、试用和撤回的程序。** 一次具体变化提供知识。多个失败和新机会共同暴露当前构造方法的限制。只有系统能在没有人指定新模块的条件下，找到改变构造过程的办法，交给另一项任务使用，再通过独立回执确认增益，才取得了方法自主生长的证据。
 
 [真实历史结果](09-从真实反例合成构造方法与整幅迁移的实证.md) · [可运行归纳与迁移程序](10-方法归纳与公开历史整幅对照复算程序.md) · [原生 CAP、强基线与严格扩展验收](11-原生范畴交叉验证与严格扩展证书复算程序.md)
+
+### 12 月 31 日复核后执行入口
+
+本轮更新至 [6d23e244](https://github.com/zdx3578/TddESCat/tree/6d23e244685217384d28b96a00707b587318d9dc)。下文指向 fa4a80e8 的位置保留为历史依据。新增的[第 18 篇程序与证明共同构造](18-从动作差分到递归方法的程序与证明共同构造实施计划.md)给出当前逐项位置、算法及两次提交的补充验收，优先按其第五、六节接入。仍用本篇的正式实验协议。
+
+- [第 16 篇论文与 Agda 核验](16-论文逐节解读与Agda接线证明实核.md)补入局部条件反推、逐图合成、整机证明与规格遗漏的反例。
+- [第 17 篇原生实证](17-公开动作差分的原生范畴求解与Lean定理复验.md)及[完整可提取复核程序](17附-公开回放和证明生成的完整复核程序.md)从首笔公开回执出发，在给定回放语义下自动寻找区分输入、修订关系图、生成归纳不变量。独立 Lean 核验通过，三类破坏对照均被拒绝。该结论限于文中声明的程序片段。
+- 现有 [联合搜索](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/UnifiedSearch.jl#L55-L100) 已区分前缀、相位、代际和用途，[局部因子](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/JointFactors.jl#L53-L91)已区分全域和当前查询。[递归编辑器](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/RelationEditors.jl#L281-L405)有独立纠正、祖先重建和撤回。直接复用。原有 [ACTION6 联合角色入口](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/JointRoleMethods.jl#L153-L201) 已能在满足资格后参加仲裁。还要提供其他方法在实际消费时取得正确证明、独立收益与再次使用的完整链。
 
 ### 三层认知共用一套构造的落地检查
 
@@ -15,14 +23,14 @@
 1. 研究副本在去掉整类求交和两两判断后，单用有限关系的补和投影，从两个不同用途的历史示范中合成了同一段五步程序。5,599 个不同调用经原生计算复核。**这是可重建性证据。** 专用外层搜索、用途和示范裁判仍由人提供。
 2. 用本次代码直接运行 [Discovery.gi 的联合求解器](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/gap/ActionCognition/gap/Discovery.gi#L980-L1077)，2,513 张不同输入表上的 6,991 个极小列集与新方法完全相同。**请直接复用现有求解器。** 研究中的两两简化仅用于解释高阶冲突，不能代表上一版生产能力。
 3. 同令离线对照中，时间与空间联合读数仅写代表点时，85 幅改动里有 83 幅原来有错且都还留着域外错误，另外两幅原本正确却被改坏。扩至原签同值的整组并要求历史完整命令先例后，2 幅由错转对、0 幅由对转错。两两对照也修好这 2 幅。**下一项值得由系统自己提出的需求是怎样改变作用范围、适用条件和验证职责。** 本次选用的历史深度、邻接方向、同组规则和命令先例都只放入诊断对照。
-4. 第十版的严格扩展可以取得竞争资格，但正式空白终值消费者存在确定的覆盖矛盾。旧复核 494 种严格扩展都拒收，证书原型全部通过。先把这处消费条件修通，不能让方法得不到反馈后又要求 Codex 写一个新候选模块。
+4. 原基线的空白终值消费者拒绝了 494 种严格扩展。[8caf8495](https://github.com/zdx3578/TddESCat/commit/8caf84953f77ae269e20ad5a8458a0315de99ca4) 已修正原签完整像和新增写入的交付条件。新版本 Python 复核涉及 77,038 个含新增的供应候选，9,322 个合法，67,716 个拒绝，与独立判定逐项一致。接下来查多项联用、两端一致、真实新增消费与独立确认。
 
-## 一、四个问题逐项定位
+## 一、原基线的四个问题逐项定位
 
 | 具体问题 | 代码位置 | 当前逻辑 | 后果 | 处理与验收 |
 |---|---|---|---|---|
 | 构造方法仍受人工分支约束 | [PlacementImages.jl 235–252](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/PlacementImages.jl#L235-L252) · [ReadRequirements.jl 135–195](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ReadRequirements.jl#L135-L195) · [RevisionPrograms.jl 1–11](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/RevisionPrograms.jl#L1-L11) · [GeneratorEdits.jl 61–105、200–228](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/GeneratorEdits.jl#L61-L228) | 新的到达、接触、逆向作用有实际图和历史支撑，但调用次序已写定。这个读数入口最多再合成两层。修订项可读、配对、编辑。生成器已有可执行补丁，选择器和判据来自既有目录 | 可以学习新参数和若干程序，缺少从未满足的消费要求反推到任意有类型构造步骤的通道 | 交付一统一记录构造过程。暂时移除具名构造器，要求系统输出机器生成的操作图、触发证据、验证器和异源调用。先按等价检查判别是否重复实现 |
-| 严格扩展进入正式消费者时互斥 | [ExperimentPlacements.jl 135–185](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ExperimentPlacements.jl#L135-L185) · [EffectCompletion.jl 29–107](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/EffectCompletion.jl#L29-L107) · [复核端](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_effect_completion.py#L63-L110) | 原签中同旧色到同新色的目标是非空真子集，且候选没有第三值。正式检查在同答成员上整批返回，又要求收齐原程序完整目标 | 传全体会因同答失败，传新增会因缺成员失败。一项不适用还可能阻断同批其他独立作用 | 交付二先冻结完整像，拆成保护与新增。仅新增进入写关系。缺证、漏点、撤权及相交争议均拒绝。按独立性决定能否分开消费 |
+| 原版严格扩展互斥，已修正 | [ExperimentPlacements.jl 135–185](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ExperimentPlacements.jl#L135-L185) · [EffectCompletion.jl 29–107](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/EffectCompletion.jl#L29-L107) · [复核端](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_effect_completion.py#L63-L110) | 原签中同旧色到同新色的目标是非空真子集，且候选没有第三值。正式检查在同答成员上整批返回，又要求收齐原程序完整目标 | 传全体会因同答失败，传新增会因缺成员失败。一项不适用还可能阻断同批其他独立作用 | 交付二先冻结完整像，拆成保护与新增。仅新增进入写关系。缺证、漏点、撤权及相交争议均拒绝。按独立性决定能否分开消费 |
 | 保留收益被同答条件和初级统计遮蔽 | [ExperimentPlacements.jl 87–98、260–266](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ExperimentPlacements.jl#L87-L266) · [v22_placement_evidence.py 298–306](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_placement_evidence.py#L298-L306) · [v22_growth_evidence.py 175–195、254–265](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_growth_evidence.py#L175-L265) | 在同一已执行位置，复用值、当前程序值、冷算值必须相等。已有局部链要求主试验后续独立正反馈，其他消费者另计 | 在这个交集上答对差恒为零。覆盖增加、少算、进入正式下游、额外修正分属不同效果。报告仍标记未覆盖全部消费者 | 保留强一致性。对同一份事前机会另行完整移除保留知识与依赖后重新竞争，逐层报告输出、成本、因果归属及不可比较。给所有真实消费者补可追溯链 |
 | 新方法的结果形成过晚，尚不能证明主动控制 | [OnlineDriver.jl 1175–1192](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/OnlineDriver.jl#L1175-L1192) · [ExperimentPayment.jl 39–83](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ExperimentPayment.jl#L39-L83) · [OnlineDriver.jl 2324–2335](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/OnlineDriver.jl#L2324-L2335) | 主搜索已有仲裁前提案，冻结时选定命令之后才补算额外读数、递归应用和位置候选，且无控制权 | 事后能解释已选命令，不能凭此认定是它促成动作。被顺带服务、改变问题、真正改令需要分开 | 只将已具备资格的区分实验提前到原仲裁。新方法保留观察权限。用删除提案重排和实际合法干预分别检验决策贡献、因果稳定与控制 |
 
@@ -151,7 +159,7 @@ Counterexample-Guided Inductive Synthesis（反例引导归纳合成）在这里
 
 ## 三、交付二　让真实消费者检验新方法，失败后能修订并再次使用
 
-### 1. 修通严格扩展，同时守住原承诺
+### 1. 复核已修正的严格扩展，守住原承诺
 
 保持 [EffectCompletion.jl](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/EffectCompletion.jl#L21-L165) 的原始终值任务、空白观察任务限制、事前签名、完整命令、非控制用途和独立前件检查。正式任务不改写原签。扩展证书记录同一程序的完整目标、包括旧新值的保护事实、唯一允许写入的差集、作用阶段和每一项之前获得的授权。每项都能从冻结原件重新算出，不能只检查调用者给出的摘要。
 
@@ -172,7 +180,7 @@ Counterexample-Guided Inductive Synthesis（反例引导归纳合成）在这里
 
 保护集合记录**原签已经承担的效果**，不能直接写成整个过程保持不变。一个成员只有一次真实结算，保护成功不付重复增益。全同答无新增，只能积累支持。无旧写入沿现有全异资格审查。第三值冲突仍为挑战。缺历史或授权时只作影子比较。首次独立确认只能扩大之后的资格，不得追溯采用。多个程序按目标相交、读写依赖、保护相交与共享必要支持建立依赖连通分量。任一冲突阻断本分量。只有重放证明其他分量的输入、输出、资格不变，才允许独立提交，禁止静默丢弃不合格行。
 
-同步修改 [ExperimentPlacements.jl](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/ExperimentPlacements.jl#L226-L293) 中提前过滤已占用成员的位置、[正式复核](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/julia/TddESCat/src/EffectCompletion.jl#L108-L165)的绑定及回执、[v22_effect_completion.py](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_effect_completion.py#L63-L110) 和 [v22_placement_evidence.py](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_placement_evidence.py#L298-L318)。完整域必须在筛选前封存。修改结算中“全部使用行等于全部写入”的假设，明确保护绑定与写绑定的并集。撤回任一支持要核对整个证明链。原有[无证拒收断言](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/tests/julia/v22_effect_completion.jl#L54-L74)继续成立，增加带全证书的成功测试，不能直接反转旧断言。
+现由 [ExperimentPlacements.jl](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/ExperimentPlacements.jl#L266-L293) 封存目标与成员，结合 [EffectCompletion.jl](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/julia/TddESCat/src/EffectCompletion.jl#L74-L130) 和 [v22_effect_completion.py](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/scripts/v22_effect_completion.py#L90-L140) 重建保护和新增。保护位置是否重复供应不改变新增写入，核对[现有 Julia 对照与篡改测试](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/tests/julia/v22_effect_completion.jl#L62-L85)和[逐成员绑定检查](https://github.com/zdx3578/TddESCat/blob/6d23e244685217384d28b96a00707b587318d9dc/scripts/v22_placement_evidence.py#L284-L307)。继续核验实际消费端是否只将新增位置计入增益，前件撤回后是否清除相应下游资格。
 
 ### 2. 将新方法提前到唯一仲裁器，结算仍只发生一次
 
@@ -202,11 +210,15 @@ Counterexample-Guided Inductive Synthesis（反例引导归纳合成）在这里
 
 ### 第一次提交，构造方法能从证据中重新产生
 
+同步交付程序和证明。从下游用途反推合法输入、应答、失败和时序，在原生关系枚举及商上求解之后加入证书检查。移除预设判别样例，以实际图和独立要求推导可达状态，找反例并生成不变量。把第 17 篇已实证的纯片段扩到另一项实际消费者。对未获得通用证明的程序保留明确的适用范围。按[第 18 篇](18-从动作差分到递归方法的程序与证明共同构造实施计划.md)的检查分别记录来源、局部见证、普遍定理与现实效果。
+
 先保留基线，按[第 10 篇](10-方法归纳与公开历史整幅对照复算程序.md)和[第 11 篇](11-原生范畴交叉验证与严格扩展证书复算程序.md)复算。将新测试登记到 [v22_regression.py](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_regression.py#L80-L85) 与[原生测试入口](https://github.com/zdx3578/TddESCat/blob/fa4a80e80719f608a7afb6c7fc7725a53131f72a/scripts/v22_regression.py#L291-L304)。同时保留昨日 90 组、231 个像外参数和 28,969 组无地址冲突的原始分母，以及今日原有 897 幅、740 幅错误的整幅分解。不得把 23 款的 697 幅当成全量 897 幅。原来的 34,800 个汇总比较点还须下钻到逐条件、逐派发和每个有效输出。
 
 第一轮对照移除具名能力、保留可组合数学原语。第二轮开放全部工程能力。若只在移除已有能力时出现差异，标为重建。至少保留一次异源迁移后输出不同的真实机会，说明是否完成、能否改进和第一处断点。测试把旧图中的编号、坐标、角色、名称整体重排，保留关系必须同义。屏蔽必要来源、混入未来回执、改变同一用途正文、错误地把未完成当无解、让两次示范共享祖先，均须被拒绝。证明不能进入生产构造器的硬编码清单包括游戏名、派发号、指定颜色、目标式、历史能力数量及本次诊断布局。
 
 ### 第二次提交，形成能自行修订的真实闭环
+
+在已有票据上绑定证明适用的程序和消费者，重建时核对参数、观察要求与来源。把合格提案交给原仲裁，监督从实际使用到独立结算、反例、撤回、重证和再次使用。单独拿掉新提案复算，区分仅随同服务和改变决策。追踪新产生的编辑器在新父图上的结果，保留全部未解决证明义务。
 
 1. 跑通严格扩展 494 个非空真子集、7 个全异、全同答拒绝和破坏证书测试。再覆盖多个作用同时申请、阶段冲突、存在第三值、前件撤权、并发身份混淆、未知、跨段、组员重排、冲突分量回滚。Julia 与独立 Python 应重建同一证书、消费、效果及付款。证明一个实际有资格的新增差集被正式下游使用，随后由另一独立确认组核验。合成通过和未遇机会均不能替代这一笔。
 2. 采用前述三重对照，分别找出自然失败和没有旧错误的新增可能性。各自要求自主提问、构造、冻结、实际消费、后续独立收益。反例能限用，修订经新来源重证后再次产生有效使用。若删去最大来源后只余持平或反向，不得宣布稳健。新增方法必须在另一父图、另一来源和后续新用途上检验。
@@ -223,4 +235,4 @@ python -B -m scripts.v22_autonomous_growth --papers '/封存的2026-12-29文档�
 
 **停止继续手补模块的标准。** 两次实现提交均推送到上述实现分支并记录测试与实际提交号。之后锁定构建，运行中不补规则、不选答案、不改验收。若发现者能自己定位缺口、发明新的构造操作、跨父图重建、取得独立收益并处理后续反例，可在该用途上退出逐题编程。进一步让新编辑器在未见任务持续优于原编辑器，才有递归改进证据。若仍必须人工指定缺失操作，下一次 Codex 应修那个通用表达、绑定、证据或验证断点，并开启独立新批次。保留原失败批次。
 
-本次已完成的是来源核对、研究程序、历史回放、原生 GAP 与 CAP 核验、Python 专项及有限消费证书实验。生产实现、Julia 联调、首次自然消费、无旧错误的独立机会增益、正式新实发、因果控制与持续方法改进均须由以上交付验证。
+最新复核已覆盖 Agda 附录与新增证明、原生 Julia 实际函数、GAP 与 CAP 有限求解、公开历史回放、Lean 生成定理、独立 Python 严格扩展专项。新的程序与证明联合机制尚未进入正式主循环。首次自然消费、无旧错误的独立机会增益、正式新实发、因果控制与持续方法改进仍须由以上交付验证。
