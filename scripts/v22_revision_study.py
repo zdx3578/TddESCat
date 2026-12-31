@@ -162,6 +162,13 @@ def check_renamed(renamed, i, cmd, prior, response, continuous, decision, check,
 
 
 def replay_game(game, source, transact, trace, *, version=4):
+    # The registered methods population is always the original fifty-action archive.
+    return replay_stream(game, source, transact, trace, archive(game, source), 50, version=version)
+
+
+def replay_stream(game, source, transact, trace, records, horizon, *, version, projection=None):
+    """Issue and verify one stream. Separate studies supply their own sealed capture and horizon."""
+    require(type(horizon) is int and horizon > 0, "missing method horizon")
     ledger, renamed = MethodReview(version), MethodReview(version)
     links, withdrawal = RevisionLinks(), dict(republished={}, reapplied={})
     reads, finite = GeneratedReadAudit(strict_regions=True, strict_projection=True, strict_availability=True), FiniteAudit()
@@ -171,7 +178,7 @@ def replay_game(game, source, transact, trace, *, version=4):
     prior = before = shadow = None
     disabled, rebuilt, seen = set(), set(), set()
     checked = False
-    for i, row in enumerate(archive(game, source)):
+    for i, row in enumerate(records):
         cmd = row["action"]
         response = dict(game_id=game, guid=source) | row["response"]
         event = digest([source, i])
@@ -260,11 +267,13 @@ def replay_game(game, source, transact, trace, *, version=4):
             for key in ("freeze_ns", "freeze_bytes", "withdrawal_ns", "clients_ns", "clients_bytes",
                         "schedule_ns", "schedule_bytes"):
                 costs[key] += answer[key]
-            print(json.dumps(dict(event=event, issue=answer, closed=reply, checked=report),
-                             separators=(",", ":")), file=trace)
+            payload = dict(event=event, issue=answer, closed=reply, checked=report)
+            if projection is not None:
+                payload = projection(payload)
+            print(json.dumps(payload, separators=(",", ":")), file=trace)
         prior, before = response, event
     check = transact(dict(op="end"))
-    require(check["verified"] and len(readings) == 50, "open proof or incomplete archive")
+    require(check["verified"] and len(readings) == horizon, "open proof or incomplete archive")
     costs["restore_ns"] += check["restore_ns"]
     costs["ablations"] = int(checked)
     costs["initial_ablations"] = int(shadow is not None)

@@ -1,0 +1,62 @@
+{
+  "admission": "every selected signed terminal call with nonempty method on paid continuous rows; unknown excluded but counted",
+  "arms": [
+    "unchanged",
+    "offered",
+    "conditional",
+    "rechecked"
+  ],
+  "assumptions": "visible unanimous rejection and only prior negatives; rechecked requires a later split with no lost offset",
+  "basis": "all previous continuous rows within the same game segment and matching (id,x,y), no training at boundary or action 7",
+  "control": false,
+  "coverage": "report all games including no issued calls, issuance, unknowns, positions, actions; prefix is partial only",
+  "created_ns": 1798738374046629161,
+  "equation": "prior pixel a and same complete command: after b iff shifted prior pixel b, only b != a",
+  "formal_acceptance": false,
+  "horizon": 50,
+  "observed": {
+    "build": "78cdc33ac5e5740629d4f44c8bc968121daf90db",
+    "host": "f369b7d8d04a",
+    "new_source_order": [
+      "ar25-e3c63847",
+      "bp35-0a0ad940",
+      "cd82-fb555c5d",
+      "cn04-65d47d14",
+      "dc22-4c9bff3e",
+      "ft09-0d8bbf25",
+      "g50t-5849a774",
+      "ka59-9f096b4a",
+      "lf52-271a04aa",
+      "lp85-305b61c3",
+      "ls20-9607627b",
+      "m0r0-dadda488",
+      "r11l-aa269680",
+      "re86-4e57566e",
+      "s5i5-a48e4b1d",
+      "sb26-7fbdac44",
+      "sc25-f9b21a2f",
+      "sk48-41055498",
+      "sp80-0ee2d095",
+      "su15-4c352900",
+      "tn36-ab4f63cc",
+      "tr87-cd924810",
+      "tu93-2b534c15",
+      "vc33-9851e02b",
+      "wa30-ee6fef47"
+    ],
+    "public50_exists": false,
+    "registration": "e4fba6d8b8d40c4e398facb49976dbdaa96e9205b4322318da3d1c317c3bb739",
+    "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v22-recursive-1231/member/growth-78cdc33a",
+    "status": "derived",
+    "time_ns": 1798738302638769220
+  },
+  "primary": "rechecked minus offered on same signed eligible positions, count gains losses and both wrong",
+  "scope": "observational replay only; no command change",
+  "secondary": "all position correctness per paid action; primary excluding largest gain source; per command; nonrepeat group; first appearance in sorted game and dispatch order absent both historical archives",
+  "source": {
+    "before.json": "8a899f6459a292a8581d6916947cff3ef4727ae6085c6aa04150e8dd0a78c6ef",
+    "v22_inverse_calls.py": "8c2394e6e1f275750fde82e29694e62b3a8755c9c97179a1c853930b6ec1b80f",
+    "v22_inverse_reads.jl": "b408dc7f50cd8d86d327bf8623272a224dca76339299e38a8522ebb99c5004a7",
+    "v22_inverse_reads.py": "7c083df25055c5a5ec24f6e90884f375fb378f40687fc0bcadc8c7c8604e83f4"
+  }
+}
