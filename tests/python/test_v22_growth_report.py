@@ -1,6 +1,7 @@
 """Destructive checks for the external, opportunity-preserving growth review."""
 from argparse import Namespace
 from copy import deepcopy
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -23,6 +24,37 @@ def example():
 
 
 class GrowthReport(TestCase):
+    def test_prefix_uses_only_the_previous_confirmed_visual_preparation(self):
+        votes = reader.extension("growth_votes")
+        with TemporaryDirectory() as base:
+            public = Path(base)/"game"/"public"
+            (public/"learning").mkdir(parents=True)
+            (public/"learning/session.json").write_text(json.dumps(dict(
+                frozen=False, paid_check_version=1, source_route_version=1, visual_preparation_version=2)))
+            rounds = votes.Removals(public)
+            last = dict(event_id="e1")
+            observation = dict(frame=[[[1]]])
+            event = dict(event_id="e2", before_ref="e1", command_ref="c2")
+            desc = dict(event="e2", before="e1", command="c2")
+            decision = dict(task_arbitration={})
+            proof = {"event": "e1"}
+            rounds.visual = proof
+            with patch("scripts.v14_public_validation.checked_visual_continuations",
+                       return_value=["prepared"]) as verify, patch.object(rounds.service, "consume") as consume:
+                with self.assertRaises(ValueError):
+                    rounds.checked_round(desc, event, decision, {}, preceding=(dict(event_id="e0"), observation))
+                consume.assert_not_called()
+                rounds.checked_round(desc, event, decision, {}, preceding=(last, observation))
+                verify.assert_called_once_with(decision,event,last,observation,proof,required=True,
+                                               frontier_experiments=True)
+                consume.assert_called_once_with(event, decision, {}, rounds.evidence, {"prepared"})
+                self.assertIsNone(rounds.visual)
+                # Even an otherwise identical observation cannot spend the same preparation again.
+                rounds.checked_round(dict(event="e3",before="e2",command="c3"),
+                                     dict(event_id="e3",before_ref="e2",command_ref="c3"),decision,{},
+                                     preceding=(event,observation))
+                self.assertIsNone(verify.call_args.args[4])
+
     def test_deletion_may_change_a_command_without_serving_the_proposal(self):
         votes = reader.extension("growth_votes")
         def case(q,a):

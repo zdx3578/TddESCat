@@ -300,6 +300,37 @@ class PlacementDrives(TestCase):
 
 
 class SearchExperiments(TestCase):
+    def test_reset_retires_only_previously_bound_consumers(self):
+        from copy import deepcopy
+        from scripts.v22_search_experiments import after_reset
+        fresh = dict(problem="new", previous=None)
+        old = dict(problem="old", previous="stamp")
+        applications = [dict(application=dict(previous=t), transport=dict(routes=[dict(previous=s)]))
+                        for t, s in [(None, None), ("stamp", None), (None, "role")]]
+        order = dict(placements=dict(rows=[old, fresh, dict(old, previous=None)]),
+                     recursive=dict(rows=applications))
+        row = dict(status="unknown", actual=[], separation=None)
+        receipt = dict(row, application=dict(row, withdrawn=None), challenge=dict(verdict="unknown"),
+                       scope=dict(verdict="unknown"), transport=dict(status="unanswered"))
+        measured = dict(boundary="level_boundary", placements=[row]*3, recursive=[receipt]*3)
+        original = deepcopy(measured)
+        paid = after_reset(order, measured)
+        self.assertEqual([p["status"] for p in paid["placements"]], ["withdrawn", "unknown", "withdrawn"])
+        a, b, c = paid["recursive"]
+        self.assertEqual(a, receipt)
+        self.assertEqual([x["status"] for x in (b, c)], ["unknown", "unknown"])
+        self.assertEqual(b["application"]["status"], "withdrawn")
+        self.assertEqual(b["challenge"], dict(verdict="withdrawn", survivor=None, broken=None))
+        self.assertEqual(b["scope"], dict(verdict="withdrawn", survivor=None))
+        self.assertEqual(b["transport"]["status"], "withdrawn")
+        self.assertEqual(c["transport"]["status"], "withdrawn")
+        self.assertEqual(c["application"], a["application"])
+        self.assertEqual(measured, original)
+        with self.assertRaises(ValueError):
+            after_reset(order, dict(measured, boundary="continuous"))
+        with self.assertRaises(ValueError):
+            after_reset(order, dict(measured, placements=[]))
+
     def test_mask_projection_all_colours_and_unchanged_sites(self):
         from itertools import product
         from scripts.v22_generated_reads import Prefix

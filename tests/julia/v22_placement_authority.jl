@@ -103,6 +103,24 @@ function run()
     @test !hasproperty(first_use.task,:completion)
     receive!(x,B,3;save=true)
     approved=deepcopy(x)
+    # GeneratedRoutes drops the preceding segment before the payment
+    # of a level transition. Keep the raw observation for comparison.
+    z=deepcopy(approved)
+    order=issue(z,A,(;command=A,edits=[(0,3,1,4,7)],expects_empty=false)).order
+    previous=last(z.entries)
+    next=entry(7,A,[image(4)])
+    response=T.PublicObservation("example","scope",[image(4)],"NOT_FINISHED",1,2,G.action(A),[1,2],false)
+    next=merge(next,(;observation=response))
+    z.groups["e7"]="g7"
+    @test only(order.placements.rows).previous!==nothing
+    z.book.last="e7"
+    G.clear!(z.book)
+    raw=X.measure(order,previous,next,z.groups)
+    @test raw.boundary=="level_boundary" && only(raw.placements).status=="unknown"
+    paid=X.pay!(z.k,z.book,order,previous,next,z.groups,raw)
+    @test only(paid.placements)==merge(only(raw.placements),(;status="withdrawn"))
+    @test only(raw.placements).status=="unknown"
+    @test !haskey(z.book.stats,X.placement_key(initial.problem))
     claim=receive!(x,A,4;protected=[2],save=true)
     @test claim.order.placements.consumer.edits==[(4,4,7)]
     @test T.terminal_gap(claim.base)

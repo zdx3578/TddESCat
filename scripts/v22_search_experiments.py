@@ -461,6 +461,40 @@ def measure(order, event, boundary, data, groups, *, prior=None, bridge_version=
     return payment
 
 
+def after_reset(order, observed):
+    """Mirror pay! after GeneratedRoutes has cleared the previous segment.
+
+    The observation is unchanged. An old stamp cannot authorize a new
+    payment from the empty book. Every row sharing a denied problem loses
+    its permission, but a fresh question may still be unanswered.
+    """
+    require(observed["boundary"] != "continuous", "unexpected book reset")
+    paid = dict(observed)
+    if "placements" in order:
+        rows = order["placements"]["rows"]
+        denied = {p["problem"] for p in rows if p["previous"] is not None}
+        paid["placements"] = [
+            dict(r, status="withdrawn") if p["problem"] in denied else r
+            for p, r in zip(rows, observed["placements"], strict=True)]
+    if "recursive" in order:
+        payments = []
+        for p, r in zip(order["recursive"]["rows"], observed["recursive"], strict=True):
+            row = dict(r)
+            expired = (p.get("application") or {}).get("previous") is not None
+            if expired:
+                row["application"] = dict(r["application"], status="withdrawn", withdrawn=None)
+                if r.get("challenge") is not None:
+                    row["challenge"] = dict(r["challenge"], verdict="withdrawn", survivor=None, broken=None)
+                if r.get("scope") is not None:
+                    row["scope"] = dict(r["scope"], verdict="withdrawn", survivor=None)
+            if r.get("transport") is not None and (expired or any(
+                    t["previous"] is not None for t in p["transport"]["routes"])):
+                row["transport"] = dict(r["transport"], status="withdrawn")
+            payments.append(row)
+        paid["recursive"] = payments
+    return paid
+
+
 class ExperimentReview:
     """Keep only independently measured prior events across consecutive decision points."""
 
@@ -610,6 +644,8 @@ class ExperimentReview:
         result = measure(order, received, boundary, data, self.groups, prior=frame.ravel(),
                          bridge_version=self.revision_protocol if self.revision_protocol < 3 else 2,
                          member_relations=self.revision_protocol >= 3)
+        if boundary != "continuous":
+            result = after_reset(order, result)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         if self.whole_protocol:
             whole_trials.retain(self.wholes, order, result)

@@ -36,12 +36,12 @@ def deletion(arb, paid):
 
 class Removals:
     """Run through the last proposal. Missing external evidence leaves a visible unverified suffix."""
-    def __init__(self, public, rows):
+    def __init__(self, public, rows=None):
         self.public = public
         self.stop = self.index = self.visual = None
-        self.last = max((r["step"] for r in rows
+        self.last = None if rows is None else max((r["step"] for r in rows
                          if (r.get("search_experiment") or {}).get("status")=="proposal"),default=0)
-        if self.last:
+        if self.last is None or self.last:
             from tests.bench.v14_program_process import Evidence, Fairness
 
             self.session = self.read("learning/session.json")
@@ -79,8 +79,6 @@ class Removals:
         return self.index[row["event"]]
 
     def advance(self, row, decision):
-        from scripts.v14_public_validation import checked_visual_preparation, checked_visual_continuations
-
         ref = row["event"]
         event = self.read("events/"+ref+".json")
         name = row["command"]+".json"
@@ -91,6 +89,15 @@ class Removals:
                 event["command_ref"]==row["command"] and event["action"]==decision["action"],
                 "different removal receipt")
         checked_payment_seal(self.public,self.session,decision,event,row["decision"],sha256(raw).hexdigest())
+        self.checked_round(row,event,decision,check)
+
+    def checked_round(self, row, event, decision, check, *, preceding=None, response=None):
+        """Replay an already authenticated payment, including its preceding visual observation."""
+        from scripts.v14_public_validation import checked_visual_preparation, checked_visual_continuations
+
+        require(event["event_id"]==row["event"] and event["before_ref"]==row["before"]
+                and event["command_ref"]==row["command"], "different service receipt")
+        name = row["command"]+".json"
         arb = decision.get("task_arbitration") or {}
         continued = set()
         if any((o.get("projected_distinction") or {}).get("previous") is not None
@@ -102,7 +109,8 @@ class Removals:
         version = self.session.get("visual_preparation_version",0)
         if version:
             frontier = version>=2
-            previous,prior = self.receipt(event["before_ref"])
+            previous,prior = self.receipt(event["before_ref"]) if preceding is None else preceding
+            require(previous["event_id"]==event["before_ref"], "wrong prior service event")
             continued.update(checked_visual_continuations(decision,event,previous,prior,self.visual,
                               required="isolated_probe" not in decision,frontier_experiments=frontier))
             self.visual = None
@@ -110,13 +118,13 @@ class Removals:
                 prediction,_ = read_public_file(self.public,"predictions/"+name)
                 require(sha256(prediction).hexdigest()==event["dispatch"]["prediction_sha256"],
                         "different preparation prediction")
-                data = json.loads(public_blob(self.public,event["response_blob"]))
+                data = response if response is not None else json.loads(public_blob(self.public,event["response_blob"]))
                 self.visual = checked_visual_preparation(decision,check,json.loads(prediction),event,prior,
                                   data,self.receipt,frontier_experiments=frontier)
         self.service.consume(event,decision,check,self.evidence,continued)
 
     def consume(self, row, decision):
-        if row["step"]>self.last:
+        if self.last is not None and row["step"]>self.last:
             return None
         if self.stop is None:
             self.advance(row,decision)

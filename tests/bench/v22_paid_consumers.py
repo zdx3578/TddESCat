@@ -41,7 +41,7 @@ from scripts.v22_receipts import observation
 from scripts.v22_search_experiments import summary as experiment_counts
 from scripts.v22_step_readings import endpoint
 from scripts.v22_unified_search import verify_launch
-from tests.bench.v14_program_process import Evidence, Fairness
+from scripts.v22_growth_votes import Removals
 from tests.bench.v21_common_online import classify
 
 ACTIONS = tuple(range(1, 8))
@@ -315,7 +315,7 @@ def game_rows(public, launch, *, partial):
     session = payload(public, "learning/session.json")
     ledger = observer(public, launch, session)
     groups, events = confirmation_groups(session), {}
-    audit, fairness, checks = EffectAudit(), Fairness(), Evidence()
+    audit, scheduling = EffectAudit(), Removals(public)
     positions, applications = PlacementHistory(), ApplicationHistory()
     rows, issued = [], set()
     prior = pending = None
@@ -355,6 +355,7 @@ def game_rows(public, launch, *, partial):
             require(decision is None, "reset used as a trial")
             review_dispatch(ledger, event, None, None, prior[1] if prior else None, data)
             audit.reset()
+            scheduling.visual = None
             resets += 1
             prior = event, data
             continue
@@ -365,7 +366,9 @@ def game_rows(public, launch, *, partial):
         check = read_public_check(public, name, raw=raw)
         del raw
         record_confirmation_group(groups, event, decision, check, lambda ref: (events[ref], None))
-        fairness.consume(event, decision, check, checks)
+        scheduling.checked_round(dict(step=len(rows)+1, event=key, before=event["before_ref"], command=cmd),
+                                 event, decision, check, preceding=prior, response=data)
+        require(scheduling.stop is None, "missing independent projected continuation")
         reviewed = review_dispatch(ledger, event, decision, check, prior[1], data)
         phase(prior, audit, event, decision, check, data)
         image = physical(len(rows)+1, resets, event, decision, prior[1], data)
