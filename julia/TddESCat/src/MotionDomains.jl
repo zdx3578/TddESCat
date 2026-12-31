@@ -162,23 +162,46 @@ function bridges(before,frames)
         length(original)>=2 || continue
         surviving=intersect(original,components(right[color],diagonal))
         length(surviving)>=2 || continue
+        steps=diagonal ? T.EIGHT_NEIGHBORS : T.FOUR_NEIGHBORS
+        # Each participating component must be fully present and acquire
+        # at least one exterior neighbour. Flood only such continuations.
+        rim=map(surviving) do group
+            unique!(Point[p.+delta for p in group for delta in steps
+                if inside(before,p.+delta) && ink(before,p.+delta)!=color])
+        end
         for phase in 1:length(frames)-1
             middle=frames[phase]
-            points=Point[point(middle,i) for i in 1:length(middle) if D.ink(middle,i)==color]
-            joined=components(points,diagonal)
-            part=Dict(p=>j for (j,v) in pairs(joined) for p in v)
-            overlap=Dict{Int,Vector{Int}}()
-            for (i,group) in pairs(surviving)
-                j=get(part,first(group),0)
-                j!=0 && all(p->get(part,p,0)==j,group) || continue
-                push!(get!(Vector{Int},overlap,j),i)
+            active=findall(eachindex(surviving)) do i
+                any(p->ink(middle,p)==color,rim[i]) && all(p->ink(middle,p)==color,surviving[i])
             end
-            for j in sort!(collect(keys(overlap)))
+            length(active)>1 || continue
+            joined=Vector{Point}[]
+            part=zeros(Int,size(middle))
+            overlap=Vector{Int}[]
+            for i in active
+                start=first(surviving[i])
+                j=part[start[2]+1,start[1]+1]
+                if iszero(j)
+                    j=length(joined)+1
+                    queue=Point[start]
+                    part[start[2]+1,start[1]+1]=j
+                    for p in queue, delta in steps
+                        q=p.+delta
+                        inside(middle,q) && ink(middle,q)==color || continue
+                        iszero(part[q[2]+1,q[1]+1]) || continue
+                        part[q[2]+1,q[1]+1]=j
+                        push!(queue,q)
+                    end
+                    push!(joined,queue)
+                    push!(overlap,Int[])
+                end
+                push!(overlap[j],i)
+            end
+            for j in sort!(findall(v->length(v)>1,overlap);by=j->minimum(ordered,joined[j]))
                 legs=overlap[j]
-                length(legs)>1 || continue
                 groups=[Int[index(before,p) for p in surviving[i]] for i in legs]
                 used=BitSet(Iterators.flatten(groups))
-                added=Int[index(before,p) for p in joined[j] if index(before,p) ∉ used]
+                added=sort!(Int[index(before,p) for p in joined[j] if index(before,p) ∉ used])
                 fresh=filter(i->D.ink(before,i)!=color,added)
                 push!(observations,(;color,arity,phase,groups,added,fresh,restored=color in restored))
             end

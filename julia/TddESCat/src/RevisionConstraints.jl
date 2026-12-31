@@ -122,6 +122,16 @@ function project(input,answers,query,events;limit=4096)
     end
     isempty(answers) && return result("missing_output")
     all(a->a isa Int,answers) || throw(ArgumentError("Invalid response class"))
+    if allequal(answers)
+        # The empty family already determines a constant output. No
+        # nonempty set can be deletion-minimal in this case.
+        proof=only(N.structure_factors!(N.CHANNEL[],[(;columns=Vector{Int}[],answers,query=Int[])]))
+        checked+=1
+        proof.value==first(answers) && proof.support==collect(1:n) &&
+            isempty(proof.deletions) || error("Invalid empty projection")
+        push!(alternatives,(;key=Int[],answer=proof.value,support=proof.support,deletions=proof.deletions))
+        return result("defined";answer=proof.value)
+    end
     requests=[(;columns=[c],answers,query=[lookup[i]]) for (i,c) in pairs(columns)]
     singleton=N.structure_factors!(N.CHANNEL[],requests)
     checked+=length(singleton)

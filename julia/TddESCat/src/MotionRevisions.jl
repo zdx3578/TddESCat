@@ -15,4 +15,7 @@ const VERSION=1
 
 include("RevisionConstraints.jl")
 include("MotionDomains.jl")
+include("MotionEvidence.jl")
+include("MotionParts.jl")
+include("MotionPrograms.jl")
 end

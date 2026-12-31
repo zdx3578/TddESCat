@@ -79,6 +79,8 @@ function joint()
     y=[1,4,1,4]
     actual=[1,2,2,1]
     proof=M.project([x,y,x],actual,[2,4,2],events)
+    constant=M.project([x,y],fill(2,length(x)),[33,42],events)
+    @test constant.answer==2 && only(constant.alternatives).key==Int[]
     @test proof.status=="defined" && proof.answer==2 && proof.aliases==[[1,3],[2]]
     @test only(proof.alternatives).key==[1,2]
     @test only(proof.alternatives).support==[2]
