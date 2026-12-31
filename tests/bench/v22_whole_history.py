@@ -24,7 +24,7 @@ def require(ok):
         raise ValueError("History violated event ordering, continuity, shape or identity")
 
 
-def rows(source, index, prefixes=None):
+def rows(source, index, prefixes=None, *, length=300, inputs=None):
     with gzip.open(source, "rt") as archive:
         stream = map(json.loads, archive)
         serial, prior, clock, segment = 0, None, -1, 0
@@ -50,7 +50,11 @@ def rows(source, index, prefixes=None):
             continuous = (button != 7 and not prior["full_reset"] and
                           before["levels_completed"] == prior["levels_completed"] and
                           before["state"] == prior["state"] == "NOT_FINISHED")
-            require(continuous is paid["value"]["continuous"])
+            if length == 300:
+                require(continuous is paid["value"]["continuous"])
+            if inputs is not None:
+                inputs.add((source.name[:4], (button, x, y),
+                            sha256(np.asarray(before["frame"][-1], dtype=np.uint8).tobytes()).hexdigest()))
             if continuous:
                 images = np.asarray([before["frame"][-1], *prior["frame"]], dtype=np.uint8)
                 require(images.shape[1:] == (64, 64) and len(images) >= 2)
@@ -60,7 +64,7 @@ def rows(source, index, prefixes=None):
                 yield pack("<7i", index, serial, button, x, y, prior["levels_completed"], len(images)) + images.tobytes()
             else:
                 segment += 1
-        require(serial == 300)
+        require(serial == length)
 
 
 def export(path):
