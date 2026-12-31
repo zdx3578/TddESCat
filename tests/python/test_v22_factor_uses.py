@@ -189,7 +189,7 @@ class FactorUses(TestCase):
                     costs=dict(feedback=cost, verification=dict(fixed_ns=0, chosen_ns=0, direct_ns=0)),
                     surface_scores=F.surfaces([], [1, 1], [1, 1], [2, 1]),
                     gaps=dict(domain=[1], operation=[], relation=[], selection=[]))
-        review = F.Review()
+        review = F.Review(version=5)
         frozen = review.prepare(order, frame, issue)
 
         def opened(row):

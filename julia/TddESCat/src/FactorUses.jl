@@ -248,7 +248,7 @@ function freeze(k,book,record,entry;recorded=nothing,prefix=nothing)
     cost=isnothing(recorded) ? T.search_charge(timed,nothing,"factor") : recorded
     keys(cost)==(:elapsed_ns,:allocated,:compile_ns) && all(n->n isa Int && n>=0,cost) ||
         error("Invalid factor cost")
-    body=(;version=5,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
+    body=(;version=6,control=false,order=order.seal,at=2length(order.reads),timed.value...,cost)
     (;body...,seal=T.semantic_hash(body))
 end
 
@@ -260,7 +260,7 @@ function authorize(k,book,record,entry;prefix=nothing)
 end
 
 function validate(plan,order,paid,entry,result)
-    !plan.control && plan.version===5 && plan.at==2length(order.reads) &&
+    !plan.control && plan.version===6 && plan.at==2length(order.reads) &&
         plan.seal==T.semantic_hash(Base.structdiff(plan,(;seal=nothing))) &&
         plan.order==paid.seal==order.seal && paid.event==result.event["event_id"] &&
         paid.before==entry.event["event_id"]==result.event["before_ref"]==order.before &&
@@ -359,6 +359,12 @@ function feedback!(k,book,record,entry,result,groups,paid;meter=nothing)
         push!(checked,(;use.purpose,state="measured",outcome,comparison,edits))
     end
     selection=settle_selection!(k,book,order,plan,rows,inputs.base,inputs.signed,actual,event,group,retain)
+    distinctions=NamedTuple[]
+    if retain && separation=="separate" && order.mode!="no_failure"
+        for trial in chosen_distinctions(rows,plan.uses)
+            push!(distinctions,settle_distinction!(k,book,snap,trial,actual,group))
+        end
+    end
     binding=retain && order.mode!="no_failure" ? binding_step!(k,book,snap;budget=binding_budget) : nothing
     if retain
         T.mark_cognitive_write!(:generated_routes)
@@ -368,7 +374,7 @@ function feedback!(k,book,record,entry,result,groups,paid;meter=nothing)
         end
         book.stats[HEAD]=(;event,at)
     end
-    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,binding,
+    (;state="checked",event,plan.seal,group,separation,retain,gaps,surface_scores,selection,binding,distinctions,
         original=count(actual .!= inputs.signed),checked)
 end
 

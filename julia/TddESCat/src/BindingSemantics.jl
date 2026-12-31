@@ -64,6 +64,22 @@ const BINDING_RULES=(
     ("meet/0.0/0/0",(0,0),0), ("meet/0.1/1/0",(0,1),1), ("meet/1.1/1/0",(1,1),1),
     ("union/0.0/0/0",(0,0),0), ("union/1.1/1/0",(1,1),1),
     ("difference/0.0/0/0",(0,0),0), ("difference/1.1/1/0",(1,1),1))
+function binding_catalog(rules)
+    length(rules)==length(BINDING_RULES)+1 || return false
+    seen=Set{Tuple{String,Int}}()
+    for r in rules
+        k=findfirst(t->first(t)==r.symbol,BINDING_RULES)
+        isnothing(k) && return false
+        symbol,inputs,mask=BINDING_RULES[k]
+        (isempty(inputs) ? r.port in (1,2) : iszero(r.port)) &&
+            r.op==first(split(symbol,'/')) && r.axis==Int(r.op=="image") && mask==r.mask &&
+            r.inputs==String[relation_sort(i) for i in inputs] && r.result==relation_sort(mask) ||
+            return false
+        push!(seen,(symbol,r.port))
+    end
+    length(seen)==length(rules)
+end
+
 function binding_value(graph;language=BINDING_LANGUAGE)
     language==BINDING_LANGUAGE || throw(ArgumentError("Changed binding semantics"))
     isempty(graph) && throw(ArgumentError("Empty binding"))
