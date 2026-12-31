@@ -105,3 +105,50 @@ class Transcript(unittest.TestCase):
         self.assertEqual(extracted["closed"]["receipt"]["uses"], [keep])
         self.assertEqual(extracted["closed"]["receipt"]["repairs"], [keep])
         self.assertEqual(extracted["checked"], dict(role_terminal=1, regressed=0, improved=0))
+
+
+class NativeComparison(unittest.TestCase):
+    @staticmethod
+    def wire(seq, measure=1, nested=5, count=7, status=True, visits=2):
+        from hashlib import sha256
+        from tests.bench.v22_revision_compare import METERS
+        log = io.BytesIO()
+        for q in seq:
+            op = q["op"]
+            body = {k: measure for k in METERS[op]}
+            if op == "issue":
+                probe = dict(scheme="cata", visits=visits, ns=measure, bytes=measure)
+                body["schedules"] = [dict(schedules=[probe])]
+            if op == "close":
+                body = dict(paid=dict(body, requests=count), receipt=dict(cost_ns=nested, valid=status))
+            if op == "end":
+                body["verified"] = status
+            log.write(encode([sha256(encode(q)).hexdigest(), body]))
+        log.seek(0)
+        return log
+
+    def test_only_driver_cost_is_exempt_even_in_a_partial_window(self):
+        from tests.bench.v22_revision_compare import compare
+        seq = [dict(op=op) for _ in range(6) for op in ("issue", "close")]
+        row = compare([self.wire(seq), self.wire(seq, measure=2)], seq, 6)
+        self.assertEqual([w["through"] for w in row["windows"]], [5, 6])
+        self.assertEqual(row["scope"], "prefix_only")
+        self.assertEqual(row["costs"][1]["settle_ns"], 12)
+        self.assertEqual(row["costs"][1]["probe_cata_ns"], 12)
+        self.assertNotEqual(*row["measurements"])
+        for override in (dict(nested=6), dict(count=1), dict(status=1), dict(measure=True),
+                         dict(measure=-1), dict(visits=3)):
+            with self.assertRaises(ValueError):
+                compare([self.wire(seq), self.wire(seq, **override)], seq, 6)
+        with self.assertRaises(ValueError):
+            compare([self.wire(seq), self.wire(seq)], seq, 7)
+
+    def test_complete_comparison_requires_verified_end_and_no_tail(self):
+        from tests.bench.v22_revision_compare import compare
+        seq = [dict(op="issue"), dict(op="close"), dict(op="end")]
+        with patch("tests.bench.v22_terminal_archive.HORIZON", 1):
+            row = compare([self.wire(seq), self.wire(seq, measure=0)], seq)
+            self.assertEqual(row["scope"], "native_messages")
+            for variant in (seq[:-1], seq+[dict(op="issue")]):
+                with self.assertRaises(ValueError):
+                    compare([self.wire(seq), self.wire(variant)], seq)

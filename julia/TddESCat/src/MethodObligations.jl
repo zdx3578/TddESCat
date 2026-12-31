@@ -1,7 +1,7 @@
 # The issuing path executes compiled keys and groups successful members.
 # This checker joins the actual requests to the original finite examples.
 # It does not call revision_calls, fibre_preview or the term interpreter.
-function method_fibre_candidate(t)
+function method_fibre_candidate(t,programs=nothing)
     f=t.failure
     isnothing(f) && return false
     length(f.ports)==1 && length(t.events)==length(t.target)==length(t.rows)==3 &&
@@ -9,7 +9,7 @@ function method_fibre_candidate(t)
     j=only(f.ports)+1
     1<j<=length(first(t.rows)) && all(r->r[j]!=-1,t.rows) && t.rows[1][j]!=t.rows[2][j] || return false
     i=findfirst(i->t.rows[i][j]==t.rows[3][j],1:2)
-    !isnothing(i) && t.target[i]==f.expected!=t.target[3] && valid_repair(t)
+    !isnothing(i) && t.target[i]==f.expected!=t.target[3] && valid_repair(t,programs)
 end
 
 function method_positions(rows)
@@ -51,6 +51,7 @@ function check_method_coverage(history,plan,frame,requests,profile,invalid)
     active=ready ? sort!(collect(values(history.active));by=t->t.order) : NamedTuple[]
     unknown=skipped=eligible=unserved=ignored=0
     primary=Set{Tuple{Symbol,Int,Int}}()
+    programs=repair_programs()
     for t in active
         t.id in invalid && continue
         head=first(first(t.rows))
@@ -58,7 +59,7 @@ function check_method_coverage(history,plan,frame,requests,profile,invalid)
         kind===:aggregate && (isnothing(profile) || t.binding!=profile.binding) && continue
         demand=get(requests,(kind,head),nothing)
         kind!==:terminal && isnothing(demand) && continue
-        candidate=method_fibre_candidate(t)
+        candidate=method_fibre_candidate(t,programs)
         slots=[1;t.ports .+ 1]
         authority=nothing
         for n in t.members

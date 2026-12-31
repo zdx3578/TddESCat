@@ -3,9 +3,13 @@
 function revision_prediction(term,rows,answers,query)
     length(rows)==length(answers) || throw(DimensionMismatch("Missing revision verdicts"))
     f=method_functor(term,length(query))
+    checked_revision_prediction(f,PurePrograms.revision(f),rows,answers,query)
+end
+
+function checked_revision_prediction(f,proof,rows,answers,query)
+    length(rows)==length(answers) || throw(DimensionMismatch("Missing revision verdicts"))
     output=nothing
     k=revision_key(f,query)
-    proof=PurePrograms.revision(f)
     proof.status=="verified" && isequal(PurePrograms.run(proof.body,query),k) ||
         error("Inconsistent visible revision query")
     for (row,v) in zip(rows,answers)
@@ -120,13 +124,29 @@ revision_definition(body)=response_digest(revision_material(body))
 
 # A literal reader can fail, too. Its concrete key and the paid counterexample
 # survive its retirement; they confer no rights on the withdrawn reader.
-function valid_repair(r)
+# Local to one pass. Only a closed projection and its proof depend solely on
+# width and ordered slot numbers. Never store examples, outcomes, signatures
+# of the caller, or a verdict in this table.
+repair_programs()=Dict{Tuple{Int,Tuple{Vararg{Int}}},NamedTuple}()
+
+function valid_repair(r,programs=nothing)
     f=r.failure
     j=length(r.rows)
     f.row==j>1 && r.events[j]==f.event && f.issued<f.settled<=r.at || return false
     key=revision_term(Slot(0),f.ports)
-    f.program==term_shape(key) && f.expected!=r.target[j] &&
-        revision_prediction(key,r.rows[1:j-1],r.target[1:j-1],r.rows[j])==f.expected
+    f.program==term_shape(key) && f.expected!=r.target[j] || return false
+    examples=r.rows[1:j-1]
+    targets=r.target[1:j-1]
+    query=r.rows[j]
+    if isnothing(programs) || !(f.ports isa Vector{Int})
+        return revision_prediction(key,examples,targets,query)==f.expected
+    end
+    width=length(query)
+    compiled=get!(programs,(width,Tuple(f.ports))) do
+        graph=method_functor(key,width)
+        (;graph,proof=PurePrograms.revision(graph))
+    end
+    checked_revision_prediction(compiled.graph,compiled.proof,examples,targets,query)==f.expected
 end
 
 function discover_revision_method(a,b;visible=typemax(Int),parent=nothing)

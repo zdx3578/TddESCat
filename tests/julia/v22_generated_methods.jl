@@ -123,6 +123,7 @@ end
         @test N.CHANNEL[].counts[7]>0
     end
 end
+include("v22_repair_checks.jl")
 include("v22_revision_publication.jl")
 include("v22_revision_runtime.jl")
 include("v22_revision_clients.jl")

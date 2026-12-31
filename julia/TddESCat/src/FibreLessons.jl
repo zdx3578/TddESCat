@@ -8,13 +8,13 @@ function fibre_store()
         granted=Dict{Tuple,Vector{String}}())
 end
 
-function fibre_candidate(t)
+function fibre_candidate(t,programs=nothing)
     f=t.failure
     !isnothing(f) && length(t.events)==length(t.target)==length(t.rows)==3 &&
         length(f.ports)==1 && allunique(t.groups) && allunique(t.events) &&
         allequal(first.(t.rows)) && 0<only(f.ports)<length(first(t.rows)) &&
         t.rows[1][only(f.ports)+1]!=t.rows[2][only(f.ports)+1] &&
-        all(r->r[only(f.ports)+1]!=-1,t.rows) && valid_repair(t)
+        all(r->r[only(f.ports)+1]!=-1,t.rows) && valid_repair(t,programs)
 end
 
 fibre_frame(frame)=vec(permutedims(frame))

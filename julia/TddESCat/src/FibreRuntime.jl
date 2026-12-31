@@ -58,9 +58,10 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
     bank=nothing
     preview=isnothing(index)
     image=nothing
+    programs=repair_programs()
     for t in sort!(collect(values(history.active));by=t->t.order)
         continuous || break
-        t.id ∉ invalid && fibre_candidate(t) || continue
+        t.id ∉ invalid && fibre_candidate(t,programs) || continue
         needed=Int[]
         head=t.rows[1][1]
         for n in t.members

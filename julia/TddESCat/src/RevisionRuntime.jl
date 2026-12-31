@@ -1,7 +1,7 @@
 # Each confirmation group votes at most once for an independent method.
 # Multiple consumers of the same demonstration can never prove each other.
-function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site)
-    if plan.version===8 && event==group && fibre_candidate(item)
+function witness_revision!(knowledge,history,receipt,item,plan,event,group,query,actual,site,programs)
+    if plan.version===8 && event==group && fibre_candidate(item,programs)
         get!(history.fibre.verified,(item.id,site),(;event,plan.before,sequence=plan.sequence))
     end
     if plan.version>=7 && !isnothing(item.method) && item.new_role && item.purpose===:aggregate
@@ -58,6 +58,7 @@ end
 # counterexample once. The held-out result is never silently re-labelled.
 function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event,group,eligible,answers,profile)
     lost=Dict{String,Vector{Int}}()
+    programs=repair_programs()
     for call in Iterators.flatten((plan.calls,get(plan,:challenges,())))
         denied=haskey(call,:reason)
         id=call.id
@@ -101,7 +102,7 @@ function settle_revision_calls!(knowledge,history,receipt,plan,frame,after,event
             end
             if status===:supported
                 row=revision_inputs(frame,first(members),plan.command,history.previous.command,item,profile)
-                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members))
+                witness_revision!(knowledge,history,receipt,history.active[id],plan,event,group,row,actual,first(members),programs)
             elseif status===:refuted
                 append!(get!(Vector{Int},lost,id),members)
                 revision_refutation!(knowledge,history,receipt,item,plan,event,group,collect(query),
@@ -269,6 +270,7 @@ function verify_revision_history(k,history)
     revision_version(history)===8 && verify_fibres(k.dependencies,history.fibre,2history.sequence+1)
     isnothing(h) && !isempty(history.active) && error("Readers outlived their domain")
     allunique(t.order for t in values(history.active)) || error("Repeated revision order")
+    programs=repair_programs()
     for (id,t) in history.active
         scope=revision_scope(t,t.initial,t.ports)
         program=term_shape(t.new)
@@ -282,7 +284,7 @@ function verify_revision_history(k,history)
             entry.origin==(;kind=:revision_reader,scope,t.method,t.invocation,t.order) &&
             0<t.at==first(t.order)<=2history.sequence+1 && last(t.order)>0 && t.functor==method_functor(t.new,length(first(t.rows))) ||
             error("Corrupt revision reader")
-        revision_version(history)>=4 && !isnothing(t.failure) && !valid_repair(t) && error("Lost correction premise")
+        revision_version(history)>=4 && !isnothing(t.failure) && !valid_repair(t,programs) && error("Lost correction premise")
         if t.origin===:generated
             method=get(k.constructions.method_tasks,t.method,nothing)
             call=get(index.owners,t.invocation,nothing)

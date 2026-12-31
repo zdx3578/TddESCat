@@ -52,3 +52,22 @@ using Random
     end
     @test_throws ArgumentError F.Clause(1,"00011",false,true)
 end
+
+@testset "three observations, compare every nonempty support to unrestricted normalization" begin
+    # Use the generic normalizer as the independent specification, including
+    # repeated keys, relabelled colours and non-sorted coordinates.
+    words=[(a,b,c) for a in UInt8[0,127,255], b in UInt8[0,127,255], c in UInt8[0,127,255]]
+    groups=sort!(unique(F.pattern.(vec(words))))
+    @test length(groups)==5
+    for mask in 1:31
+        allowed=[k for (j,k) in enumerate(groups) if !iszero(mask & (1<<(j-1)))]
+        xs=filter(w->F.pattern(w) in allowed,vec(words))
+        for ys in (xs,reverse(xs),repeat(xs,4))
+            frames=ntuple(j->getindex.(ys,j),3)
+            @test F.profile(frames)==Tuple(allowed)
+            @test F.profile(frames)==Tuple(sort!(unique(F.pattern.(collect(Set(zip(frames...)))))))
+        end
+    end
+    @test_throws ArgumentError F.profile((UInt8[],UInt8[],UInt8[]))
+    @test_throws ArgumentError F.profile((UInt8[1],UInt8[2,3],UInt8[4]))
+end

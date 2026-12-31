@@ -67,11 +67,18 @@ function scope(graph)
 end
 scope(problem::Tuple)=minimum(scope(x[1]) for x in problem)
 
+# Restricted growth strings of length three, in normal form. The five
+# equality partitions are exhaustive, independently of the colour alphabet.
+const THREE_FRAME_SHAPES=("000","001","010","011","012")
 function profile(frames)
     length(frames)==3 && !isempty(first(frames)) && allequal(length.(frames)) ||
         throw(ArgumentError("Missing historical state"))
-    distinct=Set(zip(frames...))
-    Tuple(sort!(unique(pattern.(collect(distinct)))))
+    mask=0
+    for (a,b,c) in zip(frames...)
+        mask |= a==b ? (a==c ? 1 : 2) : (a==c ? 4 : b==c ? 8 : 16)
+        mask==31 && return THREE_FRAME_SHAPES
+    end
+    Tuple(s for (i,s) in enumerate(THREE_FRAME_SHAPES) if !iszero(mask & (1<<(i-1))))
 end
 
 function shapes(g,rank)
