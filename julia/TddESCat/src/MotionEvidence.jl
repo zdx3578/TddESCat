@@ -1,7 +1,8 @@
 # This cache is a derivation of GeneratedReads.History. It is discarded
 # on a segment change. Rows point back to the original public samples.
 function memory(anchor)
-    (;anchor,events=String[],models=NamedTuple[],known=Dict{String,Int}())
+    (;anchor,events=String[],models=NamedTuple[],known=Dict{String,Int}(),
+        scope=equation_scope(),quotients=Dict{String,N.MemberProof}())
 end
 
 function support_id(seed)
@@ -31,15 +32,19 @@ function observe!(m,before,after,command,event)
     right=layers(after)
     new=String[]
     slot=length(m.events)+1
-    for seed in discover(before,after;left,right)
+    evidence=NamedTuple[]
+    seeds=discover(before,after;left,right,event,cache=m.quotients,evidence)
+    for (seed,origin) in zip(seeds,evidence)
         id=support_id(seed)
         if !haskey(m.known,id)
             push!(new,id)
-            push!(m.models,(;id,seed,roots=Int[],rebindings=Dict{Int,NamedTuple}(),rows=NamedTuple[],pieces=NamedTuple[],
+            push!(m.models,(;id,seed,roots=Int[],origins=Dict{Int,NamedTuple}(),rebindings=Dict{Int,NamedTuple}(),rows=NamedTuple[],pieces=NamedTuple[],
                 readings=Dict{Tuple{Int,Point,Int},Vector{Any}}()))
             m.known[id]=length(m.models)
         end
         model=m.models[m.known[id]]
+        haskey(model.origins,slot) && error("Duplicate support derivation")
+        model.origins[slot]=origin
         push!(model.roots,slot)
         seed==model.seed || (model.rebindings[slot]=seed)
     end
@@ -66,6 +71,10 @@ end
 function history!(d)
     m=get!(d.motion,"support") do
         memory(d.anchor)
+    end
+    # Never use a prior reference-only solve to authorize a live request.
+    if !hasproperty(m,:scope) || m.scope!=equation_scope()
+        m=d.motion["support"]=memory(d.anchor)
     end
     n=length(d.samples)
     k=length(m.events)

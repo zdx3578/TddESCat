@@ -88,6 +88,7 @@ function orderings(rows,work)
     candidates
 end
 
+include("FiniteProgramBounds.jl")
 include("FiniteIntegerTerms.jl")
 include("FiniteMaps.jl")
 
@@ -120,7 +121,8 @@ function continuation(g,rows,amount,extent,frame,work,guards)
 end
 
 """Synthesize an observable edit set over a public prefix. Never grants control."""
-function rebuild(blocks;extent=nothing,frame=nothing,budget=65536)
+rebuild(blocks;kwargs...)=search(blocks,nothing;kwargs...)
+function search(blocks,accelerator;extent=nothing,frame=nothing,budget=65536)
     budget isa Int && budget>=0 || throw(ArgumentError("Bad search allowance"))
     canonical,extent=normalized(blocks,extent,frame)
     rows=Tuple{Int,Edit}[(i,r) for (i,block) in pairs(canonical) for r in block]
@@ -139,7 +141,8 @@ function rebuild(blocks;extent=nothing,frame=nothing,budget=65536)
     try
         orders=orderings(rows,work)
         isempty(orders) && return finish("unknown","order")
-        terms,layer=integer_terms(length.(canonical),work)
+        values=length.(canonical)
+        terms,layer=integer_terms(values,work,bounds!(accelerator,values,orders))
         isempty(terms) && return finish("unknown","integer")
         counts=unique(t.answer for t in terms)
         length(counts)==1 || return finish("conflict","integer")
@@ -159,4 +162,6 @@ function rebuild(blocks;extent=nothing,frame=nothing,budget=65536)
         finish("pending","budget")
     end
 end
+include("FiniteMethods.jl")
+include("FiniteMethodHistory.jl")
 end

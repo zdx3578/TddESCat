@@ -159,9 +159,10 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false)
     before=d.before
     for model in m.models
         (;id,seed)=model
-        roots=Int[i for i in model.roots if m.events[i] ∉ invalid]
+        roots=Int[i for i in model.roots if m.events[i] ∉ invalid && model.origins[i].ref ∉ invalid]
         start=isempty(roots) ? typemax(Int) : first(roots)
         born=isempty(roots) ? nothing : m.events[start]
+        evidence=get(model.origins,start,nothing)
         seed=get(model.rebindings,start,seed)
         source=bind(seed,d.frame,cells)
         rows=[r for r in model.rows if r.slot>=start && r.event ∉ invalid]
@@ -187,13 +188,13 @@ function plan(d,commands,groups,invalid;mode="full",remaining=2,protected=false)
                 score=(-call.guaranteed,length(seed.offsets),j,id)
                 !isnothing(best) && best<=score && continue
                 problem=T.semantic_hash((d.anchor,id,c))
-                binding=T.semantic_hash((before,problem,slots,sources,call))
+                binding=T.semantic_hash((before,problem,slots,sources,evidence,call))
                 trial=(;problem,binding,id,command=c,call.guaranteed,kind=call.purpose,
                     sources,proof_paths=[copy(sources)],forecast=NTuple{5,Int}[])
                 best=score
             end
         end
-        push!(models,(;id,born,roots,seed,state,slots,coupling,predictions))
+        push!(models,(;id,born,roots,evidence,seed,state,slots,coupling,predictions))
     end
     (;version=VERSION,control=false,models,trial)
 end

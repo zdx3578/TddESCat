@@ -144,7 +144,7 @@ def parameters(work, word, box, source, target):
         yield from parameters(work, word, smaller, source, target)
 
 
-def integer_terms(values, work):
+def integer_terms(values, work, extra=None):
     cumulative = [0]
     for size in values:
         cumulative.append(cumulative[-1]+size)
@@ -164,6 +164,9 @@ def integer_terms(values, work):
                             work.charge()
                             witnesses = [()] if all(work.fit(a, b) for a, b in
                                                    zip(source[:-1], targets[goal], strict=True)) else []
+                        elif extra is not None and extra.accepts(goal+1, port+1, word):
+                            witnesses = (a for box in boxes(word, radius)
+                                         for a in extra.parameters(work, box, source, targets[goal]))
                         else:
                             witnesses = (a for box in boxes(word, radius)
                                          for a in parameters(work, word, box, source, targets[goal]))
@@ -201,6 +204,10 @@ def continuation(ordered, rows, amount, extent, frame, work, guards):
 
 def rebuild(blocks, *, extent=None, frame=None, budget=65536):
     """Construct prospective edits from a paid public prefix. Grants no control."""
+    return search(blocks, None, extent=extent, frame=frame, budget=budget)
+
+
+def search(blocks, accelerator, *, extent, frame, budget):
     require(type(budget) is int and budget >= 0, "bad search allowance")
     canonical, extent = normalized(blocks, extent, frame)
     rows = [(i, r) for i, block in enumerate(canonical, 1) for r in block]
@@ -220,7 +227,9 @@ def rebuild(blocks, *, extent=None, frame=None, budget=65536):
         orders = orderings(rows, work)
         if not orders:
             return finish("unknown", "order")
-        terms, layer = integer_terms(list(map(len, canonical)), work)
+        counts = list(map(len, canonical))
+        bounds = accelerator.bind(orders, counts) if accelerator is not None else None
+        terms, layer = integer_terms(counts, work, bounds)
         if not terms:
             return finish("unknown", "integer")
         counts = {t["answer"] for t in terms}

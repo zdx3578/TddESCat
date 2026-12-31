@@ -1,0 +1,94 @@
+module TransferAudit
+using TddESCat
+const T=TddESCat
+const D=T.FactorUses.FiniteDiscovery
+
+# Changes in cost are observations. Erase exactly those counters when
+# checking all other fields, including the full minimal solution list.
+function compare(a,b)
+    a.certificate.charged<=b.certificate.charged || error("Expanded search")
+    normalized=merge(a.certificate,(;b.certificate.charged,b.certificate.checks))
+    merge(a,(;certificate=normalized))==b || error("Changed behavior or ownership")
+end
+
+function costs(t)
+    (;wall_ns=round(Int,t.time*1e9),gc_ns=round(Int,t.gctime*1e9),allocated=t.bytes,
+      compile_ns=round(Int,t.compile_time*1e9))
+end
+
+function tick!(history,r,epoch)
+    batch=r["batch"]
+    game=r["game"]
+    parent=string(batch,"/",game,"/",r["segment"])
+    blocks=[D.Edit[Tuple(Int.(edit)) for edit in block] for block in r["blocks"]]
+    roots=r["source_origins"]
+    frame=reduce(vcat,[permutedims(Int.(row)) for row in r["frame"]])
+    extent=Tuple(Int.(r["extent"]))
+    active=D.latest(history)
+    function issue(method)
+        D.propose(blocks;parent,roots,epoch,method,frame,extent)
+    end
+    lock()=D.freeze!(history,blocks;parent,roots,epoch,frame,extent)
+    # Alternate execution order within the same publicly visible prefix.
+    first=time_ns()
+    a=isodd(epoch) ? lock() : issue(nothing)
+    middle=time_ns()
+    b=isodd(epoch) ? issue(nothing) : lock()
+    last=time_ns()
+    packet,ordinary=isodd(epoch) ? (a,b) : (b,a)
+    generated_ns,ordinary_ns=isodd(epoch) ? (middle-first,last-middle) : (last-middle,middle-first)
+    compare(packet.answer,ordinary.answer)
+    prior=nothing
+    disabled=nothing
+    if !isempty(history.methods)
+        root=history.methods[1]
+        disabled=D.propose(blocks;parent,roots,epoch,method=active,frame,extent,invalid=[root.seal])
+        disabled.answer==ordinary.answer || error("An invalid descendant survived")
+        if length(history.methods)>1
+            prior=issue(history.methods[end-1])
+            compare(prior.answer,ordinary.answer)
+        end
+    end
+    controlled=time_ns()
+    samples=NamedTuple[]
+    if !isnothing(packet.usage) && packet.usage.calls>0
+        # The reruns do not touch the training owner. Measure both pure
+        # candidate generators in both orders on this identical input.
+        for swap in (false,true,true,false)
+            timed_a=@timed issue(swap ? active : nothing)
+            timed_b=@timed issue(swap ? nothing : active)
+            baseline,derived=swap ? (timed_b,timed_a) : (timed_a,timed_b)
+            baseline.value==ordinary && derived.value==packet || error("Unstable issue")
+            push!(samples,(;baseline=costs(baseline),derived=costs(derived)))
+        end
+    end
+    sampled=time_ns()
+    # The next receipt enters only after every counterfactual is sealed.
+    actual=D.Edit[Tuple(Int.(edit)) for edit in r["actual"]]
+    result=D.receive!(history,packet,actual,r["origin"];independent=r["first"] && r["unseen"])
+    closed=time_ns()
+    elapsed=(;generated_ns,ordinary_ns,controls_ns=controlled-last,settle_ns=closed-sampled,
+        samples_ns=sampled-controlled,samples)
+    (;id=(batch,game,r["tick"]),packet,ordinary=ordinary.seal,
+        previous=isnothing(prior) ? nothing : prior.seal,
+        retired=isnothing(disabled) ? nothing : disabled.seal,result,elapsed)
+end
+
+function run(source,out)
+    history=D.MethodHistory()
+    seen=Set{Tuple{Int,String,Int}}()
+    open(out,"w") do stream
+        for (epoch,line) in enumerate(eachline(source))
+            row=tick!(history,T.parse_json(line),epoch)
+            row.id in seen && error("Repeated source")
+            push!(seen,row.id)
+            println(stream,T.JSON.json(row))
+            if !isnothing(row.result.learned)
+                println((;row.id,epoch,passes=row.result.learned.program.passes))
+            end
+        end
+    end
+    println((;rows=length(seen),lessons=length(history.lessons),methods=length(history.methods)))
+end
+run(ARGS...)
+end

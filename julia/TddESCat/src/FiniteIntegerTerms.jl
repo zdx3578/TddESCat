@@ -44,7 +44,7 @@ function assignments!(emit,work,word,lo,hi,source,target)
     lo[i]=a
 end
 
-function parameters!(emit,work,word,radius,source,target)
+function parameters!(emit,work,word,radius,source,target,bounds=nothing)
     if isempty(word)
         charge!(work)
         all(i->fit!(work,source[i],target[i]),eachindex(target)) && emit(Int[])
@@ -54,14 +54,18 @@ function parameters!(emit,work,word,radius,source,target)
         lo=Int[i==pivot ? radius : word[i]==1 ? 1 : 2 for i in eachindex(word)]
         hi=Int[radius-Int(i<pivot) for i in eachindex(word)]
         all(i->lo[i]<=hi[i] && (word[i]==1 || lo[i]>1),eachindex(word)) || continue
-        assignments!(emit,work,word,lo,hi,source,target)
+        if isnothing(bounds)
+            assignments!(emit,work,word,lo,hi,source,target)
+        else
+            contract!(emit,bounds,work,word,lo,hi,source,target)
+        end
     end
 end
 
 # Work in finite layers ordered by parameter bound then syntax depth.
 # The identity and prefix sum are the two admissible observation maps.
 # A fold can publish only its next increment after undoing the old sum.
-function integer_terms(values,work)
+function integer_terms(values,work,bounds=nothing)
     cumulative=[0;cumsum(values)]
     if allequal(values)
         charge!(work)
@@ -77,7 +81,9 @@ function integer_terms(values,work)
             words=Iterators.product(ntuple(_->eachindex(OPERATORS),depth)...)
             for goal in eligible, (port,source) in pairs(inputs), token in words
                 code=reverse(token)
-                parameters!(work,code,radius,source,targets[goal]) do args
+                active=!isnothing(bounds) && bounds.goal==goal && bounds.port==port &&
+                    length(bounds.word)==length(code) && all(i->bounds.word[i]==code[i],eachindex(code))
+                parameters!(work,code,radius,source,targets[goal],active ? bounds : nothing) do args
                     y=application(last(source),code,args)
                     answer=Int(goal==1 ? y : y-last(cumulative))
                     word=String[OPERATORS[i] for i in code]
