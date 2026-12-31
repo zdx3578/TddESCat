@@ -296,7 +296,9 @@ function measure(plan,command,before,frames)
     left=layers(before)
     right=layers(after)
     details=[assess(r,command,before,after,left,right) for r in plan.models]
-    (;details,bridges=bridges(before,frames))
+    rows=bridges(before,frames)
+    measured=(;details,bridges=rows)
+    isempty(rows) ? measured : merge(measured,(;recovery=bridge_evidence(before,frames,rows)))
 end
 
 # For restoration, compare a frozen request with a fresh expansion from

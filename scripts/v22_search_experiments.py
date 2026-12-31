@@ -413,7 +413,7 @@ def admission(arb, plan, selected, *, companions=False, predictions=None, recurs
     return dict(body, seal=digest(body))
 
 
-def measure(order, event, boundary, data, groups, *, prior=None):
+def measure(order, event, boundary, data, groups, *, prior=None, bridge_version=2):
     status = "unknown" if order["served"] else "not_issued"
     actual, errors = [], []
     reference = net = feedback = separation = withdrawn = retained = None
@@ -440,7 +440,8 @@ def measure(order, event, boundary, data, groups, *, prior=None):
                    separation=separation, actual=actual, errors=errors, reference=reference, net=net,
                    feedback=feedback, withdrawn=withdrawn, retained=retained)
     if "revision" in order:
-        payment["revision"] = revision_trials.measure(order, event, boundary, data, groups, prior)
+        payment["revision"] = revision_trials.measure(order, event, boundary, data, groups, prior,
+                                                     bridge_version=bridge_version)
     if "whole_trial" in order:
         payment["whole_trial"] = whole_trials.measure(order, event, boundary, data, groups, prior)
     if "factor_trial" in order:
@@ -487,7 +488,7 @@ class ExperimentReview:
         self.fill_effects = fill_effects
         self.factor_protocol = factor_protocol
         self.whole_protocol = whole_protocol
-        self.revision_protocol = revision_protocol
+        self.revision_protocol = 2 if revision_protocol is True else revision_protocol
         self.extensions = extensions
         self.groups = {}
         self.reset()
@@ -605,7 +606,8 @@ class ExperimentReview:
         latest = None if peer is None else [int(peer.windows[-1][i-1]) for i in choice["sites"]]
         # The response enters only after the complete contract has been reproduced.
         self.observe(event, decision, prior, data)
-        result = measure(order, received, boundary, data, self.groups, prior=frame.ravel())
+        result = measure(order, received, boundary, data, self.groups, prior=frame.ravel(),
+                         bridge_version=self.revision_protocol)
         require(digest(result) == digest(check["search_experiment"]), "incorrect experimental receipt")
         if self.whole_protocol:
             whole_trials.retain(self.wholes, order, result)

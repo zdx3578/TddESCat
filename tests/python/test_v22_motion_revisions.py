@@ -8,6 +8,10 @@ from scripts import v22_motion_revisions as m
 
 
 class MotionRevisions(unittest.TestCase):
+    def test_tiny_phase_tables(self):
+        from tests.bench.v22_bridge_evidence import exhaustive
+        self.assertEqual(exhaustive(), {"triples": 23779, "rows": 36, "incomplete": 12})
+
     def test_minimal_joint(self):
         rows = list(product(range(2), repeat=3))
         # Independent oracle, including the constant function and all
@@ -143,3 +147,49 @@ class MotionRevisions(unittest.TestCase):
         self.assertEqual(revision["split"]["solutions"], [[2, 3]])
         self.assertEqual(revision["protect"], [[1, 2]])
         self.assertIsNone(m.split_problem(dict(colors=[1, 2]), ((2, 0), None)))
+
+    def test_restoration_is_local_to_the_added_cells(self):
+        before = np.array([[2, 0, 2]], dtype=np.uint8)
+        joined = np.full_like(before, 2)
+        final = np.array([[2, 7, 2]], dtype=np.uint8)
+        exact = [b for b in m.bridges(before, [joined, before]) if b["arity"] == 4]
+        self.assertTrue(exact[0]["restored"])
+        self.assertEqual(exact[0]["unrestored"], [])
+        changed = [b for b in m.bridges(before, [joined, final]) if b["arity"] == 8]
+        self.assertFalse(changed[0]["restored"])
+        self.assertEqual(changed[0]["unrestored"], [2])
+        # An unrelated return of the same colour cannot repair the bridge.
+        left = np.array([[2, 0, 2, 0, 2]], dtype=np.uint8)
+        mid = np.array([[2, 2, 2, 0, 1]], dtype=np.uint8)
+        right = np.array([[2, 7, 2, 0, 2]], dtype=np.uint8)
+        new = m.bridges(left, [mid, right])
+        self.assertEqual([b["unrestored"] for b in new if b["color"] == 2], [[2], [2]])
+        self.assertTrue(all(b["restored"] for b in m.bridges(left, [mid, right], version=1)))
+        self.assertFalse(m.bridges(before, [joined, before], version=1)[0]["restored"])
+        with self.assertRaises(ValueError):
+            m.bridges(left, [mid, right], version=0)
+
+    def test_site_windows_and_later_nonrestoration(self):
+        before = np.array([[1, 0, 0, 1]], dtype=np.uint8)
+        middle = np.array([[1, 1, 1, 1]], dtype=np.uint8)
+        partial = np.array([[1, 0, 1, 1]], dtype=np.uint8)
+        final = np.array([[1, 5, 0, 1]], dtype=np.uint8)
+        frames = [partial, middle, before, middle, final]
+        plan = dict(version=2, control=False, models=[])
+        x = m.measure(plan, (1, -1, -1), before, frames)
+        self.assertNotIn("recovery", m.measure(plan, (1, -1, -1), before, frames, bridge_version=1))
+        self.assertEqual(len(x["bridges"]), 4)
+        self.assertTrue(all(not y["restored"] for y in x["bridges"]))
+        self.assertFalse(x["recovery"]["control"])
+        self.assertEqual(len(x["recovery"]["episodes"]), 2)
+        for e in x["recovery"]["episodes"]:
+            self.assertEqual(e["phases"], [2, 4])
+            self.assertEqual(e["common"], [2, 4])
+            self.assertEqual(e["original"], [3])
+            self.assertEqual(e["unrestored"], [2])
+            self.assertFalse(e["complete"])
+            slots = {i: item for item in e["ports"] for i in item["sites"]}
+            self.assertEqual(list(sorted(slots)), [1, 2, 3, 4])
+            self.assertEqual(slots[3]["present"], [1, 2, 4])
+            self.assertEqual(slots[2]["present"], [2, 4])
+            self.assertEqual(slots[2]["returned"], [1, 3])

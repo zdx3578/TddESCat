@@ -145,19 +145,20 @@ function bridges(before,frames)
     length(frames)>=2 || return observations
     all(f->size(before)==size(f),frames) || throw(DimensionMismatch("Changed window"))
     final=last(frames)
-    colors=BitSet()
-    restored=BitSet()
-    for i in eachindex(before)
-        before[i]==final[i] || continue
-        for phase in 1:length(frames)-1
-            c=Int(frames[phase][i])
-            before[i]==c && continue
-            push!(restored,Int(before[i]))
-            push!(colors,c)
+    # A path leaving a surviving component crosses a neighbour of a
+    # different colour at BOTH endpoints. The endpoint colours need not
+    # equal one another. Keep precisely the possible joining phases.
+    phases=Dict{Int,BitSet}()
+    for phase in 1:length(frames)-1
+        middle=frames[phase]
+        for i in eachindex(before)
+            c=Int(middle[i])
+            (before[i]==c || final[i]==c) && continue
+            push!(get!(BitSet,phases,c),phase)
         end
     end
-    union!(colors,restored)
-    isempty(colors) && return observations
+    isempty(phases) && return observations
+    colors=sort!(collect(keys(phases)))
     left=layers(before)
     right=layers(final)
     for color in colors, arity in (4,8)
@@ -174,7 +175,7 @@ function bridges(before,frames)
             unique!(Point[p.+delta for p in group for delta in steps
                 if inside(before,p.+delta) && ink(before,p.+delta)!=color])
         end
-        for phase in 1:length(frames)-1
+        for phase in phases[color]
             middle=frames[phase]
             active=findall(eachindex(surviving)) do i
                 any(p->ink(middle,p)==color,rim[i]) && all(p->ink(middle,p)==color,surviving[i])
@@ -208,9 +209,66 @@ function bridges(before,frames)
                 used=BitSet(Iterators.flatten(groups))
                 added=sort!(Int[index(before,p) for p in joined[j] if index(before,p) ∉ used])
                 fresh=filter(i->D.ink(before,i)!=color,added)
-                push!(observations,(;color,arity,phase,groups,added,fresh,restored=color in restored))
+                isempty(fresh) && error("Joined components without a new contact")
+                unrestored=filter(i->D.ink(before,i)!=D.ink(final,i),fresh)
+                push!(observations,(;color,arity,phase,groups,added,fresh,unrestored,restored=isempty(unrestored)))
             end
         end
     end
     observations
+end
+
+# The endpoint groups are unchanged by construction. Replaying the
+# middle component, recovering each new position, and recovering the
+# entire support are three independent questions. Group equal site
+# histories only after the precise set of occurrences has been found.
+const BRIDGE_VERSION=2
+function bridge_evidence(before,frames,rows)
+    episodes=NamedTuple[]
+    ids=Dict{Any,Int}()
+    for b in rows
+        key=(b.arity,b.color,b.groups,b.added)
+        slot=get(ids,key,0)
+        if slot>0
+            prior=episodes[slot]
+            b.phase>last(prior.phases) && b.phase in prior.common &&
+                b.unrestored==prior.unrestored || error("Inconsistent bridge occurrence")
+            push!(prior.phases,b.phase)
+            continue
+        end
+        members=sort!([reduce(vcat,b.groups); b.added])
+        allunique(members) && !isempty(b.fresh) || error("Overlapping bridge slots")
+        classes=Dict{Any,Int}()
+        ports=NamedTuple[]
+        common=BitSet(eachindex(frames))
+        original=copy(common)
+        for i in members
+            initial=D.ink(before,i)
+            final=D.ink(last(frames),i)
+            present=Int[]
+            returned=Int[]
+            for (t,image) in pairs(frames)
+                c=D.ink(image,i)
+                c==b.color && push!(present,t)
+                c==initial && push!(returned,t)
+            end
+            k=(initial,final,present,returned)
+            j=get(classes,k,0)
+            if j==0
+                intersect!(common,BitSet(present))
+                intersect!(original,BitSet(returned))
+                push!(ports,(;sites=[i],initial,final,present,returned))
+                classes[k]=length(ports)
+            else
+                push!(ports[j].sites,i)
+            end
+        end
+        b.phase in common && length(frames) ∉ common ||
+            error("Bridge has no joint phase or persists at the endpoint")
+        complete=length(frames) in original
+        push!(episodes,(;b.color,b.arity,b.groups,b.added,b.fresh,b.unrestored,b.restored,
+            phases=[b.phase],ports,common=collect(common),original=collect(original),complete))
+        ids[key]=length(episodes)
+    end
+    (;version=BRIDGE_VERSION,control=false,episodes)
 end

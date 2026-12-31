@@ -75,6 +75,11 @@ function observe_trial(order,event,before,frames,groups,boundary)
         comparison=compare_alternatives(trial,only(model.predictions),row)
         observation=(;seal=T.semantic_hash(observed),row.status,failed,actual,comparison,
             group=get(row,:group,nothing),bridges=length(observed.bridges))
+        if !isempty(observed.bridges)
+            observed.recovery.version==M.BRIDGE_VERSION && !observed.recovery.control ||
+                error("Unverified bridge recovery")
+            observation=merge(observation,(;observed.recovery))
+        end
         if origin.separation=="separate"
             # Disagreement is measured, never treated as a whole-frame hit.
             status=!isnothing(failed) ? "refuted" : comparison.domain!="measured" ? "unknown" :

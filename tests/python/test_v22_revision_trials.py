@@ -29,9 +29,9 @@ def frame(offset, bottom=False):
 HISTORY = [frame(8), frame(4), frame(8, True)]
 
 
-def setup():
-    samples = [original(dict(event_id=f"e{i+1}", before_ref=f"e{i}"), list(c), HISTORY[i].ravel(),
-                        [HISTORY[i+1].ravel()]) for i, c in enumerate((UP, DOWN))]
+def setup(history=HISTORY):
+    samples = [original(dict(event_id=f"e{i+1}", before_ref=f"e{i}"), list(c), history[i].ravel(),
+                        [history[i+1].ravel()]) for i, c in enumerate((UP, DOWN))]
     plan = dict(anchor="e0", before="e2", reads=["e0", "e1", "e2"], mode="full", protection=dict(remaining=8))
     return plan, samples
 
@@ -243,6 +243,22 @@ class RevisionTrials(unittest.TestCase):
         p = dict(purpose=q["kind"], guaranteed=1, nominal=(0, 1), assignment=dict(permits=["repeat", "identity"]))
         self.assertIsNone(r.compare_alternatives(q, p, dict(actual=(1, 1)))["excluded"])
 
+    def test_bridge_contract_is_read_from_the_frozen_sources(self):
+        self.assertEqual(r.supplied("8e0d423c4e86bde5e46ae173e903f7ec0d63c886"), 1)
+        root = Path(__file__).resolve().parents[2]
+        sources = {}
+
+        def read(_, names):
+            if not sources:
+                sources.update({p: (root/p).read_bytes() for p in names})
+            return sources
+
+        with patch("scripts.v22_capabilities.snapshot", side_effect=read):
+            self.assertEqual(r.supplied("with-incidence"), 2)
+            sources["julia/TddESCat/src/MotionDomains.jl"] = b""
+            with self.assertRaisesRegex(ValueError, "partial bridge"):
+                r.supplied("missing-generator")
+
     def test_previous_implementations_do_not_supply_a_trial(self):
         self.assertFalse(r.supplied("9b805f0b2aa6ed754422b77c4fdd98865dc01065"))
         self.assertFalse(r.supplied("2dd2da18b924ec7cdbf34ba41adc6f68160182ff"))
@@ -252,7 +268,31 @@ class RevisionTrials(unittest.TestCase):
 class NativeRevisions(unittest.TestCase):
     def test_receipts(self):
         records = json.loads(Path(os.environ["TDDE_REVISION_CASES"]).read_bytes())
-        self.assertEqual(len(records), 4)
+        self.assertEqual(len(records), 5)
+        transient = records.pop()
+        left, moved, prior = [x.copy() for x in HISTORY]
+        for grid in (left, moved, prior):
+            grid[0, [0, 2]] = 6
+        plan, samples = setup([left, moved, prior])
+        expected = r.propose(r.motion.MotionReview(), {}, plan, samples, prior, [UP, DOWN],
+                             dict(offer=None, rebind=None), GROUPS)
+        arb = transient["ar"]
+        arb["service_vote_version"] = int(arb["compatible_service_votes"])
+        revision = r.admission(arb, "e2", list(UP), expected)
+        self.assertEqual(digest(revision), digest(transient["order"]["revision"]))
+        mid, last = prior.copy(), moved.copy()
+        mid[0, 1], last[0, 1] = 6, 7
+        response = dict(frame=[mid, last])
+        args = (transient["order"], "e3", "continuous", response, dict(GROUPS, e3="g3"), prior)
+        actual = r.measure(*args)
+        self.assertEqual(digest(actual), digest(transient["payment"]))
+        observation = actual["trial"]["observation"]
+        self.assertEqual(observation["bridges"], 2)
+        self.assertTrue(all(e["unrestored"] == [2] for e in observation["recovery"]["episodes"]))
+        self.assertNotIn("recovery", r.measure(*args, bridge_version=1)["trial"]["observation"])
+        self.assertNotEqual(digest(r.measure(*args, bridge_version=1)), digest(actual))
+        with patch.dict(response, frame=[last, mid]):
+            self.assertNotEqual(digest(r.measure(*args)), digest(actual))
         image = records.pop()
         expected, groups, preview = composition()
         order = image["order"]

@@ -562,15 +562,22 @@ def commitment(plan, command):
                 sources=sources, proof_paths=paths, forecast=forecast, witnesses=witnesses)
 
 
-def bridges(before, frames):
+def bridges(before, frames, *, version=2):
+    require(type(version) is int and version in (1, 2) and
+            all(f.shape == before.shape for f in frames), "invalid temporary component domain")
     found = []
     if len(frames) < 2:
         return found
     final = frames[-1]
     middle = np.asarray(frames[:-1])
-    temporary = (middle != before) & (before == final)
-    restored = set(map(int, before[temporary.any(axis=0)]))
-    colors = restored | set(map(int, middle[temporary]))
+    if version == 1:
+        # Historical sealed outcomes tracked a return somewhere in the image.
+        temporary = (middle != before) & (before == final)
+        restored = set(map(int, before[temporary.any(axis=0)]))
+        colors = restored | set(map(int, middle[temporary]))
+    else:
+        contact = (middle != before) & (middle != final)
+        colors = set(map(int, middle[contact]))
     if not colors:
         return found
 
@@ -589,16 +596,62 @@ def bridges(before, frames):
         if len(stable) < 2:
             continue
         for phase, image in enumerate(middle, 1):
+            if version == 2 and not np.any((image == color) & contact[phase-1]):
+                continue
             for union in components(pixels(image, color), arity):
                 present = set(union)
                 legs = [part for part in stable if present.issuperset(part)]
                 if len(legs) < 2:
                     continue
                 extra = ordered(present.difference(*legs))
-                found.append(dict(color=color, arity=arity, phase=phase, groups=[indices(p) for p in legs],
-                                  added=indices(extra), fresh=indices(p for p in extra if before[p[::-1]] != color),
-                                  restored=color in restored))
+                item = dict(color=color, arity=arity, phase=phase, groups=[indices(p) for p in legs],
+                            added=indices(extra), fresh=indices(p for p in extra if before[p[::-1]] != color))
+                if version == 1:
+                    item["restored"] = color in restored
+                else:
+                    require(item["fresh"], "no new contact")
+                    missing = [i for i in item["fresh"] if before.flat[i-1] != final.flat[i-1]]
+                    item.update(restored=not missing, unrestored=missing)
+                found.append(item)
     return found
+
+
+def bridge_evidence(before, frames, rows):
+    """Recompute the entire incidence matrix only on the demanded sites."""
+    ends = {}
+    for b in rows:
+        k = (b["arity"], b["color"], tuple(map(tuple, b["groups"])), tuple(b["added"]))
+        ends.setdefault(k, []).append(b)
+    episodes = []
+    for batch in ends.values():
+        b = batch[0]
+        positions = sorted([i for part in b["groups"] for i in part] + b["added"])
+        require(len(set(positions)) == len(positions) and b["fresh"], "aliased support")
+        selected = np.asarray(positions)-1
+        initial = before.flat[selected]
+        values = np.stack([f.flat[selected] for f in frames])
+        matches = values == b["color"]
+        same = values == initial
+
+        def windows(mask):
+            return (np.flatnonzero(mask)+1).tolist()
+
+        phases = [item["phase"] for item in batch]
+        common = windows(matches.all(axis=1))
+        original = windows(same.all(axis=1))
+        require(phases == sorted(set(phases)) and set(phases) <= set(common)
+                and len(frames) not in common, "invalid bridge phases")
+        ports = {}
+        for j, p in enumerate(positions):
+            left, right = int(initial[j]), int(values[-1, j])
+            active, prior = windows(matches[:, j]), windows(same[:, j])
+            key = left, right, tuple(active), tuple(prior)
+            ports.setdefault(key, dict(sites=[], initial=left, final=right, present=active, returned=prior))["sites"].append(p)
+        record = {k: v for k, v in b.items() if k != "phase"}
+        require(all({k: v for k, v in t.items() if k != "phase"} == record for t in batch), "mixed bridge")
+        episodes.append(dict(record, phases=phases, ports=list(ports.values()), common=common, original=original,
+                             complete=bool(same[-1].all())))
+    return dict(version=2, control=False, episodes=episodes)
 
 
 def split_problem(seed, parts):
@@ -665,7 +718,7 @@ def assess(row, command, before, after, left, right):
     return details
 
 
-def measure(plan, command, before, frames):
+def measure(plan, command, before, frames, *, bridge_version=2):
     require(plan["version"] == 2 and plan["control"] is False and len(frames) and
             all(f.shape == before.shape for f in frames), "bad movement commitment")
     after = frames[-1]
@@ -673,4 +726,8 @@ def measure(plan, command, before, frames):
     if plan["models"]:
         left, right = sites(before), sites(after)
         details = [assess(m, command, before, after, left, right) for m in plan["models"]]
-    return dict(details=details, bridges=bridges(before, frames))
+    rows = bridges(before, frames, version=bridge_version)
+    measured = dict(details=details, bridges=rows)
+    if rows and bridge_version == 2:
+        measured["recovery"] = bridge_evidence(before, frames, rows)
+    return measured

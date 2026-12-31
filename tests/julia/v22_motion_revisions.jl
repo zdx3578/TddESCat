@@ -73,6 +73,33 @@ end
     @test isempty(M.bridges(initial,[fill(UInt8(7),3,3),initial]))
 end
 
+@testset "按同一座桥验证恢复，保留异色、断续及交窗见证" begin
+    before=UInt8[2 0 2]
+    mid=UInt8[2 2 2]
+    @test all(b->b.restored && isempty(b.unrestored),M.bridges(before,[mid,before]))
+    incomplete=M.bridges(before,[mid,UInt8[2 7 2]])
+    @test length(incomplete)==2 && all(b->!b.restored && b.unrestored==[2],incomplete)
+    others=M.bridges(UInt8[2 0 2 0 2],[UInt8[2 2 2 0 1],UInt8[2 7 2 0 2]])
+    @test count(b->b.color==2 && b.unrestored==[2],others)==2
+    source=UInt8[1 0 0 1]
+    full=UInt8[1 1 1 1]
+    frames=[UInt8[1 0 1 1],full,source,full,UInt8[1 5 0 1]]
+    measured=M.measure((;version=M.VERSION,control=false,models=NamedTuple[]),(1,-1,-1),source,frames)
+    @test length(measured.bridges)==4
+    @test !measured.recovery.control && measured.recovery.version==2
+    @test length(measured.recovery.episodes)==2
+    for e in measured.recovery.episodes
+        @test e.phases==e.common==[2,4] && e.original==[3]
+        @test !e.complete && !e.restored && e.unrestored==[2]
+        slots=Dict(i=>item for item in e.ports for i in item.sites)
+        @test sort!(collect(keys(slots)))==[1,2,3,4]
+        @test slots[2].present==[2,4] && slots[3].present==[1,2,4]
+        @test slots[2].returned==[1,3]
+    end
+    @test_throws DimensionMismatch M.bridges(before,[mid,full])
+    @test_throws ErrorException M.bridge_evidence(source,frames,reverse(measured.bridges))
+end
+
 @testset "事前同答与竞争试验只读已绑定的前缀" begin
     function imageAt(y,top)
         f=zeros(UInt8,16,16)

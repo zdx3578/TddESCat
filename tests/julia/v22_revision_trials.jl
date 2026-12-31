@@ -19,10 +19,10 @@ function scene(y,bottom=false)
     grid[y+3Int(bottom),7:10].=1
     grid
 end
-function setup()
-    d=D.begin!(D.History(),"e0",scene(9))
-    D.advance!(d,T.AdjacentEffects.action_frame_diff("e1",d.before,up,d.frame,[scene(5)]))
-    D.advance!(d,T.AdjacentEffects.action_frame_diff("e2",d.before,down,d.frame,[scene(9,true)]))
+function setup(;mark=identity)
+    d=D.begin!(D.History(),"e0",mark(scene(9)))
+    D.advance!(d,T.AdjacentEffects.action_frame_diff("e1",d.before,up,d.frame,[mark(scene(5))]))
+    D.advance!(d,T.AdjacentEffects.action_frame_diff("e2",d.before,down,d.frame,[mark(scene(9,true))]))
     book=G.Memory()
     G.align!(book,d.anchor)
     book.last=d.before
@@ -348,6 +348,31 @@ N.with_backend(N.contract()) do
     @testset "整幅合成的来源独立、异源再用与保留观察" begin
         image_loop()
     end
+end
+@testset "观察只归入已服务的同一订单，跨窗桥恢复不能从别处借用" begin
+    mark(f)=(f[1,[1,3]].=6; f)
+    x=setup(;mark)
+    d=x.d
+    preview=proposal(x)
+    trial=preview.trial
+    b=R.ballot(d.before,trial)
+    (;ar,contracts)=arbitration(d.before,(b,),up,b.revision_probe.question)
+    plan=(;before=d.before,revision_preview=preview)
+    frozen=R.freeze(plan,ar,contracts)
+    order=(;before=d.before,selected=up,reads=D.source_ids(d),authority=false,
+        protection=(;image=G.route_image(obs(d.frame,down))),revision=frozen)
+    R.authorize(plan,order,(;ar.ranking_ready,ar.served,contracts))
+    middle=copy(d.frame)
+    middle[1,2]=6
+    final=mark(scene(5))
+    final[1,2]=7
+    receipt=R.payment(order,"e3",d.frame,(;frames=[middle,final]),groups,"continuous")
+    @test receipt.trial.status=="distinguished"
+    info=receipt.trial.observation
+    @test info.bridges==2 && info.recovery.version==2 && !info.recovery.control
+    @test all(e->!e.restored && e.unrestored==[2] && e.phases==[1],info.recovery.episodes)
+    @test isnothing(R.payment(order,"e3",d.frame,(;frames=[middle,final]),groups,"boundary").trial.observation)
+    push!(records,(;order,payment=receipt,ar,contracts))
 end
 if haskey(ENV,"TDDE_REVISION_CASES")
     T.atomic_json(ENV["TDDE_REVISION_CASES"],records)

@@ -25,10 +25,19 @@ def supplied(commit):
             src+"ActionAgenda.jl": b"without_source(:revision_experiment)",
             src+"QuestionContracts.jl": b":revision_measured",
             "scripts/v22_search_experiments.py": b"revision_trials.propose("}
-    files = snapshot(commit, tags)
+    bridge = {src+"MotionDomains.jl": b"const BRIDGE_VERSION=2",
+              src+"MotionPrograms.jl": b"recovery=bridge_evidence(",
+              src+"RevisionReceipts.jl": b"observed.recovery.version==M.BRIDGE_VERSION",
+              "scripts/v22_motion_revisions.py": b"def bridge_evidence(",
+              "scripts/v22_search_experiments.py": b"bridge_version=self.revision_protocol"}
+    files = snapshot(commit, tags.keys() | bridge.keys())
     evidence = [tag in files.get(key, b"") for key, tag in tags.items()]
     require(all(evidence) or not any(evidence), "partial revision consumer")
-    return all(evidence)
+    support = [tag in files.get(key, b"") for key, tag in bridge.items()]
+    require(all(support) or not any(support), "partial bridge consumer")
+    if not all(evidence):
+        return 0
+    return 2 if all(support) else 1
 
 
 def endpoints(frame, forecast):
@@ -256,7 +265,7 @@ def compare_alternatives(trial, call, row):
     return result
 
 
-def measure(order, event, boundary, data, groups, prior):
+def measure(order, event, boundary, data, groups, prior, *, bridge_version=2):
     revision = order["revision"]
     frames = [np.asarray(f, dtype=np.uint8) for f in data["frame"]]
     if boundary == "continuous":
@@ -279,7 +288,7 @@ def measure(order, event, boundary, data, groups, prior):
         observation = None
         if served and boundary == "continuous":
             subset = dict(version=2, control=False, models=[motion_slice(revision["model"])])
-            measured = motion.measure(subset, tuple(selected), prior, frames)
+            measured = motion.measure(subset, tuple(selected), prior, frames, bridge_version=bridge_version)
             row, = measured["details"]
             require(row["id"] == use["id"], "detached revision result")
             actual, failed = row.get("actual"), row.get("failed")
@@ -287,6 +296,8 @@ def measure(order, event, boundary, data, groups, prior):
             observation = dict(seal=digest(measured), status=row["status"], failed=failed, actual=actual,
                                comparison=comparison,
                                group=row.get("group"), bridges=len(measured["bridges"]))
+            if "recovery" in measured:
+                observation["recovery"] = measured["recovery"]
             if origin["separation"] == "separate":
                 status = ("refuted" if failed is not None else "unknown" if comparison["domain"] != "measured"
                           else "distinguished" if comparison["matched"] else "refuted")
