@@ -81,6 +81,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v21_preparation_omission.", "test_v21_restart_contracts.", "test_v22_revision_input.",
           "test_v22_step_contract.", "test_v22_unified_search.", "test_v22_search_experiments.", "test_v22_effect_completion.",
           "test_v22_read_requirements.", "test_v22_factor_uses.", "test_v22_binding_semantics.",
+          "test_v22_finite_discovery.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
           "test_v22_experiment_factor.",
@@ -298,6 +299,7 @@ class Checks:
             ("v22_binding_semantics",), ("v22_binding_contracts",),
             ("v22_factor_implementations",), ("v22_factor_uses",),
             ("v22_binding_wake", out/"binding-wake.jsonl"),
+            ("v22_finite_discovery", out/"finite-discovery.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
             ("v22_phase_availability",),
@@ -405,6 +407,7 @@ class Checks:
         self.bench("v22_round_audit", out)
         self.bench("v22_generated_routes", out/"generated_routes.json")
         self.bench("v22_binding_wake", "--issued", out/"binding-wake.jsonl")
+        self.bench("v22_finite_discovery", "--issued", out/"finite-discovery.jsonl")
         self.bench("v22_phase_branches", out/"phase_branches.json")
         self.bench("test_v21_read_generation", out/"read_legacy.json", out/"read_screening.json")
         self.bench("v22_quotient_paths", "--issued", out/"quotient_paths.json")
