@@ -62,11 +62,12 @@ mutable struct History
     retired::Set{String}
     port_groups::Dict{Point,PortGroups}
     gains::Dict{Tuple{Vector{Int},Vector{Int}},NamedTuple}
+    motion::Dict{String,NamedTuple}
     latest::Dict{Command,Int}
     whole_inputs::Dict{Tuple{Command,Int},NamedTuple}
 end
 History()=History("","",zeros(UInt8,0,0),Sample[],Fiber[],Fiber[],Word[],
-    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Dict(),Dict())
+    Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 function begin!(d,anchor,frame)
     !isempty(anchor) && !isempty(frame) || error("Missing public predecessor")
@@ -75,7 +76,7 @@ function begin!(d,anchor,frame)
     initial=Fiber(collect(1:length(frame)),Int[])
     d.groups=[initial]
     d.paths=[initial]
-    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired,d.port_groups,d.gains,d.latest,d.whole_inputs)
+    for field in (d.samples,d.words,d.word_index,d.columns,d.pairs,d.cuts,d.retired,d.port_groups,d.gains,d.motion,d.latest,d.whole_inputs)
         empty!(field)
     end
     d

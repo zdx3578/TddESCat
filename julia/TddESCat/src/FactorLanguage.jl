@@ -60,6 +60,8 @@ function separating_port(d,examples,sites,core,limit)
     (;port=nothing,scanned)
 end
 
+include("FactorFibreChecks.jl")
+
 struct ObservationUse
     kind::Symbol
     origin::String
@@ -77,16 +79,10 @@ function T.search_step!(k,s,e::ObservationUse)
             first(x.roots)==s.permissions[x.at÷2+1],examples) ||
         error("An unconfirmed operation cannot teach a new reading")
     limit=isnothing(d) ? 0 : minimum(t.at÷2 for t in examples)-1
-    result=separating_port(d,examples,e.sites,obstruction,limit)
-    isnothing(result.port) && return (;result...,columns=BitVector[])
-    columns=BitVector[reading(d,e.sites,t.at÷2,t.raw,result.port) for t in examples]
-    split=Int[columns[j][i] for (j,i) in obstruction]
-    answers=Int[1+examples[j].sample.truth[i] for (j,i) in obstruction]
-    T.goal_authority_active()
-    witness=only(N.structure_factors!(N.CHANNEL[],[(;columns=[split],answers,query=[last(split)])]))
-    isnothing(witness.conflict) && witness.factor[witness.projection]==answers &&
-        witness.support==[2] && split[1]!=split[2] || error("Unverified separating read")
-    (;result...,columns)
+    check=revising_read(d,examples,e.sites,limit)
+    first(check.before.conflicts)==obstruction || error("Detached reading obligation")
+    key=observation_key(s,e.sites,examples,e.previous.ports)
+    (;check...,key)
 end
 
 function refine_view(view,extra)
@@ -104,7 +100,8 @@ function language(k,d,x,snap,prior)
     end
     isempty(ports) && isempty(prior.obstruction) && return nothing
     proof=nothing
-    if !isempty(prior.obstruction) && !prior.blocked
+    if !isempty(prior.obstruction) && (!prior.blocked || (hasproperty(prior,:blocked_on) &&
+            prior.blocked_on!=observation_key(snap,x.sites,prior.examples,ports)))
         event=ObservationUse(:before_use,snap.prefix,d,x.sites,prior)
         proof=T.advance_search!(k,snap,event)
         isnothing(proof.port) || push!(ports,proof.port)
@@ -124,8 +121,5 @@ function refined_examples(examples,extension)
     if isnothing(extension) || isnothing(extension.proof) || isnothing(extension.proof.port)
         return copy(examples)
     end
-    columns=extension.proof.columns
-    length(columns)==length(examples) || error("Partial reconstruction of paid members")
-    NamedTuple[merge(t,(;sample=T.relation_example(refine_view(t.sample.view,[c]),1,t.sample.truth)))
-        for (t,c) in zip(examples,columns)]
+    revise_columns(examples,extension.proof.columns)
 end

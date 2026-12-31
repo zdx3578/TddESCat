@@ -22,17 +22,25 @@ def supplied(commit):
     require(all(evidence) or not any(evidence), "partial factor consumer")
     if not all(evidence):
         return 0
-    binding = b"version=5,control=false" in files[src+"FactorUses.jl"]
+    exact = b"version=6,control=false" in files[src+"FactorUses.jl"]
+    binding = exact or b"version=5,control=false" in files[src+"FactorUses.jl"]
     if binding or b"version=4,control=false" in files[src+"FactorUses.jl"]:
         programs = {src+"FactorSelection.jl": b"function settle_selection!(",
                     "scripts/v22_factor_selection.py": b"incorrect paired selection comparison"}
         if binding:
             programs.update({src+"FactorBindings.jl": b"function binding_step!(",
                              "scripts/v22_factor_bindings.py": b"def verify_binding("})
+        if exact:
+            programs.update({src+"BindingSemantics.jl": b"function binding_target(",
+                             src+"FactorBindingChecks.jl": b"function binding_candidates(",
+                             src+"FactorDistinctions.jl": b"function settle_distinction!(",
+                             src+"FactorFibreChecks.jl": b"function fibre_check(",
+                             "scripts/v22_binding_frontier.py": b"class Frontier:",
+                             "scripts/v22_binding_semantics.py": b"def verify_certificate("})
         observed = snapshot(commit, programs)
         require(all(tag in observed.get(path, b"") for path, tag in programs.items()) and
                 b"selection=settle_selection!(" in files[src+"FactorUses.jl"], "missing selection consumer")
-        return 5 if binding else 4
+        return 6 if exact else 5 if binding else 4
     if b"version=3,control=false" in files[src+"FactorUses.jl"]:
         return 3
     return 2 if b"version=2,control=false" in files[src+"FactorUses.jl"] else 1
@@ -377,10 +385,10 @@ def conflict(rows):
     return []
 
 
-def extension_for(previous, rows, witness, current, prefix):
+def extension_for(previous, rows, witness, current, prefix, *, order=None, index=None):
     if previous is None:
         return None
-    ports, core, blocked = previous
+    ports, core, blocked = previous[:3]
     if not ports and not core:
         return None
     ports = ports.copy()
@@ -398,7 +406,26 @@ def extension_for(previous, rows, witness, current, prefix):
         return [a == b for a, b in zip(*(values(x, at, p) for p in port), strict=True)]
 
     proof = None
-    if core and not blocked:
+    if core and order:
+        from scripts.v22_binding_semantics import fibre_check
+        teaching = [(mask_inputs(x, index), t) for x, t in rows]
+        source = [(at, sorted(w["roots"]), x["images"], inputs, target)
+                  for (at, w), (x, _), (inputs, target) in zip(witness.items(), rows, teaching, strict=True)]
+        key = digest([order["anchor"], order["build"], order["catalog"], current["sites"], source, ports])
+        if not blocked or previous[3] != key:
+            before = after = fibre_check(teaching)
+            scanned = 0
+            for pending in before["conflicts"]:
+                trial = extension_for((ports, pending, False), rows, witness, current, prefix)
+                probe = trial["proof"]
+                scanned += probe["scanned"]
+                if probe["port"]:
+                    after = fibre_check([(inputs+[v], t) for (inputs, t), v in zip(
+                        teaching, probe["columns"], strict=True)])
+                    ports = trial["ports"]
+                    break
+            proof = dict(probe, scanned=scanned, before=before, after=after, key=key)
+    elif core and not blocked:
         limit = min(stamps)-1 if prefix else 0
         first, second = {}, {}
         pair = None
@@ -418,12 +445,13 @@ def extension_for(previous, rows, witness, current, prefix):
             ports.append(pair)
             columns = [column(x, t, pair) for (x, _), t in zip(rows, stamps, strict=True)]
         proof = dict(port=pair, scanned=scanned, columns=columns)
-    return dict(ports=ports, proof=proof, columns=[column(current, len(prefix)+1, port) for port in ports])
+    return dict(ports=ports, proof=proof, columns=[column(current, (len(prefix) if prefix is not None else 0)+1, port) for port in ports])
 
 
 class Review:
-    def __init__(self, version=5):
+    def __init__(self, version=6, *, observe_binding=None):
         self.version = version
+        self.observe_binding = observe_binding
         self.language = {}
         self.rows = defaultdict(list)
         self.missing = {}
@@ -440,6 +468,9 @@ class Review:
         self.comparisons = []
         self.parents = {}
         self.bindings = []
+        self.binding_ports = {}
+        self.binding_frontiers = {}
+        self.disputes = {}
         self.latest = {}
         self.retired = set()
 
@@ -486,7 +517,8 @@ class Review:
                 extra, ports = [], []
                 if self.version >= 2:
                     ext = extension_for(self.language.get(identity), self.training[identity],
-                                        self.witnesses[identity], x, prefix)
+                                        self.witnesses[identity], x, prefix,
+                                        order=order if self.version >= 6 else None, index=index)
                     require(digest(p["extension"]) == digest(ext), "unproved expression extension")
                     if ext:
                         extra, ports = ext["columns"], ext["ports"]
@@ -510,6 +542,11 @@ class Review:
                     expected = rebind([self.rules[h] for h in rule["lineage"]]+[rule],
                                       surface, index, old, self.tested.get(identity), evaluate)
                 require(digest(expected) == digest(p["generated"]), "unbound transferred editor")
+                if self.version >= 6:
+                    from scripts.v22_binding_semantics import questions
+                    trials = questions(self, p, surface, roots | set(origins) | {stamp["binding"]},
+                                       order["before"], plan["at"])
+                    require(digest(trials) == digest(p["distinctions"]), "unreachable binding question")
             pairs.append((x, use))
         if self.version >= 4 and state == "signed":
             from scripts.v22_factor_selection import audit
@@ -593,7 +630,13 @@ class Review:
         if self.version >= 5:
             from scripts.v22_factor_bindings import verify_binding
             require(out["factor_verify_calls"] or not any(timings.values()), "charged absent verification")
-            verify_binding(self, paid["binding"], plan["at"]+1, retain and order["mode"] != "no_failure", out)
+            if self.version >= 6:
+                from scripts.v22_binding_semantics import resolve
+                if retain and separate == "separate" and order["mode"] != "no_failure":
+                    resolve(self, pairs, paid["distinctions"], actual, event, group, plan["at"]+1, out)
+                else:
+                    require(not paid["distinctions"], "unconfirmed discrimination")
+            verify_binding(self, paid["binding"], plan["at"]+1, retain and order["mode"] != "no_failure", out, order)
         if separate == "separate" and any(p["generated"] for _, u in pairs for p in u["edits"]):
             a, b = surface["proposed"], surface["removed"]
             if a is not None and b is not None:
@@ -623,7 +666,14 @@ class Review:
             core = obstruction(self.training[key], index)
             blocked = bool(core and (self.language.get(key, (None, None, False))[2] or
                                      proof and proof["port"] is None))
-            self.language[key] = (ext or {}).get("ports", []), core, blocked
+            if self.version >= 6:
+                old = self.language.get(key)
+                blocked_on = ((old[3] if old else None) if proof is None else
+                              proof["key"] if proof["port"] is None else None) if core else None
+                blocked = blocked_on is not None
+                self.language[key] = (ext or {}).get("ports", []), core, blocked, blocked_on
+            else:
+                self.language[key] = (ext or {}).get("ports", []), core, blocked
             require(check["obstruction"] == core and check["blocked"] is blocked
                     and bool(core) == (check["state"] == "reading"), "changed expression obstruction")
         else:

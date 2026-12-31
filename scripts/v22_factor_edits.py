@@ -72,7 +72,7 @@ def bind(body, graph):
     return result
 
 
-def induction(a, b, n, ancestors, *, composition=None, published=None):
+def induction(a, b, n, ancestors, *, composition=None, published=None, decisions=()):
     # Use the published wire encoder only for the outer digest.
     from python.compute.src.tddesc_compute.worker import digest as wire_digest
     require(a["parent"] != b["parent"] and set(a["roots"]).isdisjoint(b["roots"])
@@ -96,6 +96,11 @@ def induction(a, b, n, ancestors, *, composition=None, published=None):
                  through=published or through, depth=len(ancestors)+1, prior=b["ancestor"],
                  lineage=[q["id"] for q in ancestors], definitions=keys,
                  roots=sorted(set(a["roots"]+b["roots"]+(ancestors[-1]["roots"] if ancestors else []))))
+    for d in decisions:
+        require(d["parent"] not in claim["parents"] and set(claim["roots"]).isdisjoint(d["roots"]),
+                "dependent binding witness")
+        claim["roots"] = sorted(set(claim["roots"]+d["roots"]))
+        claim["parents"] = sorted(claim["parents"]+[d["parent"]])
     return dict(**claim, id="relation-editor/"+digest(claim), body=body)
 
 

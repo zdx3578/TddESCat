@@ -1,6 +1,7 @@
 """Check the construction of a binding against the two original programs."""
 from scripts.v22_factor_edits import abstract, bind, induction, term
-from scripts.v22_factor_uses import conflict, evaluate, evaluate_mask
+from scripts.v22_factor_uses import conflict, evaluate, evaluate_mask, mask_inputs
+from scripts import v22_binding_semantics as semantics
 from scripts.v22_operational import digest, require
 
 
@@ -83,7 +84,7 @@ def substitute(program, operands):
     return nodes
 
 
-def verify_binding(review, paid, at, enabled, out):
+def verify_binding(review, paid, at, enabled, out, order=None):
     if not enabled or not review.bindings:
         require(paid is None, "unsolicited binding")
         return
@@ -98,23 +99,65 @@ def verify_binding(review, paid, at, enabled, out):
 
     if schema in review.live and review.live[schema]["id"] != b["ancestor"]:
         return check("superseded")
+    current = review.version >= 6
+    ports = list(review.binding_ports.get(job, ())) if current else []
     samples = [(w, t) for w in (a, b) for t in w["training"]]
     operands = [w["replacement"] for w in (a, b)]
-    tables, raw = [], []
+    operands.extend([[dict(symbol="input//1/0", port=i, args=[])] for i in ports])
+    def observation(w, t):
+        # Later refinements append columns on the teacher. Restore exactly
+        # the prefix of columns on which this application was taught.
+        original = review.witnesses[w["parent"]][t]
+        x = original["x"]
+        count = width-(2*len(x["images"])-3)
+        extra = x.get("extra", [])
+        require(0 <= count <= len(extra), "missing historical binding ports")
+        return dict(original, x=dict(x, extra=extra[:count]))
+
+    tables, raw, observed = [], [], []
     for w, t in samples:
-        obs = review.witnesses[w["parent"]][t]
+        obs = observation(w, t)
         inputs = [evaluate(obs["x"], index, g)[0] for g in operands]
         tables.append((inputs, obs["truth"]))
-        view = dict(phase="before", domain=[len(obs["truth"]), 1], headers=[1, 1],
-                    roles=[1, 2], inputs=inputs, complete=True)
+        observed.append(mask_inputs(obs["x"], index))
+        view = dict(phase="before", domain=[len(obs["truth"]), 1], headers=[1]*len(inputs),
+                    roles=list(range(1, len(inputs)+1)), inputs=inputs, complete=True)
         raw.append(dict(view=view, output=1, truth=obs["truth"]))
     core = conflict(tables)
     if core:
-        return check("reading", core=core)
+        if not current:
+            return check("reading", core=core)
+        before = after = semantics.fibre_check(tables)
+        key = digest([job, order["build"], order["catalog"], ports, before["conflicts"]])
+        checked = 0
+        role = None
+        for i in range(1, width+1):
+            if i in ports:
+                continue
+            checked += 1
+            extension = semantics.fibre_check([(columns+[v[i-1]], target)
+                                               for (columns, target), v in zip(tables, observed, strict=True)])
+            if extension["checked"] > before["checked"]:
+                after, role = extension, i
+                review.binding_ports[job] = ports+[i]
+                review.bindings.append(entry)
+                break
+        return check("reading", core=core, proof=dict(key=key, ports=ports, before=before,
+                                                      after=after, checked=checked, role=role))
     proof = paid["proof"]
-    require(proof and proof["signature"] == digest([raw, True])
-            and proof["tested"] == proof["classes"]+proof["aliases"]-sum(
-                1 for i, _ in enumerate(proof["programs"]) if i > 0)
+    exact = current and not ports
+    signature = digest([raw, True, semantics.LANGUAGE] if exact else [raw, True])
+    if current:
+        from scripts.v22_binding_frontier import Frontier
+        if job not in review.binding_frontiers:
+            review.binding_frontiers[job] = Frontier(tables, exact)
+        review.binding_frontiers[job].verify(proof)
+        if proof["state"] != "pending":
+            del review.binding_frontiers[job]
+    programs = proof["programs"]
+    duplicates = len(programs)-(len({semantics.signature(g) for g in programs}) if exact else int(bool(programs)))
+    require(proof and proof["signature"] == signature
+            and proof["tested"] == proof["classes"]+proof["aliases"]-duplicates
             and all(all(evaluate_mask(v, graph) == truth for v, truth in tables) for graph in proof["programs"]),
             "incorrect binding evidence or invalid program")
     if proof["state"] == "pending":
@@ -123,21 +166,44 @@ def verify_binding(review, paid, at, enabled, out):
         return check("pending", proof=proof)
     require(proof["state"] == "complete" and proof["continuation"] is None and proof["programs"],
             "unproved binding failure")
-    graphs = []
+    graphs, owners = [], []
+    held = [observation(w, w["settled"]) for w in (a, b)]
     for program in proof["programs"]:
         graph = substitute(program, operands)
-        held = [review.witnesses[w["parent"]][w["settled"]] for w in (a, b)]
-        if graph not in graphs and all(evaluate(h["x"], index, graph)[0] == h["truth"] for h in held):
-            graphs.append(graph)
-    if len(graphs) != 1:
-        return check("ambiguous" if graphs else "refuted", proof=proof, graphs=graphs)
+        require(all(evaluate_mask(v, graph) == truth for v, (_, truth) in zip(observed, tables, strict=True)),
+                "changed inlined program")
+        if all(evaluate(h["x"], index, graph)[0] == h["truth"] for h in held):
+            if graph not in graphs:
+                graphs.append(graph)
+            owners.append(graphs.index(graph)+1)
+        else:
+            owners.append(0)
+    chosen = 0
+    if current:
+        classes, codes = semantics.verify_certificate(proof, tables, ports, owners, graphs)
+        if exact and review.observe_binding is not None:
+            # Export only reconstructed data from the independent replay.
+            from copy import deepcopy
+            review.observe_binding(*deepcopy((tables, proof)))
+        out["factor_binding_graphs"] += len(graphs)
+        out["factor_binding_classes"] += len(classes)
+        out["factor_binding_aliases"] += len(graphs)-len(classes)
+        if len(classes) > 1:
+            semantics.remember(review, job, schema, a, b, width, portable, graphs, classes, codes, at)
+            return check("ambiguous", proof=proof, graphs=graphs)
+        if classes:
+            chosen = semantics.representatives(graphs, classes)[0]-1
+    elif len(graphs) > 1:
+        return check("ambiguous", proof=proof, graphs=graphs)
+    if not graphs:
+        return check("refuted", proof=proof, graphs=graphs)
     chain = ancestry(review, b["ancestor"])
     if chain:
         from python.compute.src.tddesc_compute.worker import digest as wire_digest
-        body = abstract(dict(a, replacement=graphs[0]), dict(b, replacement=graphs[0]), width)
+        body = abstract(dict(a, replacement=graphs[chosen]), dict(b, replacement=graphs[chosen]), width)
         if wire_digest(body) in [q["definition"] for q in chain]:
             return check("unchanged", proof=proof, graphs=graphs)
-    rule = induction(a, b, width, chain, composition=graphs[0], published=at)
+    rule = induction(a, b, width, chain, composition=graphs[chosen], published=at)
     link = {k: v for k, v in rule.items() if k != "body"}
     check("generated", proof=proof, graphs=graphs, link=link)
     register(review, schema, portable, link, rule, out)
