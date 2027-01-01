@@ -1,0 +1,63 @@
+{
+  "contrast-binding": {
+    "directory": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/contrast-binding",
+    "files": {
+      "r11l-aa269680-15.jsonl.gz": "5c77d9b15ee0028ae9fec17b108e6a5ab4a5983d",
+      "r11l-aa269680-17.jsonl.gz": "f77949c006406b6f72c3dfa4be52113cec991955",
+      "r11l-aa269680-22.jsonl.gz": "9e2e0c3be9b74a7fcc431538ad597dd52fbf448d",
+      "r11l-aa269680-23.jsonl.gz": "7e97c3f67f13f77daf239d218fd160adde46bc60",
+      "r11l-aa269680-25.jsonl.gz": "8815cb2d6f5308dd4fc3b671a96fece843c974a5",
+      "r11l-aa269680-41.jsonl.gz": "53ea1a5f72f620666796c5b5943e390483014360",
+      "r11l-aa269680-47.jsonl.gz": "da560fc1200b715f86c615eaf527e3beb10f5152",
+      "sk48-41055498-28.jsonl.gz": "c035d5c05fc74e8c5793aaa375c090a4a2597d04",
+      "sk48-41055498-29.jsonl.gz": "ac2243af2aabcde4f8047c8c917ab656758212bb",
+      "tn36-ab4f63cc-09.jsonl.gz": "30a5c3591346e78e5d79f233dd838d3f9bb87b9b",
+      "tn36-ab4f63cc-10.jsonl.gz": "6fb108af87963f28318bdae411177684ecdc0a46",
+      "tr87-cd924810-26.jsonl.gz": "783fe034aa1dfc03bc5a798c253986cdaaa06284",
+      "tr87-cd924810-28.jsonl.gz": "fc9bb1f9529348df7c5499c8615ab57236d1aaf7",
+      "tr87-cd924810-40.jsonl.gz": "d1c32d8c7651bbac27b0f29ecf93d4269618a5cd",
+      "tr87-cd924810-41.jsonl.gz": "78d6001128be993564ac931f2577208ee8872002",
+      "tr87-cd924810-42.jsonl.gz": "a076db6b73e5f4bee85f1550e742f83066fc8867",
+      "tr87-cd924810-43.jsonl.gz": "fce2c9e8645b0c6445f541ebaa1ff428b443c3f6",
+      "tr87-cd924810-45.jsonl.gz": "a72cb770ee7139a0aafa38c6b74a1da42a1e9db2",
+      "tr87-cd924810-47.jsonl.gz": "0b195ed7cb06ed42e4babb3cec8118bf5acebe59",
+      "tr87-cd924810-49.jsonl.gz": "1e051a6a0262fe22e6a63778d6bea1d4aff81ea2"
+    }
+  },
+  "contrast-final": {
+    "directory": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/contrast-final",
+    "files": {
+      "r11l-aa269680-15.jsonl.gz": "3330ef435dc20ca9834761910af168a4ef4f05ac",
+      "r11l-aa269680-17.jsonl.gz": "448321a3084fa10440a4a74d494900b5dd409d18",
+      "sk48-41055498-28.jsonl.gz": "872457f8649c2b681337393d6f10120836ed276e",
+      "sk48-41055498-29.jsonl.gz": "0322a8b5f4c8642f66e8d06d242df2ff8264b70b",
+      "tn36-ab4f63cc-09.jsonl.gz": "1ac20631897cad35c2c100deac8547268a6f72ec",
+      "tn36-ab4f63cc-10.jsonl.gz": "fbc5bcadcf4e86b07a6f325eb71ab5ced564410b",
+      "tr87-cd924810-26.jsonl.gz": "9ccc0d72c61af9c4654ef4435bff999a0e2ea124",
+      "tr87-cd924810-28.jsonl.gz": "9ae2e21c38c8c41ee03ae0158ba99bebc7fcb76a",
+      "tr87-cd924810-40.jsonl.gz": "e5f113d696195e195970bc4261713cf2333986fb",
+      "tr87-cd924810-41.jsonl.gz": "5309df05bd91c6d57ee1889ebee141897b58c241",
+      "tr87-cd924810-42.jsonl.gz": "7238b93b7fd35fdb18cb0cfc3259c265b0880229",
+      "tr87-cd924810-43.jsonl.gz": "2f554b2fa3f7533afc10bf3a766c47520a6b3933",
+      "tr87-cd924810-45.jsonl.gz": "f74860f4f6b0141cf9a9c365129780d603f0a651",
+      "tr87-cd924810-47.jsonl.gz": "b67822045b9ada26debb79a981739846dc3d8b08",
+      "tr87-cd924810-49.jsonl.gz": "b908377d38813415b7ecae9ea7233467c6a0e614"
+    }
+  },
+  "contrast-relative": {
+    "directory": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/contrast-relative",
+    "files": {
+      "sk48-41055498-28.jsonl.gz": "ed01b3cac04830afe253bdb167b0afb3cbfa3dbb",
+      "sk48-41055498-29.jsonl.gz": "983c53978a9d63c57fd3e8f8b588ba4f5871f3b9",
+      "tr87-cd924810-26.jsonl.gz": "f5c5808933770fd623734a5b10f6cf59d98c4b1d",
+      "tr87-cd924810-28.jsonl.gz": "880bbc8a985a38eddba6073aded615529095a9ea",
+      "tr87-cd924810-40.jsonl.gz": "52661b13745085276a810bcfd96c8daf5c22691d",
+      "tr87-cd924810-41.jsonl.gz": "1e640a0779d3afecf72922b3ac9b609cb00cdc30",
+      "tr87-cd924810-42.jsonl.gz": "5a6466fe5bac42e288c1e487fcdc65aa3fa0f34e",
+      "tr87-cd924810-43.jsonl.gz": "3ba9e388281d043ab15adbcc458c9c9cbcb36001",
+      "tr87-cd924810-45.jsonl.gz": "d602eaa3f4120279efcea40a2d27e5f6aae151c1",
+      "tr87-cd924810-47.jsonl.gz": "4a52995a53febcf076fd06b65e3d0b653e056d81",
+      "tr87-cd924810-49.jsonl.gz": "1ce9ae47f3920314263030535c925727b2a9f622"
+    }
+  }
+}
