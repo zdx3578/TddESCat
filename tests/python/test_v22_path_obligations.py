@@ -48,6 +48,21 @@ def toy(shift):
 
 
 class PathTests(unittest.TestCase):
+    def test_cut_rejects_hidden_uses(self):
+        from tests.bench.v22_path_report import compare
+        s=L.Hypotheses(factor,False)
+        s.site(1)
+        law=toy(0)
+        q=dict(choices=(1,2),laws=[law])
+        plan=dict(before="b",cmd=[1],event=1,plans={0:(q,s.freeze(q))})
+        compare(plan,plan)
+        with self.assertRaises(ValueError):
+            compare(plan,dict(plan,event=2))
+        damaged=dict(plan,plans={0:(q,s.freeze(q))})
+        damaged["plans"][0][1]["ballots"][0]["votes"].append(dict(paths=["unknown"]))
+        with self.assertRaises(ValueError):
+            compare(plan,damaged)
+
     def test_process_isolation(self):
         mod=ast.parse(Path(L.__file__).read_text())
         self.assertEqual({n.module for n in ast.walk(mod) if isinstance(n,ast.ImportFrom)},
@@ -162,7 +177,22 @@ class PathTests(unittest.TestCase):
             p.close(len(tape))
             self.assertEqual({r[-1] is None for r in paid["native"]},{True,False})
 
+    def test_single_side_can_transfer(self):
+        s=L.Hypotheses(factor,True)
+        law=toy(0)
+        q=dict(choices=(1,2),laws=[law])
+        p=next(z for z in L.predicates() if L.test(z,law))
+        for j in (1,2):
+            s.site(j)
+            s.rules[p,"necessary"]={}
+            d=s.freeze(q)
+            s.settle(j,str(j),[(0,q,d,dict(status="determined",blockers=[]))])
+        s.site(3)
+        self.assertEqual(set(s.options()),{(p,"necessary")})
+        s.site(4)
+        self.assertNotIn((p,"sufficient"),s.options())
+
     def test_shared_ancestor_ineligible(self):
-        z=dict(site=1,program=0,groups=["x"],id="a")
+        z=dict(site=1,program=0,side="necessary",groups=["x"],id="a")
         with self.assertRaises(ValueError):
             L.method(z,dict(z,site=2,id="b"))

@@ -222,9 +222,9 @@ def infer(rows, verify):
 def method(a,b):
     # Erase distinct local diagram identities and preserve the complete
     # typed test. Schemes disagreeing in their bodies remain competitors.
-    check(a["site"] != b["site"] and a["program"] == b["program"] and
+    check(a["site"] != b["site"] and a["program"] == b["program"] and a["side"] == b["side"] and
           set(a["groups"]).isdisjoint(b["groups"]), "non-independent witnesses")
-    return dict(program=a["program"],parents=sorted((a["id"],b["id"])),
+    return dict(program=a["program"],side=a["side"],parents=sorted((a["id"],b["id"])),
                 sources=sorted((a["site"],b["site"])),groups=sorted(set(a["groups"])|set(b["groups"])))
 
 
@@ -251,10 +251,9 @@ class Hypotheses:
         for prog,side in self.rules:
             routes[prog,side].append("local")
         for key,m in self.methods.items():
-            if self.origin not in m["sources"]:
-                for side in ("necessary","sufficient"):
-                    if (m["program"],side) not in self.retired and (key,side) not in self.stopped:
-                        routes[m["program"],side].append(key)
+            pair = m["program"],m["side"]
+            if self.origin not in m["sources"] and pair not in self.retired and key not in self.stopped:
+                routes[pair].append(key)
         return dict(routes)
 
     def freeze(self, plan):
@@ -276,29 +275,29 @@ class Hypotheses:
 
     def revoke(self, prog, side, paths, event):
         self.retired.add((prog,side))
-        self.confirmed.discard(prog)
-        self.demonstrations[prog].pop(self.origin,None)
+        self.confirmed.discard((prog,side))
+        self.demonstrations[prog,side].pop(self.origin,None)
         self.rules.pop((prog,side),None)
         for mid,m in self.methods.items():
-            if self.origin in m["sources"] and m["program"] == prog:
-                self.stopped.add((mid,side))
-        self.stopped.update((k,side) for k in paths if k!="local")
+            if self.origin in m["sources"] and (m["program"],m["side"]) == (prog,side):
+                self.stopped.add(mid)
+        self.stopped.update(k for k in paths if k!="local")
         self.changed.append(dict(kind="deny",event=event,program=prog,side=side,paths=paths))
 
-    def teach(self, prog, event):
+    def teach(self, prog, side, event):
         groups = sorted(self.inputs)
-        proof = dict(site=self.origin,program=prog,event=event,groups=groups)
+        proof = dict(site=self.origin,program=prog,side=side,event=event,groups=groups)
         proof["id"] = ident(proof)
         self.changed.append(dict(kind="confirmed",example=proof))
-        self.confirmed.add(prog)
+        self.confirmed.add((prog,side))
         if self.transfer:
-            for other in self.demonstrations[prog].values():
+            for other in self.demonstrations[prog,side].values():
                 if set(other["groups"]).isdisjoint(groups):
                     m = method(proof,other)
                     mid = ident(m)
                     self.methods[mid] = m
                     self.changed.append(dict(kind="generated",event=event,id=mid,method=m))
-            self.demonstrations[prog][self.origin] = proof
+            self.demonstrations[prog,side][self.origin] = proof
 
 
     def settle(self, event, group, work):
@@ -322,15 +321,15 @@ class Hypotheses:
                         self.revoke(prog,side,vote["paths"],event)
                     elif (fresh and verdict=="support" and "local" in vote["paths"]
                           and len(law["feasible"]) < len(plan["choices"])):
-                        confirmations.add(prog)
+                        confirmations.add((prog,side))
         if observations:
             self.inputs.add(group)
             self.samples.extend(observations)
-            # Confirm only a previously issued complete comparison. Check
-            # all failures from this occurrence before teaching a parent.
-            for prog in sorted(confirmations-self.confirmed,key=ident):
-                if all((prog,side) in self.rules for side in ("necessary","sufficient")):
-                    self.teach(prog,event)
+            # Confirmation is directional. All denials from this occurrence
+            # must have been applied before teaching a parent.
+            for prog,side in sorted(confirmations-self.confirmed,key=ident):
+                if (prog,side) in self.rules:
+                    self.teach(prog,side,event)
             # A newly inhabited test may appear after the first failure.
             found = infer(self.samples, self.verify)
             available = {k:v for k,v in found.items() if k not in self.retired}
@@ -433,6 +432,11 @@ if __name__ == "__main__":
     for line in sys.stdin:
         row = json.loads(line)
         op = row.pop("op")
+        if op == "finish":
+            check(not row and actor.pending is None and actor.active is not None, "open or missing episode")
+            actor.active = None
+            send(dict(closed=actor.event))
+            continue
         if op == "end":
             check(not row and actor.pending is None,"open issue")
             send(dict(closed=actor.event))
