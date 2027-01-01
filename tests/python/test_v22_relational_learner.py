@@ -108,6 +108,22 @@ class RelationalTests(unittest.TestCase):
         play(t, fibre(5), False)
         self.assertFalse(t.ports)
 
+    def test_stationary_input_can_generate_and_teach(self):
+        t = L.Trial(oracle, True)
+        t.start((20,), fibre(3), True)
+        _, _, paid = play(t, fibre(3))
+        self.assertEqual(paid["settlements"]["1"]["opportunity"], "observed_output")
+        self.assertNotIn("demand",paid["settlements"]["1"])
+        other = (2,-1,-1)
+        m = t.ask([other])
+        t.select(other)
+        t.pay(m["event"], [fibre(7)], True)
+        issue, ticket, paid = play(t, fibre(7))
+        self.assertEqual(ticket["answers"]["1"], ((7,),(8,)))
+        self.assertTrue(issue["plans"])
+        self.assertEqual(paid["settlements"]["1"]["state"],"synthesized")
+        self.assertIn(paid["settlements"]["1"]["plan"], t.library.roots)
+
     def test_real_failure_and_rejected_claims(self):
         t = L.Trial(oracle, True)
         t.start((20,), fibre(1), True)

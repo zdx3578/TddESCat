@@ -592,8 +592,10 @@ class Port:
         novel = all(x != a for x, _ in self.pairs)
         result = dict(verdict=verdict, new_input=novel, first=self.first,
                       actual=key(b), state=frozen["state"], plan=frozen.get("plan"))
-        if self.first is None and a != b:
+        if self.first is None:
             self.first = run.event
+            result["opportunity"] = "observed_output"
+        if frozen["state"] == "prior" and verdict == "wrong":
             result["demand"] = dict(failed="identity", actual=key(b), predicted=key(a))
         for pid, (term, detail) in list(self.teachers.items()):
             rows = attributes(a, detail)
@@ -606,7 +608,7 @@ class Port:
                 rejected = sorted({m for path in previous["paths"] for m in path})
                 self.rejected.update(rejected)
                 result["rejected"] = rejected
-            if verdict == "right" and fresh and novel and a != b:
+            if verdict == "right" and fresh and novel:
                 example = tuple(terms[0] for terms in previous["programs"])
                 if run.library.enabled:
                     run.library.teach(run.site, run.event, self.identity, previous, example)
@@ -701,7 +703,7 @@ class Trial:
             decisions = {}
             for k, a in self.groups.items():
                 port = self.ports.get((cmd, k))
-                decisions[k] = prior[k] if port is None or port.first is None else port.forecast(self, a)
+                decisions[k] = prior[k] if port is None else port.forecast(self, a)
             self.pending[cmd] = decisions
             summary = decision(decisions.values())
             frozen = {str(k): {j: v for j, v in r.items() if j != "answer"} for k, r in decisions.items()}

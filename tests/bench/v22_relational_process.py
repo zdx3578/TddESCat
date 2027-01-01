@@ -106,8 +106,14 @@ def controls(stack, julia, source, folder):
 def smoke(gap, folder):
     """Exercise actual protocol including a non-functional sample and reversal."""
     folder.mkdir()
+    for name in ("learn","cut"):
+        smoke_one(gap, folder/name, name)
+
+
+def smoke_one(gap, folder, arm):
+    folder.mkdir()
     with ExitStack() as stack:
-        panel = Panel(stack, gap, folder)
+        panel = Panel(stack, gap, folder, (arm,))
         require(panel.factor([1, 1], [1, 2]) is None, "negative certificate accepted")
         cmd = (5, -1, -1)
         events = 0
@@ -128,7 +134,7 @@ def smoke(gap, folder):
                     frame = [int(loc <= x < loc+2) for x in range(16)]
                     panel.ask(name, op="pay", event=events, frames=[frame], continuous=i < 3)
         panel.close(events)
-        print(panel.versions, "paired", events)
+        print(panel.versions, arm, events)
 
 
 if __name__ == "__main__":
