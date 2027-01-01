@@ -37,6 +37,46 @@ class Registration(TestCase):
         self.assertEqual([review[i+1] for i,v in enumerate(review) if v=="--stage"],
                          [str(self.root/stage) for stage in chain.ORDER])
 
+    def test_launch_timings_are_pinned_only_for_public_queues(self):
+        games = ["one", "two", "three"]
+        source = self.root/"history"
+        for g, elapsed in zip(games, (3, 5, 5)):
+            f = source/g/"diagnostic.command.json"
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps(dict(start_ns=10, end_ns=10+elapsed, verdict="unrelated")))
+        queue = growth.queue_for(games, source)
+        self.assertEqual(queue["order"], ["two", "three", "one"])
+        self.assertNotIn("unrelated", json.dumps(queue))
+        self.assertIsNone(growth.queue_for(games, None))
+        calls = growth.commands(self.root, self.root/"bundle", self.root/"papers", "a"*40, 3, queue)
+        for name, argv in calls.items():
+            if name in main.PUBLIC:
+                self.assertEqual(argv[-2:], ["--dispatch-history", str(source)])
+            else:
+                self.assertNotIn(str(source), argv)
+        f.write_text(json.dumps(dict(start_ns=10, end_ns=21)))
+        self.assertNotEqual(growth.queue_for(games, source), queue)
+
+    def test_recheck_observed_starts_and_sealed_order_without_old_captures(self):
+        games = ["one", "two"]
+        stage = self.root/"public50"
+        checks = stage/"checks"
+        checks.mkdir(parents=True)
+        growth.check_queue(stage, games, None)
+        plan = dict(policy="longest_processing_time_first", source="/earlier",
+                    elapsed_ns={"one": 1, "two": 2}, order=games[::-1])
+        stamp = chain.write(checks, "schedule.json", plan)
+        chain.write(stage, "status.json", dict(summary=dict(schedule=stamp)))
+        journal = dict(decisions=[dict(start=games[::-1])], completed=games)
+        chain.write(checks, "dispatch.json", journal)
+        growth.check_queue(stage, games, plan)
+        for wrong in (None, dict(plan, order=games), dict(plan, elapsed_ns={"one": True, "two": 2})):
+            with self.assertRaises(ValueError):
+                growth.check_queue(stage, games, wrong)
+        (checks/"dispatch.json").write_text(json.dumps(dict(journal, decisions=[dict(start=games)])))
+        with self.assertRaises(ValueError):
+            growth.check_queue(stage, games, plan)
+
     def test_randomization_every_game_every_mode_once(self):
         table = controls.waves(self.games, self.profile)
         self.assertEqual(table, controls.waves(self.games, self.profile))

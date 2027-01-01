@@ -618,7 +618,7 @@ def registration(root, stage, compare_controls):
         str(n):file_digest(schedule.reference(papers,n)) for n in schedule.REFERENCES}
         == {str(k):v for k,v in schedule.REFERENCES.items()} and
         reg["public_files"] == file_digest(bundle/"offline_public_games_manifest.json"), "changed public inputs")
-    planned = schedule.commands(root, bundle, papers, build, reg["jobs"])
+    planned = schedule.commands(root, bundle, papers, build, reg["jobs"], reg.get("dispatch_plan"))
     # Resolve a symlinked Python executable but keep every argv field in its original spelling.
     require(Path(reg["native"]).samefile(sys.executable), "different runtime")
     for key in planned:
@@ -639,6 +639,8 @@ def registration(root, stage, compare_controls):
         _, cmd = chain.read(root,name+".command.json",status["commands"][name])
         require(cmd["returncode"] == 0 and cmd["argv"] == planned[name] and last < cmd["start_ns"] < cmd["end_ns"]
                 and file_digest(root/(name+".log")) == cmd["log"], "failed, overlapping or altered stage")
+        if name in schedule.main.PUBLIC:
+            schedule.check_queue(root/name, reg["games"], reg.get("dispatch_plan"))
         if name in spans:
             begin,end = spans[name]
             require(cmd["start_ns"] <= begin < end <= cmd["end_ns"], "outside registered command time")

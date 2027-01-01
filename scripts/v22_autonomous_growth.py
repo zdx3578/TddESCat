@@ -45,7 +45,27 @@ def guard():
     return verifier
 
 
-def commands(output, bundle, papers, build, jobs):
+def queue_for(games, history):
+    if history is None:
+        return None
+    return main.launch_schedule([(g,) for g in games], history.resolve())[1]
+
+
+def check_queue(root, games, expected):
+    """Reopen the stage's own schedule and the actual launch journal."""
+    if expected is None:
+        require(not (root/"checks"/"schedule.json").exists(), "unregistered public queue")
+        return
+    _, status = chain.read(root, "status.json")
+    stamp = status["summary"].get("schedule")
+    require(stamp is not None, "missing schedule receipt")
+    _, actual = chain.read(root, "checks/schedule.json", stamp)
+    require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True),
+            "changed registered launch schedule")
+    chain.capabilities.verify_launch_schedule(root, games, stamp)
+
+
+def commands(output, bundle, papers, build, jobs, dispatch_plan=None):
     prefix = [sys.executable, "-B", "-u", "-m"]
     calls = dict(protocol=[*prefix, "scripts.v22_protocol", "--check"])
     review = [*prefix, "scripts.v22_chain_review", "--build", build, "--papers", str(papers),
@@ -57,6 +77,8 @@ def commands(output, bundle, papers, build, jobs):
             cmd.extend(["--jobs", str(jobs)])
         if stage in PARENTS:
             cmd.extend(["--source", str(output/PARENTS[stage])])
+        if stage in main.PUBLIC and dispatch_plan is not None:
+            cmd.extend(["--dispatch-history", dispatch_plan["source"]])
         calls[stage] = cmd
         review.extend(["--stage", str(output/stage)])
     return dict(calls, review=review)
@@ -88,7 +110,9 @@ def run(args):
     output = args.output.resolve()
     require(all(not output.is_relative_to(p) for p in (bundle, ROOT, papers)), "use a new external directory")
     main.capacity(main.read(main.PROFILE)["resources"], main.resources(), args.jobs, "regression")
-    calls = commands(output, bundle, papers, build, args.jobs)
+    history = getattr(args, "dispatch_history", None)
+    dispatch_plan = queue_for(games, history)
+    calls = commands(output, bundle, papers, build, args.jobs, dispatch_plan)
     schedule = controls.waves(games, config)
     identity = dict(schema=1, build=build, tree=main.git("rev-parse", "HEAD^{tree}"),
                     branch=main.git("branch", "--show-current") or None, root=str(ROOT), host=platform.node(),
@@ -98,6 +122,8 @@ def run(args):
                     games=games, bundle=str(bundle), plan=PLAN, articles=articles,
                     control_order=[list(wave) for wave in schedule],
                     order=list(calls), commands=calls, schedule=schedule, registered_ns=time_ns())
+    if dispatch_plan is not None:
+        identity["dispatch_plan"] = dispatch_plan
     output.mkdir(parents=True, exist_ok=False)
     print(output, flush=True)
     registration = chain.write(output, "registration.json", identity)
@@ -111,7 +137,11 @@ def run(args):
             status.update(current=name)
             save(output/"status.json", status)
             print(name, time_ns(), flush=True)
+            if name in main.PUBLIC:
+                require(queue_for(games, history) == dispatch_plan, "launch timings changed before stage")
             status["commands"][name] = invoke(output, name, argv)
+            if name in main.PUBLIC:
+                check_queue(output/name, games, dispatch_plan)
             if name in chain.ORDER:
                 roots.append(output/name)
                 stages = chain.sequence(build, roots)
@@ -145,4 +175,5 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--papers", required=True, type=Path)
     parser.add_argument("--jobs", type=int)
+    parser.add_argument("--dispatch-history", type=Path, help="Prior launcher timings for both public queues only")
     run(parser.parse_args())
