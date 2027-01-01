@@ -325,7 +325,8 @@ def review_dispatch(ledger, event, decision, check, prior, data):
     reader = ledger.route_review.experiments
     ledger.previous = v22_step_contract.verify(
         ledger.step_review, event, decision, check, prior, ledger.step, ledger.previous,
-        experiments=True, factors=bool(reader.factor_protocol), repairs=ledger.revision_inputs)
+        experiments=True, factors=bool(reader.factor_protocol), repairs=ledger.revision_inputs,
+        directed=getattr(ledger, "directed", None), response=data)
     boundary = classify(prior, event, data)
     if not decision.get("adjacent_effect") and boundary == "continuous":
         boundary = "isolated_probe"

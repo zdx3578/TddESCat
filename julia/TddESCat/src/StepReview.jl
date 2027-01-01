@@ -429,6 +429,8 @@ function claim(record,scope,read,route,risk)
     get(record,"search_experiment_version",0)===1 &&
         (body=merge(body,(;experiment=signature(record,"search_experiment"),
             factors=signature(record,"factor_uses"))))
+    haskey(record,"reverse_experiment") &&
+        (body=merge(body,(;directed=signature(record,"reverse_experiment"))))
     (;body...,seal=T.response_digest(body))
 end
 

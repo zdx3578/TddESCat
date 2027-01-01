@@ -477,6 +477,7 @@ def configure(ledger, commit, *, session=None, build=None):
     from scripts.v22_factor_uses import supplied as factor_supplied
     from scripts.v22_recursive_trials import supplied as whole_supplied
     from scripts.v22_revision_trials import supplied as revision_supplied
+    ledger.directed = (session or {}).get("reverse_experiment")
     ledger.revision_inputs = revision_inputs(commit)
     ledger.step_review = supplied(commit) and ledger.method_protocol != 0
     if ledger.step_review:
@@ -492,6 +493,10 @@ def configure(ledger, commit, *, session=None, build=None):
             require(isinstance(native, dict) and native.get("protocol") == protocol
                     and native.get("operations") == list(operations), "native operations changed since issue")
         mode = experiment_declaration(commit, session, session["frozen"])
+        if ledger.directed is not None:
+            from scripts.v22_directed_receipts import configuration
+            require(mode == "full" and ledger.step_review, "directed vote without full step protocol")
+            configuration(ledger.directed)
         if mode is not None:
             from scripts.v22_search_experiments import ExperimentReview
             require(ledger.step_review and build, "experiment without reviewed build")
@@ -518,7 +523,7 @@ def configure(ledger, commit, *, session=None, build=None):
 
 
 def verify(enabled, event, decision, check, prior, ordinal, previous, *, experiments=False, repairs=False,
-           factors=False):
+           factors=False, directed=None, response=None):
     if enabled is None:
         return None
     from scripts.v22_authority import revision_sources
@@ -532,6 +537,7 @@ def verify(enabled, event, decision, check, prior, ordinal, previous, *, experim
                  section["search_experiment_version"] == 1), "missing or unsolicited experimental protocol")
         require(experiments or "search_experiment" not in section, "unauthorized experiment")
         require(factors or "factor_uses" not in section, "unauthorized factor use")
+        require(directed is not None or "reverse_experiment" not in section, "undeclared directed experiment")
         require(("step_review" in section) == enabled and ("step_review_version" in section) == enabled,
                 "missing or unsolicited step review")
         if enabled:
@@ -547,6 +553,8 @@ def verify(enabled, event, decision, check, prior, ordinal, previous, *, experim
     command = list(action(event["action"]))
     isolated = "isolated_probe" in decision
     read = not isolated and 1 <= command[0] <= 6
+    from scripts.v22_directed_receipts import verify as verify_directed
+    verify_directed(directed, event, decision, check, prior, response, read=read)
     require(("factors" in order) == factors and
             ("factor_uses" in decision) == ("factor_uses" in check) == (factors and read) and
             (not factors or order["factors"] == (decision["factor_uses"]["seal"] if read else None)),

@@ -217,6 +217,8 @@ class Checks:
             env["TDDE_OBSERVATION_CASE"] = str(self.root/"observation-service.json")
         elif name == "v22_search_experiments":
             env["TDDE_PLACEMENT_CASES"] = str(self.root/"placement-orders.json")
+        elif name == "v22_reverse_journal":
+            env["TDDE_DIRECTED_CASES"] = str(self.root/"directed-orders.json")
         elif name == "v22_revision_trials":
             env["TDDE_REVISION_CASES"] = str(self.root/"revision-orders.json")
         elif name == "v22_whole_trials":
@@ -335,7 +337,7 @@ class Checks:
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_operation_domains",), ("v22_experiment_definitions",),
             ("v22_directional_conditions",), ("v22_directional_prefixes",), ("v22_score_calibration",),
-            ("v22_structural_obligations",), ("v22_reverse_experiments",),
+            ("v22_structural_obligations",), ("v22_reverse_experiments",), ("v22_reverse_journal",),
             ("v22_recursive_wholes",), ("v22_whole_trials",), ("v22_residual_processes",),
             ("v22_phase_availability",),
             ("v22_phase_regions",), ("v22_phase_stream",), ("v22_projection_receipts",),
@@ -416,6 +418,9 @@ class Checks:
         self.run("placement-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_native_placements.NativePlacements"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_PLACEMENT_CASES=str(out/"placement-orders.json")))
         paired_receipts(out, "placement-receipts", self.results["placement-receipts"], (out/"placement-receipts.log").read_bytes())
+        self.run("directed-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_directed_receipts.Directed"],
+                 env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_DIRECTED_CASES=str(out/"directed-orders.json")))
+        paired_receipts(out, "directed-receipts", self.results["directed-receipts"], (out/"directed-receipts.log").read_bytes())
         self.run("revision-receipts", [*PY, "-m", "unittest", "-v", "tests.python.test_v22_revision_trials.NativeRevisions"],
                  env=dict(os.environ, PYTHONPATH="python/src:scripts:.", TDDE_REVISION_CASES=str(out/"revision-orders.json")))
         paired_receipts(out, "revision-receipts", self.results["revision-receipts"], (out/"revision-receipts.log").read_bytes())

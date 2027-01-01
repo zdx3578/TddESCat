@@ -32,6 +32,17 @@ const COGNITIVE_TYPES = let
     """)
         table[name] = getfield(@__MODULE__,Symbol(name))
     end
+    # The opt-in experiment checkpoint contains data only. Use the same
+    # closed, identity-checked constructor table for its typed ledgers.
+    for t in (ReverseExperiments.ReverseJournal, ReverseExperiments.Session,
+            ReverseExperiments.Switches, ReverseExperiments.Problem,
+            DirectionalConditions.Ledger, DirectionalConditions.Statement,
+            StructuralObligations.Book, StructuralObligations.Node,
+            ScoreCalibration.Input, ScoreCalibration.Model, ScoreCalibration.Update)
+        name=string(nameof(t))
+        haskey(table,name) && error("Ambiguous experimental constructor")
+        table[name]=t
+    end
     table
 end
 
@@ -2165,7 +2176,7 @@ function verify_cognitive_decision(store,ticket;verify_storage=false)
             record=read_json(path)
             check_scoped_dispatch(record,ticket.decision_record)
             for key in ("step_review_version","step_review","generated_objects","unified_search",
-                        "search_experiment_version","search_experiment","factor_uses")
+                        "search_experiment_version","search_experiment","factor_uses","reverse_experiment")
                 haskey(record,key)==haskey(ticket.decision_record,key) &&
                     (!haskey(record,key) || compute_digest(record[key])==
                         response_digest(ticket.decision_record[key])) ||
@@ -2427,6 +2438,9 @@ function cognitive_run_protocol(session,frozen)
             get(session,"scoped_use_version",0)===6) || error("Incomplete step protocol")
         fields=merge(fields,(step_review_version=step,))
     end
+    if haskey(session,"reverse_experiment")
+        fields=merge(fields,(;directed=ReverseExperiments.protocol(session)))
+    end
     if haskey(session,"search_experiment_version")
         ExperimentSearch.session(session,frozen;expected=get(session,"unified_search_mode",nothing))
         fields=merge(fields,(;search_experiment_version=session["search_experiment_version"],
@@ -2549,6 +2563,10 @@ function checked_recovery_protocol(session,run,frozen)
     get(run,:search_experiment_version,nothing)===get(expected,:search_experiment_version,nothing) &&
         get(run,:search_experiment_mode,nothing)==get(expected,:search_experiment_mode,nothing) ||
         error("Changed search experiment protocol")
+    directed=get(expected,:directed,nothing)
+    get(run,:directed,nothing)==directed && hasproperty(run.state,:reverse_journal)==!isnothing(directed) &&
+        (isnothing(directed) || ReverseExperiments.flags(run.state.reverse_journal.current.options)==directed) ||
+        error("Changed directed experiment protocol")
     probing=get(expected,:search_experiment_version,0)===1
     hasproperty(run.state,:step_followup)==reviewing || error("Missing or unsolicited step history")
     reviewing && StepFollowup.verify(run.state.step_followup)
@@ -2562,6 +2580,9 @@ function checked_recovery_protocol(session,run,frozen)
             haskey(order,"search_experiment")==(probing && order["step_review"].scope.route) ||
             error("Wrong restored search experiment")
         haskey(order,"search_experiment") && ExperimentSearch.checked(order["search_experiment"])
+        if !isnothing(directed) || haskey(order,"reverse_experiment")
+            ReverseExperiments.check_owner(run.state,order,ticket.before,action_key(order["action"]),ticket.arbitration)
+        end
     end
     get(run,:fibre_invention_version,nothing)===get(expected,:fibre_invention_version,nothing) ||
         error("Changed method generator on recovery")

@@ -610,6 +610,8 @@ def python_probes(root, status, record):
 
 
 PAIRED_RECEIPTS = {
+    "directed-receipts": (("test_v22_directed_receipts.Directed",), {"directed-orders.json"},
+                          {"test_v22_directed_receipts.Directed.test_receipts"}),
     "placement-receipts": (("test_v22_native_placements.NativePlacements",), {"placement-orders.json"},
                            {"test_v22_native_placements.NativePlacements.test_julia_issues_rebuilt_before_reading_the_receipt"}),
     "revision-receipts": (("test_v22_revision_trials.NativeRevisions",), {"revision-orders.json"},

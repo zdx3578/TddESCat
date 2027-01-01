@@ -220,7 +220,7 @@ end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
-    keys_read = ("unified_search", "step_review", "generated_objects", "search_experiment", "factor_uses", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
+    keys_read = ("unified_search", "reverse_experiment", "step_review", "generated_objects", "search_experiment", "factor_uses", "capability", "generated_reads", "command_id", "before_ref", "action", "definition_refs", "circuit_prediction", "joint_role_method",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary", "window_preservation", "window_construction_request", "visual_preparation", "construction_use_lineage", "scoped_uses", "scoped_history", "quotient_bindings",
@@ -1449,9 +1449,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         GeneratedRoutes.settle!(state.generated_routes,decision_record["generated_route"],entry,resulting) : nothing
     search_experiment=haskey(decision_record,"search_experiment") ?
         ExperimentSearch.measure(decision_record["search_experiment"],entry,resulting,confirmations.seen) : nothing
+    reverse_experiment=if haskey(decision_record,"reverse_experiment")
+        ReverseExperiments.receipt!(state.reverse_journal,decision_record["reverse_experiment"],
+            entry,resulting,arbitration)
+    end
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;generated,search_experiment,operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
+        observations=(;generated,search_experiment,reverse_experiment,operational=isnothing(adjacent_verdict) ? () : adjacent_verdict.operational,
             observation_readings,regulation_test,invention,query_feedback,public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answers_by_question,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             role_bindings,typed_control_validations,construction_answers,click_trace,visual_continuations=visual_continuation_answers,
@@ -1711,6 +1715,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         check_record["search_experiment_version"]=decision_record["search_experiment_version"]
     end
     if !isnothing(search_experiment)
+        isnothing(reverse_experiment) || (check_record["reverse_experiment"]=reverse_experiment)
         check_record["search_experiment"]=ExperimentSearch.pay!(knowledge,state.generated_routes,
             decision_record["search_experiment"],entry,resulting,confirmations.seen,search_experiment;
             route=decision_record["generated_route"],generated)
@@ -2322,6 +2327,10 @@ function check_dispatch_permissions(index,ticket,action,before;obs=nothing,known
             StepReview.authorize(index,ticket,obs,before,action,context.sequence,supplied ? history : nothing)
             if hasproperty(context,:knowledge)
                 verify_search(context.knowledge,obs,record,context.sequence)
+            end
+            if hasproperty(context,:state)
+                ReverseExperiments.check_owner(context.state,record,before,action_key(action),ticket.arbitration;
+                    invalid=index.invalid)
             end
             if haskey(record,"search_experiment")
                 supplied || error("Experimental vote has no source history")

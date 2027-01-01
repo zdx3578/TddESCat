@@ -149,6 +149,9 @@ function resume_session(config,public_dir)
             session["step_review_version"]===(session["frozen"] ? 0 : 1) ||
             error("Changed step review protocol")
         TddESCat.ExperimentSearch.session(session,session["frozen"];expected=TddESCat.configured_search_mode(config))
+        TddESCat.ReverseExperiments.protocol(session)
+        get(session,"reverse_experiment",nothing)==get(config.execution,"reverse_experiment",nothing) ||
+            error("Changed directed search protocol")
         !haskey(session,"fibre_invention_version") ||
             session["fibre_invention_version"]===(session["frozen"] ? 0 : 1) ||
             error("Cannot resume a different method generator")
@@ -311,6 +314,8 @@ function capture_ready(config,public_dir,collect_only,native)
                 "unified_search_version"=>(frozen ? 0 : TddESCat.UNIFIED_SEARCH_VERSION),
                 "unified_search_mode"=>String(TddESCat.configured_search_mode(config)),
                 "unified_search_build"=>TddESCat.read_json(joinpath(public_dir,"supervision.json"))["learning_build"]["source_sha256"],
+                (haskey(config.execution,"reverse_experiment") ?
+                    ("reverse_experiment"=>config.execution["reverse_experiment"],) : ())...,
                 "search_experiment_version"=>(frozen ? 0 : 1),
                 "search_experiment_mode"=>(frozen ? "disabled" : string(TddESCat.configured_search_mode(config))),
                 "controller_tasks_version"=>(frozen ? 0 : 2),

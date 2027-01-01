@@ -455,6 +455,31 @@ function authorize(s,issued,before,cmd,arb;invalid=Set{String}())
         s.anchor==h.anchor && (h.status=="withdrawn" || isdisjoint(h.inputs,invalid)) &&
         a.signatures==[(k,S.signature(graphs[k].graph.identity,graphs[k].graph.nodes)) for k in sort!(collect(keys(graphs)))] ||
         throw(ArgumentError("Stale experimental order"))
+    data=plan.payload
+    isnothing(data)==!hasproperty(h,:target) || throw(ArgumentError("Missing directed program"))
+    if !isnothing(data)
+        t=data.ticket
+        problem(data.p)==h.target && data.commands==filter(G.legal,h.menu) &&
+            T.semantic_hash(t.data)==t.seal==h.directions==s.ledger.pending &&
+            t.data.before==h.before && t.data.menu==h.menu || throw(ArgumentError("Detached reader"))
+        if G.legal(cmd)
+            i=only(findall(==(cmd),data.commands))
+            score=data.ranking.tickets[cmd]
+            row=data.ranking.rows[i]
+            row.cmd==cmd && row_record(row)==h.predictions[i] &&
+                C.seal(score.data,score.inputs)==score.seal==h.scores[i] &&
+                bitstring.(score.probabilities)==score.data.forecast && score.data.command==cmd &&
+                score.data.version==s.model.version && score.data.parameters==C.identifier(s.model.parameters) ||
+                throw(ArgumentError("Stale calibration"))
+            for r in t.data.records
+                r.command==cmd || continue
+                for (scope,paths) in ((r.needs,r.paths.necessary),(r.ensures,r.paths.sufficient))
+                    D.active(s.ledger,scope)==paths && all(p->isdisjoint(p,invalid),paths) ||
+                        throw(ArgumentError("Withdrawn directed support"))
+                end
+            end
+        end
+    end
     paid=filter(c->hasproperty(c,:reverse_probe),arb.contracts)
     b=ballot(plan)
     a.question==(isnothing(b) ? nothing : b.reverse_probe.question) &&
@@ -569,4 +594,5 @@ function settle!(s,snapshot,data)
         facts=isnothing(paid) ? NamedTuple[] : paid.facts,score)
 end
 
+include("ReverseJournal.jl")
 end

@@ -154,7 +154,12 @@ function load_run_config(path::AbstractString)
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
         optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes", "julia_opt_level", "julia_trace_compile", "measure_origin_prices", "withdraw_click_sequence", "withdraw_scoped_use", "withhold_motion_grant_sequence", "withhold_regulation_sequence", "withhold_motion_priority_sequence",
-            "v22_transfer_file","v22_transfer_sha256","unified_search_mode","frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
+            "v22_transfer_file","v22_transfer_sha256","reverse_experiment","unified_search_mode","frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
+    if haskey(exec,"reverse_experiment")
+        get(exec,"unified_search_mode",nothing)=="full" ||
+            throw(ArgumentError("Directed experiments require a bounded active search"))
+        ReverseExperiments.configuration(exec["reverse_experiment"])
+    end
     if haskey(exec,"unified_search_mode")
         haskey(exec,"max_ordinary_actions") && selection=="explicit" && !env["competition_mode"] &&
             !get(exec,"frozen_evaluation",false) && haskey(data,"learning") ||

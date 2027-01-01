@@ -383,6 +383,7 @@ class Receipts:
                                                       self.step, self.followup_seal,
                                                       experiments=self.route_review.experiments is not None,
                                                       factors=bool(getattr(self.route_review.experiments, "factor_protocol", 0)),
+                                                      directed=getattr(self, "directed", None), response=data,
                                                       repairs=self.revision_inputs)
         a = cmd[0]
         ticket = decision.get("adjacent_effect")

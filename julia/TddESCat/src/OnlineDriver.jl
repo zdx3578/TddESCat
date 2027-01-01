@@ -412,12 +412,13 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     else
         (;)
     end
+    reverse_fields=TddESCat.ReverseExperiments.fields(session_contract,restored)
     generated_routes=isnothing(restored) ? GeneratedRoutes.Memory() :
         get(restored.state,:generated_routes,GeneratedRoutes.Memory())
     common_control=isnothing(restored) ? CommonControl.Memory() :
         get(restored.state,:common_control,CommonControl.Memory())
     operator_monitor=isnothing(restored) ? OperatorMonitor() : get(restored.state,:operator_monitor,OperatorMonitor())
-    current_state() = (;step_fields...,knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
+    current_state() = (;step_fields...,reverse_fields...,knowledge,relations,generator,operator_monitor,membership,read_generation,unified_cognition_version=1,prefix_history_version=PREFIX_HISTORY_VERSION,endpoint_history_version=ENDPOINT_HISTORY_VERSION,transfer_version,slot_seal,target_withdrawals,binding_methods,joint_methods,attempts,history,pairs,experiments,service,intervention_memory,
         common_control,generated_routes,numeric_history_version=NUMERIC_HISTORY_VERSION,
         meter_goal_version=METER_GOAL_VERSION,
         temporal_input_version=TEMPORAL_INPUT_VERSION,
@@ -1178,6 +1179,14 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             obs,commands,forecasts,generated,remaining,confirmations.seen,build.build;frozen=search_boundary,readers=search_readers) : nothing
         search_questions=isnothing(search_plan) || isempty(search_plan.offers) ? open_questions :
             (open_questions...,search_plan.offers...)
+        reverse_preview=if hasproperty(reverse_fields,:reverse_journal)
+            TddESCat.ReverseExperiments.preview(reverse_fields.reverse_journal,discovery,commands,
+                obs,search_boundary.build,remaining,knowledge.dependencies.invalid)
+        end
+        if !isnothing(reverse_preview)
+            question=TddESCat.ReverseExperiments.ballot(reverse_preview.plan)
+            isnothing(question) || (search_questions=(search_questions...,question))
+        end
         if hasproperty(search_plan,:whole_trial)
             question=TddESCat.RecursiveWholes.ballot(rec.before_ref,search_plan.whole_trial)
             search_questions=(search_questions...,question)
@@ -2343,6 +2352,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if search_enabled && !isnothing(generated_record)
                 decision_record["search_experiment"]=TddESCat.ExperimentSearch.freeze(search_plan,arbitration,contracts;
                     readers=search_readers[],forecast=decision_record["adjacent_effect"].forecast)
+                if !isnothing(reverse_preview)
+                    decision_record["reverse_experiment"]=TddESCat.ReverseExperiments.issue!(
+                        reverse_fields.reverse_journal,reverse_preview,discovery,arbitration,contracts)
+                end
                 bind_effect_completion!(decision_record,entry,generated_routes,knowledge.dependencies.invalid)
                 decision_record["factor_uses"]=TddESCat.FactorUses.freeze(knowledge,generated_routes,decision_record,entry;prefix=discovery)
             end

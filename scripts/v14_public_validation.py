@@ -8315,6 +8315,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 raise ValueError("Motion-role question did not read its frozen sources and original response")
         if probe is not None and not c.get("control_use"):
             expected = role_outcome(probe, answer)
+        elif c.get("reverse_probe"):
+            from scripts.v22_directed_receipts import verify_service as verify_directed
+            expected = verify_directed(decision, c, event, check)
         elif c.get("revision_probe"):
             from scripts.v22_revision_trials import verify_service as verify_revision
             expected = verify_revision(decision, c, event, check)
