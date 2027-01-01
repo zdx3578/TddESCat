@@ -48,7 +48,11 @@ function check_method_coverage(history,plan,frame,requests,profile,invalid)
     prev=history.previous
     ready=!isnothing(prev) && prev.event==plan.before && prev.size==size(frame) &&
         history.sequence+1==plan.sequence && first(plan.command) ∉ (0,7) && prev.event ∉ invalid
-    active=ready ? sort!(collect(values(history.active));by=t->t.order) : NamedTuple[]
+    # Rebuild from the entire original population, including readers the
+    # issuer screened out. Extract each chronological key just once.
+    active=ready ? collect(values(history.active)) : NamedTuple[]
+    chronology=NTuple{2,Int}[t.order for t in active]
+    issorted(chronology) || (active=active[sortperm(chronology)])
     unknown=skipped=eligible=unserved=ignored=0
     primary=Set{Tuple{Symbol,Int,Int}}()
     programs=repair_programs()

@@ -42,3 +42,24 @@ end
     @test unguarded.unknown==0 && only(unique([x.expected for x in unguarded.calls]))==3
     @test sum(length(x.members) for x in unguarded.calls)==2
 end
+
+@testset "从本次真实请求筛选成员，再按旧顺序签发" begin
+    function population_scan(i)
+        purpose=(:terminal,:reuse,:protection,:aggregate)[1+mod(i,4)]
+        (;purpose,binding=mod(i÷4,2),rows=[[mod(i÷8,2),2]],members=[1+mod(i÷16,3),5],
+          order=(mod(i÷3,3),mod(i,3)))
+    end
+    active=Dict{String,NamedTuple}(string(i)=>population_scan(i) for i in 0:95)
+    history=(;active)
+    for k in (0,1,2),profile in (nothing,(;binding=0),(;binding=1)),revoked in (false,true)
+        requests=Dict((p,a)=>[k,4] for p in (:reuse,:protection,:aggregate) for a in 0:1 if a!=k)
+        invalid=Set{String}(id for id in keys(active) if revoked && isodd(parse(Int,id)))
+        # Direct enumeration checks both the selected clients and the
+        # chronology, including readers tied on the same evidence order.
+        expected=[(id,active[id]) for id in sort!(collect(keys(active));by=id->active[id].order)
+                  if id ∉ invalid && any(n->T.client_available(requests,active[id],n,profile),active[id].members)]
+        @test T.revision_scan(history,invalid,requests,profile)==expected
+        union!(invalid,keys(active))
+        @test isempty(T.revision_scan(history,invalid,requests,profile))
+    end
+end

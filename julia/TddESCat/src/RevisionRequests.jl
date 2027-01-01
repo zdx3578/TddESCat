@@ -52,9 +52,30 @@ function revision_history(knowledge,version=nothing)
     (;v7...,fibre=fibre_store())
 end
 
+# A request is frozen for one issuance only. Filter before sorting, and
+# keep dictionary order among equal chronological keys. The independent
+# coverage check and the later payment each reconstruct their own order.
+function revision_scan(history,invalid,requests,profile)
+    active=Tuple{String,NamedTuple}[]
+    chronology=NTuple{2,Int}[]
+    for (id,t) in history.active
+        id in invalid && continue
+        if t.purpose!==:terminal
+            demand=get(requests,(t.purpose,first(first(t.rows))),nothing)
+            isnothing(demand) && continue
+            t.purpose===:aggregate && (isnothing(profile) || t.binding!=profile.binding) && continue
+            any(n->insorted(n,demand),t.members) || continue
+        end
+        push!(active,(id,t))
+        push!(chronology,t.order)
+    end
+    issorted(chronology) ? active : active[sortperm(chronology)]
+end
+
 # No answer field in a request. Only assigned slots are evaluated. An
 # unmatched key is an explicit gap, never a prediction of the old colour.
-function revision_calls(history,frame,command,invalid,requests,profile)
+function revision_calls(history,frame,command,invalid,requests,profile,
+                        active=revision_scan(history,invalid,requests,profile))
     calls=NamedTuple[]
     unknown=0
     reads=String[]
@@ -64,19 +85,13 @@ function revision_calls(history,frame,command,invalid,requests,profile)
     skipped=0
     # Evidence names never break ties. Several members can validate an
     # edit together, and chronology decides which one first witnesses it.
-    for id in sort!(collect(keys(history.active));by=id->history.active[id].order)
-        item=history.active[id]
-        id in invalid && continue
+    for (id,item) in active
         f=item.functor
         # Read a command or old-value guard only if the compiled key
         # actually contains that operand. A rejected member counts once
         # as unavailable, but never starts a sensor or term evaluation.
         terminal=item.purpose===:terminal
         head=item.rows[1][1]
-        if !terminal
-            haskey(requests,(item.purpose,head)) || continue
-            item.purpose===:aggregate && (isnothing(profile) || item.binding!=profile.binding) && continue
-        end
         if 1 in item.ports && !any(r->r[2]==token,item.rows) &&
                 any(t->t.name===:input && t.slot==1,f.nodes)
             if unique_answers
@@ -148,7 +163,9 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
     continuous=!isnothing(prev) && before==prev.event && size(frame)==prev.size &&
         sequence==history.sequence+1 && first(command) ∉ (0,7)
     invalid=knowledge.dependencies.invalid
-    frozen=continuous && prev.event ∉ invalid ? revision_calls(history,frame,command,invalid,requests,profile) :
+    ready=continuous && prev.event ∉ invalid
+    active=ready ? revision_scan(history,invalid,requests,profile) : nothing
+    frozen=ready ? revision_calls(history,frame,command,invalid,requests,profile,active) :
         (;calls=NamedTuple[],unknown=0,reads=String[])
     base=(;version,before,command,sequence,frozen...)
     version>=4 && !haskey(base,:skipped) && (base=merge(base,(;skipped=0)))
@@ -172,8 +189,8 @@ function freeze_generated_methods(knowledge,frame,before,command,sequence;decisi
     end
     isempty(requests) || (base=merge(base,(;clients=client_signature(requests,profile))))
     if version===8
-        fibre=fibre_preview(history,base,frame,requests,profile,invalid,continuous && prev.event ∉ invalid;
-            reviewed=FibrePolicy.enabled(decision_record),evidence=knowledge.dependencies)
+        fibre=fibre_preview(history,base,frame,requests,profile,invalid,ready;
+            active,reviewed=FibrePolicy.enabled(decision_record),evidence=knowledge.dependencies)
         append!(base.reads,fibre.reads)
         sort!(unique!(base.reads))
         base=merge(base,(;fibre))

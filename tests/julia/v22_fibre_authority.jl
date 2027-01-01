@@ -95,3 +95,32 @@ N.with_backend(N.contract()) do
         @test_throws ArgumentError A.Bank([teachers[1],teachers[1]],11)
     end
 end
+
+@testset "验证完整的来源并集和每一条反向登记" begin
+    # Include overlapping supports, repeated and reordered postings,
+    # missing parents and alternative proofs.
+    lists=[String[],["a"],["b"],["c"],["b","a"],["b","c"],["a","a"],["a","b","c"]]
+    for posted in lists, p in lists, paths in ([p],[p,["a"]]), reads in lists
+        expected=issetequal(union(posted,Iterators.flatten(paths)),reads)
+        @test T.proof_postings_match(posted,paths,reads)==expected
+    end
+    path=["e"*lpad(i,5,'0') for i in 1:4096]
+    source="knowledge-source/issuer"
+    idx=T.DependencyIndex()
+    T.post_reads!(idx,source,path)
+    @test T.knowledge_postings(idx,source,path)
+    for j in (1,2048,4096)
+        ref=path[j]
+        copyreads=copy(path)
+        insert!(copyreads,j,"parent")
+        @test T.proof_postings_match(["parent"],[path],copyreads)
+        copyreads[j+1]="wrong"
+        @test !T.proof_postings_match(["parent"],[path],copyreads)
+        delete!(idx.readers[ref],source)
+        @test !T.knowledge_postings(idx,source,path)
+        delete!(idx.readers,ref)
+        @test !T.knowledge_postings(idx,source,path)
+        T.post_reads!(idx,source,[ref])
+        @test T.knowledge_postings(idx,source,path)
+    end
+end

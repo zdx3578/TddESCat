@@ -42,7 +42,8 @@ end
 # When the grant is first proposed we use a private index. The actual
 # ledger receives the same grant and call at settlement, if still live.
 function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
-                       index=nothing,issued=Dict{String,NamedTuple}(),reviewed=false,evidence=nothing)
+                       index=nothing,issued=Dict{String,NamedTuple}(),reviewed=false,evidence=nothing,
+                       active=nothing)
     ledger=history.fibre
     source=fibre_root(ledger,invalid)
     calls=NamedTuple[]
@@ -59,9 +60,12 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
     preview=isnothing(index)
     image=nothing
     programs=repair_programs()
-    for t in sort!(collect(values(history.active));by=t->t.order)
-        continuous || break
-        t.id ∉ invalid && fibre_candidate(t,programs) || continue
+    if continuous && isnothing(active)
+        active=revision_scan(history,invalid,requests,profile)
+    end
+    for (id,t) in (continuous ? active : ())
+        id==t.id || error("Mismatched revision identity")
+        fibre_candidate(t,programs) || continue
         needed=Int[]
         head=t.rows[1][1]
         for n in t.members
@@ -103,11 +107,15 @@ function fibre_preview(history,plan,frame,requests,profile,invalid,continuous;
             push!(selected,d)
         end
         isempty(needed) && continue
+        if !isdisjoint(ledger.sources[source].roots,t.events)
+            unserved+=length(needed)
+            continue
+        end
         raw=fibre_raw(history,t)
         history_shapes=fibre_binding(t,raw)
         scope=minimum(history_shapes)
         sid=get(ledger.current,scope,source)
-        if sid in invalid || !isdisjoint(ledger.sources[source].roots,t.events)
+        if sid in invalid
             unserved+=length(needed)
             continue
         end

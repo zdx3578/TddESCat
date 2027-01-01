@@ -31,6 +31,35 @@ end
 
 knowledge_reference(id) = startswith(id,"knowledge-source/") || startswith(id,"knowledge-use/")
 
+# A single fibre proof is normally posted in exactly the same order as
+# its live reads, with at most one additional parent. An exact match
+# proves the set equality without constructing either union. All other
+# representations (including overlap) retain the general set check.
+function proof_postings_match(posted,paths,reads)
+    if length(paths)==1
+        path=only(paths)
+        if isempty(posted)
+            path==reads && return true
+        elseif length(posted)==1 && length(reads)==length(path)+1
+            parent=only(posted)
+            hole=findfirst(==(parent),reads)
+            if !isnothing(hole) && all(i->path[i]==reads[i+(i>=hole)],eachindex(path))
+                return true
+            end
+        end
+    end
+    issetequal(union(posted,Iterators.flatten(paths)),reads)
+end
+
+# Dispatch once on the stored vector, not once for each reverse edge.
+function knowledge_postings(index,id,reads)
+    for ref in reads
+        consumers=get(index.readers,ref,nothing)
+        (isnothing(consumers) || id ∉ consumers) && return false
+    end
+    true
+end
+
 # A source declaration is immutable. A knowledge use contains a mutable
 # vector of reads, so check its binding and its reverse postings together.
 # Anonymous raw inputs retain their producer's own eligibility checks.
@@ -59,7 +88,7 @@ function knowledge_registration(index,id,at,expected)
         else
             any(isempty,paths) && return nothing
             posted=mandatory_proof_reads(owner,paths)
-            issetequal(union(posted,Iterators.flatten(paths)),owner.reads) &&
+            proof_postings_match(posted,paths,owner.reads) &&
                 any(p->isdisjoint(p,index.invalid),paths) || return nothing
         end
         issetequal(posted,required) && isdisjoint(posted,index.invalid) || return nothing
@@ -76,7 +105,7 @@ function knowledge_registration(index,id,at,expected)
     else
         return nothing
     end
-    all(ref->id in get(index.readers,ref,()),owner.reads) || return nothing
+    knowledge_postings(index,id,owner.reads) || return nothing
     (;parents,time)
 end
 
