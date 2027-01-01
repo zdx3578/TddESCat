@@ -55,6 +55,78 @@ function reply(x)
     flush(stdout)
 end
 
+# The service receipt seals the discrete commitments. The outer client
+# separately seals the complete JSON stream, including ranking scores.
+ballot_key(x)=T.semantic_hash((x.before,x.panel,x.selected,x.baseline,x.served,x.changed,x.queries,
+    x.order.choice.question,x.order.served,x.order.round,x.order.ranking_ready))
+function arbitrate(q,d,service)
+    baseline=Tuple(Int.(q["base"]))::F.Command
+    mask=Int(q["mask"])
+    @assert mask & (1<<first(baseline)) != 0
+    offers=NamedTuple[]
+    queries=NamedTuple[]
+    if !isnothing(q["probe"])
+        p=q["probe"]
+        cmd=Tuple(Int.(p["command"]))::F.Command
+        @assert D.legal(cmd) && (mask & (1<<first(cmd))) != 0
+        label=Int(p["fibre"])
+        @assert label in d.frame
+        alternatives=String.(p["answers"])
+        @assert length(alternatives)>=2 && allunique(alternatives)
+        scope=(String(q["panel"]),label,cmd,alternatives)
+        definition=T.semantic_hash(scope)
+        identity=("finite_relation",label,cmd,definition)
+        for answer in alternatives
+            query_ref=T.semantic_hash((d.before,definition,answer))
+            push!(queries,(;query_ref,definition,answer,label,holds=true,command=cmd))
+        end
+        push!(offers,(;action=G.action(cmd),identity,definition,reason="test_constructed_effect_output"))
+    end
+    ar=T.task_arbitration((;action=G.action(baseline),reason="coverage"),nothing,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false,
+        open_questions=Tuple(offers),compatible_service_votes=true,source_routes=true,service)
+    selected=T.action_key(ar.choice.action)
+    @assert selected==baseline || (!isempty(offers) && selected==first(queries).command)
+    forecasts=isempty(queries) || first(queries).command!=selected ? () : ((;claims=queries),)
+    contracts=T.freeze_question_contracts(ar,(;action=ar.choice.action,forecasts),d.before,(),nothing)
+    test=filter(c->c.reason=="test_constructed_effect_output",contracts)
+    if !isempty(test)
+        @assert length(test)==1 && length(only(test).queries)==length(queries)
+    else
+        @assert selected==baseline
+    end
+    order=(;ar.choice,ar.round,ar.ready,ar.ranking_ready,ar.served,ar.blocked,ar.endpoint_blocked,
+        ar.control_blocked,ar.repair_blocked,ar.repair_bindings,ar.program_binding_offers,
+        ar.scientific_readers,ar.retired_controls,contracts,ar.candidates)
+    data=(;before=d.before,panel=q["panel"],selected,baseline,order,queries,
+          served=!isempty(test),changed=baseline!=selected)
+    (;data,seal=ballot_key(data))
+end
+
+function settle_round!(service,ballot,cmd,d,n,frames,continuous)
+    x=ballot.data
+    @assert ballot_key(x)==ballot.seal && cmd==x.selected && x.before==d.before
+    checks=NamedTuple[]
+    if x.served && continuous
+        next=supports(last(frames))
+        for r in x.queries
+            @assert r.command==cmd
+            image=sort([(b,a) for (a,b) in get(next,r.label,F.Point[])])
+            observed=T.semantic_hash(image)
+            status=observed==r.answer ? :supported : :refuted
+            push!(checks,(;r.query_ref,status,observed))
+        end
+    end
+    receipt=Dict("action"=>G.action(cmd),"completion"=>"confirmed","event_id"=>"public/"*string(n),
+        "before_ref"=>d.before)
+    result=T.settle_service!(service,x.order,receipt;checks)
+    valid=!isempty(checks)
+    if valid
+        @assert any(q->q.status==:resolved && q.reason==:constructed_output_observed,result.questions)
+    end
+    (;ballot.seal,checks,valid,result.questions)
+end
+
 function run(contract)
     reply((;ready=true,versions=contract["versions"],program=contract["program"]))
     memory = Dict{Tuple{F.Command,Int},Vector{F.Trial}}()
@@ -62,7 +134,7 @@ function run(contract)
     d, book, index = D.History(), G.Memory(), T.DependencyIndex()
     groups = Dict{String,Union{Nothing,String}}()
     s = Dict{Int,Vector{F.Point}}()
-    cmd = nothing
+    cmd = service = ballot = nothing
     issue = nothing
     n = 0
     begun = false
@@ -70,7 +142,7 @@ function run(contract)
         q = JSON.parse(line)
         op = q["op"]
         if op=="end"
-            @assert isnothing(cmd)
+            @assert isnothing(cmd) && isnothing(ballot)
             reply((;closed=n))
             return
         elseif op=="start"
@@ -83,11 +155,21 @@ function run(contract)
             G.align!(book,d.anchor)
             s = supports(d.frame)
             begun = true
+            service=T.ServiceRound()
             reply((;started=true))
+        elseif op=="propose"
+            @assert isnothing(ballot) && isnothing(cmd) && begun && q["event"]==n+1
+            ballot=arbitrate(q,d,service)
+            reply(ballot)
+        elseif op=="finish"
+            @assert isnothing(ballot) && isnothing(cmd) && begun
+            begun=false
+            reply((;closed=n))
         elseif op=="select"
             @assert isnothing(cmd) && begun
             n += 1
             cmd = Tuple(Int.(q["command"]))
+            isnothing(ballot) || @assert ballot.data.selected==cmd && ballot.seal==q["seal"]
             mask = Int(q["mask"])
             @assert !iszero(mask & (1<<first(cmd))) && q["event"]==n
             t = time_ns()
@@ -102,10 +184,12 @@ function run(contract)
             h,w = size(d.frame)
             used = false
             answer = nothing
+            frames = [frame(raw,h,w) for raw in q["frames"]]
+            outcome=isnothing(ballot) ? nothing : settle_round!(service,ballot,cmd,d,n,frames,q["continuous"])
+            ballot=nothing
             t = u = v = time_ns()
             if q["continuous"]
                 @assert first(cmd)!=7
-                frames = [frame(raw,h,w) for raw in q["frames"]]
                 event = "public/"*string(n)
                 next = supports(last(frames))
                 for (k,points) in s
@@ -129,7 +213,7 @@ function run(contract)
                 begun = false
             end
             cmd = issue = nothing
-            reply((;event=n,used,answer,known_ns=u-t,production_ns=v-u))
+            reply((;event=n,used,answer,outcome,known_ns=u-t,production_ns=v-u))
         else
             error("invalid control request")
         end

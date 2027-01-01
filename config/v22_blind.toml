@@ -1,0 +1,12 @@
+# 仅用于新局中的同命令预测对照。没有控制授权。
+version = 1
+index_sha256 = "e9c0b053e27c28c3e9213f2d094b80a9c17cccaa07e39ae1a231505b27f23bf9"
+pilot_receipts = "3396cd1f2d6fe320086e6dab9c03ea63b4edba45d9617fc54a84d4b16d819b82"
+public = "v22_public25.toml"
+history = ["first", "second", "third", "final", "relative", "binding"]
+groups = ["learn", "cut"]
+# 只允许满足同一绑定、至少两个不同且有定义的端点的提案。
+[study]
+seed = 8534076
+click_samples = 2
+repeat = [1, 2, 3]

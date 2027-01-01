@@ -52,6 +52,24 @@ class RelationalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 L.Descent(lambda a, b: ans).check(x, y, Counter())
 
+    def test_native_blocks_expand_the_whole_table(self):
+        # Check repeated, singleton and mixed fibres and a late conflict
+        # whose two witnesses are far apart in the original order.
+        for size in range(1, 18):
+            for n in range(size+1):
+                xs = list(range(size)) + list(reversed(range(n)))
+                for f in (lambda v: v, lambda v: 0, lambda v: v // 3):
+                    ys = list(map(f, xs))
+                    native = L.Descent(oracle)
+                    meter = Counter()
+                    self.assertIsNone(native.check(xs, ys, meter))
+                    self.assertTrue(all(1 <= len(a) <= 4 for a, _ in native.proofs))
+                    self.assertEqual(meter["checked_rows"], len(xs))
+                    self.assertLessEqual(meter["factor_shapes"], 10)
+                    if n:
+                        ys[-1] += 1
+                        self.assertEqual(native.check(xs, ys, meter), (0, len(ys)-1))
+
     def test_incomparable_minima_against_exhaustive_sets(self):
         domain = tuple(product(range(2), repeat=2))
         rows = tuple((x, y, int(x != y)) for x, y in domain)

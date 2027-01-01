@@ -289,16 +289,25 @@ class Descent:
                 check(self.certify((x, x), (answers[j], answers[i])) is None, "accepted collision")
                 return j, i
             twice.add(x)
-        # Disjoint domains make local factors compatible. Four classes
-        # also bound native map enumeration on older ordinary FinSets.
+        # Partition *between* fibres, never within one. Two classes
+        # with at most two witnesses each keep the ordinary FinSets
+        # image calculation bounded even for a large repeated domain.
         keys = tuple(outputs)
-        for offset in range(0, len(keys), 4):
-            block = keys[offset:offset+4]
-            x = block + tuple(v for v in block if v in twice)
-            y = tuple(answers[outputs[v]] for v in x)
-            result = self.certify(x, y)
-            check(result is not None, "missing native factor")
-            meter["factor_blocks"] += 1
+        shapes = set()
+        for offset in range(0, len(keys), 2):
+            block = keys[offset:offset+2]
+            # Up to relabelling a block is determined by its size,
+            # repeated inputs and whether the two outputs coincide.
+            same = len(block) == 2 and answers[outputs[block[0]]] == answers[outputs[block[1]]]
+            shape = (same, tuple(v in twice for v in block))
+            if shape not in shapes:
+                x = block + tuple(v for v in block if v in twice)
+                y = tuple(answers[outputs[v]] for v in x)
+                result = self.certify(x, y)
+                check(result is not None, "missing native factor")
+                shapes.add(shape)
+        meter["factor_blocks"] += (len(keys)+1)//2
+        meter["factor_shapes"] += len(shapes)
         check(all(answers[outputs[x]] == answers[i] for i, x in enumerate(inputs)), "bad expansion")
 
 
@@ -749,6 +758,11 @@ class Trial:
         op = request["op"]
         if op == "start":
             return self.start(request["shape"], request["data"], request["new"])
+        if op == "finish":
+            check(self.current is not None and self.pending is None and set(request)=={"op"}, "open source")
+            self.current = None
+            self.ports = {}
+            return {"closed":self.event}
         if op == "ask":
             return self.ask([tuple(c) for c in request["commands"]])
         if op == "select":
