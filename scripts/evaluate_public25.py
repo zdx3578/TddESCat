@@ -358,6 +358,15 @@ def evaluate_campaign(args, *, shared=None):
     template = getattr(args, "agent", None) or ROOT / "config/v14_public25.toml"
     template = template.resolve()
     settings = tomllib.loads(template.read_text())
+    timed = "play_seconds" in settings["execution"]
+    if timed:
+        from scripts import v22_day
+        if shared or output.exists():
+            raise ValueError("Timed play requires a new, independent directory")
+        cpus = v22_day.slots(games, args.workers, os.sched_getaffinity(0), settings, template)
+        cpu_assignment = dict(zip(games, cpus, strict=True))
+        frozen = v22_day.clean()
+        official = source_manifest(catalog, bundle/"environment_files", games)
     if template.stem == "v14_public25" and (settings["execution"]["max_public_commands"] != "unlimited" or
                                             "max_ordinary_actions" in settings["execution"]):
         raise ValueError("Formal V14 P44 requires an unbounded action and command count")
@@ -408,10 +417,16 @@ def evaluate_campaign(args, *, shared=None):
         "game_ids": games,
         "command_budget": "unlimited",
         "ordinary_action_budget": settings["execution"].get("max_ordinary_actions", "unlimited"),
-        "wall_clock_budget_seconds": None,
+        "wall_clock_budget_seconds": settings["execution"].get("play_seconds"),
         "workers": len(cpus),
         "execution_mode": "native_host", "cpu_assignment": cpu_assignment,
     }
+    if timed:
+        if frozen != commit or frozen != v22_day.clean():
+            raise ValueError("Changed controller during timed preparation")
+        manifest.update(official_sources=official, time_origin="per_game_first_ordinary_issue",
+                        transport_retry=False, shared_evidence=False, method_authority=False,
+                        scope="cold_public25_day")
     if shared and (build != shared["build"] or commit != shared["commit"]):
         raise ValueError("Controller changed while preparing the public campaign")
     if previous is None:
@@ -433,6 +448,10 @@ def evaluate_campaign(args, *, shared=None):
                     os.fsync(marker.fileno())
             except FileExistsError:
                 return {"game_id": game, "verified": False, "error": "previous_dispatch_has_no_completed_worker_receipt"}
+        if timed:
+            result = evaluate_native_case(case, game, runtime, cpu=cpu_assignment[game])
+            result["compute_receipts"] = backend_receipts(case/"public")
+            return v22_day.finish(case, result, manifest)
         result = evaluate_game(case, game, runtime, cpu=cpu_assignment[game])
         if shared:
             atomic_json(receipt, result)
@@ -472,6 +491,17 @@ def evaluate_campaign(args, *, shared=None):
     end = learning_build_identity(ROOT, runtime, compute_paths=binaries)
     report["stable_build"] = end == build
     report["ending_build"] = end
+    if timed:
+        report["timed"] = v22_day.summary(report["games"])
+        try:
+            report["stable_build"] &= (
+                commit == v22_day.clean() and worktree_digest(ROOT) == manifest["worktree_sha256"]
+                and source_manifest(catalog, bundle/"environment_files", games) == official
+            )
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            report.update(stable_build=False, closing_error=str(error))
+        if not report["timed"]["complete"]:
+            report.update(status="FAIL", reason="timed_observation_incomplete")
     if not report["stable_build"]:
         report["status"] = "FAIL"
         report["reason"] = "build_changed_during_campaign"
