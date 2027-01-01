@@ -3,7 +3,7 @@
 Positions are the keys of a partial function. Values are opaque, hashable atoms.
 A sparse function is encoded by disjoint bit sets of positions, one per value.
 Absence (None) is separate from every value, including a tuple containing None.
-The search language knows equality, complement, projection and key alignment.
+The selector is induced from equality classes and counterexamples to recovery.
 It has no distinguished domain labels, movements or transition schema.
 """
 from collections import Counter, defaultdict
@@ -72,13 +72,102 @@ class Selector:
         return not self.pair or (row[self.pair[0]] == row[self.pair[1]]) == self.positive
 
 
+def signature(row, tests):
+    return tuple(row[left] == row[right] for left, right in tests)
+
+
+@dataclass(frozen=True)
+class Projection:
+    """Evaluate only distinctions proved necessary for the chosen projection program."""
+    tests: tuple
+    choices: tuple
+
+    def index(self, row):
+        context = signature(row, self.tests)
+        return next((index for key, index in self.choices if key == context), None)
+
+
+def equality_shape(row):
+    """Canonical name per value in order of first occurrence, no designated fields."""
+    names = {}
+    return tuple(names.setdefault(value, len(names)) for value in row)
+
+
+@dataclass(frozen=True)
+class Decisions:
+    shapes: tuple
+    comparisons: bool
+
+    def key(self, row):
+        return equality_shape(row) if self.comparisons else ()
+
+    def accepts(self, row):
+        return self.key(row) in self.shapes
+
+
+@dataclass(frozen=True)
+class Refinement:
+    rule: Decisions
+    payload: tuple
+    collision: tuple
+    alternatives: tuple
+
+
+def extend(rule, choices):
+    return tuple(Decisions(tuple(sorted((*rule.shapes, shape))), rule.comparisons)
+                 for shape in sorted(set(choices).difference(rule.shapes)))
+
+
+@lru_cache(maxsize=None)
+def derive_views(arity=1, comparisons=True):
+    """Start by recording nothing. Split a lost distinction, then test again.
+
+    All children add one equality class. An omitted pair with different targets
+    forces at least one implicated class to be retained. For a pair already
+    present, extension cannot repair an identical payload. At collision-free
+    nodes keep searching strict refinements, even if the available decoder
+    language is insufficient here. This enumerates every admissible rule.
+    """
+    if arity < 1:
+        raise ValueError("at least one known column is required")
+    empty = Decisions((), comparisons)
+    shapes = {empty.key(row) for row in product(range(arity + 1), repeat=arity + 1)}
+    valid, failures, outside = [], [], []
+    for fields in subsets(arity + 1):
+        pending, visited = [empty], set()
+        while pending:
+            rule = pending.pop()
+            if rule in visited:
+                continue
+            visited.add(rule)
+            pairs = tuple(factor_rows(arity, rule, fields))
+            observations, targets = zip(*pairs)
+            conflict = learner.collision(observations, targets)
+            if conflict is not None:
+                rows = tuple(pairs[index] for index in conflict)
+                choices = (rule.key(known + (value,))
+                           for (known, written, _), value in rows if not written)
+                children = extend(rule, choices)
+                failures.append(Refinement(rule, fields, rows, children))
+            else:
+                present = inverse_program(pairs, True, comparisons)
+                missing = inverse_program(pairs, False, comparisons)
+                if present is not None and (missing is not None or all(key[1] for key in observations)):
+                    valid.append(View(arity, rule, fields, present, missing))
+                else:
+                    outside.append((rule, fields))
+                children = extend(rule, shapes)
+            pending.extend(children)
+    return tuple(valid), tuple(failures), tuple(outside)
+
+
 @dataclass(frozen=True)
 class View:
     arity: int
-    test: Selector
+    test: Decisions
     payload: tuple
-    present: int
-    missing: int | None
+    present: Projection
+    missing: Projection | None
 
     def encode(self, known, target, universe):
         if len(known) != self.arity:
@@ -99,23 +188,21 @@ class View:
             if token is None:
                 if self.missing is None:
                     return None
-                value = prefix[self.missing]
+                known_values = prefix
+                program = self.missing
             else:
                 if type(token) is not tuple or len(token) != len(self.payload):
                     return None
-                value = (prefix + token)[self.present]
+                known_values = prefix + token
+                program = self.present
+            index = program.index(known_values)
+            if index is None:
+                return None
+            value = known_values[index]
             if value is not None:
                 result[value] |= mask
         result = dict(result)
         return result if self.encode(known, result, universe) == encoded else None
-
-
-def patterns(arity, comparisons):
-    yield Selector()
-    if comparisons:
-        for pair in combinations(range(arity + 1), 2):
-            for positive in (True, False):
-                yield Selector(pair, positive)
 
 
 def factor_rows(arity, test, payload):
@@ -126,39 +213,45 @@ def factor_rows(arity, test, payload):
         yield (row[:-1], selected, supplied), row[-1]
 
 
-def inverse_column(pairs, selected):
-    columns = [known + supplied for (known, flag, supplied), _ in pairs if flag == selected]
-    targets = [value for (_, flag, _), value in pairs if flag == selected]
-    if not columns:
+def inverse_program(pairs, selected, comparisons):
+    """Synthesize a context and its projected source on the observable columns only.
+
+    Within each class the target may coincide with several input columns.
+    Intersect all such choices before splitting. An empty intersection is
+    a conflict about the source column, not a collision of target values.
+    """
+    cases = {}
+    for (known, present, supplied), target in pairs:
+        if present != selected:
+            continue
+        row = known + supplied
+        allowed = frozenset(index for index, value in enumerate(row) if value == target)
+        if not allowed:
+            return None
+        shape = equality_shape(row)
+        cases[shape] = cases.get(shape, allowed) & allowed
+        if not cases[shape]:
+            return None
+    if not cases:
         return None
-    return next((index for index, column in enumerate(zip(*columns))
-                 if column == tuple(targets)), None)
-
-
-@lru_cache(maxsize=None)
-def compile_views(arity=1, comparisons=True):
-    """Find total round trips. A factor must also have an executable projection."""
-    if arity < 1:
-        raise ValueError("at least one known column is required")
-    valid, rejected = [], []
-    for test in patterns(arity, comparisons):
-        for payload in subsets(arity + 1):
-            pairs = tuple(factor_rows(arity, test, payload))
-            observations, targets = zip(*pairs)
-            conflict = learner.collision(observations, targets)
-            if conflict is not None:
-                rejected.append((test, payload, tuple(pairs[index] for index in conflict)))
-                continue
-            present = inverse_column(pairs, True)
-            missing = inverse_column(pairs, False)
-            if present is not None and (missing is not None or all(row[0][1] for row in pairs)):
-                valid.append(View(arity, test, payload, present, missing))
-    return tuple(valid), tuple(rejected)
+    width = len(next(iter(cases)))
+    questions = tuple(combinations(range(width), 2)) if comparisons else ()
+    for fields in subsets(len(questions)):
+        tests = project(questions, fields)
+        choices = {}
+        for shape, allowed in cases.items():
+            context = signature(shape, tests)
+            choices[context] = choices.get(context, allowed) & allowed
+            if not choices[context]:
+                break
+        else:
+            return Projection(tests, tuple((key, min(options)) for key, options in choices.items()))
+    return None
 
 
 def propose_views(known, target, universe, comparisons=True):
     """Retain all minimal supports on this witness, not a preselected field set."""
-    plans, _ = compile_views(len(known), comparisons)
+    plans, _, _ = derive_views(len(known), comparisons)
     options = []
     for plan in plans:
         encoded = plan.encode(known, target, universe)
