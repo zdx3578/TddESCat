@@ -1,22 +1,89 @@
 """Finite relation laws and prefix tests. These are not game simulations."""
-from itertools import product
+from itertools import product, combinations
+from collections import Counter
 from unittest import TestCase
 from scripts import v22_view_construction as views
 
 
 class FactorizationTests(TestCase):
-    def test_every_refusal_has_a_collision(self):
+    def test_every_split_has_a_collision(self):
         for arity in (1, 2, 3):
-            valid, rejected = views.compile_views(arity)
-            total = (1 + arity * (arity + 1)) * 2 ** (arity + 1)
-            self.assertEqual(len(valid) + len(rejected), total)
-            for _, _, (left, right) in rejected:
+            valid, rejected, outside = views.derive_views(arity)
+            self.assertFalse(outside)
+            self.assertTrue(valid)
+            for node in rejected:
+                left, right = node.collision
                 self.assertEqual(left[0], right[0])
                 self.assertNotEqual(left[1], right[1])
+                implicated = {node.rule.key(known + (target,))
+                              for (known, written, _), target in node.collision if not written}
+                outcomes = set()
+                for child in node.alternatives:
+                    self.assertTrue(set(node.rule.shapes) < set(child.shapes))
+                    added = set(child.shapes) - set(node.rule.shapes)
+                    self.assertEqual(len(added), 1)
+                    outcomes.update(added)
+                self.assertEqual(outcomes, implicated)
+
+    def test_unwritten_start_and_recovery(self):
+        valid, failures, _ = views.derive_views(1)
+        self.assertEqual(len(valid), 4)
+        self.assertEqual({node.payload for node in failures if not node.rule.shapes},
+                         set(views.subsets(2)))
+        for plan in valid:
+            self.assertTrue(plan.test.accepts(("old", "new")))
+            self.assertIn(1, plan.payload)
+            self.assertEqual(plan.test.accepts(("old", "old")), plan.missing is None)
+
+    def test_induced_predicates_go_beyond_one_pair(self):
+        rows = tuple(product(range(3), repeat=3))
+        rules = {tuple(True for _ in rows)}
+        for first, second in combinations(range(3), 2):
+            for flag in (False, True):
+                rules.add(tuple((row[first] == row[second]) == flag for row in rows))
+        valid, _, outside = views.derive_views(2)
+        self.assertFalse(outside)
+        self.assertEqual(len(valid), 24)
+        self.assertEqual(sum(tuple(plan.test.accepts(row) for row in rows) not in rules
+                             for plan in valid), 12)
+
+    def test_context_for_inverse_uses_only_observable_columns(self):
+        # All three observed columns are necessary on some inputs.
+        examples = [(((0, 0, 1), False, ()), 1), (((0, 1, 1), False, ()), 0),
+                    (((0, 1, 0), False, ()), 1)]
+        self.assertIsNone(views.inverse_program(examples, False, False))
+        program = views.inverse_program(examples, False, True)
+        self.assertEqual(len(program.tests), 2)
+        for (observed, _, _), target in examples:
+            self.assertEqual(observed[program.index(observed)], target)
+        self.assertIsNone(program.index((1, 1, 1)))
+        for index in range(len(program.tests)):
+            reduced = program.tests[:index] + program.tests[index+1:]
+            self.assertLess(len({views.signature(row, reduced) for (row, _, _), _ in examples}), 3)
+
+    def test_three_references_need_contextual_decoding(self):
+        valid, _, outside = views.derive_views(3)
+        self.assertFalse(outside)
+        self.assertEqual(len(valid), 1728)
+        split = Counter(bool(plan.missing and plan.missing.tests) for plan in valid)
+        self.assertEqual(split, {False: 688, True: 1040})
+        self.assertTrue(all(not plan.present.tests for plan in valid))
+        joint = next(plan for plan in valid if plan.missing and plan.missing.tests)
+        rows = list(product((None, 0, "x", "y", "z"), repeat=4))
+        *known, target = tuple(views.encode_values(values) for values in zip(*rows))
+        support = (1 << len(rows)) - 1
+        code = joint.encode(known, target, support)
+        self.assertEqual(joint.decode(known, code, support), target)
+
+    def test_no_data_dependent_column_on_an_invisible_distinction(self):
+        rows = [(((1, 2), False, ()), 1), (((1, 2), False, ()), 2)]
+        self.assertIsNone(views.inverse_program(rows, False, True))
+        rows = [(((1, 2), False, ()), 3)]
+        self.assertIsNone(views.inverse_program(rows, False, True))
 
     def test_total_inverse_including_absence(self):
         tables = [views.encode_values(values) for values in product((None, 0, 1, 2), repeat=3)]
-        plans, _ = views.compile_views()
+        plans, _, _ = views.derive_views()
         self.assertEqual(len(plans), 4)
         for plan, before, after in product(plans, tables, tables):
             code = plan.encode((before,), after, 7)
@@ -30,12 +97,12 @@ class FactorizationTests(TestCase):
             plans = list(views.propose_views((primary, other), target, 7))
             self.assertTrue(plans)
             for plan, result in plans:
-                self.assertEqual(plan.missing, wanted)
+                self.assertEqual(plan.missing.index(("a", "b")), wanted)
                 self.assertEqual(sum(result.values()), 4)
                 self.assertEqual(plan.decode((primary, other), result, 7), target)
 
     def test_no_comparison_means_no_strict_support_reduction(self):
-        for plan in views.compile_views(comparisons=False)[0]:
+        for plan in views.derive_views(comparisons=False)[0]:
             self.assertIsNone(plan.missing)
 
     def test_reject_outside_image(self):
@@ -136,7 +203,7 @@ class PrefixTests(TestCase):
         self.assertIsNone(views.agreement([]))
 
     def test_transitive_read_dependencies(self):
-        operation = views.compile_views()[0][0]
+        operation = views.derive_views()[0][0]
         cause = views.Obstruction(0, 1, (0,), (3,), 4, 2)
         later = views.Obstruction(4, 5, (), (), 3, 1)
         proposal = views.Proposal((operation, operation), (cause, later), (), (8, 13), {})
