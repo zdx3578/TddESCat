@@ -6,7 +6,9 @@ const A=T.AdjacentEffects
 
 @testset "原生会话与证明域" begin
     identity=N.contract()
-    @test identity["version"]==3 && identity["protocol"]==26
+    version=A.ACTION_PROTOCOL
+    @test identity["version"]==3 && identity["protocol"]==version
+    @test A.ACTION_OPERATIONS[79]=="predicate_regions"
     @test identity["operations"]==collect(A.ACTION_OPERATIONS)
     for (i,name) in pairs(A.ACTION_OPERATIONS)
         low,high,slope,offset=A.ACTION_SHAPES[i]
@@ -29,8 +31,9 @@ const A=T.AdjacentEffects
     @test isnothing(A.ACTIVE_QUOTIENT[])
     @test isnothing(N.with_backend(()->A.ACTIVE_QUOTIENT[],nothing;frozen=true))
     @test_throws ErrorException N.with_backend(()->nothing,merge(identity,Dict("program"=>"old")))
-    for bad in ("factor 26 21 4 2 3 4","factor 26 20 3 2 3 4","projection 26 20 4 2 3 4",
-                "factor 26 20 4 1 3 4","factor 21 20 4 2 3 4")
+    @test A.action_reply(split("factor $version 20 4 2 3 4"),"factor",20,4)==[3,4]
+    for bad in ("factor $version 21 4 2 3 4","factor $version 20 3 2 3 4","projection $version 20 4 2 3 4",
+                "factor $version 20 4 1 3 4","factor $(version-1) 20 4 2 3 4")
         @test_throws ErrorException A.action_reply(split(bad),"factor",20,4)
     end
     settings=T.TOML.parsefile(N.backend_file())
