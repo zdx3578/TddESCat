@@ -1,5 +1,6 @@
 """Finite factor learning on actual computation traces. No task labels or target constants."""
 from collections import Counter
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from math import log, sqrt
 from random import Random
@@ -22,7 +23,7 @@ class Router:
         self.evidence = {}
         self.log = []
 
-    def choose(self, purpose, options):
+    def choose(self, purpose, options, *, costs=None):
         require(options and len(options) == len(set(options)), "invalid route frontier")
         stats = [self.evidence.get((purpose, option), Evidence()) for option in options]
         total = sum(item.tried for item in stats)
@@ -30,6 +31,9 @@ class Router:
         scores = [value + sqrt(2 * log(2 + total) / (1 + item.tried))
                   for value, item in zip(estimates, stats, strict=True)]
         pool = [index for index, score in enumerate(scores) if score == max(scores)]
+        if costs:
+            cheapest = min(costs.get(options[i], 0) for i in pool)
+            pool = [i for i in pool if costs.get(options[i], 0) == cheapest]
         exploit = max(range(len(options)), key=estimates.__getitem__)
         if self.random is not None and len(options) > 1:
             exploratory = self.random.random() < 1 / sqrt(1 + total)
@@ -39,6 +43,13 @@ class Router:
         self.log.append((purpose, tuple(options), tuple((s.tried, s.gain, s.work) for s in stats),
                          index, exploit))
         return options[index]
+
+    def fork(self):
+        # Do not inherit an ever growing trace. Credit and the PRNG are mutable.
+        branch = Router(None)
+        branch.evidence = {k: copy(v) for k, v in self.evidence.items()}
+        branch.random = deepcopy(self.random)
+        return branch
 
     def pay(self, purpose, option, gain, work):
         require(work > 0 and abs(gain) <= work, "unmeasured credit")
@@ -95,16 +106,16 @@ class Agenda:
     def offer(self, purpose, operation):
         self.jobs.setdefault(purpose, []).append(operation)
 
-    def advance(self):
-        if not self.jobs:
-            return None
+    def take(self, *, costs=None):
+        """Detach the frontier before executing jobs which may enqueue other work."""
+        require(self.jobs, "empty agenda")
         options = list(self.jobs)
         for item in options:
             self.meter["eligible/" + item] += 1
         if len(options) > 1:
             self.meter["competing"] += 1
         if self.cycle is None:
-            selected = self.router.choose("advance", options)
+            selected = self.router.choose("advance", options, costs=costs)
         else:
             # Matched control. Cycle among the same executable operations.
             index = self.cycle[tuple(options)] % len(options)
@@ -115,6 +126,12 @@ class Agenda:
         if selected != options[0]:
             self.meter["route_changed"] += 1
         jobs, self.jobs = self.jobs, {}
+        return selected, jobs
+
+    def advance(self):
+        if not self.jobs:
+            return None
+        selected, jobs = self.take()
         for operation in jobs[selected]:
             operation()
         return selected
@@ -132,6 +149,17 @@ class FactorSearch:
         self.memory = Memory()
         self.learn = learn
         self.agenda = Agenda(router, meter)
+
+    def fork(self):
+        """Isolate unchosen searches, including their proof memory and agenda."""
+        native = copy(self.native)
+        native.proofs = dict(self.native.proofs)
+        native.new = []
+        branch = FactorSearch(native, self.router.fork(), Counter(), self.learn)
+        branch.memory = deepcopy(self.memory)
+        branch.agenda.cycle = copy(self.agenda.cycle)
+        branch.agenda.jobs = self.agenda.jobs.copy()
+        return branch
 
     def quotient(self, roles, values, fields, indices):
         inputs = tuple(project(roles[i], fields) for i in indices)

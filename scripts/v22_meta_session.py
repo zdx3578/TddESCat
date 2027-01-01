@@ -13,11 +13,14 @@ from scripts.v22_meta_native import native
 
 
 def freeze(ticket):
-    return dict(event=ticket.event, command=ticket.command, before=sha256(ticket.before).hexdigest(),
+    record = dict(event=ticket.event, command=ticket.command, before=sha256(ticket.before).hexdigest(),
                 answer=None if ticket.command[0] == 7 else sha256(ticket.answer).hexdigest(),
                 selected=ticket.selected, probe=ticket.probe,
                 offers=[(item.method, item.program.origins, sha256(item.endpoint).hexdigest())
                         for item in ticket.offers])
+    if ticket.pairs:
+        record["comparisons"] = [pair.seal(ticket.before) for pair in ticket.pairs]
+    return record
 
 
 def unpack(raw):
@@ -26,7 +29,8 @@ def unpack(raw):
 
 
 class Session:
-    def __init__(self, gate, stream, *, live):
+    def __init__(self, gate, stream, *, live, paired=True, profile=None):
+        self.paired, self.profile = paired, profile
         self.gate, self.stream, self.live = gate, stream, live
         self.kernel = None
         self.digest = sha256()
@@ -48,7 +52,7 @@ class Session:
     def start(self, shape, image):
         require(self.ticket is None, "unsettled predecessor")
         self.segments += 1
-        self.kernel = Kernel(shape, image, self.gate.factor)
+        self.kernel = Kernel(shape, image, self.gate.factor, paired=self.paired, profile=self.profile)
 
     def issue(self, command, shape, image):
         require(self.ticket is None and self.kernel is not None and not self.kernel.closed and
@@ -73,6 +77,11 @@ class Session:
             count.update(used=int(self.ticket.selected is not None), correct=int(correct),
                          added=int(correct and changed), lost=int(not correct and not changed),
                          changed=int(changed))
+            for row in result.get("contributions", ()):
+                count["observed/" + row["state"]] += 1
+                if row["charged"]:
+                    count.update(credited=1, gained=int(row["net"] > 0), sacrificed=int(row["net"] < 0),
+                                 equivalent=int(row["same"]), replaced=int(not row["same"]))
             result["proofs"] = self.kernel.native.new
         self.stats.update(count)
         self.window.update(count)

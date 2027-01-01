@@ -16,7 +16,9 @@ SETTINGS = dict(learned={}, coupled={"coupled": True, "require_use": False},
                 open_depth={"require_use": False}, without_recursion={"recursive": False}, without_search_learning={"learn": False},
                 round_robin={"fixed": True}, explore={"seed": 220526},
                 without_rebinding={"rebind": False}, without_lifting={"lift": False},
-                explore_second={"seed": 220527}, explore_third={"seed": 220528})
+                explore_second={"seed": 220527}, explore_third={"seed": 220528},
+                attribution={"paired": True}, audit_only={"paired": True, "feedback": False})
+DEFAULT_ARMS = tuple(name for name, opts in SETTINGS.items() if not opts.get("paired"))
 
 
 def measure(ticket, receipt, recent):
@@ -44,10 +46,15 @@ def measure(ticket, receipt, recent):
 def finish(bucket, kernel):
     span = max(bucket["source_span"], kernel.meter["source_span"])
     bucket.update(kernel.meter)
+    if kernel.contributions:
+        pending = len(kernel.contributions.pending)
+        require(kernel.meter["trials_opened"] == pending + kernel.meter["trials_settled"] +
+                kernel.meter["trials_isolated"], "unaccounted generation")
+        bucket["trials_waiting"] += pending
     bucket["source_span"] = span
 
 
-def run(catalog, root, gate, arms=tuple(SETTINGS)):
+def run(catalog, root, gate, arms=DEFAULT_ARMS):
     totals, work = defaultdict(Counter), defaultdict(Counter)
     examples, seen = {}, set()
     traffic = Counter()
@@ -126,7 +133,7 @@ if __name__ == "__main__":
     parser.add_argument("index", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("gap", type=Path)
-    parser.add_argument("--arms", choices=tuple(SETTINGS), nargs="+", default=tuple(SETTINGS))
+    parser.add_argument("--arms", choices=tuple(SETTINGS), nargs="+", default=DEFAULT_ARMS)
     args = parser.parse_args()
     require(args.arms[0] == "learned" and len(set(args.arms)) == len(args.arms), "unpaired comparison")
     with native(args.gap.resolve()) as gate:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from scripts.v22_failure_algebra import require
+from scripts.v22_meta_contribution import Contributions
 from scripts.v22_meta_factor import FactorSearch, Law, Router
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding, contexts
@@ -48,6 +49,9 @@ class Program:
     rules: tuple
     origins: tuple
     producer: str = 'relation'
+    node: tuple = ()
+    ancestors: tuple = ()
+    teachers: tuple = ()
 
     def generate(self):
         compiled = self.rules[-1]
@@ -88,6 +92,7 @@ class Ticket:
     offers: tuple
     selected: int | None
     probe: int | None
+    pairs: tuple = ()
 
     @property
     def answer(self):
@@ -136,7 +141,11 @@ def obligation(ticket, endpoint, edits):
 class Kernel:
     """One live episode. Counterfactual forecasts never dispatch an action."""
     def __init__(self, shape, initial, verify, *, seed=None, learn=True, recursive=True,
-                 fixed=False, rebind=True, lift=True, coupled=False, require_use=True):
+                 fixed=False, rebind=True, lift=True, coupled=False, require_use=True,
+                 paired=False, feedback=True, profile=None):
+        require(not (paired and coupled), "proof and prediction objectives must be separate")
+        require(not paired or require_use, "paired teaching requires a later receipt")
+        self.contributions = Contributions(profile, feedback) if paired else None
         self.grid = Binding(shape)
         require(type(initial) is bytes and len(initial) == len(self.grid.keys), "bad initial image")
         self.before = initial
@@ -172,31 +181,48 @@ class Kernel:
         self.router.log.clear()
         self.native.new.clear()
         offers, evaluated = [], {}
-        for scope in scopes(command) if command[0] != 7 else ():
+        active = scopes(command) if command[0] != 7 else ()
+        for scope in active:
             source = self.live.get(scope)
-            if source is None:
-                continue
-            for program in source.programs:
-                require(program.origins[-1] < self.event, "future premise")
-                self.meter["opportunities"] += 1
-                law = program.generate()
-                key = source.event, law
-                if key not in evaluated:
-                    table = law.apply(source.table)
-                    require(table is not None, "lost role coverage")
-                    evaluated[key] = surface(self.grid, self.before, table)
-                else:
-                    self.meter["shared_execution"] += 1
-                answer = evaluated[key]
-                if answer is None:
-                    self.meter["guard_rejected"] += 1
-                    continue
-                offers.append(Offer(scope, program, answer))
+            if source is not None:
+                offers.extend(self.evaluate(scope, source, source.programs, self.meter, evaluated))
+        selected = self.select(offers)
+        pairs = ()
+        if self.contributions:
+            pairs = self.contributions.freeze(active, self.live, offers, self.evaluate, self.select,
+                                              None if selected is None else offers[selected], self.before)
+        probe = None
+        if offers:
+            options = {offer.method: index for index, offer in enumerate(offers)}
+            probe = options[self.router.choose("experiment", list(options))]
+            self.meter["probed"] += 1
+            self.meter["different_probe"] += int(selected != probe)
+        self.pending = Ticket(self.event, command, self.before, tuple(offers), selected, probe, pairs)
+        return self.pending
 
+    def evaluate(self, scope, source, programs, meter, evaluated):
+        for program in programs:
+            require(program.origins[-1] < self.event, "future premise")
+            meter["opportunities"] += 1
+            law = program.generate()
+            key = source.event, law
+            if key not in evaluated:
+                table = law.apply(source.table)
+                require(table is not None, "lost role coverage")
+                evaluated[key] = surface(self.grid, self.before, table)
+            else:
+                meter["shared_execution"] += 1
+            answer = evaluated[key]
+            if answer is None:
+                meter["guard_rejected"] += 1
+                continue
+            yield Offer(scope, program, answer)
+
+    def select(self, offers):
         def score(index):
             offer = offers[index]
-            credit = self.credit[offer.method]
-            local = self.local_credit[offer.scope, offer.method]
+            credit = self.credit.get(offer.method, Counter())
+            local = self.local_credit.get((offer.scope, offer.method), Counter())
             # Learn at both the projected command and the shared signature.
             # Never add the same opportunity to itself as independent evidence.
             sampled = local if local["trials"] else credit
@@ -208,14 +234,7 @@ class Kernel:
         selected = max(range(len(offers)), key=score, default=None)
         if selected is not None and score(selected)[0] <= 0:
             selected = None
-        probe = None
-        if offers:
-            options = {offer.method: index for index, offer in enumerate(offers)}
-            probe = options[self.router.choose("experiment", list(options))]
-            self.meter["probed"] += 1
-            self.meter["different_probe"] += int(selected != probe)
-        self.pending = Ticket(self.event, command, self.before, tuple(offers), selected, probe)
-        return self.pending
+        return selected
 
     def generate(self, prior, target, scope, deepen):
         solver = self.solver
@@ -236,17 +255,31 @@ class Kernel:
         older = {program.identity: program for program in prior.programs
                  if program.producer != "rebind"}
         promoted = list(base)
-        def extend(parent, left, right, origins, kind):
-            extensions, failures = solver.solve(left, right)
-            self.meter["meta_cores"] += len(failures)
-            for extension in extensions:
-                child = Program((*parent.rules, extension), origins, kind)
-                require(set(parent.origins) < set(origins), "circular teaching")
-                promoted.append(child)
-                self.meter["generated_methods"] += 1
 
-        def lift():
-            for parent in promoted:
+        def extend(search, outputs, parent, left, right, origins, kind, teacher=None):
+            extensions, failures = search.solve(left, right)
+            search.meter["meta_cores"] += len(failures)
+            for extension in extensions:
+                rules = (*parent.rules, extension)
+                node, ancestors, teachers = (), (), ()
+                if self.contributions:
+                    node = (self.event, scope, kind, tuple(law.fields for law in rules))
+                    lineage = [parent] + ([teacher] if teacher else [])
+                    ancestors = tuple(dict.fromkeys(key for p in lineage
+                                                     for key in (*p.ancestors, p.node) if key))
+                    teachers = tuple(dict.fromkeys(t for p in lineage for t in p.teachers))
+                    if teacher and teacher.node:
+                        support = self.support.get((scope, teacher.identity))
+                        require(support and support[0] == teacher, "missing teacher receipt")
+                        teachers += ((teacher.node, support[1]),)
+                    require(node not in ancestors, "circular generation")
+                child = Program(rules, origins, kind, node, ancestors, teachers)
+                require(set(parent.origins) < set(origins), "circular teaching")
+                outputs.append(child)
+                search.meter["generated_methods"] += 1
+
+        def lift(search=solver, outputs=promoted):
+            for parent in outputs:
                 old = older.get(parent.identity)
                 if old is None:
                     continue
@@ -255,12 +288,12 @@ class Kernel:
                     # a later prediction before becoming a teacher.
                     evidence = self.support.get((scope, old.identity))
                     if evidence is None or evidence[0] != old:
-                        self.meter["unpaid_teacher"] += 1
+                        search.meter["unpaid_teacher"] += 1
                         continue
                 left, right = old.rules[-1].mapping, parent.rules[-1].mapping
                 if left != right and signature(left) == signature(right):
                     origins = tuple(sorted(set(old.origins + parent.origins)))
-                    extend(parent, left, right, origins, "lift")
+                    extend(search, outputs, parent, left, right, origins, "lift", old)
 
         if self.lift and deepen and any(item.identity in older and
                           older[item.identity].rules[-1].mapping != item.rules[-1].mapping and
@@ -289,10 +322,14 @@ class Kernel:
             roots = tuple(sorted(set(evidence + item.origins)))
             if not set(item.origins) < set(roots):
                 continue
-            def rebind(parent=item, left=law.mapping, right=future.mapping, origins=roots):
-                extend(parent, left, right, origins, "rebind")
+            def rebind(search=solver, outputs=promoted, parent=item, left=law.mapping,
+                       right=future.mapping, origins=roots):
+                extend(search, outputs, parent, left, right, origins, "rebind")
             agenda.offer("rebind", rebind)
-        agenda.advance()
+        if self.contributions:
+            self.contributions.run(self.event, scope, solver, promoted)
+        else:
+            agenda.advance()
         return tuple(promoted)
 
     def learn(self, table, issued, missed, contradicted):
@@ -344,6 +381,9 @@ class Kernel:
         if endpoint is None:
             self.closed = True
             self.pending = None
+            if self.contributions:
+                self.meter["trials_isolated"] += len(ticket.pairs) + len(self.contributions.pending)
+                self.contributions.pending.clear()
             return {"event": self.event, "status": "boundary"}
         require(not windows or (all(type(frame) is bytes and len(frame) == len(endpoint)
                                     for frame in windows) and windows[-1] == endpoint), "wrong endpoint")
@@ -365,6 +405,9 @@ class Kernel:
         self.meter["wrong"] += int(wrong)
         self.meter["issued"] += 1
         self.meter["used"] += int(ticket.selected is not None)
+        comparisons = ()
+        if self.contributions:
+            comparisons = self.contributions.settle(ticket, endpoint, novel, self.solver)
         contradicted = set()
         for index, offer in enumerate(ticket.offers):
             correct = offer.endpoint == endpoint
@@ -381,16 +424,22 @@ class Kernel:
                     self.meter["method_hit"] += int(correct)
                     if offer.program.producer == "lift":
                         source = offer.scope, offer.program.identity
-                        if correct:
+                        if correct and (not self.contributions or not self.contributions.feedback or
+                                        index == ticket.selected):
                             self.support[source] = offer.program, self.event
                         else:
                             self.support.pop(source, None)
-                    self.router.pay("generator", offer.scope[0], score, 1)
-                    base = any(item.endpoint == endpoint and len(item.program.rules) == 1
-                               for item in ticket.offers)
-                    net = int(correct) - int(base or not table)
-                    self.solver.agenda.pay(offer.program.producer, net, 1)
+                    if not self.contributions or not self.contributions.feedback:
+                        self.router.pay("generator", offer.scope[0], score, 1)
+                        base = any(item.endpoint == endpoint and len(item.program.rules) == 1
+                                   for item in ticket.offers)
+                        net = int(correct) - int(base or not table)
+                        self.solver.agenda.pay(offer.program.producer, net, 1)
             if not correct:
+                # A repeat is not a second independent trial. It still
+                # refutes a teacher under the same binding.
+                if self.contributions and self.contributions.feedback and offer.program.producer == "lift":
+                    self.support.pop((offer.scope, offer.program.identity), None)
                 contradicted.add(offer.scope)
                 self.meter["withdrawn"] += 1
                 self.withdrawn[offer.scope, offer.method] = self.event
@@ -404,6 +453,8 @@ class Kernel:
         result = dict(event=self.event, status="wrong" if wrong else "right", novel=novel,
                       changed=len(table), demand=need, routes=tuple(self.router.log),
                       outcome=sha256(endpoint).hexdigest())
+        if comparisons:
+            result["contributions"] = comparisons
         if self.event % 5 == 0:
             result["diagnosis"] = {name: count - self.last_diagnosis[name]
                                    for name, count in self.meter.items() if count != self.last_diagnosis[name]}
