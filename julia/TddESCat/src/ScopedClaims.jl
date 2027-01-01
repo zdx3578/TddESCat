@@ -291,6 +291,11 @@ function scoped_claim_scope(q,purpose,reader,target)
         q.phase,q.port,string(q.semantics),purpose,reader,target])
 end
 
+function scoped_implication(q,purpose,reader,target,predicate,effect)
+    base=scoped_claim_scope(q,purpose,reader,target)
+    DirectionalConditions.Statement(base,purpose,string(q.definition_version),predicate,effect)
+end
+
 function scoped_revision(scope,judgment,facts)
     judgment.status==:supported && return nothing
     isempty(facts) && return nothing

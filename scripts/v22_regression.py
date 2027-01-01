@@ -334,6 +334,7 @@ class Checks:
             ("v22_pure_programs", out/"pure-programs.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_operation_domains",), ("v22_experiment_definitions",),
+            ("v22_directional_conditions",), ("v22_directional_prefixes",),
             ("v22_recursive_wholes",), ("v22_whole_trials",), ("v22_residual_processes",),
             ("v22_phase_availability",),
             ("v22_phase_regions",), ("v22_phase_stream",), ("v22_projection_receipts",),

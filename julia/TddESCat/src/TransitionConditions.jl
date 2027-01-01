@@ -230,16 +230,40 @@ function mixed_condition_evidence(condition)
     return any(r->r.outcome.truth==:supported,rows) && any(r->r.outcome.truth==:refuted,rows)
 end
 
-function grade_transition_guard(terms,rows)
+# This audit is local to one implementation of a conjunction. A failed
+# deletion is not evidence that the variable is necessary for the effect.
+function transition_deletions(terms,observation)
+    literals=[condition_term(t,observation) for t in terms]
+    (;truth=DirectionalConditions.conjunction(literals),literals,
+      removed=DirectionalConditions.deletions(literals))
+end
+
+# Run on the *independently measured* effect, even for an uncalled guard.
+# Legacy outcome.truth concerns the original forecast, not this effect.
+function transition_implications(rows,measure;limit=nothing)
+    isempty(rows) && throw(ArgumentError("Empty effect comparison"))
+    atoms=sort!([t for t in transition_condition_pool(rows) if t.required];by=t->repr(t.atom))
+    columns=[[condition_term(t,r.observation) for r in rows] for t in atoms]
+    effects=[measure(r) for r in rows]
+    discovery=DirectionalConditions.propose(columns,effects,[r.event for r in rows];limit)
+    (;atoms,discovery)
+end
+
+function grade_transition_guard(terms,rows;deletion_audit=nothing)
     support,excluded,unresolved=String[],String[],String[]
     contexts=Set{String}()
-    necessary=BitSet()
+    sole_falsifiers=BitSet()
+    if !isnothing(deletion_audit)
+        for row in rows
+            deletion_audit[row.event]=transition_deletions(terms,row.observation)
+        end
+    end
     for row in rows
         truth=condition_conjunction(terms,row.observation)
         if row.outcome.truth==:refuted
             truth==disproven || return nothing
             falsifiers=findall(t->condition_term(t,row.observation)==disproven,terms)
-            length(falsifiers)==1 && push!(necessary,only(falsifiers))
+            length(falsifiers)==1 && push!(sole_falsifiers,only(falsifiers))
             push!(excluded,row.event)
         elseif row.outcome.truth==:supported && truth==proven
             push!(support,row.event)
@@ -250,7 +274,7 @@ function grade_transition_guard(terms,rows)
     end
     # A reinterpreted history may leave coverage intact while making one of
     # the former terms redundant. Reopen its subguards before granting use.
-    (isempty(support) || length(necessary)!=length(terms)) && return nothing
+    (isempty(support) || length(sole_falsifiers)!=length(terms)) && return nothing
     foreach(sort!, (support,excluded,unresolved))
     return (;terms,support,excluded,unresolved,qualified=length(contexts)>=2 && isempty(unresolved))
 end

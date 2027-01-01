@@ -1,0 +1,32 @@
+[
+  {
+    "batch": "final",
+    "path": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/final/public/tr87-cd924810.jsonl.gz",
+    "blob": "383743658fda3de35b35bd90da34c405bf998012"
+  },
+  {
+    "batch": "third",
+    "path": "docs/changelog/2026-12-24-V21相邻动作差分与算子验证/evidence/third/tr87-cd924810.jsonl.gz",
+    "blob": "51bc9bdd90c700fb8e01609e06f8728fb70256ee"
+  },
+  {
+    "batch": "first",
+    "path": "docs/changelog/2026-12-24-V21相邻动作差分与算子验证/evidence/first/tr87-cd924810.jsonl.gz",
+    "blob": "6daf1dd187c42541a3822bafdc778ca4f5e62a70"
+  },
+  {
+    "batch": "second",
+    "path": "docs/changelog/2026-12-24-V21相邻动作差分与算子验证/evidence/second/tr87-cd924810.jsonl.gz",
+    "blob": "5188e8da7496da8eb9742f7f89ddb798b391d071"
+  },
+  {
+    "batch": "relative",
+    "path": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/relative/public/tr87-cd924810.jsonl.gz",
+    "blob": "9dc3edb3fa190010ac3263dc9ab78f21a0168b30"
+  },
+  {
+    "batch": "binding",
+    "path": "docs/changelog/2026-12-26-V21共同程序与参照系/多维偏序递归商算子实发/evidence/binding/public/tr87-cd924810.jsonl.gz",
+    "blob": "c5f0eb73d5a72f777ca4ff617ccdad3bbac1aca6"
+  }
+]

@@ -130,6 +130,25 @@ function policy_factor_inputs(atoms,votes,positive_count,n)
     return (;definitions,valuations,rectangles,certificate=factor_certificate(rectangles,incidence,[1:positive_count,positive_count+1:n]))
 end
 
+# Directional questions may start before the two-sided classifier is
+# eligible. Reserve held-out events before learning any atoms or programs.
+function policy_implications(rows,held;limit=nothing)
+    allunique([r.event for set in (rows,held) for r in set]) && !isempty(rows) ||
+        throw(ArgumentError("No independent policy comparison"))
+    atoms=reduce(merge,[policy_atom_definitions(r.scene) for r in rows])
+    definitions=[atoms[k] for k in sort!(collect(keys(atoms)))]
+    features(r)=[policy_atom_value(r.scene,a) for a in definitions]
+    columns=[[policy_atom_value(r.scene,a) for r in rows] for a in definitions]
+    dc=DirectionalConditions
+    learned=dc.propose(columns,[r.effect for r in rows],[r.event for r in rows];limit)
+    checks=map(held) do r
+        values=features(r)
+        forecasts=[dc.evaluate(c,values) for c in learned.candidates]
+        [getproperty(dc.directions(p,r.effect),c.side) for (p,c) in zip(forecasts,learned.candidates)]
+    end
+    (;definitions,learned,checks)
+end
+
 function typed_policy_guard(worker,positives,negatives,snapshot)
     min(length(positives),length(negatives)) >= 2 || return nothing
     examples = [positives[1:end-1];negatives[1:end-1]]
