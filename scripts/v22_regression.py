@@ -87,7 +87,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_finite_discovery.", "test_v22_finite_maps.",
           "test_v22_finite_methods.", "test_v22_reconstructed_images.", "test_v22_fibre_withdrawal.",
           "test_v22_terminal_archive.", "test_v22_inverse_reads.", "test_v22_inverse_public.", "test_v22_guard_choices.",
-          "test_v22_entry_dependencies.", "test_v22_inverse_roots.",
+          "test_v22_entry_dependencies.", "test_v22_inverse_roots.", "test_v22_inverse_sites.",
           "test_v22_pure_programs.",
           "test_v22_search_arms.", "test_v22_search_methods.",
           "test_v22_autonomous_growth.", "test_v22_growth_evidence.", "test_v22_experiment_shadow.", "test_v22_experiment_admission.",
@@ -258,6 +258,7 @@ class Checks:
     def regression(self):
         from scripts.v22_capabilities import regression_commands
         from tests.bench.v22_inverse_support import finite_basis
+        from tests.bench.v22_inverse_sites import native_basis
         _, commands = regression_commands(Path(__file__).read_bytes())
         out = self.root
         paths = sorted(str(p.relative_to(ROOT)) for directory in ("julia/TddESCat/src", "tests/bench",
@@ -270,6 +271,7 @@ class Checks:
             (self.run, "syntax", [self.julia, "--startup-file=no", "-O0", "-e", SYNTAX, *paths]),
             (self.run, "gap", gap),
             (self.run, "inverse-factors", [*gap[:-1], self.base["bench"]/"v22_inverse_factors.g"]),
+            (self.run, "site-factors", [*gap[:-1], self.base["bench"]/"v22_site_factors.g"]),
             (self.run, "compute", [self.native["compute_python"]["executable"], "-I", "-B", "-c",
                 'import sys,unittest;sys.path.insert(0,"python/compute/src");unittest.main(module=None)',
                 "discover", "-s", "python/compute/tests", "-p", "test_*.py", "-v"]),
@@ -299,6 +301,7 @@ class Checks:
         if "test_design_batch." not in compute or "skipped" in compute or not compute.rstrip().endswith("OK"):
             raise ValueError("Incomplete circuit worker tests")
         finite_basis(out/"inverse-factors.log")
+        native_basis(out/"site-factors.log")
         direct = (out/"gap.log").read_text().splitlines()
         if not {"finite actions checked 4369", "finite startup requirements checked 16",
                 "finite term image and closure checked 5 shapes 32 predicates 3 roots",
@@ -323,7 +326,8 @@ class Checks:
             ("v22_finite_discovery", out/"finite-discovery.jsonl"),
             ("v22_finite_maps", out/"finite-maps.jsonl"),
             ("v22_finite_methods", out/"finite-methods.jsonl"),
-            ("v22_reconstructed_images",), ("v22_inverse_reads",), ("v22_inverse_roots",), ("v22_guard_choices",),
+            ("v22_reconstructed_images",), ("v22_inverse_reads",), ("v22_inverse_roots",),
+            ("v22_inverse_sites",), ("v22_guard_choices",),
             ("v22_pure_programs", out/"pure-programs.jsonl"),
             ("v22_search_experiments",), ("v22_read_requirements",),
             ("v22_structure_factors",), ("v22_experiment_definitions",),
