@@ -1,0 +1,14 @@
+# 单组公开会话仅比较指定接口及其展开，不作控制授权。
+version = 2
+public = "v22_public25.toml"
+worker = "../tests/bench/v22_whole_public.jl"
+index_sha256 = "115b138cd52ce50440cc340f0b5e8b434349cfb34e9af2247b92343a8e783828"
+
+[study]
+seed = 4027658
+click_samples = 2
+repeat = [1, 2, 3]
+
+[priors]
+blind-public50-1 = "52119628b4e60fedfe67e5d9d3f7a2637655867c29820ebbbe608459989b1c59"
+official-public50-1 = "5487ab530a5d488a6b8bcf36be55022c0b56d471d25f60f89e7e60c3f512bd48"
