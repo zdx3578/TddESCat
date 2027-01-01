@@ -116,4 +116,38 @@ theorem priorOnly {C : Type} (old target actual : C)
     (two : actual = old ∨ actual = target) (denied : actual ≠ target) :
     actual = old := two.resolve_right denied
 
+/-- Dropping teaching rows can introduce additional fits. The finite
+    solution sets coincide precisely when every offset surviving the
+    restricted training still satisfies the full ledger. -/
+theorem fullVeto (ds : List D) (allRows roots : List (Row D))
+    (kept : ∀ r ∈ roots, r ∈ allRows) :
+    (∀ d, d ∈ solve ds roots ↔ d ∈ solve ds allRows) ↔
+      (∀ d ∈ solve ds roots, Fits allRows d) := by
+  constructor
+  · intro same d ok
+    exact ((exactDomain ds allRows d).mp ((same d).mp ok)).2
+  · intro check d
+    constructor
+    · intro ok
+      exact (exactDomain ds allRows d).mpr
+        ⟨((exactDomain ds roots d).mp ok).1, check d ok⟩
+    · exact removeEvidence ds allRows roots kept d
+
+/-- Equality of the non-ordered domains preserves abstentions at the edge
+    as well as agreement. This does not license a causal interpretation. -/
+theorem transferDenial (a b : List D) (read : D → Option Bool)
+    (same : ∀ d, d ∈ a ↔ d ∈ b) (deny : unanimous a read = true) :
+    unanimous b read = true := by
+  obtain ⟨nonempty, allFalse⟩ := (safeToDeny a read).mp deny
+  apply (safeToDeny b read).mpr
+  constructor
+  · intro empty
+    cases a with
+    | nil => exact nonempty rfl
+    | cons x xs =>
+      have mem := (same x).mp (by simp)
+      simp [empty] at mem
+  · intro d mem
+    exact allFalse d ((same d).mpr mem)
+
 end InverseReads

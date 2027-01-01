@@ -20,3 +20,11 @@ example : unanimous [0,1] (fun x => some (x == 1)) = false := by decide
 example : unanimous [0,1] (fun x => if x == 0 then some false else none) = false := by decide
 example : unanimous [0,1] (fun _ => some false) = true := by decide
 example : (2 : Nat) ≠ 1 ∧ (2 : Nat) ≠ 0 := by decide
+
+#print axioms InverseReads.fullVeto
+#print axioms InverseReads.transferDenial
+
+-- Identical answers on one input can conceal an extra offset.
+example : unanimous [1] (fun _ => some false) = unanimous [1, 2] (fun _ => some false) := by decide
+example : unanimous [1] (fun d => if d == 1 then some false else none) ≠
+    unanimous [1, 2] (fun d => if d == 1 then some false else none) := by decide
