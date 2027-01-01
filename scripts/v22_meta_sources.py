@@ -5,6 +5,7 @@ here can choose a command, promote a shadow teacher or access a game.
 """
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import sha256
 import json
 
@@ -36,6 +37,7 @@ class Positions:
         self.event = 0
         self.prefix = None
         self.columns = {}
+        self.partitions = {}
 
     def open(self, ticket):
         require(ticket.event == self.event + 1, "nonconsecutive source prefix")
@@ -84,19 +86,37 @@ class Positions:
         if dropped in self.columns:
             return self.columns[dropped]
         domain = self.past if 0 in dropped else self.current
-        retained = tuple(i for i in range(len(self.grid.shape)) if i+1 not in dropped)
-        buckets, column = {}, []
-        for point, old in zip(self.grid.keys, self.prefix, strict=True):
-            key = project(point, retained)
-            if key not in buckets:
-                mask = self.fibre(point, dropped)
-                buckets[key] = tuple(value for value, support in domain.items() if support & mask)
-            values = buckets[key]
-            if len(values) > 2:
-                column.append(None)
-            else:
-                other = tuple(v for v in values if v != old)
-                column.append(other[0] if len(other) == 1 else None)
+        spatial = tuple(i for i in dropped if i)
+        if spatial and spatial not in self.partitions:
+            # Every observed point has exactly one fibre. Compute these
+            # once per spatial projection, independently of time or colour.
+            parts = []
+            left = self.grid.universe
+            while left:
+                point = self.grid.keys[(left & -left).bit_length()-1]
+                part = self.fibre(point, spatial)
+                parts.append(part)
+                left &= ~part
+            self.partitions[spatial] = tuple(parts)
+        # Each value votes at every site whose fibre contains it, except
+        # sites that already have it. Remove ALL ties before writing.
+        occupied = ambiguous = 0
+        options = {}
+        for value, support in domain.items():
+            mask = support
+            if spatial and support:
+                for part in self.partitions[spatial]:
+                    if part & support:
+                        mask |= part
+            mask &= ~self.current.get(value, 0)
+            if mask:
+                ambiguous |= occupied & mask
+                occupied |= mask
+                options[value] = mask
+        column = [None] * len(self.prefix)
+        for value, mask in options.items():
+            for site in indices(mask & ~ambiguous):
+                column[site] = value
         self.columns[dropped] = tuple(column)
         return self.columns[dropped]
 
@@ -125,12 +145,20 @@ def obstruction(rows, universe):
 
 
 def blocked(row):
-    return all(v is None or v == row[0] for v in row)
+    # The first column is a total public input.
+    return row.count(row[0]) + row.count(None) == len(row)
 
 
-def context(point, row):
+@lru_cache(maxsize=2048)
+def pattern(row):
     # Unknown columns cannot be treated like any other opaque value.
-    return (*point, (equality_shape(row), tuple(i for i, v in enumerate(row) if v is None)))
+    return equality_shape(row), tuple(i for i, v in enumerate(row) if v is None)
+
+
+def relevant(grid, columns):
+    for site, row in enumerate(zip(*columns, strict=True)):
+        if not blocked(row):
+            yield site, (*grid.keys[site], pattern(row)), row
 
 
 def supports(row, wanted):
@@ -143,12 +171,13 @@ class Selector:
     mapping: tuple
 
     def emit(self, grid, columns):
-        result = bytearray(columns[0])
+        return self.evaluate(columns[0], relevant(grid, columns))
+
+    def evaluate(self, before, rows):
+        result = bytearray(before)
         program = dict(self.mapping)
-        for site, row in enumerate(zip(*columns, strict=True)):
-            if blocked(row):
-                continue
-            key = project(context(grid.keys[site], row), self.fields)
+        for site, facts, row in rows:
+            key = project(facts, self.fields)
             choices = program.get(key)
             if not choices:
                 return None
@@ -161,13 +190,18 @@ class Selector:
 
 def select(grid, columns, after, native, meter):
     """Find all incomparable minimal keys, retaining every shared source."""
-    rows = []
+    rows, active = [], []
     for site, row in enumerate(zip(*columns, strict=True)):
+        if blocked(row):
+            if row[0] != after[site]:
+                return ()
+            continue
         available = supports(row, after[site])
         if not available:
             return ()
-        if not blocked(row):
-            rows.append((context(grid.keys[site], row), available, site))
+        facts = (*grid.keys[site], pattern(row))
+        active.append((site, facts, row))
+        rows.append((facts, available, site))
     if not rows:
         return ()
     programs = []
@@ -193,7 +227,7 @@ def select(grid, columns, after, native, meter):
                     values.append(columns[col][site])
             require(native.check(addresses, values, meter) is None, "conflicting writes")
             candidate = Selector(fields, tuple(groups.items()))
-            require(candidate.emit(grid, columns) == after, "selector changed a protected value")
+            require(candidate.evaluate(columns[0], active) == after, "selector changed a protected value")
             programs.append(candidate)
     return tuple(programs)
 
@@ -225,7 +259,10 @@ class Repair:
                 columns.append(current[slot])
             else:
                 return None
-        results = {p.emit(positions.grid, columns) for p in self.selectors}
+        if len(self.selectors) == 1:
+            return self.selectors[0].emit(positions.grid, columns)
+        rows = tuple(relevant(positions.grid, columns))
+        results = {p.evaluate(columns[0], rows) for p in self.selectors}
         results.discard(None)
         return results.pop() if len(results) == 1 else None
 
@@ -239,12 +276,17 @@ def discover(ticket, after, positions, native, meter):
         return None, {"covered": True}
     missing, restrictions, alternatives = [], [], set()
     for site, row in enumerate(zip(*columns.values(), strict=True)):
-        allowed = supports(row, after[site])
+        if blocked(row):
+            if row[0] == after[site]:
+                continue
+            allowed = 0
+        else:
+            allowed = supports(row, after[site])
         if not allowed:
             reads = positions.minima(site, after[site])
             missing.append((site, tuple(reads.items())))
             alternatives.update(reads)
-        elif not blocked(row):
+        else:
             restrictions.append((site, allowed))
     core = obstruction(restrictions, (1 << len(columns))-1)
     gaps = tuple(i for i, reads in missing if not reads)

@@ -2,13 +2,14 @@
 from collections import Counter
 from dataclasses import replace
 from itertools import product
+from random import Random
 import unittest
 
 from scripts.v22_meta_factor import Law
 from scripts.v22_meta_kernel import Offer, Program, Ticket
 from scripts.v22_meta_sources import Positions, SourceLearning, discover, obstruction, select
 from scripts.v22_relational_learner import Descent
-from scripts.v22_view_construction import Binding
+from scripts.v22_view_construction import Binding, subsets
 from tests.python.test_v22_meta_kernel import COMMAND, factor
 
 
@@ -47,6 +48,29 @@ class SourceTests(unittest.TestCase):
                     for mask, (step, j, n) in observed.items():
                         self.assertIn((step, j), matches[mask])
                         self.assertEqual(n, len(matches[mask]))
+
+    def test_sparse_reads_against_occurrences_without_fibre_indexes(self):
+        rng = Random(1049)
+        cases = [((2, 2), (x[:4], x[4:])) for x in product(range(2), repeat=8)]
+        for shape in ((1,), (7,), (3, 2), (2, 1, 3)):
+            n = len(Binding(shape).keys)
+            for _ in range(8):
+                cases.append((shape, [rng.choices((0, 2, 129, 255), k=n) for _ in range(4)]))
+        for shape, frames in cases:
+            grid = Binding(shape)
+            state = Positions(grid)
+            for step, frame in enumerate(frames):
+                state.open(ticket(step+1, frame))
+                for dropped in subsets(1+len(shape)):
+                    domain = frames[:step] if 0 in dropped else (frame,)
+                    expected = []
+                    for site, key in enumerate(grid.keys):
+                        other = {image[i] for image in domain for i, point in enumerate(grid.keys)
+                                 if frame[site] != image[i] and all(k in dropped or x == y
+                                    for k, (x, y) in enumerate(zip(point, key, strict=True), 1))}
+                        expected.append(other.pop() if len(other) == 1 else None)
+                    self.assertEqual(state.read(dropped), tuple(expected))
+                    self.assertIs(state.read(dropped), state.read(dropped))
 
     def test_time_and_spatial_alternative_of_different_sizes(self):
         index = Positions(self.grid)
