@@ -221,3 +221,32 @@ class PrefixTests(TestCase):
         self.assertTrue(all([event for event, _ in child.histories[((), ())]] == [3]
                             for child in engine.root.children))
         self.assertTrue(all(child.cause.target == 1 for child in engine.root.children))
+
+class EmptyPredictionTests(TestCase):
+    def test_distinct_behaviors_and_no_future_terms(self):
+        from tests.bench import v22_view_empty as diagnostic
+        programs = diagnostic.complete_decoders(3)
+        self.assertEqual(len(programs), 24)
+        fixed = tuple(index for index, plan in enumerate(programs) if not plan.missing.tests)
+        self.assertEqual(len(fixed), 3)
+        visible = tuple(views.encode_values(row) for row in
+                        ((0, 0, 1, 0, 0), (0, 0, 2, 1, 1), (0, 1, 1, 1, 2)))
+        tables = diagnostic.outcome(programs, visible, 31)
+        self.assertEqual(len({frozenset(row.items()) for row in tables}), 24)
+        self.assertCountEqual([tables[index] for index in fixed], visible)
+        self.assertIsNone(diagnostic.select(tables, fixed, [0] * len(tables)))
+        answer = diagnostic.select(tables, range(len(tables)), [1] * 23 + [0])
+        self.assertEqual(answer, tables[-1])
+
+    def test_retrospective_coverage_cannot_score_an_abstention(self):
+        from tests.bench import v22_view_empty as diagnostic
+        from collections import defaultdict
+        tables = (views.encode_values((0, 1)), views.encode_values((1, 0)))
+        reports = defaultdict(Counter)
+        distances = diagnostic.compare(tables, (0,), tables[0],
+                                       {"fixed": tables[0], "all": None}, tables[1], 2, reports)
+        self.assertEqual(distances, (2, 0))
+        self.assertEqual(reports["after_only"]["changed_exclusive"], 1)
+        self.assertEqual(reports["all"]["abstain"], 1)
+        self.assertEqual(reports["all"]["right"], 0)
+        self.assertEqual(reports["paired"]["changed_gained"], 0)
