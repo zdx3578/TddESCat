@@ -9,7 +9,7 @@ import ..TddESCat as T
 const D=T.GeneratedReads
 const N=T.NativeActionCategory
 const F=T.FinitePresentations
-const VERSION=1
+const VERSION=2
 const COLUMNS=fieldcount(eltype(D.Word))
 const USES=(:exists,:count,:identity)
 check(ok,message)=ok || throw(ArgumentError(message))
@@ -206,5 +206,6 @@ end
 include("WholeCertificates.jl")
 include("WholeBindings.jl")
 include("WholeRevision.jl")
+include("WholeSubstitutions.jl")
 include("WholeTrial.jl")
 end

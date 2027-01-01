@@ -5,7 +5,7 @@ import numpy as np
 
 from scripts.v22_generated_reads import original
 from scripts.v22_operational import action, digest, require
-from scripts.v22_recursive_wholes import certificate, contrast, guard, interface, readings
+from scripts.v22_recursive_wholes import certificate, contrast, guard, interface, readings, substitutions
 
 
 @lru_cache(maxsize=32)
@@ -101,7 +101,8 @@ def revisit(samples, frame, old, column, invalid):
                 failure=old["failure"], method="expanded" if proofs["compact"] in invalid else "compact")
 
 
-def propose(ledger, plan, samples, frame, commands, offer, groups, *, invalid=frozenset()):
+def propose(ledger, plan, samples, frame, commands, offer, groups, *, invalid=frozenset(), version=2):
+    require(version in (1, 2), "unknown whole protocol")
     mode = plan["mode"]
     if (mode in ("no_discovery", "no_retention", "shadow") or plan["protection"]["remaining"] <= 1
             or not samples or groups.get(plan["before"]) is None or set(plan["reads"]) & invalid
@@ -145,19 +146,34 @@ def propose(ledger, plan, samples, frame, commands, offer, groups, *, invalid=fr
             score = (trial["stage"] == "new", trial["stage"] == "reused", sum(map(len, trial["paths"])), turn, column)
             if best is None or score < best:
                 best = score
-                winner = dict(version=1, **trial, problem=problem, command=list(c), column=column, sources=sources,
+                winner = dict(version=version, **trial, problem=problem, command=list(c), column=column, sources=sources,
                               origins=origins, prior=prior)
     if winner is None:
         return None
     source = samples[winner["position"]-1]
     column = winner["column"]
-    proof = certificate(source, column, interface(source, column), winner["paths"])
+    domain = interface(source, column)
+    proof = certificate(source, column, domain, winner["paths"])
+    if version == 2:
+        proof["substitutions"] = substitutions(source, frame, column, domain, proof["retained"], winner["paths"])
     # Check the compressed forecast by expanding the original parameters.
     left, right = map(set, proof["outputs"])
     predicted = [bool(left), bool(right), bool(left & right)]
     abstracted = [bool(left), bool(right), bool(left and right)]
     require(predicted != abstracted, "uninformative whole probe")
     basis = dict(winner, proof=proof, predicted=predicted, abstracted=abstracted)
+    if version == 2:
+        losses = failed_exchanges(samples, winner, proof)
+        basis["exchange_failures"] = losses
+        blocked = {loss["position"] for loss in losses}
+        use = next((item for item in proof["substitutions"] if item["active"] and item["position"] not in blocked
+                    and (winner["method"] != "expanded" or item["raw_equal"])), None)
+        basis["substituted_position"] = use["position"] if use else 0
+        if use:
+            child = [left, right]
+            child[use["position"]-1] = set(use["output"])
+            require([*map(bool, child), bool(set.intersection(*child))] == predicted,
+                    "substitute changed the published promise")
     binding = digest([plan["before"], basis])
     return None if binding in invalid else dict(basis, binding=binding)
 
@@ -207,6 +223,7 @@ def measure(order, event, boundary, data, groups, prior):
     separation = "overlap" if overlap else "unknown" if group is None or None in trial["origins"] else "separate"
     status = "unknown" if issued["served"] else "not_issued"
     failure = gain = None
+    observed = {}
     supports = []
     if issued["served"] and boundary == "continuous":
         frames = [np.asarray(f, dtype=np.uint8).ravel() for f in data["frame"]]
@@ -222,9 +239,13 @@ def measure(order, event, boundary, data, groups, prior):
             slots = [j+1 for j in (0, 1) if not actual[j]]
             failure = dict(layer="membership" if slots else "shared_witness", slots=slots,
                            affected=[trial["paths"][i-1] for i in slots] if slots else trial["paths"])
-    return dict(event=event, selected=order["selected"], binding=trial["binding"], problem=trial["problem"],
-                question=issued["question"], served=issued["served"], group=group, separation=separation,
-                status=status, actual=actual, supports=supports, failure=failure, gain=gain)
+    result = dict(event=event, selected=order["selected"], binding=trial["binding"], problem=trial["problem"],
+                  question=issued["question"], served=issued["served"], group=group, separation=separation,
+                  status=status, actual=actual, supports=supports, failure=failure, gain=gain)
+    require(trial["version"] in (1, 2), "unknown whole version")
+    if trial["version"] == 2:
+        result["substitutions"] = substituted(trial, prior, observed, separation, supports)
+    return result
 
 
 def retain(ledger, order, measured):
@@ -281,4 +302,65 @@ def counts(item):
         out["whole_"+trial["stage"]+"_"+receipt["status"]] = 1
         if receipt["failure"]:
             out["whole_failure_"+receipt["failure"]["layer"]] = 1
+    for row in receipt.get("substitutions", []):
+        name = "whole_exchange_"+row["status"]
+        out[name] = out.get(name, 0)+1
     return out
+
+
+
+@lru_cache(maxsize=32)
+def trial_version(build):
+    if not build or build == "build":
+        return 2
+    from scripts.v22_capabilities import snapshot
+    name = "julia/TddESCat/src/RecursiveWholes.jl"
+    code = snapshot(build, [name]).get(name, b"")
+    if b"const VERSION=1\n" in code:
+        return 1
+    require(b"const VERSION=2\n" in code, "unknown whole trial version")
+    return 2
+
+
+def failed_exchanges(samples, winner, proof):
+    losses = []
+    def observed(paths, row):
+        a,b = [frozenset.intersection(*(row.get(site, frozenset()) for site in path)) for path in paths]
+        return [bool(a), bool(b), not a.isdisjoint(b)]
+    for item in proof["substitutions"]:
+        if not item["active"]:
+            continue
+        paths = winner["paths"].copy()
+        paths[item["position"]-1] = item["sites"]
+        for slot in winner["indices"][1:]:
+            sample = samples[slot-1]
+            if (guard(sample.prior, winner["paths"]) != winner["prior"]
+                    or guard(sample.prior, [item["sites"]])[0] != item["prior"]):
+                continue
+            row = readings(sample, winner["column"])
+            source = observed(winner["paths"], row)
+            replacement = observed(paths, row)
+            if source != replacement:
+                losses.append(dict(position=item["position"], event=sample.event,
+                                   original=source, replacement=replacement))
+                break
+    return losses
+
+
+def substituted(trial, prior, observed, separation, supports):
+    results = []
+    for q in trial["proof"]["substitutions"]:
+        paths = trial["paths"].copy()
+        paths[q["position"]-1] = q["sites"]
+        active = guard(prior, [q["sites"]])[0] == q["prior"]
+        require(active == q["active"], "stale exchange")
+        views = []
+        withdrawn = any(r["position"] == q["position"] for r in trial["exchange_failures"])
+        status = "outside" if not active else "withdrawn" if withdrawn else "unknown"
+        if active and supports and not withdrawn:
+            u, v = (frozenset.intersection(*(observed.get(k, frozenset()) for k in path)) for path in paths)
+            views = [sorted(w) for w in (u, v, u & v)]
+            if separation == "separate":
+                status = "agrees" if list(map(bool, views)) == list(map(bool, supports)) else "differs"
+        results.append(dict(position=q["position"], status=status, views=views))
+    return results

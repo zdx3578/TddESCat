@@ -57,12 +57,25 @@ function proposal(book,d,commands,route,groups,snap,invalid)
         compiled=(;a,choice=contrast(a))
     end
     proof=certify_use(d,s,winner.column,compiled,winner.paths)
-    views=winner.method=="expanded" ? proof.outputs : proof.boundaries
+    # Supply the first applicable replacement to the actual consumer. The
+    # comparison endpoint remains the originally commissioned role.
+    views=copy(winner.method=="expanded" ? proof.outputs : proof.boundaries)
+    used=0
+    exchange_failures=failed_exchanges(d,winner,proof)
+    for sub in proof.substitutions
+        any(x->x.position==sub.position,exchange_failures) && continue
+        sub.active && (winner.method!="expanded" || sub.raw_equal) || continue
+        used=sub.position
+        next=winner.method=="expanded" ? sub.output : intersect(sub.output,proof.retained)
+        next==views[used] || error("Replacement changed the published interface")
+        views[used]=next
+        break
+    end
     local_results=map(!isempty,views)
     predicted=[local_results;!isempty(intersect(views...))]
     abstracted=[local_results;all(local_results)]
     predicted!=abstracted || error("No observable difference for this experiment")
-    basis=(;winner...,proof,predicted,abstracted)
+    basis=(;winner...,proof,predicted,abstracted,exchange_failures,substituted_position=used)
     binding=T.semantic_hash((snap.prefix,basis))
     binding in invalid ? nothing : (;basis...,binding)
 end
@@ -159,6 +172,10 @@ function payment(order,event,before,after,groups,boundary)
             affected=isempty(slots) ? trial.paths : trial.paths[slots])
     end
     gain=status in ("supported","refuted") ? Int(actual==trial.predicted)-Int(actual==trial.abstracted) : nothing
-    (;event,order.selected,trial.binding,trial.problem,issued.question,issued.served,verdict.group,
+    result=(;event,order.selected,trial.binding,trial.problem,issued.question,issued.served,verdict.group,
         separation,status,actual,supports,failure,gain)
+    trial.version==1 && return result
+    trial.version==VERSION || error("Unknown whole trial version")
+    entries=substituted(trial,before,valid ? after.frames : (),valid,separation,supports)
+    (;result...,substitutions=entries)
 end

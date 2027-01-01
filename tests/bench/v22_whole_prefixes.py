@@ -31,7 +31,7 @@ def history():
     require(check.hexdigest() == SUMMARY and sha256(prefix).hexdigest() == MENU, "mutated inputs")
 
 
-def replay(stream):
+def replay(stream, *, version=2):
     ledger, groups, known, samples = {}, {}, set(), []
     counts = Counter()
     sample_uses = {}
@@ -50,7 +50,7 @@ def replay(stream):
         commands = [c for c in sorted(known) if menu >> c[0] & 1]
         plan = dict(before=before, anchor=anchor, mode="full", reads=[anchor]+[s.event for s in samples],
                     protection=dict(remaining=301-tick))
-        trial = audit.propose(ledger, plan, samples, frames[0], commands, None, groups)
+        trial = audit.propose(ledger, plan, samples, frames[0], commands, None, groups, version=version)
         require(digest(raw["trial"]) == digest(trial), f"{event} unverified use")
         observation = original(dict(event_id=event, before_ref=before), list(command), frames[0], frames[1:])
         known.add(command)
@@ -60,6 +60,11 @@ def replay(stream):
             require(raw["result"] is raw["paid"] is None, "unrequested service")
             continue
         counts["offers"] += 1
+        if version == 2:
+            entries = trial["proof"]["substitutions"]
+            counts["proposed_exchanges"] += len(entries)
+            counts["available_exchanges"] += sum(item["active"] for item in entries)
+            counts["incorporated"] += bool(trial["substituted_position"])
         counts["column_"+str(trial["column"])] += 1
         counts["stage_"+trial["stage"]] += 1
         result = raw["result"]
@@ -86,6 +91,15 @@ def replay(stream):
         audit.retain(ledger, order, dict(payment, boundary="continuous"))
         counts["served"] += issued["served"]
         counts[measured["status"]] += 1
+        for check in measured.get("substitutions", []):
+            key = "exchange_"+check["status"]+"_"+measured["status"]
+            counts[key] += 1
+            if check["position"] == trial["substituted_position"]:
+                counts["used_"+key] += 1
+            item = next(p for p in trial["proof"]["substitutions"] if p["position"] == check["position"])
+            sample_uses.setdefault(key, dict(event=event, sources=trial["sources"], command=selected,
+                                             paths=trial["paths"], observed=measured["supports"],
+                                             exchange=item, receipt=check))
         if measured["gain"] is not None:
             counts["external"] += 1
             counts["abstracted"] += measured["actual"] == trial["abstracted"]
@@ -105,6 +119,59 @@ def replay(stream):
     return dict(counts=counts, examples=sample_uses, authority=False)
 
 
+def compare_versions(old, new):
+    """Supplementary check after each version's independent replay.
+
+    Exclude repeated frame/command pairs even across segments of the
+    continuous archive. This is still a development sample.
+    """
+    seen, counts, first = {}, Counter(), {}
+    for (batch, tick, _, command, frames), left, right in zip(history(), old, new, strict=True):
+        previous, current = json.loads(left), json.loads(right)
+        event = f"{batch[0]}/{tick}"
+        require(previous["event"] == current["event"] == event, "mispaired prefixes")
+        key = (batch[0], command, sha256(frames[0].tobytes()).digest())
+        repeated = seen.setdefault(key, event) != event
+        counts["inputs"] += 1
+        counts["repeats"] += repeated
+        a, b = previous["trial"], current["trial"]
+        if not a or not b:
+            require(a is b is None, "changed offers")
+            continue
+        require(a["version"] == 1 and b["version"] == 2, "wrong version pair")
+        check = ("command", "stage", "paths", "column", "sources", "predicted", "abstracted")
+        require(all(a[k] == b[k] for k in check), "changed question or answer")
+        require(previous["result"]["selected"] == current["result"]["selected"], "changed action")
+        counts["offers"] += 1
+        if not previous["paid"] or not current["paid"]:
+            require(previous["paid"] is current["paid"] is None, "changed settlement")
+            continue
+        origin = previous["paid"]["receipt"]["whole_trial"]
+        answer = current["paid"]["receipt"]["whole_trial"]
+        require(all(origin[k] == answer[k] for k in ("served", "status", "actual", "gain", "supports")),
+                "changed original receipt")
+        if answer["served"]:
+            name = ("repeat_" if repeated else "first_") + answer["status"]
+            counts[name] += 1
+            if b["substituted_position"]:
+                name = "used_" + b["stage"] + "_" + name
+                counts[name] += 1
+                first.setdefault(name, dict(event=event, prior=seen[key], sources=b["sources"]))
+    return dict(counts=counts, examples=first)
+
+
 if __name__ == "__main__":
-    with Path(sys.argv[1]).open("rb") as source:
-        print(json.dumps(replay(source), indent=2, sort_keys=True))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--version", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--compare-v1", type=Path)
+    args = parser.parse_args()
+    with args.path.open("rb") as source:
+        report = replay(source, version=args.version)
+        if args.compare_v1:
+            require(args.version == 2, "supply version two as primary input")
+            with args.compare_v1.open("rb") as baseline:
+                source.seek(0)
+                report["paired"] = compare_versions(baseline, source)
+        print(json.dumps(report, indent=2, sort_keys=True))

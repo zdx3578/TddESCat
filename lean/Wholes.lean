@@ -225,4 +225,47 @@ theorem all_continuations
       exact ⟨w,(same w).mp h,t⟩
     · rintro ⟨w,h,t⟩
       exact ⟨w,(same w).mpr h,t⟩
+
+/-- A binding chooses which members must agree at a common witness. -/
+def intersection (members : P → Prop) (w : W) : Prop :=
+  keep w ∧ ∀ p, members p → reads p w
+
+/-- For a member that must be omitted, it suffices to try the family of
+    all allowed generators whose supports include the target. A remaining
+    extra witness rules out every subfamily at once. -/
+theorem omit_member_iff (target : W → Prop) (forbidden : P) :
+    (∃ members, ¬ members forbidden ∧
+        ∀ w, intersection reads keep members w ↔ target w) ↔
+      ∀ w, intersection reads keep
+        (fun p => p ≠ forbidden ∧ ∀ x, target x → reads p x) w ↔ target w := by
+  constructor
+  · rintro ⟨members, absent, correct⟩ w
+    constructor
+    · intro h
+      apply (correct w).mp
+      refine ⟨h.1, fun p hp => h.2 p ⟨?_, ?_⟩⟩
+      · intro eq
+        exact absent (eq ▸ hp)
+      · exact fun x hx => ((correct x).mpr hx).2 p hp
+    · intro h
+      exact ⟨((correct w).mpr h).1, fun _ hp => hp.2 w h⟩
+  · intro h
+    exact ⟨_, fun hp => hp.1 rfl, h⟩
+
+/-- A retained key can certify that a particular check cannot be deleted
+    from this binding. It makes no claim about all alternative bindings. -/
+theorem local_deletion_iff (family : P → Prop) (p : P) (inside : family p) (w : W) :
+    (intersection reads keep (fun q => family q ∧ q ≠ p) w ∧
+      ¬ intersection reads keep family w) ↔
+      (keep w ∧ (∀ q, family q → q ≠ p → reads q w) ∧ ¬ reads p w) := by
+  constructor
+  · rintro ⟨⟨hw,h⟩, bad⟩
+    refine ⟨hw, fun q hq neq => h q ⟨hq,neq⟩, fun hp => bad ⟨hw, ?_⟩⟩
+    intro q hq
+    by_cases eq : q = p
+    · exact eq.symm ▸ hp
+    · exact h q ⟨hq,eq⟩
+  · rintro ⟨hw,h,bad⟩
+    exact ⟨⟨hw, fun q hq => h q hq.1 hq.2⟩, fun all => bad (all.2 p inside)⟩
+
 end Wholes

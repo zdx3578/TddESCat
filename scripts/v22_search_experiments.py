@@ -599,7 +599,7 @@ class ExperimentReview:
                     protection=protection, reads=reads, origins=origins, **explored)
         if self.whole_protocol and samples and route["rebind"] != {"status": "withdrawn"}:
             whole = whole_trials.propose(self.wholes, plan, samples, frame, representatives(samples, frame, commands),
-                                         route["offer"], self.groups)
+                                         route["offer"], self.groups, version=whole_trials.trial_version(self.build))
             if whole:
                 plan["whole_trial"] = whole
         revision_preview = None

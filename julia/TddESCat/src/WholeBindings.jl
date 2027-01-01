@@ -150,5 +150,6 @@ function certify_use(d,s,column,compiled,paths)
     outputs[1] ∩ retained==boundaries[1] && outputs[2] ∩ retained==boundaries[2] ||
         error("Unbound stored boundary")
     (;cert,retained,boundaries,outputs,code.slots,alt,support,spans,failure,
+        substitutions=substitutions(d,s,column,a,inputs,paths),
         core=obstruction(paths,read),work=c.work,wires=length(code.graph.wires))
 end

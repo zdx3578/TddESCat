@@ -14,7 +14,7 @@ const before=zeros(UInt8,1,64)
 function frames(masks)
     frame=copy(before)
     result=Matrix{UInt8}[]
-    for k in 1:3
+    for k in 1:max(3,ndigits(maximum(masks);base=2))
         for (p,v) in pairs(masks)
             iszero(v&R.bit(k)) || (frame[p]⊻=UInt8(1))
         end
@@ -23,9 +23,9 @@ function frames(masks)
     result
 end
 restore(x)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(x))))
-function setup()
+function setup(masks=a)
     d=D.begin!(D.History(),"e0",before)
-    D.advance!(d,T.AdjacentEffects.action_frame_diff("e1","e0",command,d.frame,frames(a)))
+    D.advance!(d,T.AdjacentEffects.action_frame_diff("e1","e0",command,d.frame,frames(masks)))
     book=G.Memory()
     G.align!(book,d.anchor)
     book.last=d.before
@@ -128,6 +128,47 @@ end
     @test_throws ArgumentError R.incidence("e","z",q.paths,Int[])
 end
 
+
+const exchange_case=Ref{Any}()
+@testset "替换方案事前绑定，外域和未实发不付证据" begin
+    # The wider family needs 77 visits and stays pending at 64.
+    @test isnothing(probe(setup([3,5,6,9,10,12])))
+    x=setup([3,5,6,9,10])
+    before_offer=probe(x)
+    @test before_offer.version==2 && before_offer.substituted_position==1
+    @test before_offer.paths==[[1,2],[1,3]]
+    proposed=before_offer.proof.substitutions
+    @test length(proposed)==2 && all(p->p.active,proposed)
+    @test first(proposed).sites==[2,4] && last(proposed).sites==[3,5]
+    @test all(p->length(p.witnesses)==length(p.contexts)==2,proposed)
+    @test isempty(intersect(first(proposed).output,last(proposed).output))
+    altered=copy(before)
+    altered[4]=1
+    @test_throws ErrorException R.substituted(before_offer,altered,(),false,"unknown",[])
+    x.d.frame[4]=1
+    partial=probe(x)
+    @test partial.substituted_position==2
+    @test !first(partial.proof.substitutions).active && last(partial.proof.substitutions).active
+    @test [r.status for r in R.substituted(partial,x.d.frame,(),false,"unknown",[])]==["outside","unknown"]
+    x.d.frame[4]=0
+    N.with_backend(N.contract()) do
+        case=step(x,[3,5,6,0,10])
+        @test case.order.whole_trial==before_offer
+        outcomes=case.paid.whole_trial.substitutions
+        @test [r.status for r in outcomes]==["differs","agrees"]
+        @test first(outcomes).views==[Int[],[2],Int[]]
+        @test case.paid.whole_trial.status=="supported"
+        @test all(r->r.status=="unknown",R.payment(case.order,"e2",before,(;),x.groups,"isolated").substitutions)
+        next=probe(x)
+        @test next.stage=="reused" && next.problem==before_offer.problem
+        @test next.exchange_failures==[(;position=1,event="e2",original=[true,true,false],
+            replacement=[false,true,false])]
+        @test next.substituted_position==2
+        @test [r.status for r in R.substituted(next,x.d.frame,(),false,"unknown",[])]==["withdrawn","unknown"]
+        exchange_case[]=case
+    end
+end
+
 @testset "跨层恢复局部绑定、独立复用与撤去末证" begin
     N.with_backend(N.contract()) do
         x=setup()
@@ -161,7 +202,7 @@ end
         T.invalidate_dependents!(x.k.dependencies,[r.proofs.raw])
         @test all(k->k in x.k.dependencies.invalid,(current.proofs.grant,current.proofs.raw,current.proofs.compact))
         if haskey(ENV,"TDDE_WHOLE_CASES")
-            T.atomic_json(ENV["TDDE_WHOLE_CASES"],[failed,revised,used])
+            T.atomic_json(ENV["TDDE_WHOLE_CASES"],(;version=2,chain=[failed,revised,used],exchange=exchange_case[]))
         end
     end
 end

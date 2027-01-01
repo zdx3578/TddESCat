@@ -182,3 +182,52 @@ def certificate(sample, column, a, paths):
                 outputs=list(map(sorted, supports)), slots=positions, alt=alt, support=witness,
                 spans=[span([paths[0], alt]), span([paths[1]])], failure=failure,
                 core=core, work=a.work, wires=2*sum(map(len, paths))-1)
+
+
+
+def substitutions(source, frame, column, a, retained, bound):
+    # Recover generators independently as actual sets of public witnesses.
+    observed = readings(source, column)
+    original = [observed.get(points[0], frozenset()) for points in a.members]
+    universe = frozenset(retained)
+    images = [u & universe for u in original]
+    def meet(columns, selected):
+        return universe.intersection(*(columns[j] for j in selected))
+    flat = frame.ravel()
+    prior_sites = source.prior.ravel()
+    bound_sites = [next((p for p in sites if prior_sites[p-1] == flat[p-1]), None) for sites in a.members]
+    choice = contrast(a)
+    results = []
+    for position, i in enumerate(choice[:2], 1):
+        target = a.states[i] & universe
+        for active, banned in ((ok, k) for ok in (True, False) for k in a.paths[i]):
+            indices = [k for k, image in enumerate(images) if k != banned and target <= image
+                       and (not active or bound_sites[k] is not None)]
+            if meet(images, indices) != target:
+                continue
+            for k in indices.copy():
+                if meet(images, [j for j in indices if j != k]) == target:
+                    indices.remove(k)
+            witnesses = [min(meet(images, [j for j in indices if j != k])-target) for k in indices]
+            sites = [bound_sites[k] if active else a.members[k][0] for k in indices]
+            raw = frozenset.intersection(*(original[k] for k in indices))
+            require(len(sites) >= 2 and a.partition[a.states.index(raw)] == a.partition[i],
+                    "invalid replacement")
+            prior = guard(source.prior, [sites])[0]
+            require(active == (prior == guard(frame, [sites])[0]), "wrong substitution domain")
+            contexts = [[a.members[k][0] for k, image in enumerate(images) if w in image] for w in witnesses]
+            for j, points in enumerate(contexts):
+                common = frozenset.intersection(*(observed[p] for p in points))
+                remaining = frozenset.intersection(*(observed[p] for k, p in enumerate(sites) if k != j))
+                require(not common & raw and common & remaining, "undetectable deletion")
+            new_paths = bound.copy()
+            new_paths[position-1] = sites
+            ports = {}
+            slots = [[ports.setdefault(k, len(ports)+1) for k in path] for path in new_paths]
+            require(not frozenset.intersection(*(observed[k] for k in ports)), "lost parent conflict")
+            results.append(dict(position=position, sites=sites, witnesses=witnesses, prior=prior,
+                                contexts=contexts, slots=slots, span=span([sites]),
+                                output=sorted(raw), raw_equal=raw == a.states[i],
+                                active=active))
+            break
+    return results
