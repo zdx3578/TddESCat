@@ -455,7 +455,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     operator_index=IdDict()
     slot_probe_cache=Dict{String,Any}()
     guide_cache=Dict{String,Any}()
-    while public_budget_available(rec) && !rec.frozen
+    while public_budget_available(rec) && !rec.frozen && TddESCat.play_available()
         open_member_command!(entry,rec.next_sequence)
         if !isempty(intervention_closure.unfinished)
             state=current_state()
@@ -467,6 +467,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
+                TddESCat.play_admission!() || break
                 execution_stage!("probe_checkpoint",rec)
                 checkpoint(entry,probe.ticket)
                 settled=dispatch_cognitive_action!(rec,entry,state,probe.ticket,probe.prediction,config,responses,backends;
@@ -528,6 +529,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             failed || may_retry_visual_attempt!(visual,spatial,obs.levels_completed) || break
             resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention)
             persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,"public_reset"))
+            TddESCat.play_admission!() || break
             ticket = (;kind=:reset,before=entry.event["event_id"],failed,retry)
             checkpoint(entry,ticket)
             reset = reset!(rec,obs.game_id)
@@ -2404,6 +2406,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         if goal_selected && hasproperty(arbitration.goal_offer,:effect_cursor)
             ticket=merge(ticket,(;effect_cursor))
         end
+        TddESCat.play_admission!() || break
         execution_stage!("pre_dispatch_checkpoint")
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,stored_prediction,config,responses,backends;
@@ -2503,6 +2506,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             end
         end
     end
+    TddESCat.play_ended!(rec)
     resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention)
     checkpoint(entry)
     stop_reason = rec.frozen ? "session_quarantined" : !public_budget_available(rec) ? "public_action_limit" : "online_loop_stopped"

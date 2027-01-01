@@ -362,6 +362,7 @@ function transact!(rec::Recorder, command; rejection=nothing, hook=(_...) -> not
         save_command(store, command)
         return command
     end
+    play_issue!(command)
     command["completion"] = "sent"
     save_command(store, command)
     is_action_command(command) && (rec.sent_count += 1)
@@ -407,6 +408,7 @@ function transact!(rec::Recorder, command; rejection=nothing, hook=(_...) -> not
             (;command=command["command_id"],stage,detail=command_failure(error)))
     end
     close_authority!(rec,command)
+    play_confirm!(command)
     return command
 end
 

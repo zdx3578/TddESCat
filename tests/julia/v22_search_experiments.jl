@@ -1,3 +1,4 @@
+include("v22_timed_play.jl")
 include("v22_discrimination.jl")
 include("v22_effect_completion.jl")
 module SearchExperimentTests

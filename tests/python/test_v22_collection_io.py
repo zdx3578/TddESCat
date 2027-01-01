@@ -272,7 +272,9 @@ class CollectionTests(unittest.TestCase):
             verify_health_references(self.root, self.rows, self.seal)
 
     def test_collector_uses_full_health_for_reflection_then_publishes_only_the_binding(self):
+        from contextlib import nullcontext
         from scripts.v22_acceptance import run_game
+        from tests.python.test_v22_prospective import Gate
 
         self.references()
         row = self.rows[0]
@@ -285,13 +287,28 @@ class CollectionTests(unittest.TestCase):
         summary = dict(row["receipts"], protocol=57)
         module = "scripts.v22_acceptance."
         save_large(self.checks/game/"reflection.json", {})
+
+        def review_receipts(*args, meta_session, **kwargs):
+            # inspect notifies the method auditor for every public event,
+            # including the initial reset and the last incomplete window.
+            item = dict(frame=[[[0, 1], [2, 3]]])
+            meta_session.audit((0, -1, -1), None, item, False)
+            for _ in range(summary["actions"]):
+                meta_session.audit((1, -1, -1), item, item, True)
+            return summary
+
         with (patch(module+"collect_one", return_value=dict(status="audited", game=game, public=str(public))),
-              patch(module+"inspect", return_value=summary),
+              patch(module+"inspect", side_effect=review_receipts),
+              patch("scripts.v22_meta_session.configured", return_value=nullcontext(Gate())),
               patch(module+"v22_health_review.Review") as reviewer,
               patch(module+"v22_reflection.review", return_value={"ok": True}) as reflection,
               patch(module+"v22_review_timing.measure", return_value={"actions": 9})):
             reviewer.return_value.finish.return_value = report
             saved = run_game((game, self.captures, self.checks, self.root, seal, 57))
+        self.assertEqual(saved["method_audit"]["counts"]["commands"], 9)
+        self.assertEqual(saved["method_audit"]["tail"]["commands"], 4)
+        self.assertEqual(saved["method_audit"]["transcript"],
+                         sha256((self.checks/game/"method-audit.jsonl").read_bytes()).hexdigest())
         self.assertEqual(reflection.call_args.kwargs["health"], report)
         self.assertIn("review_latency", saved)
         self.assertNotIn("health", saved)

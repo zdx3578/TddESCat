@@ -440,9 +440,11 @@ function capture_ready(config,public_dir,collect_only,native)
                             TddESCat.store_path(store,"learning","backends.json"),
                             Dict(name=>worker.capabilities for (name,worker) in backends))
                         TddESCat.with_startup_measurement() do
-                            Base.invokelatest(TddESCat.run_online!,rec,
-                                (event=event,observation=rec.observation),config,ROOT;
-                                knowledge,frozen,backends)
+                            TddESCat.with_timed_play(rec,config,ROOT) do
+                                Base.invokelatest(TddESCat.run_online!,rec,
+                                    (event=event,observation=rec.observation),config,ROOT;
+                                    knowledge,frozen,backends)
+                            end
                         end
                     end
                 end
