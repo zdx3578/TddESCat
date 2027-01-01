@@ -10,7 +10,7 @@ if IsIdenticalObj(ACPredicateCategory,CapCategory(FinSet([]))) then
 fi;
 DeactivateCachingOfCategory(ACPredicateCategory);
 
-BindGlobal("ACPredicateRegions",function(codes)
+BindGlobal("ACBuildPredicateRegions",function(codes)
     local points,d,t,arrow,c,y,constant,include,intersection,i,j,x,part,composite,
           cells,monos,answer,check,positions,ys;
     if Length(codes)>9 or not IsSet(codes) or not IsSubset([1..9],codes) then
@@ -71,3 +71,21 @@ BindGlobal("ACPredicateRegions",function(codes)
     check(monos[1],monos[2]);
     return answer;
 end);
+
+# Only a canonical set of at most nine truth pairs is reusable. The native
+# proof carries offsets in that set, never dates, scopes, readers or grants.
+# Caller-specific occurrence projections are checked afresh by Julia.
+BindGlobal("ACPredicateRegions",CallFuncList(function()
+    local memo;
+    memo:=[];
+    return function(codes)
+        local index;
+        if not IsList(codes) or Length(codes)>9 or not IsSet(codes) or
+           not IsSubset([1..9],codes) then Error("invalid predicate image"); fi;
+        index:=1+Sum(codes,i->2^(i-1));
+        if not IsBound(memo[index]) then
+            memo[index]:=Immutable(ACBuildPredicateRegions(codes));
+        fi;
+        return memo[index];
+    end;
+end,[]));
