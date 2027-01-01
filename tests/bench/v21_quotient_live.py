@@ -15,6 +15,7 @@ import sys
 import time
 import tomllib
 
+from scripts.v22_meta_session import Session, native
 from tests.bench.v21_unseen_protocol import (
     Issue, RESET, canonical, digest, require, save, validate_command, validate_reply, visible_truth,
 )
@@ -177,7 +178,7 @@ def take(stream, kind, step):
     return event["value"]
 
 
-def play(game, steps, sdk, send, stream):
+def play(game, steps, sdk, send, stream, meta):
     prior, step = None, 0
     totals, counters, routes = Counter(), Counter(), Counter()
     actions = {f"ACTION{number}": Counter() for number in range(1, 8)}
@@ -195,6 +196,7 @@ def play(game, steps, sdk, send, stream):
             stamp = freeze(decision, prior)
             command = tuple(stamp["action"])
             routes[decision["route"]] += 1
+            meta.issue(command, (prior.height, prior.width), prior.image)
         issue = Issue(step, command, stamp)
         if sdk is not None:
             append(stream, kind, step, stamp, durable=True)
@@ -207,6 +209,13 @@ def play(game, steps, sdk, send, stream):
             value = take(stream, "receipt", step)
         reply = validate_reply(value, issue, prior)
         require(not opening or reply.current[0] == "NOT_FINISHED", "bad initial observation")
+        shape = (reply.height, reply.width)
+        if opening:
+            meta.start(shape, reply.image)
+        else:
+            size = reply.width * reply.height
+            frames = tuple(reply.pixels[i:i+size] for i in range(0, len(reply.pixels), size))
+            meta.settle(command, reply.aligned, shape, frames)
         measurement = Counter() if opening else score(stamp, prior, reply)
         result = send(reply.wire())
         delta = result["counters"]
@@ -281,11 +290,23 @@ def run(config, output, replay=None):
     save(output / "attempt.json", dict(mode=mode, identity=identity, started_ns=time.time_ns(), games=games))
     totals, diagnostics, by_game, captures = Counter(), Counter(), {}, {}
     actions = {f"ACTION{number}": Counter() for number in range(1, 8)}
-    with worker(command, output) as send:
+    runtime = settings["runtime"]
+    roots = [(config.parent / path).resolve(strict=True) for path in runtime["gap_roots"]]
+    gap = (config.parent / runtime["gap"]).resolve(strict=True)
+    meta_reports = {}
+    with native(gap, roots) as gate, worker(command, output) as send:
+        require(gate.versions == runtime["versions"], "unexpected native factor packages")
         for game in games:
             path = public / (game + ".jsonl.gz")
-            with gzip.open(path, "xb" if sdk else "rb", compresslevel=3) as stream:
-                records = play(game, steps, sdk, send, stream)
+            with (gzip.open(path, "xb" if sdk else "rb", compresslevel=3) as stream,
+                  (output / (game + ".methods.jsonl")).open("xb") as journal):
+                session = Session(gate, journal, live=sdk is not None)
+                records = play(game, steps, sdk, send, stream, session)
+                meta_reports[game] = session.report()
+                require(meta_reports[game]["counts"]["commands"] == steps, "unpaid method")
+                if replay is not None:
+                    require(meta_reports[game]["transcript"] == original["methods"][game]["transcript"],
+                            "method execution drift")
             captures[game] = digest(path)
             if replay is not None:
                 require(captures[game] == original["captures"][game] and
@@ -298,6 +319,7 @@ def run(config, output, replay=None):
             print(mode, game, records["counts"]["commands"], "actions", flush=True)
     require(totals["commands"] == 1250 and identity["config"] == digest(config), "incomplete or changed run")
     summary = dict(mode=mode, complete=True, identity=identity, captures=captures, by_game=by_game,
+                   methods=meta_reports, native_methods=gate.report(),
                    counts=totals, counters=diagnostics, actions=actions, metrics=report(totals))
     if replay is not None:
         for name in ("counts", "counters", "actions", "metrics"):

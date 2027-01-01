@@ -246,9 +246,19 @@ def run_game(work):
             verify_launch(Path(row["public"]), seal)
             health = v22_health_review.Review(Path(row["public"]), read(PROFILE)["stages"]["diagnosis"])
             times = v22_review_timing.ReviewTimes()
-            detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True, require_native=True,
-                             health_review=health, review_times=times, strict_regions=True, strict_projection=True,
-                             strict_availability=True)
+            from scripts.v22_meta_session import Session, configured
+            settings = runtime_config(ROOT).with_name("action-category.toml")
+            methods = report/game/"method-audit.jsonl"
+            with configured(settings) as gate, methods.open("xb") as journal:
+                observer = Session(gate, journal, live=False)
+                detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True,
+                                 require_native=True, health_review=health, review_times=times,
+                                 strict_regions=True, strict_projection=True, strict_availability=True,
+                                 meta_session=observer)
+                audit = observer.report()
+                require(audit["counts"].get("commands", 0) == detail["actions"], "method action count")
+                row["method_audit"] = dict(audit, native=gate.report())
+            require(file_digest(methods) == audit["transcript"], "changed method audit")
             require(detail["game"] == game and detail["protocol"] == protocol, "Wrong receipt attribution")
             if seal.get("category_progress_version") and row["status"] == "audited":
                 measured = row["category_measurements"]

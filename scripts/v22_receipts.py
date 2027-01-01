@@ -623,7 +623,7 @@ def receipt_evidence(directory):
 
 def inspect(public, directory, *, partial=False, require_projections=False, require_native=False, require_modes=True,
             health_review=None, review_times=None, strict_regions=True, strict_projection=True,
-            strict_availability=True):
+            strict_availability=True, meta_session=None):
     from scripts.v22_authority import AuthorityAudit
     from scripts.v22_fibre_contract import public_protocol
     from scripts.v22_phase_contract import producer_availability, producer_contract, producer_projection, supervision
@@ -647,6 +647,11 @@ def inspect(public, directory, *, partial=False, require_projections=False, requ
 
     def reviewed(event, decision, check, prior, data):
         ledger(event, decision, check, prior, data)
+        if meta_session is not None:
+            command = binding(event["action"])
+            aligned = bool(command[0] and decision.get("adjacent_effect") and
+                           classify(prior, event, data) == "continuous")
+            meta_session.audit(command, prior, data, aligned)
         if health_review is not None:
             health_review.check(event, decision, check, prior, data, ledger)
             if review_times is not None:
