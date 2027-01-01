@@ -178,9 +178,14 @@ def prefixes(long, short, value):
 
 
 def collect(long, short, out, native, bundle):
+    value, meta = identity(long, short, out, native)
+    collect_arms(out, bundle, meta, prefixes(long, short, value))
+
+
+def collect_arms(out, bundle, meta, cases):
+    """Use a fresh official session for each frozen alternative command."""
     from scripts.v21_adjacent_interventions import Arcade, OperationMode, issue, public_data
 
-    value, meta = identity(long, short, out, native)
     verify_bundle(bundle, json.loads(PINS.read_bytes())["games"])
     root = out/"arms"
     root.mkdir()
@@ -191,7 +196,7 @@ def collect(long, short, out, native, bundle):
                     recordings_dir=str(root/"sdk"), logger=logging.getLogger("guard_forks"))
     require(arcade.operation_mode == OperationMode.OFFLINE, "not an offline SDK instance")
     costs = Counter()
-    for arm, game, prefix in prefixes(long, short, value):
+    for arm, game, prefix in cases:
         dest = root/f'{arm["id"]}.jsonl.gz'
         with gzip.open(dest, "xt", compresslevel=2) as stream:
             print(json.dumps(dict(seal=seal, arm=arm, game=game)), file=stream, flush=True)
@@ -267,21 +272,7 @@ def measure(entry, record, reply):
 
 def inspect(long, short, out, native):
     value, meta = identity(long, short, out, native)
-    root = out/"arms"
-    frozen, end = root/"frozen.json", root/"closed.json"
-    seal, receipt = file_digest(frozen), json.loads(end.read_bytes())
-    identity_fields = json.loads(frozen.read_bytes())
-    since = identity_fields.pop("started_ns")
-    require(identity_fields == meta and receipt["seal"] == seal, "different fork input or binary")
-    proofs, replies = {}, {}
-    for arm, game, prefix in prefixes(long, short, value):
-        i = arm["id"]
-        path = root/f"{i}.jsonl.gz"
-        require(receipt["captures"][path.name] == file_digest(path), "changed arm")
-        with gzip.open(path, "rb") as stream:
-            proofs[i], replies[i] = inspect_arm(map(json.loads, stream), arm, game, prefix, seal,
-                                               since, receipt["finished_ns"])
-    require(len(receipt["captures"]) == len(proofs) == len(value["tests"]), "missing intervention")
+    seal, end, proofs, replies = inspect_arms(out, meta, prefixes(long, short, value), len(value["tests"]))
     reports = []
     for case in value["cases"]:
         entry = value["entries"][case["index"]]
@@ -298,6 +289,25 @@ def inspect(long, short, out, native):
         print(json.dumps(report, separators=(",", ":")))
         reports.append(report)
     save(out/"results.json", dict(seal=seal, closed=file_digest(end), proofs=proofs, reports=reports))
+
+
+def inspect_arms(out, meta, cases, count):
+    root = out/"arms"
+    frozen, end = root/"frozen.json", root/"closed.json"
+    seal, receipt = file_digest(frozen), json.loads(end.read_bytes())
+    identity_fields = json.loads(frozen.read_bytes())
+    since = identity_fields.pop("started_ns")
+    require(identity_fields == meta and receipt["seal"] == seal, "different fork input or binary")
+    proofs, replies = {}, {}
+    for arm, game, prefix in cases:
+        i = arm["id"]
+        path = root/f"{i}.jsonl.gz"
+        require(receipt["captures"][path.name] == file_digest(path), "changed arm")
+        with gzip.open(path, "rb") as stream:
+            proofs[i], replies[i] = inspect_arm(map(json.loads, stream), arm, game, prefix, seal,
+                                               since, receipt["finished_ns"])
+    require(len(receipt["captures"]) == len(proofs) == count, "missing intervention")
+    return seal, end, proofs, replies
 
 
 def main():
