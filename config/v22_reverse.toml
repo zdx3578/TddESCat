@@ -1,0 +1,17 @@
+# 新局仅检验三路计算是否进入发令、回执及后续复用。
+# 协议边界和步数沿用 v22_public25.toml。full、diagnosis 分开封存。
+[direction]
+numerical = true
+goal = true
+structural = true
+work = 256
+readers = 12
+
+[study]
+version = 1
+public = "v22_public25.toml"
+arms = [7, 0, 1, 2, 3, 4, 5, 6]
+seed = 12831599
+click_samples = 2
+repeat = [1, 2, 3]
+worker = "../tests/bench/v22_reverse_public.jl"

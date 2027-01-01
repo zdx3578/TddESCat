@@ -23,7 +23,8 @@ function offer(s,d,menu,coverage;remaining=1,build="test",service=T.ServiceRound
         ar.scientific_readers,ar.retired_controls,contracts)
     selected=T.action_key(ar.choice.action)
     R.authorize(s,issued,d.before,selected,arb;invalid)
-    (;issued,arb,selected,service)
+    evidence=(;arb...,ar.candidates,source_replay=get(ar,:source_replay,nothing))
+    (;issued,arb,selected,service,evidence)
 end
 
 function receive(s,d,round,event,command,frames;boundary=:continuous)
