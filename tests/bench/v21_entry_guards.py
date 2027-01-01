@@ -1,6 +1,50 @@
 """Replay directional role predicates using the original command bindings."""
 from tests.bench.v14_construction_process import components
-from tests.bench.v16_relation_evidence import ENTRY_SHIFTS, entry_colors, guard_method_replay
+from tests.bench.v14_numeric_process import term_text
+from tests.bench.v16_relation_evidence import ENTRY_SHIFTS, entry_colors, guard_method_replay, guard_registry
+
+
+def uses_entry_atom(packet, candidates):
+    """A merged signature can carry unrelated atoms. Follow the actual programs and library references."""
+    operators = packet["signature"]["operators"]
+    library = packet.get("definition_library", ())
+    symbols = {op["symbol"] for op in operators}
+    if (not candidates or len(symbols) != len(operators)
+            or len({e["stable_id"] for e in library}) != len(library)):
+        raise ValueError("Ambiguous or missing directional entry program")
+    # The registry verifies body identities, dependencies and operator meanings.
+    # Only candidate roots begin the walk. Unused library definitions are not reads.
+    for candidate in candidates:
+        entry = candidate["entry"]
+        if any(e["stable_id"] == entry["stable_id"] for e in library):
+            raise ValueError("Ambiguous directional entry program")
+        ops, definitions = guard_registry(packet, entry)
+        body = entry["definition"]["body"]
+        if candidate["program"] != term_text(body, ["$0"]):
+            raise ValueError("Changed relation guard program")
+        if reads_entry(body, ops, definitions):
+            return True
+    return False
+
+
+def reads_entry(body, ops, definitions):
+    pending = [body]
+    expanded = set()
+    while pending:
+        node = pending.pop()
+        if node["kind"] != "Call":
+            continue
+        pending.extend(node["args"])
+        name = node["operator"]
+        if name in definitions:
+            if name not in expanded:
+                expanded.add(name)
+                pending.append(definitions[name]["body"])
+        else:
+            desc = ops[name]["descriptor"]
+            if desc["kind"] == "Atom" and desc["layout"]["name"].startswith("focus-entry-"):
+                return True
+    return False
 
 
 def directional_candidates(packet):
@@ -10,7 +54,7 @@ def directional_candidates(packet):
     atoms = {op["descriptor"]["layout"]["name"] for op in packet["signature"]["operators"]
              if op.get("descriptor", {}).get("kind") == "Atom"
              and op["descriptor"]["layout"]["name"].startswith("focus-entry-")}
-    if not claimed and not atoms:
+    if not claimed and (not atoms or not uses_entry_atom(packet, candidates)):
         return ()
     if (len(set(claimed)) != len(candidates) or len(claimed) != len(candidates)
             or atoms != {f"focus-entry-{d}-4" for d, _ in claimed}
