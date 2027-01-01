@@ -10,6 +10,7 @@ import tomllib
 from scripts.v22_failure_algebra import require
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
+from scripts.v22_meta_sources import SourceLearning
 
 
 def freeze(ticket):
@@ -29,7 +30,8 @@ def unpack(raw):
 
 
 class Session:
-    def __init__(self, gate, stream, *, live, paired=True, profile=None):
+    def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True):
+        self.sources, self.reader = sources, None
         self.paired, self.profile = paired, profile
         self.gate, self.stream, self.live = gate, stream, live
         self.kernel = None
@@ -53,6 +55,8 @@ class Session:
         require(self.ticket is None, "unsettled predecessor")
         self.segments += 1
         self.kernel = Kernel(shape, image, self.gate.factor, paired=self.paired, profile=self.profile)
+        if self.sources:
+            self.reader = SourceLearning(self.kernel.grid, self.gate.factor)
 
     def issue(self, command, shape, image):
         require(self.ticket is None and self.kernel is not None and not self.kernel.closed and
@@ -60,6 +64,8 @@ class Session:
         self.ticket = self.kernel.ask(tuple(command))
         self.steps += 1
         record = freeze(self.ticket)
+        if self.reader and command[0] != 7:
+            record["recommendation"] = self.reader.issue(self.ticket).seal()
         record["rules"] = [[(law.fields, law.mapping) for law in offer.program.rules]
                            for offer in self.ticket.offers]
         self.write("issue", record)
@@ -71,17 +77,27 @@ class Session:
         result = self.kernel.pay(self.ticket, frames[-1] if aligned else None,
                                  windows=frames if aligned else ())
         count = Counter(commands=1, aligned=int(aligned))
+        if self.reader and self.reader.pending is not None:
+            source = self.reader.settle(self.reader.pending, frames[-1] if aligned else None,
+                                        result.get("novel", False))
+            result["sources"] = source
+            if aligned:
+                count.update(source_use=int(source["use"]), source_test=int("candidate_right" in source),
+                             source_validated=int("validated" in source), source_refuted=int("refuted" in source),
+                             source_gained=int(source["net"] > 0), source_lost=int(source["net"] < 0),
+                             combined_correct=int(source["correct"]))
         if aligned:
             correct = result["status"] == "right"
             changed = bool(result["changed"])
             count.update(used=int(self.ticket.selected is not None), correct=int(correct),
+                         fresh=int(result["novel"]), fresh_correct=int(result["novel"] and correct),
                          added=int(correct and changed), lost=int(not correct and not changed),
                          changed=int(changed))
             for row in result.get("contributions", ()):
                 count["observed/" + row["state"]] += 1
                 if row["charged"]:
                     count.update(credited=1, gained=int(row["net"] > 0), sacrificed=int(row["net"] < 0),
-                                 equivalent=int(row["same"]), replaced=int(not row["same"]))
+                                 same_answer=int(row["same"]), replaced=int(not row["same"]))
             result["proofs"] = self.kernel.native.new
         self.stats.update(count)
         self.window.update(count)
@@ -105,6 +121,9 @@ class Session:
 
     def report(self):
         require(self.ticket is None and self.steps == self.stats["commands"], "missing payment")
+        if self.sources:
+            require(self.stats["combined_correct"] == self.stats["correct"] +
+                    self.stats["source_gained"] - self.stats["source_lost"], "unbalanced source payments")
         return dict(prospective=self.live, authority=False, counts=dict(self.stats),
                     segments=self.segments, transcript=self.digest.hexdigest(), tail=dict(self.window))
 

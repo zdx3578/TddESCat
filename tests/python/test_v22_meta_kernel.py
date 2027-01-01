@@ -240,7 +240,8 @@ class OnlineTests(unittest.TestCase):
         gate = type("Gate", (), dict(factor=staticmethod(factor)))()
         logs = [BytesIO(), BytesIO()]
         first, second = (Session(gate, log, live=False) for log in logs)
-        raw = lambda place: {"frame": [[list(position(place))]]}
+        def raw(place):
+            return {"frame": [[list(position(place))]]}
         first.start((1, 100), position(0))
         second.audit((0, -1, -1), None, raw(0), False)
         for index in range(1, 12):
@@ -251,6 +252,12 @@ class OnlineTests(unittest.TestCase):
             first.settle(command, index != 3, (1, 100), (position(index),))
             second.audit(command, raw(index-1), raw(index), index != 3)
         self.assertEqual(first.report(), second.report())
+        counts = first.report()["counts"]
+        self.assertEqual(counts["correct"] + counts["source_gained"] - counts["source_lost"],
+                         counts["combined_correct"])
+        for item in map(json.loads, logs[0].getvalue().splitlines()):
+            if item["kind"] == "issue":
+                self.assertEqual("recommendation" in item["record"], item["record"]["command"][0] != 7)
         self.assertEqual(first.report()["transcript"], sha256(logs[0].getvalue()).hexdigest())
         self.assertEqual([json.loads(row)["step"] for row in logs[0].getvalue().splitlines()
                           if json.loads(row)["kind"] == "review"], [5, 10])
