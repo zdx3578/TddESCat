@@ -1,6 +1,7 @@
 """A command name is also its immutable receipt identity."""
 import ast
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,23 @@ class RegressionCommands(unittest.TestCase):
                     if isinstance(x, ast.FunctionDef) and x.name == "regression")
         self.assertEqual(sum(isinstance(x, ast.Constant) and x.value == "v22_guard_offsets"
                              for x in ast.walk(body)), 1)
+
+    def test_directed_orders_are_pinned_before_replaying(self):
+        with TemporaryDirectory() as directory:
+            checks = object.__new__(runner.Checks)
+            checks.root = Path(directory)
+            name = "directed-receipts"
+            path = checks.root/"directed-orders.json"
+            path.write_bytes(b"[]")
+            command = ["python", "-B", "-m", "unittest", "-v",
+                       "tests.python.test_v22_directed_receipts.Directed"]
+            class BeforeLaunch(Exception):
+                pass
+            with patch.object(runner, "save", side_effect=BeforeLaunch) as capture, self.assertRaises(BeforeLaunch):
+                checks.run(name, command, env={"TDDE_DIRECTED_CASES": str(path)})
+            _, item = capture.call_args.args
+            self.assertEqual(item["paired"], {path.name: runner.file_digest(path)})
+            self.assertEqual(set(item["paired"]), audit.PAIRED_RECEIPTS[name][1])
 
     def test_inventory(self):
         julia, commands = audit.regression_commands(SOURCE)

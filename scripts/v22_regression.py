@@ -173,7 +173,8 @@ class Checks:
                                                 "TDDE_REWRITE_EFFECTS", "V22_INCREMENTAL_FIXTURE", "TDDE_SELF_FORECAST",
                                                 "TDDE_SPECIAL_CASE", "TD_TEST_LITERAL_DESIGN",
                                                 "TD_TEST_LITERAL_FAILURE", "TDDE_GOAL_PROBABILITY", "TDDE_WHOLE_CASES",
-                                                "TDDE_REVISION_CASES", "TDDE_PLACEMENT_CASES") if key in env]
+                                                "TDDE_REVISION_CASES", "TDDE_PLACEMENT_CASES",
+                                                "TDDE_DIRECTED_CASES") if key in env]
             item["paired"] = {str(source.relative_to(self.root)): file_digest(source) for source in inputs}
         save(path, item)
         with log.open("xb") as stream:
