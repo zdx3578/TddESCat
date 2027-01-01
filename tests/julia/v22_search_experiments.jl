@@ -11,6 +11,35 @@ const arm=(1,-1,-1)
 const other=(2,-1,-1)
 restore(x)=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(x))))
 
+@testset "同一前缀按证据复用矛盾，换值和换前缀必须重算" begin
+    # No pair of the first three constraints conflicts. Their joint meet is empty.
+    columns=Dict((1,4)=>BitSet([0,1]),(2,5)=>BitSet([1,2]),(3,6)=>BitSet([0,2]),
+                 (3,7)=>BitSet([1]),(4,5)=>BitSet([0,1,2]))
+    receipts=Tuple{Symbol,Vector{Tuple{Int,Int}}}[]
+    record=(kind,proof)->push!(receipts,(kind,proof))
+    lookup=(sample,value)->get(columns,(sample,value),nothing)
+    solve=X.prefix_intersections(lookup;observed=record)
+    @test isempty(solve([1,2,3],[4,5,6]))
+    @test last(receipts)[1]==:conflict && length(last(receipts)[2])==3
+    @test isempty(solve([3,4,2,1],[6,5,5,4]))
+    @test last(receipts)[1]==:reuse
+    @test solve([1,2,3],[4,5,7])==BitSet([1])
+    @test solve([1,3],[4,6])==BitSet([0])
+    @test isempty(solve([1,3],[4,9]))
+    @test last(receipts)[1]==:missing
+    @test_throws ArgumentError solve([1,2],[4])
+    @test_throws ArgumentError solve(Int[],Int[])
+    for firstmask in 0:7, secondmask in 0:7, thirdmask in 0:7
+        rows=[BitSet(i for i in 0:2 if !iszero((mask>>i)&1))
+              for mask in (firstmask,secondmask,thirdmask)]
+        current=X.prefix_intersections((index,value)->rows[index])
+        for chosen in ([1,2],[3,1],[1,2,3],[3,2,1],[2,3],[2,1,3])
+            expected=reduce(intersect,rows[chosen])
+            @test current(chosen,fill(1,length(chosen)))==expected
+        end
+    end
+end
+
 @testset "实验身份和遮蔽范围不可在续跑时替换" begin
     s=Dict{String,Any}("search_experiment_version"=>1,"step_review_version"=>1,
         "source_route_version"=>1,"search_experiment_mode"=>"full")

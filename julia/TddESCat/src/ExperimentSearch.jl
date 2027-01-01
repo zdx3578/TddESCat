@@ -78,19 +78,66 @@ function matching_inputs(history,blocks)
         end
         get(index,value,nothing)
     end
+    prefix_intersections(positions)
+end
+
+# Each call to matching_inputs creates a fresh closure for exactly one frozen
+# prefix. Its rows and their bit sets are immutable for the life of the plan.
+# Never retain a site, a negative result or an ordering across a new prefix.
+function prefix_intersections(positions; observed=nothing)
+    failures=Dict{Tuple{Int,Int},Vector{Tuple{Int,Int}}}()
+    reductions=Dict{Tuple{Int,Int},Tuple{Int,Int}}()
     function matches(indices,answers)
-        terms=BitSet[]
-        for (i,v) in zip(indices,answers)
-            term=positions(i,v)
-            isnothing(term) && return BitSet()
-            push!(terms,term)
+        length(indices)==length(answers) && !isempty(indices) ||
+            throw(ArgumentError("Missing joint input rows"))
+        requirements=Tuple{Int,Int}[(index,value) for (index,value) in zip(indices,answers)]
+        # A proof for a subset rejects its supersets, including permutations.
+        # Every key contains the sample and the demanded value.
+        available=nothing
+        for requirement in requirements
+            proof=get(failures,requirement,nothing)
+            isnothing(proof) && continue
+            isnothing(available) && (available=Set(requirements))
+            if all(item->item in available,proof)
+                isnothing(observed) || observed(:reuse,copy(proof))
+                return BitSet()
+            end
         end
-        sort!(terms;by=length)
-        selected=copy(first(terms))
-        for term in Iterators.drop(terms,1)
-            intersect!(selected,term)
-            isempty(selected) && break
+        terms=Tuple{Tuple{Int,Int},BitSet}[]
+        for requirement in requirements
+            column=positions(requirement...)
+            if isnothing(column) || isempty(column)
+                failures[requirement]=[requirement]
+                isnothing(observed) || observed(:missing,[requirement])
+                return BitSet()
+            end
+            push!(terms,(requirement,column))
         end
+        # Use empirical rejection per inspected candidate only within this
+        # immutable table. Size and then the input pair break score ties.
+        function priority(term)
+            removed,examined=get(reductions,first(term),(0,0))
+            (-removed/(1+examined),length(last(term)),first(term))
+        end
+        sort!(terms;by=priority)
+        selected=copy(last(first(terms)))
+        support=Tuple{Int,Int}[first(first(terms))]
+        for (requirement,column) in Iterators.drop(terms,1)
+            count_before=length(selected)
+            intersect!(selected,column)
+            decrease=count_before-length(selected)
+            removed,examined=get(reductions,requirement,(0,0))
+            reductions[requirement]=(removed+decrease,examined+count_before)
+            # An unchanged intersection contributes no premise to the proof.
+            iszero(decrease) && continue
+            push!(support,requirement)
+            if isempty(selected)
+                failures[requirement]=support
+                isnothing(observed) || observed(:conflict,copy(support))
+                return selected
+            end
+        end
+        isnothing(observed) || observed(:complete,copy(support))
         selected
     end
     matches

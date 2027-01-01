@@ -12,8 +12,10 @@ from scripts.v22_meta_session import freeze
 from tests.bench.v21_unseen_protocol import RESET, canonical
 from tests.bench.v22_failure_teaching import records, games
 
-SETTINGS = dict(learned={}, without_recursion={"recursive": False}, without_compilation={"learn": False},
-                explore={"seed": 220526})
+SETTINGS = dict(learned={}, without_recursion={"recursive": False}, without_search_learning={"learn": False},
+                round_robin={"fixed": True}, explore={"seed": 220526},
+                without_rebinding={"rebind": False}, without_lifting={"lift": False},
+                explore_second={"seed": 220527}, explore_third={"seed": 220528})
 
 
 def measure(ticket, receipt, recent):
@@ -28,11 +30,20 @@ def measure(ticket, receipt, recent):
                      possible=int(bool(hits)), withheld_hit=int(bool(hits) and not correct),
                      method_selected=int(level > 1), method_right=int(level > 1 and correct),
                      recursive_only=int(bool(hits) and all(len(item.program.rules)>1 for item in hits)))
+    if level > 1:
+        result["selected/" + selected.program.producer] += 1
+        result["right/" + selected.program.producer] += int(correct)
     if changed and correct:
         result["multiple"] += int(sum(a != b for a, b in zip(before, actual, strict=True)) > 1)
         if len(recent) == 3 and any(value not in row for value, row in zip(actual, zip(*recent), strict=True)):
             result["beyond_three"] += 1
     return result
+
+
+def finish(bucket, kernel):
+    span = max(bucket["source_span"], kernel.meter["source_span"])
+    bucket.update(kernel.meter)
+    bucket["source_span"] = span
 
 
 def run(catalog, root, gate, arms=tuple(SETTINGS)):
@@ -64,7 +75,7 @@ def run(catalog, root, gate, arms=tuple(SETTINGS)):
                 payments.update(canonical(outcomes))
             if not reply.aligned:
                 for arm, kernel in active.items():
-                    work[arm].update(kernel.meter)
+                    finish(work[arm], kernel)
                 active = {arm: Kernel((reply.height, reply.width), reply.image, gate.factor, **SETTINGS[arm])
                           for arm in arms}
                 recent = [reply.image]
@@ -76,6 +87,9 @@ def run(catalog, root, gate, arms=tuple(SETTINGS)):
                     traffic["three"] += 1
                 for arm, ticket in tickets.items():
                     row = measure(ticket, reply, recent)
+                    demand = outcomes[arm]["demand"]
+                    if demand:
+                        row["miss/" + demand["cause"]] += 1
                     for label in ("all", "game/" + game, "action/" + str(command[0]), "batch/" + batch):
                         totals[arm + "/" + label].update(row)
                     if arm == "learned":
@@ -88,13 +102,18 @@ def run(catalog, root, gate, arms=tuple(SETTINGS)):
                     reference = tickets["learned"]
                     score = totals["paired/" + arm]
                     score["different"] += int(reference.answer != ticket.answer)
+                    subgroup = totals["contrast/" + arm + "/" + game]
+                    subgroup["gained"] += int(reference.answer == reply.image != ticket.answer)
+                    subgroup["lost"] += int(reference.answer != reply.image == ticket.answer)
                     score["gained"] += int(reference.answer == reply.image != ticket.answer)
                     score["lost"] += int(reference.answer != reply.image == ticket.answer)
             recent = (recent + [reply.image])[-3:]
         for arm, kernel in active.items():
-            work[arm].update(kernel.meter)
+            finish(work[arm], kernel)
     for arm in arms:
         rows = totals[arm + "/all"]
+        require(rows["rows"] == rows["correct"] + sum(value for key, value in rows.items()
+                                                       if key.startswith("miss/")), "incomplete failure coverage")
         require(rows["rows"] == traffic["fresh"] and
                 rows["correct"] == rows["hold"] + rows["added"] - rows["lost"], "inconsistent settlement")
     return dict(traffic=traffic, totals=totals, work=work, examples=examples, native=gate.report(),

@@ -55,7 +55,10 @@ class Session:
                 self.kernel.grid.shape == shape and self.kernel.before == image, "crossed prefix")
         self.ticket = self.kernel.ask(tuple(command))
         self.steps += 1
-        self.write("issue", freeze(self.ticket))
+        record = freeze(self.ticket)
+        record["rules"] = [[(law.fields, law.mapping) for law in offer.program.rules]
+                           for offer in self.ticket.offers]
+        self.write("issue", record)
 
     def settle(self, command, aligned, shape, frames):
         require(self.ticket is not None and tuple(command) == self.ticket.command and

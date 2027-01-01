@@ -31,8 +31,9 @@ class Router:
                   for value, item in zip(estimates, stats, strict=True)]
         pool = [index for index, score in enumerate(scores) if score == max(scores)]
         exploit = max(range(len(options)), key=estimates.__getitem__)
-        if self.random is not None and len(pool) > 1:
-            index = self.random.choice(pool)
+        if self.random is not None and len(options) > 1:
+            exploratory = self.random.random() < 1 / sqrt(1 + total)
+            index = self.random.randrange(len(options)) if exploratory else self.random.choice(pool)
         else:
             index = pool[0]
         self.log.append((purpose, tuple(options), tuple((s.tried, s.gain, s.work) for s in stats),
@@ -84,12 +85,53 @@ class Memory:
     compiled: dict = field(default_factory=dict)
 
 
+class Agenda:
+    """Mandatory correctness proofs run unconditionally. Compete only over additional work."""
+    def __init__(self, router, meter):
+        self.router, self.meter = router, meter
+        self.cycle = None
+        self.jobs = {}
+
+    def offer(self, purpose, operation):
+        self.jobs.setdefault(purpose, []).append(operation)
+
+    def advance(self):
+        if not self.jobs:
+            return None
+        options = list(self.jobs)
+        for item in options:
+            self.meter["eligible/" + item] += 1
+        if len(options) > 1:
+            self.meter["competing"] += 1
+        if self.cycle is None:
+            selected = self.router.choose("advance", options)
+        else:
+            # Matched control. Cycle among the same executable operations.
+            index = self.cycle[tuple(options)] % len(options)
+            self.cycle[tuple(options)] += 1
+            selected = options[index]
+            self.router.log.append(("cycle", tuple(options), (), index, 0))
+        self.meter["advanced/" + selected] += 1
+        if selected != options[0]:
+            self.meter["route_changed"] += 1
+        jobs, self.jobs = self.jobs, {}
+        for operation in jobs[selected]:
+            operation()
+        return selected
+
+    def pay(self, kind, net, work):
+        self.router.pay("advance", kind, net, work)
+        self.meter["paid/" + kind] += 1
+        self.meter["net/" + kind] += net
+
+
 class FactorSearch:
     """Generate minimal sufficient projections. Re-check even a compiled plan."""
     def __init__(self, native, router, meter, learn=True):
         self.native, self.router, self.meter = native, router, meter
         self.memory = Memory()
         self.learn = learn
+        self.agenda = Agenda(router, meter)
 
     def quotient(self, roles, values, fields, indices):
         inputs = tuple(project(roles[i], fields) for i in indices)
@@ -111,21 +153,26 @@ class FactorSearch:
                 if max(pair) < len(roles) and self.quotient(roles, values, fields, pair):
                     self.router.pay(("witness", domain), chosen, len(roles)-2, len(roles))
                     self.meter["probe_hit"] += 1
+                    self.agenda.pay("isolate", len(roles)-2, len(roles))
                     return pair
                 self.router.pay(("witness", domain), chosen, -2, len(roles)+2)
                 self.meter["probe_rejected"] += 1
+                self.agenda.pay("isolate", -2, len(roles)+2)
             else:
                 self.router.pay(("witness", domain), chosen, 0, len(roles))
         witness = self.quotient(roles, values, fields, range(len(roles)))
         if witness and self.learn:
             left, right = witness
-            # A relative address is learned from the conflict itself.
+            # A pair of row addresses is learned from this conflict.
             different = tuple(i for i, (a, b) in enumerate(zip(roles[left], roles[right], strict=True))
                               if a != b)
-            self.memory.probes.setdefault(domain, {})[different] = witness
+            if len(roles) > 2 and self.memory.probes.get(domain, {}).get(different) != witness:
+                def retain():
+                    self.memory.probes.setdefault(domain, {})[different] = witness
+                self.agenda.offer("isolate", retain)
         return witness
 
-    def solve(self, previous, current):
+    def solve(self, previous, current, *, deferred=False):
         require(previous and len(previous) == len(current) and
                 all(old[0] == new[0] for old, new in zip(previous, current, strict=True)),
                 "unbound carrier")
@@ -142,8 +189,12 @@ class FactorSearch:
         if queue:
             self.meter["compiled_used"] += 1
         successes, cuts, tried = [], [], []
+        history = []
+        skips = 0
+        compiled = bool(queue)
         while keys:
-            fields = queue.pop(0) if queue else self.router.choose(purpose, keys)
+            from_trace = bool(queue)
+            fields = queue.pop(0) if from_trace else self.router.choose(purpose, keys)
             if fields not in keys:
                 continue
             tried.append(fields)
@@ -162,12 +213,29 @@ class FactorSearch:
                 keys = [key for key in keys if any(rows >> i & 1 for i in key)]
             self.meter["queries"] += 1
             self.meter["pruned"] += old - len(keys) - 1
-            if self.learn:
-                self.router.pay(purpose, fields, old - len(keys) - 1, old)
+            if from_trace:
+                skips += 1
+            else:
+                if (purpose, fields) in self.router.evidence:
+                    # Rank decisions are credited on later queries, using the
+                    # number of alternatives discharged by this actual proof.
+                    self.agenda.pay("order", old - len(keys) - 1, old)
+                history.append((purpose, fields, old - len(keys) - 1, old))
         # A reusable proof trace has to save actual calls compared to an exhaustive pass.
         best = minimal(successes)
-        if self.learn and self.extract(shape, tried):
-            self.meter["compiled_new"] += 1
+        if compiled:
+            # Count eliminated routing calls only. Proof checks still run.
+            self.agenda.pay("materialize", skips, len(tried))
+            self.meter["saved_selections"] += skips
+        if self.learn:
+            if history:
+                def reorder():
+                    for item in history:
+                        self.router.pay(*item)
+                self.agenda.offer("order", reorder)
+            self.extract(shape, tried)
+        if not deferred:
+            self.agenda.advance()
         laws = []
         for fields in best:
             lookup = dict(zip((project(role, fields) for role in roles), values, strict=True))
@@ -185,6 +253,7 @@ class FactorSearch:
         avoided = reuse * ((1 << len(shape)) - len(plan))
         old = self.memory.compiled.get(shape)
         if avoided > len(plan) and (old is None or len(plan) < len(old)):
-            self.memory.compiled[shape] = plan
-            return True
-        return False
+            def materialize():
+                self.memory.compiled[shape] = plan
+                self.meter["compiled_new"] += 1
+            self.agenda.offer("materialize", materialize)

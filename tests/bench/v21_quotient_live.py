@@ -15,7 +15,8 @@ import sys
 import time
 import tomllib
 
-from scripts.v22_meta_session import Session, native
+from scripts.v22_meta_session import Session
+from scripts.v22_meta_native import native, CHECK
 from tests.bench.v21_unseen_protocol import (
     Issue, RESET, canonical, digest, require, save, validate_command, validate_reply, visible_truth,
 )
@@ -284,6 +285,13 @@ def run(config, output, replay=None):
     mode = "live" if replay is None else "replay"
     identity = dict(config=digest(config), driver=digest(ROOT / DRIVER), runner=digest(Path(__file__)),
                     official_builds=digest(PINS))
+    sources = [ROOT / "scripts" / ("v22_" + name + ".py") for name in
+               ("meta_session", "meta_factor", "meta_native", "meta_kernel",
+                "view_construction", "failure_algebra", "relational_learner")]
+    identity["method_sources"] = {path.name: digest(path) for path in (*sources, CHECK)}
+    if replay is not None:
+        require(identity["method_sources"] == original["identity"].get("method_sources"),
+                "replay requires the sealed method sources")
     identity["implementation"] = {path.name: digest(path)
                                   for path in sorted((ROOT / "julia/TddESCat/src").glob("*"))
                                   if path.is_file() and path.suffix in (".jl", ".g")}
@@ -318,6 +326,8 @@ def run(config, output, replay=None):
                 actions[action].update(values)
             print(mode, game, records["counts"]["commands"], "actions", flush=True)
     require(totals["commands"] == 1250 and identity["config"] == digest(config), "incomplete or changed run")
+    require(identity["method_sources"] == {path.name: digest(path) for path in (*sources, CHECK)},
+            "method sources changed during use")
     summary = dict(mode=mode, complete=True, identity=identity, captures=captures, by_game=by_game,
                    methods=meta_reports, native_methods=gate.report(),
                    counts=totals, counters=diagnostics, actions=actions, metrics=report(totals))

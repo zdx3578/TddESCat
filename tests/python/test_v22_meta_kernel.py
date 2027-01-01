@@ -6,10 +6,11 @@ from io import BytesIO
 from itertools import product
 import json
 import random
+from tempfile import TemporaryFile
 import unittest
 
-from scripts.v22_meta_factor import FactorSearch, Router
-from scripts.v22_meta_kernel import Kernel, surface, transition
+from scripts.v22_meta_factor import Agenda, FactorSearch, Router
+from scripts.v22_meta_kernel import Kernel, Offer, Ticket, obligation, surface, transition
 from scripts.v22_meta_session import Session
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding, project, subsets
@@ -117,6 +118,61 @@ class OnlineTests(unittest.TestCase):
             kernel.pay(ticket, actual)
         self.assertEqual(ticket.answer, actual)
         self.assertIsNotNone(ticket.selected)
+
+    def test_repeat_parameter_successors(self):
+        model, removed = self.make(), self.make(rebind=False)
+        for index in (1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 21):
+            left, right = model.ask(COMMAND), removed.ask(COMMAND)
+            model.pay(left, position(index))
+            removed.pay(right, position(index))
+        self.assertEqual(left.answer, position(21))
+        self.assertNotEqual(right.answer, position(21))
+        chosen = left.offers[left.selected].program
+        self.assertEqual(chosen.producer, "rebind")
+        self.assertLess(max(chosen.origins), left.event)
+        self.assertTrue(model.meter["paid/rebind"])
+        self.assertTrue(model.meter["competing"])
+
+    def test_objective_failure_partitions(self):
+        ticket = Ticket(1, COMMAND, bytes(3), tuple(Offer((), None, value) for value in
+                        (bytes([1,0,0]), bytes([0,1,0]))), None, None)
+        for target, cause in [([1,0,0], "selection"), ([1,1,0], "joint"),
+                              ([0,0,1], "uncovered"), ([1,1,1], "both")]:
+            failure = obligation(ticket, bytes(target), ())
+            self.assertEqual(failure["cause"], cause)
+        self.assertEqual(len(failure["intersection"]), 2)
+        self.assertEqual(failure["missing"], 1)
+
+    def test_delayed_competition_changes_actual_calls(self):
+        router = Router(None)
+        agenda = Agenda(router, Counter())
+        done = []
+        for _ in range(60):
+            for role in ("left", "right"):
+                agenda.offer(role, lambda name=role: done.append(name))
+            selected = agenda.advance()
+            self.assertEqual(selected, done[-1])
+            self.assertIsNone(agenda.advance())
+            agenda.pay(selected, 1 if selected == "right" else -1, 1)
+        self.assertEqual(len(done), 60)
+        self.assertGreater(done.count("right"), 45)
+        self.assertEqual(done[0], "left")
+
+    def test_signed_command_is_durable_before_settlement(self):
+        gate = type("Gate", (), dict(factor=staticmethod(factor)))()
+        with TemporaryFile() as stream:
+            live = Session(gate, stream, live=True)
+            live.start((1, 100), position(0))
+            live.issue((6, 12, 18), (1, 100), position(0))
+            stream.seek(0)
+            row = json.loads(stream.read())
+            self.assertEqual(row["record"]["command"], [6, 12, 18])
+            self.assertNotIn("outcome", row["record"])
+            with self.assertRaises(ValueError):
+                live.report()
+            live.settle((6, 12, 18), True, (1, 100), (position(1),))
+            self.assertTrue(live.report()["prospective"])
+            self.assertFalse(live.report()["authority"])
 
     def test_restoration_and_repeat_not_independent(self):
         kernel = self.make()
