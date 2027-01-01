@@ -46,16 +46,20 @@ function endpoint_edits(frame,writes)
     edits
 end
 
-function translated_call(d,body,step,paint,source)
+function translated_call(d,body,step,paint,source;on_undefined=nothing)
     length(body.offsets)==length(paint) && source.step==step ||
         error("Unbound terminal assignment")
-    target=body.origin.+step
+    target=T.OperationDomains.destination(body.origin,step)
     frame=d.frame
+    failure=T.OperationDomains.write_failure(p->inside(frame,p),target,body.offsets)
+    if !isnothing(failure)
+        isnothing(on_undefined) || on_undefined((;target,failure,offsets=copy(body.offsets)))
+        return nothing
+    end
     sites=Int[]
     values=Dict{Int,Int}()
     for (offset,val) in zip(body.offsets,paint)
-        p=target.+offset
-        inside(frame,p) || return nothing
+        p=T.OperationDomains.destination(target,offset)
         j=index(frame,p)
         push!(sites,j)
         values[j]=val

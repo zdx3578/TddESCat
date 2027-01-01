@@ -1,7 +1,7 @@
 # Sites are one-based row-major ports. Coordinates are public zero-based
 # (x,y) pairs. In particular a negative horizontal coordinate cannot wrap
 # around into the preceding row.
-inside(frame,(x,y))=0<=x<size(frame,2) && 0<=y<size(frame,1)
+inside(frame,p)=T.OperationDomains.visible(frame,p)
 index(frame,p)=D.site(size(frame,2),p...)
 point(frame,i)=D.point(size(frame,2),i)
 ink(frame,(x,y))=Int(frame[y+1,x+1])

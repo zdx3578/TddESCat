@@ -7,3 +7,4 @@ ReadPackage("ActionCognition","gap/Transfer.gi");
 ReadPackage("ActionCognition","gap/FiniteTerms.gi");
 ReadPackage("ActionCognition","gap/DecisionRelations.gi");
 ReadPackage("ActionCognition","gap/StructuralFactors.gi");
+ReadPackage("ActionCognition","gap/PredicateRegions.gi");

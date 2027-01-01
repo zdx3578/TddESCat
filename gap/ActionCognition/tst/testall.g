@@ -51,4 +51,5 @@ ReadPackage("ActionCognition","tst/generators.g");
 ReadPackage("ActionCognition","tst/finite_terms.g");
 ReadPackage("ActionCognition","tst/structure_factors.g");
 ReadPackage("ActionCognition","tst/member_quotients.g");
+ReadPackage("ActionCognition","tst/predicate_regions.g");
 QUIT_GAP(0);
