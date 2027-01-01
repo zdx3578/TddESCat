@@ -11,6 +11,7 @@ import struct
 from pathlib import Path
 
 from scripts.v22_directed_receipts import probability
+from scripts.v22_revision_uses import Origins
 from tests.bench.v21_unseen_protocol import RESET, Issue, canonical, digest, require, validate_reply
 from tests.bench.v22_directed_live import Schedule, effects, grid_to_screen, sha, verify_one
 
@@ -300,6 +301,7 @@ def trace(path, identity, arm, slot):
             if new:
                 anchor, history, trials, calibration = before, [], {}, []
                 tests = set()
+                revisions = Origins()
                 weights, updated = {}, set()
                 new = False
             commands, base = schedule.offer(prior)
@@ -341,6 +343,7 @@ def trace(path, identity, arm, slot):
             row = describe(number, event, visible, reply, header, paid, prior.menu, calibration, trials)
             require(0 <= offer["native_ns"] <= dispatch["prepare_ns"] and
                     0 <= payment["native_ns"] <= result["pay_ns"], "invalid native latency")
+            row["revision_receipt"] = revisions.inspect(offer, paid, history, initial)
             row["directions"] = directional_tests(offer, paid, tests, require_flag=separate_tests(identity["commit"]))
             row.update(native_issue_ns=offer["native_ns"], native_pay_ns=payment["native_ns"],
                        forecast=forecast, prepare_ns=dispatch["prepare_ns"], pay_ns=result["pay_ns"],
@@ -402,6 +405,16 @@ def measures(rows):
                   "signatures", "variants", "native_issue_ns", "native_pay_ns", "prepare_ns", "pay_ns", "fresh"):
             n[k] += r.get(k, 0)
         n.update(r.get("directions", {}))
+        if proof := r.get("revision_receipt"):
+            n["projection_graphs"] += proof["graphs"]
+            n["projection_available"] += proof["available"]
+            n["projection_votes"] += len(proof["voters"])
+            if proof["voters"]:
+                n["projection_voted_events"] += 1
+                a, b = proof["pair"]
+                n[f"projection/{a}_to_{b}"] += 1
+                if r["fresh"]:
+                    n[f"new_projection/{a}_to_{b}"] += 1
         n["trial"] += len(r["trials"])
         n["independent_retry"] += len(r["use"])
         n["retry_matched"] += sum(x["hit"] is True for x in r["use"])

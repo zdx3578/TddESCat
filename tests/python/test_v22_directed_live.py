@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import os
 import gzip
 import json
-from scripts import v22_directed_study as study
+from scripts import v22_directed_study as study, v22_revision_uses as revisions
 
 from tests.bench import v22_directed_live as live
 
@@ -84,6 +84,16 @@ class Smoke(unittest.TestCase):
                    lambda x:x["payment"]["result"]["score"]["gradient"].update(support=42))
             tamper("settlement",lambda x:x["payment"]["result"]["traces"],
                    lambda x:x["payment"]["result"]["traces"][0].update(graph="other"))
+            tamper("settlement",lambda x:x["payment"]["result"]["retry"],
+                   lambda x:x["payment"]["result"]["retry"][0].update(status="outside_image_tampered"))
+            tamper("settlement",lambda x:x["payment"]["result"]["retry"],
+                   lambda x:x["payment"]["result"]["retry"].pop())
+            tamper("settlement",lambda x:any(r["trial"] for r in x["payment"]["result"]["traces"]),
+                   lambda x:next(r for r in x["payment"]["result"]["traces"] if r["trial"]).update(trial="fake"))
+            tamper("settlement",lambda x:x["payment"]["result"]["traces"],
+                   lambda x:x["payment"]["result"]["traces"][0].update(evidence=[]))
+            tamper("dispatch",lambda x:any(r["mode"]=="revision" for r in x["offer"].get("definitions",[])),
+                   lambda x:next(r for r in x["offer"]["definitions"] if r["mode"]=="revision").update(command=[7,-1,-1]))
             tamper("receipt",lambda x:x["action_input"]["id"]==6,
                    lambda x:x["action_input"]["data"].update(x=70))
 
@@ -137,6 +147,43 @@ class Smoke(unittest.TestCase):
             tampered = dict(paid, facts=[dict(facts[0],**change),facts[1]])
             with self.assertRaises(ValueError):
                 study.directional_tests(issued,tampered,set())
+
+    def test_recover_first_target_and_local_loss(self):
+        prior = [[0]*64 for _ in range(64)]
+        mid = [r.copy() for r in prior]
+        mid[0][0] = mid[0][1] = 2
+        last = [r.copy() for r in mid]
+        last[0][3] = 3
+        # A change that disappears within a command is not a net write.
+        row = ("a","x",prior,[mid,prior],(1,-1,-1))
+        self.assertIsNone(revisions.first_demand([row],"s"))
+        h = [row,("b","y",prior,[last],(2,-1,-1))]
+        t = revisions.first_demand(h, "s")
+        self.assertEqual((t["site"],t["token"]),(1,2))
+        self.assertNotEqual(t["scope"],revisions.first_demand(h,"different")["scope"])
+        self.assertEqual(revisions.effect_at(h,t),[False,True])
+        nodes = [("joint",[],[1,2],3,False),("port",["joint"],[0,None],0,True),
+                 ("condition",["port"],[1,1],1,False)]
+        losses,missing = revisions.boundaries(nodes,[0,1])
+        self.assertTrue(missing)
+        self.assertEqual(losses,[dict(i=1,parent="joint",child="port",previous=1,now=3)])
+
+    def test_same_order_cut_preserves_losses_and_gains(self):
+        rows = [dict(excludes=False,expects=True),dict(excludes=True,expects=False)]
+        self.assertIsNone(revisions.consensus(rows))
+        self.assertTrue(revisions.consensus(rows[:1]))
+        self.assertIsNone(revisions.consensus([]))
+        self.assertEqual(revisions.result(False,None),"incomparable")
+        self.assertEqual(revisions.result(False,False),"correct")
+        self.assertEqual(revisions.result(None,False),"unanswered")
+        self.assertEqual(revisions.result(False,True),"wrong")
+        base = dict(trials=[],use=[],outcome="abstained",decision="refused",fresh=True,
+                    prediction=None,measured=False,target=None)
+        proof = dict(graphs=2,available=4,voters=["one","two"],pair=["correct","unanswered"])
+        n = study.measures([dict(base,revision_receipt=proof),dict(base,revision_receipt=proof,fresh=False)])
+        self.assertEqual(n["projection_votes"],4)
+        self.assertEqual(n["projection/correct_to_unanswered"],2)
+        self.assertEqual(n["new_projection/correct_to_unanswered"],1)
 
     def test_registered_menu(self):
         block, public, slots = live.declaration(live.CONFIG)
