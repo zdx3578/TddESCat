@@ -1,6 +1,7 @@
 """Verify the generated decoder obligations through the project's finite-set kernel."""
 import argparse
 from collections import Counter
+from itertools import combinations, product
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -10,17 +11,73 @@ from scripts.v22_relational_learner import Descent, numbered
 from tests.bench.v22_relational_process import Lines, NATIVE, require
 
 
+def relation_key(row):
+    """Independent encoding by the full equality relation on column positions."""
+    return tuple(row[left] == row[right] for left, right in combinations(range(len(row)), 2))
+
+
 def obligations():
-    for width in (1, 2, 3):
-        valid, rejected = views.compile_views(width)
-        legal = {(plan.test, plan.payload) for plan in valid}
-        refused = {(test, fields) for test, fields, _ in rejected}
-        for test in views.patterns(width, True):
-            for fields in views.subsets(width + 1):
-                identity = test, fields
-                require((identity in legal) != (identity in refused), "unclassified obligation")
-                inputs, targets = zip(*views.factor_rows(width, *identity))
-                yield width, inputs, targets, identity in legal
+    # Enumerate all Boolean tables on partitions, including rules pruned by discovery.
+    for width in (1, 2):
+        rows = tuple(product(range(width + 2), repeat=width + 1))
+        keys = tuple(relation_key(row) for row in rows)
+        classes = tuple(dict.fromkeys(keys))
+        valid, _, outside = views.derive_views(width)
+        require(not outside, "an invertible rule needs a stronger projection language")
+        legal = set()
+        for plan in valid:
+            written = tuple(plan.test.accepts(row) for row in rows)
+            rule = dict(zip(keys, written, strict=True))
+            require(all(rule[key] == yes for key, yes in zip(keys, written, strict=True)),
+                    "a selector depends on field values")
+            for row, selected in zip(rows, written, strict=True):
+                if selected:
+                    supplied = tuple(row[column] for column in plan.payload)
+                    values = row[:-1] + supplied
+                    recovered = values[plan.present.index(values)]
+                else:
+                    require(plan.missing is not None, "lost record without a decoder")
+                    recovered = row[:-1][plan.missing.index(row[:-1])]
+                require(recovered == row[-1], "generated decoder does not recover the target")
+            legal.add((tuple(rule[key] for key in classes), plan.payload))
+        require(len(legal) == len(valid), "duplicate generated decisions")
+        for flags in product((False, True), repeat=len(classes)):
+            rule = dict(zip(classes, flags, strict=True))
+            for mask in range(1 << (width + 1)):
+                fields = tuple(column for column in range(width + 1) if mask & (1 << column))
+                inputs = tuple((row[:-1], rule[key],
+                                tuple(row[column] for column in fields) if rule[key] else ())
+                               for row, key in zip(rows, keys, strict=True))
+                targets = tuple(row[-1] for row in rows)
+                yield width, inputs, targets, (flags, fields) in legal
+
+    # With three references audit every generated legal rule, not all rejected tables.
+    valid, _, outside = views.derive_views(3)
+    require(not outside, "decoder incompleteness for three known columns")
+    seen = set()
+    rows = tuple(product(range(5), repeat=4))
+    targets = tuple(row[-1] for row in rows)
+    for plan in valid:
+        flags = {}
+        inputs = []
+        for row in rows:
+            keep = plan.test.accepts(row)
+            key = relation_key(row)
+            require(flags.setdefault(key, keep) == keep, "non-equivariant rule")
+            payload = tuple(row[index] for index in plan.payload) if keep else ()
+            values = row[:-1] + payload
+            program = plan.present if keep else plan.missing
+            require(program is not None, "missing decoder")
+            index = program.index(values)
+            require(index is not None and values[index] == row[-1], "invalid contextual decoder")
+            inputs.append((row[:-1], keep, payload))
+        identity = (tuple(sorted(flags.items())), plan.payload)
+        require(identity not in seen, "repeated decision")
+        seen.add(identity)
+        yield 3, tuple(inputs), targets, True
+    # There are 2, 3, 3, 3, 4 choices of omitted class by known equality relation.
+    # Include the target and an arbitrary subset of known fields.
+    require(len(seen) == 2 * 3**3 * 4 * 2**3, "incomplete three-reference family")
 
 
 def verify(channel):
