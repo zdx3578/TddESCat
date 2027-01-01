@@ -12,7 +12,8 @@ from scripts.v22_meta_session import freeze
 from tests.bench.v21_unseen_protocol import RESET, canonical
 from tests.bench.v22_failure_teaching import records, games
 
-SETTINGS = dict(learned={}, without_recursion={"recursive": False}, without_search_learning={"learn": False},
+SETTINGS = dict(learned={}, coupled={"coupled": True, "require_use": False},
+                open_depth={"require_use": False}, without_recursion={"recursive": False}, without_search_learning={"learn": False},
                 round_robin={"fixed": True}, explore={"seed": 220526},
                 without_rebinding={"rebind": False}, without_lifting={"lift": False},
                 explore_second={"seed": 220527}, explore_third={"seed": 220528})

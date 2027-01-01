@@ -143,6 +143,33 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(len(failure["intersection"]), 2)
         self.assertEqual(failure["missing"], 1)
 
+    def test_disjoint_goals_and_earned_depth(self):
+        split = self.make()
+        mixed = self.make(coupled=True, require_use=False)
+        for place in (1, 3, 4, 8, 10, 11, 13, 17, 19, 26, 32, 35, 38, 40):
+            for model in (split, mixed):
+                payment = model.pay(model.ask(COMMAND), position(place))
+                if model is split:
+                    for purpose, options, *_ in payment["routes"]:
+                        if purpose == "advance":
+                            goals = {"program" if name in ("lift", "rebind") else "proof"
+                                     for name in options}
+                            self.assertEqual(len(goals), 1)
+        self.assertGreater(split.meter["unpaid_teacher"], 0)
+        self.assertGreater(split.meter["advanced/lift"], 0)
+
+    def test_only_observed_single_valued_successors(self):
+        kernel = self.make()
+        for place in (1, 3, 4, 6, 7, 10, 11, 13, 14, 17, 18, 20, 21, 24, 25):
+            ticket = kernel.ask(COMMAND)
+            for offer in ticket.offers:
+                if offer.program.producer == "rebind":
+                    known = kernel.successors[offer.scope, offer.program.rules[0]]
+                    self.assertEqual(len(known), 1)
+                    self.assertIn(offer.program.generate(), known)
+            kernel.pay(ticket, position(place))
+        self.assertGreater(kernel.meter["ambiguous_successor"], 0)
+
     def test_delayed_competition_changes_actual_calls(self):
         router = Router(None)
         agenda = Agenda(router, Counter())

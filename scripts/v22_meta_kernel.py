@@ -136,7 +136,7 @@ def obligation(ticket, endpoint, edits):
 class Kernel:
     """One live episode. Counterfactual forecasts never dispatch an action."""
     def __init__(self, shape, initial, verify, *, seed=None, learn=True, recursive=True,
-                 fixed=False, rebind=True, lift=True):
+                 fixed=False, rebind=True, lift=True, coupled=False, require_use=True):
         self.grid = Binding(shape)
         require(type(initial) is bytes and len(initial) == len(self.grid.keys), "bad initial image")
         self.before = initial
@@ -150,6 +150,8 @@ class Kernel:
         self.solver = FactorSearch(self.native, self.router, self.meter, learn)
         self.recursive = recursive
         self.lift, self.rebind = lift, rebind
+        self.coupled, self.require_use = coupled, require_use
+        self.support = {}
         if fixed:
             self.solver.agenda.cycle = Counter()
         self.successors = defaultdict(dict)
@@ -222,6 +224,11 @@ class Kernel:
         self.meter["cores"] += len(cuts)
         self.meter["relations"] += len(laws)
         base = [Program((law,), (prior.event, self.event)) for law in laws]
+        # A proof optimization cannot discharge an endpoint obligation.
+        # Clear the already earned computational jobs before scheduling
+        # hypotheses. The coupled comparison reproduces the original contest.
+        if not self.coupled:
+            agenda.advance()
         if not self.recursive:
             agenda.advance()
             return tuple(base)
@@ -243,6 +250,13 @@ class Kernel:
                 old = older.get(parent.identity)
                 if old is None:
                     continue
+                if self.require_use and len(old.rules) > 1:
+                    # A child proposed after an error must itself have passed
+                    # a later prediction before becoming a teacher.
+                    evidence = self.support.get((scope, old.identity))
+                    if evidence is None or evidence[0] != old:
+                        self.meter["unpaid_teacher"] += 1
+                        continue
                 left, right = old.rules[-1].mapping, parent.rules[-1].mapping
                 if left != right and signature(left) == signature(right):
                     origins = tuple(sorted(set(old.origins + parent.origins)))
@@ -365,6 +379,12 @@ class Kernel:
                 if len(offer.program.rules) > 1:
                     self.meter["method_retest"] += 1
                     self.meter["method_hit"] += int(correct)
+                    if offer.program.producer == "lift":
+                        source = offer.scope, offer.program.identity
+                        if correct:
+                            self.support[source] = offer.program, self.event
+                        else:
+                            self.support.pop(source, None)
                     self.router.pay("generator", offer.scope[0], score, 1)
                     base = any(item.endpoint == endpoint and len(item.program.rules) == 1
                                for item in ticket.offers)
