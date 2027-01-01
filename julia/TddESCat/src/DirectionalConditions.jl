@@ -208,12 +208,16 @@ function settle!(l::Ledger,ticket,before,history,sent,echo,event::String,group::
             id=semantic_hash((ticket.seal,event,r.binding,scope))
             eligible=outcome in (:supported,:refuted)
             voted=side==:necessary ? r.excludes : r.expects
-            independent=eligible && voted && (scope,group) ∉ l.used && (scope,group) ∉ spent &&
+            # A true condition with a true effect tests necessity even
+            # though necessity alone cannot forecast this positive effect.
+            # A new test never grants a vote that was not frozen beforehand.
+            independent_test=eligible && (scope,group) ∉ l.used && (scope,group) ∉ spent &&
                 any(p->viable(l,p,(event,group)),paths)
+            independent=independent_test && voted
             eligible && push!(spent,(scope,group))
             proof=semantic_hash((ticket.seal,paths))
             graph=get(l.graphs,(sent,r.binding,scope),nothing)
-            push!(pending,(;id,event,group,proof,graph,scope,outcome,eligible,independent,voted,
+            push!(pending,(;id,event,group,proof,graph,scope,outcome,eligible,independent,independent_test,voted,
                 side,paths,r.binding,r.effect,condition=Truth(r.condition),measured=y))
         end
     end

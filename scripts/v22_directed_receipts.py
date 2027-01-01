@@ -148,6 +148,12 @@ def check_endpoint(header, order, paid, prior, after, comparable):
         voted = bool(fact["paths"]) and c is (side == "sufficient")
         require(fact["outcome"] == outcome and voted is fact["voted"]
                 and fact["eligible"] is (outcome in ("supported", "refuted")), "misclassified implication")
+        if "independent_test" in fact:
+            tested = fact["independent_test"]
+            require(type(tested) is bool and fact["independent"] is (tested and voted)
+                    and (not tested or (fact["eligible"] and any(not {paid["group"], paid["event"]}.intersection(p)
+                                                                  for p in fact["paths"]))),
+                    "unbacked direction test")
         if fact["independent"]:
             require(voted and fact["eligible"] and any(not {paid["group"], paid["event"]}.intersection(path)
                     for path in fact["paths"]), "self-confirmation")

@@ -67,13 +67,18 @@ function test_ledger()
         p=pay("g","x",read)
         @test p.readings==1 && p.outside==p.skipped==1 && length(p.facts)==4
         @test !p.facts[1].voted && !p.facts[1].independent && p.facts[2].independent
+        @test [f.independent_test for f in p.facts]==[true,true,true,false]
         @test_throws ArgumentError pay("g","x",read)
         @test D.judgment(l,a,:necessary).status==:supported
         r=frozen(true)
         @test_throws ArgumentError pay("g","x",read)
-        @test !any(f->f.independent,pay("g","y",read).facts)
+        repeated=pay("g","y",read)
+        @test !any(f->f.independent,repeated.facts)
+        @test !any(f->f.independent_test,repeated.facts)
         r=frozen(true)
-        @test !any(f->f.independent,pay("z","z2",read).facts)
+        overlapping=pay("z","z2",read)
+        @test !any(f->f.independent,overlapping.facts)
+        @test [f.independent_test for f in overlapping.facts]==[true,false,false,false]
         r=frozen(false)
         @test r.data.records[1].excludes && !r.data.records[1].expects
         p=pay("q","e",read)
@@ -90,11 +95,13 @@ function test_ledger()
         @test !r.data.records[1].excludes
         paid=pay("independent","e2",read)
         @test paid.readings==1 && paid.facts[1].outcome==:refuted && !paid.facts[1].voted
+        @test !paid.facts[1].independent_test
         @test !paid.facts[1].independent
         r=frozen(true)
         D.withdraw!(l,"z")
         p=pay("other","e3",read)
         @test p.facts[2].voted && !p.facts[2].independent
+        @test !p.facts[2].independent_test
         @test isempty(D.active(l,other))
         r=frozen(nothing)
         @test pay("u","e4",read).facts[1].outcome==:missing_condition

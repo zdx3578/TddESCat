@@ -87,6 +87,57 @@ class Smoke(unittest.TestCase):
             tamper("receipt",lambda x:x["action_input"]["id"]==6,
                    lambda x:x["action_input"]["data"].update(x=70))
 
+
+    def test_separate_events_predictions_and_program_hits(self):
+        rows = [dict(measured=m, prediction=p, use=[], outcome="abstained", trials=[],
+                     decision="no_effect", fresh=True, target=None)
+                for m in (True,False,None) for p in (True,False,None)]
+        rows[0]["use"] = [dict(hit=True)]*3
+        rows[1]["use"] = [dict(hit=True),dict(hit=False)]
+        rows[3]["use"] = [dict(hit=False)]
+        n = study.measures(rows)
+        for effect in ("present","absent"):
+            for forecast in ("yes","no","abstained"):
+                self.assertEqual(n[f"outcomes/{effect}_{forecast}"],1)
+        self.assertEqual(n["measurable"],6)
+        self.assertEqual(n["independent_retry"],6)
+        self.assertEqual(n["retry_matched"],4)
+        self.assertEqual(n["outcomes/retried_events"],3)
+        for item in ("hit","miss","mixed"):
+            self.assertEqual(n["outcomes/retried_"+item],1)
+
+    def test_distinguish_a_paid_vote_from_a_condition_test(self):
+        path = dict(necessary=[["a"]], sufficient=[["b"]])
+        row = dict(command=[6,2,3], binding="port", effect="change", condition=0,
+                   paths=path, needs="n", ensures="s", expects=True, excludes=False)
+        other = dict(row,command=[6,2,4])
+        issued = dict(conditions=dict(records=[row,other],skipped=2))
+        facts = [dict(side=k, scope=k[0], condition="proven", outcome="supported", binding="port",
+                      effect="change", paths=path[k], eligible=True, voted=v, independent=v, independent_test=True)
+                 for k,v in [("necessary",False),("sufficient",True)]]
+        paid = dict(facts=facts, selected=row["command"], event="e", group="g", fresh=True, unissued=1)
+        used = set()
+        counts = study.directional_tests(issued, paid, used, require_flag=True)
+        self.assertEqual(counts["necessary/unvoted_supported"],1)
+        self.assertEqual(counts["sufficient/voted_supported"],1)
+        self.assertEqual(counts["necessary/outside"],2)
+        self.assertEqual(counts["sufficient/unissued"],1)
+        with self.assertRaises(ValueError):
+            study.directional_tests(issued, paid, used)
+        copies = [dict(f,independent=False,independent_test=False) for f in facts]
+        repeated = study.directional_tests(issued,dict(paid,facts=copies),used)
+        self.assertEqual(repeated["necessary/duplicate"],1)
+        first = dict(facts[0])
+        del first["independent_test"]
+        legacy = dict(paid,facts=[first,facts[1]])
+        self.assertEqual(study.directional_tests(issued,legacy,set())["necessary/independent_supported"],1)
+        with self.assertRaises(ValueError):
+            study.directional_tests(issued,legacy,set(),require_flag=True)
+        for change in (dict(scope="s"),dict(paths=[["changed"]]),dict(independent=True),dict(independent_test=False)):
+            tampered = dict(paid, facts=[dict(facts[0],**change),facts[1]])
+            with self.assertRaises(ValueError):
+                study.directional_tests(issued,tampered,set())
+
     def test_registered_menu(self):
         block, public, slots = live.declaration(live.CONFIG)
         self.assertEqual(len(slots),25)

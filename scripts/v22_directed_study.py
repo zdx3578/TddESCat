@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from functools import lru_cache
 import gzip
 import json
 import math
@@ -194,6 +195,83 @@ def certificates(offer, observations, now):
     require(len(frozen) == len(offer["graphs"]), "duplicate dependency graph")
     return frozen
 
+@lru_cache(maxsize=32)
+def separate_tests(build):
+    if len(build) != 40:
+        return False
+    from scripts.v22_capabilities import snapshot
+    path = "julia/TddESCat/src/DirectionalConditions.jl"
+    return b"independent_test=" in snapshot(build, [path]).get(path, b"")
+
+
+def directional_tests(offer, paid, used, *, require_flag=False):
+    """Compare each frozen direction on the issued command.
+
+    The official panel has direct, explicit event and input roots. A general
+    implication graph needs the ledger's recursive check instead. Old panels
+    lack the optional field and retain their original forecast accounting.
+    """
+    records = offer.get("conditions", {}).get("records", [])
+    rows = [r for r in records if r["command"] == paid["selected"]]
+    facts = paid["facts"]
+    outside = offer.get("conditions", {}).get("skipped", 0)
+    require(len(facts) == 2*len(rows) and paid["unissued"] == len(records)-len(rows)
+            and type(outside) is int and outside >= 0, "lost direction opportunity")
+    counts = Counter()
+    seen = set()
+    group, event = paid["group"], paid["event"]
+    verified = set()
+    charged = set()
+    for idx, row in enumerate(rows):
+        value = row["condition"]
+        require(type(value) is int and value in (0, 1, 2), "wrong frozen truth")
+        for side, key, vote, fact in (
+            ("necessary", "needs", "excludes", facts[2*idx]),
+            ("sufficient", "ensures", "expects", facts[2*idx+1]),
+        ):
+            scope, paths = row[key], row["paths"][side]
+            require((scope, row["binding"]) not in seen and fact["scope"] == scope
+                    and fact["side"] == side and fact["paths"] == paths and fact["voted"] is row[vote]
+                    and fact["binding"] == row["binding"] and fact["effect"] == row["effect"]
+                    and fact["condition"] == ("proven", "disproven", "unknown_truth")[value],
+                    "detached issued implication")
+            seen.add((scope, row["binding"]))
+            require(all(path and all(type(t) is str and not t.startswith("implication/") for t in path)
+                        for path in paths), "nonterminal panel proof")
+            eligible = fact["eligible"]
+            fresh = eligible and (scope, group) not in used and (scope, group) not in charged
+            if eligible:
+                charged.add((scope, group))
+            independent = fresh and any(not {group, event}.intersection(path) for path in paths)
+            require(fact["independent"] is (independent and fact["voted"]), "wrong forecast independence")
+            if require_flag or "independent_test" in fact:
+                require(fact.get("independent_test") is independent, "wrong test independence")
+            prefix = side+"/"
+            outcome = fact["outcome"]
+            counts[prefix+"issued"] += 1
+            counts[prefix+outcome] += 1
+            if not eligible:
+                continue
+            counts[prefix+"triggered"] += 1
+            if not fresh:
+                counts[prefix+"duplicate"] += 1
+            elif not paths:
+                counts[prefix+"no_active_proof"] += 1
+            elif not independent:
+                counts[prefix+"source_overlap"] += 1
+            else:
+                counts[prefix+"independent_"+outcome] += 1
+                counts[prefix+("voted_" if fact["voted"] else "unvoted_")+outcome] += 1
+                if paid["fresh"]:
+                    verified.add(side)
+    for side in ("necessary", "sufficient"):
+        counts[side+"/outside"] += outside
+        counts[side+"/unissued"] += paid["unissued"]
+        counts[side+"/fresh_occurrences"] += int(side in verified)
+    used.update(charged)
+    return dict(counts)
+
+
 def trace(path, identity, arm, slot):
     schedule = Schedule(identity["settings"]["study"], slot)
     opts = dict(identity["settings"]["direction"], numerical=bool(arm&1),
@@ -221,6 +299,7 @@ def trace(path, identity, arm, slot):
                 new = True
             if new:
                 anchor, history, trials, calibration = before, [], {}, []
+                tests = set()
                 weights, updated = {}, set()
                 new = False
             commands, base = schedule.offer(prior)
@@ -262,6 +341,7 @@ def trace(path, identity, arm, slot):
             row = describe(number, event, visible, reply, header, paid, prior.menu, calibration, trials)
             require(0 <= offer["native_ns"] <= dispatch["prepare_ns"] and
                     0 <= payment["native_ns"] <= result["pay_ns"], "invalid native latency")
+            row["directions"] = directional_tests(offer, paid, tests, require_flag=separate_tests(identity["commit"]))
             row.update(native_issue_ns=offer["native_ns"], native_pay_ns=payment["native_ns"],
                        forecast=forecast, prepare_ns=dispatch["prepare_ns"], pay_ns=result["pay_ns"],
                        level=answer.current[1], boundary=boundary, remaining=payment["remaining"])
@@ -321,6 +401,7 @@ def measures(rows):
                   "calibrated", "invoked", "paid_support", "inactive_necessary", "triggers", "incomplete",
                   "signatures", "variants", "native_issue_ns", "native_pay_ns", "prepare_ns", "pay_ns", "fresh"):
             n[k] += r.get(k, 0)
+        n.update(r.get("directions", {}))
         n["trial"] += len(r["trials"])
         n["independent_retry"] += len(r["use"])
         n["retry_matched"] += sum(x["hit"] is True for x in r["use"])
@@ -332,6 +413,15 @@ def measures(rows):
         if r["measured"] is not None:
             n["positive"] += r["measured"]
             n["positive_correct"] += r["measured"] and r["prediction"] is True
+            effect = "present" if r["measured"] else "absent"
+            vote = {True: "yes", False: "no", None: "abstained"}[r["prediction"]]
+            n[f"outcomes/{effect}_{vote}"] += 1
+            if r["use"]:
+                # All uses on this receipt share the same realized outcome.
+                n["outcomes/retried_events"] += 1
+                hits = {z["hit"] for z in r["use"]}
+                result = "hit" if hits == {True} else "miss" if hits == {False} else "mixed"
+                n[f"outcomes/retried_{result}"] += 1
         if r["target"]:
             n["goal_"+r["goal"]] += 1
     return n
@@ -346,7 +436,9 @@ def per_command(rows):
         result[code] = dict(unavailable=len(rows)-available, offered_not_sent=available-len(paid),
             sent=len(paid), measurable=n["measurable"], forecast=sum(r["prediction"] is not None for r in paid),
             matched=n["correct"], wrong=n["wrong"], abstained=n["abstained"],
-            uncovered=n["uncovered"], incomparable=n["incomparable"])
+            uncovered=n["uncovered"], incomparable=n["incomparable"],
+            outcomes={k:v for k,v in n.items() if k.startswith("outcomes/")},
+            directions={k:v for k,v in n.items() if k.startswith(("necessary/", "sufficient/"))})
     return result
 
 
