@@ -12,8 +12,9 @@ from tests.bench import v22_response_trials as trial
 from tests.bench import v22_transport_lessons as lessons
 
 
-def evaluate(root, seal):
+def evaluate(root, seal, *, write_role=None):
     paid, _, schedule, captures = lessons.order(root, seal)
+    require(tuple(schedule["methods"]) == tuple(trial.METHODS), "different forecast columns")
     balance, coverage = Balance(), Counter()
     first = {}
     for i, (e, proof) in enumerate(zip(schedule["entries"], paid["reports"], strict=True)):
@@ -26,6 +27,8 @@ def evaluate(root, seal):
         for j, role in enumerate(e["roles"]):
             positions = role["predictions"]
             require([row[0] for row in positions] == lessons.cells(before, role["prior"]), "lost support")
+            if write_role is not None:
+                write_role(i, j, e, proof, role, after.pixels)
             for n, *values in positions:
                 require(all(type(v) is int and -1 <= v <= 255 for v in values), "invalid answer")
                 forecasts = dict(zip(trial.METHODS, values, strict=True))
