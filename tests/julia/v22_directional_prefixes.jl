@@ -14,7 +14,10 @@ const N=TddESCat.NativeActionCategory
     @test r.edits==Dict(28=>7,29=>129)
     first_check,split=r.pilot_log
     @test first_check.event=="final/8" && allequal(first_check.forecasts) && isempty(first_check.revoked)
+    @test first_check.goal==:impossible_in_family && first_check.excluded==9
     @test split.event=="final/11" && split.actual==28 && split.readings==1
+    @test split.goal==:possible_only && split.support==8 && split.excluded==1
+    @test all(r->r.goal==:unknown && r.open==9,r.disabled_log)
     @test sort(split.forecasts)==[fill(28,8);29]
     @test only(split.revoked)==(;atom=(1,"column",63),necessary=true,sufficient=false,last_sufficient=:untriggered)
     @test all(e->isempty(e.forecasts) && e.votes==0 && e.readings==1,r.disabled_log)

@@ -359,7 +359,7 @@ class Checks:
             ("v22_phase_branches", out/"phase_branches.json"), ("v22_phase_menu_withdrawal",),
             ("v22_revision_conditions",), ("v22_reader_runtime", out/"reader_runtime.json"),
             ("v21_control_service",), ("v21_slot_routes",), ("v21_native_control",), ("v22_grounded",),
-            ("v22_confirmation",), ("v22_payments",), ("v22_policy",), ("v22_relation_numeric_inputs",), ("v177_training_components",),
+            ("v22_confirmation",), ("v22_payments",), ("v22_observable_goals",), ("v22_policy",), ("v22_relation_numeric_inputs",), ("v177_training_components",),
             ("v22_guard_offsets",), ("v22_grounding",), ("v22_concepts",),
             ("v22_joint_search",), ("v22_join_support",), ("v22_integer_expressions",),
             ("v22_self_forecast", out/"self-forecast.json"),

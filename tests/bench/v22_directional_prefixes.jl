@@ -159,7 +159,9 @@ function forecast_comparison(c,q)
     before=T.semantic_hash((size(first(q.key)),vec(first(q.key))))
     history=T.semantic_hash(q.key[3])
     ticket=D.freeze!(c.ledger,before,history,q.menu,options)
-    (;ticket,before,history,outputs)
+    preimage=T.regress_observable_goal(c.ledger,ticket;binding="frame",effect=string(c.goal))
+    goal=only(r for r in preimage.commands if r.cmd==q.command)
+    (;ticket,before,history,outputs,goal)
 end
 
 function pay_comparison(c,f,q,edits)
@@ -178,7 +180,8 @@ function pay_comparison(c,f,q,edits)
             last_sufficient=last(c.ledger.facts[s.key]).outcome))
     end
     (;q.event,forecasts=f.outputs,actual=isnothing(edits) ? nothing : length(edits),
-        revoked,paid.readings,votes=count(r->r.voted,paid.facts))
+        revoked,paid.readings,votes=count(r->r.voted,paid.facts),goal=f.goal.status,
+        support=length(f.goal.witnesses),excluded=length(f.goal.ruled_out),open=length(f.goal.open))
 end
 
 function regime(worker)
