@@ -80,8 +80,10 @@ mutable struct Ledger
     used::Set{Tuple{String,String}}
     serial::Int
     pending::Union{Nothing,String}
+    # Only the failed, actually executed direction may consume this trace.
+    graphs::Dict{Tuple{Command,String,String},String}
 end
-Ledger()=Ledger(Dict(),Set(),Dict(),Dict(),Set(),Set(),0,nothing)
+Ledger()=Ledger(Dict(),Set(),Dict(),Dict(),Set(),Set(),0,nothing,Dict())
 
 # Proofs are a disjunction of conjunctions. Dependencies can also be
 # registered claims. Check reachability on insert, including dormant paths.
@@ -172,6 +174,7 @@ function freeze!(l::Ledger,before::String,history::String,legal,opportunities)
     data=(;serial=l.serial+1,before,history,menu=collect(legal),records,skipped)
     seal=semantic_hash(data)
     l.serial+=1
+    empty!(l.graphs)
     l.pending=seal
     (;data,seal)
 end
@@ -209,7 +212,8 @@ function settle!(l::Ledger,ticket,before,history,sent,echo,event::String,group::
                 any(p->viable(l,p,(event,group)),paths)
             eligible && push!(spent,(scope,group))
             proof=semantic_hash((ticket.seal,paths))
-            push!(pending,(;id,event,group,proof,scope,outcome,eligible,independent,voted,
+            graph=get(l.graphs,(sent,r.binding,scope),nothing)
+            push!(pending,(;id,event,group,proof,graph,scope,outcome,eligible,independent,voted,
                 side,paths,r.binding,r.effect,condition=Truth(r.condition),measured=y))
         end
     end
@@ -222,6 +226,7 @@ function settle!(l::Ledger,ticket,before,history,sent,echo,event::String,group::
         push!(get!(l.facts,row.scope,NamedTuple[]),deepcopy(row))
     end
     l.receipts[event]=ticket.seal
+    empty!(l.graphs)
     l.pending=nothing
     (;facts=pending,skipped,outside=data.skipped,readings=length(measurements),
         denied=unique([row.scope for row in pending if row.outcome==:refuted]))

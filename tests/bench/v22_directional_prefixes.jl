@@ -164,12 +164,14 @@ function forecast_comparison(c,q)
     (;ticket,before,history,outputs,goal)
 end
 
+input_group(q)=T.semantic_hash((size(first(q.key)),vec(first(q.key)),q.command,q.key[3],q.menu))
+
 function pay_comparison(c,f,q,edits)
     get_effect=(binding,effect)->begin
         @assert binding=="frame" && effect==string(c.goal)
         length(edits)==c.goal
     end
-    paid=D.settle!(c.ledger,f.ticket,f.before,f.history,q.command,q.command,q.event,q.event,
+    paid=D.settle!(c.ledger,f.ticket,f.before,f.history,q.command,q.command,q.event,input_group(q),
                    get_effect;comparable=!isnothing(edits))
     revoked=NamedTuple[]
     for p in c.programs
