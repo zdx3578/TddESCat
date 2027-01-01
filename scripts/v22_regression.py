@@ -61,7 +61,7 @@ required=("test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "
           "test_v22_region_feedback.", "test_v22_context_regions.", "test_v22_capacity.",
           "test_v22_revision_constraints.", "test_v22_projection_limits.", "test_v22_visible_maps.",
           "test_v22_guarded_preparations.", "test_v22_generated_successors.", "test_v22_generated_delay.",
-          "test_v22_method_chains.", "test_v22_revision_binding.", "test_v22_lifecycle.",
+          "test_v22_method_chains.", "test_v22_method_witnesses.", "test_v22_revision_binding.", "test_v22_lifecycle.",
           "test_v22_paid_revisions.", "test_v22_ordered_revisions.", "test_v22_revision_contract.",
           "test_v22_binding_order.", "test_v22_phase_trials.", "test_v22_phase_questions.", "test_v22_phase_followup.",
           "test_v22_reversible_arms.", "test_v22_reversible_opportunities.", "test_v22_reversible_delay.",
