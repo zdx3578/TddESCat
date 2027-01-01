@@ -6,6 +6,25 @@ const D=T.DirectionalConditions
 const R=T.MotionRevisions
 const Datum=Union{Nothing,Int}
 
+# Share only the mathematical subproblem inside one prospective or paid
+# pass. Authorization, loss locations, provenance and ledger entries
+# remain separate. No entry persists across an event or a withdrawal.
+const PASS=Base.ScopedValues.ScopedValue{Union{Nothing,Dict{Tuple,NamedTuple}}}(nothing)
+function grouped(f)
+    Base.ScopedValues.with(f,PASS=>Dict{Tuple,NamedTuple}())
+end
+
+function project(columns,answers,query,events;limit)
+    batch=PASS[]
+    isnothing(batch) && return R.project(columns,answers,query,events;limit)
+    key=(columns,answers,query,events,limit)
+    proof=get!(batch,key) do
+        R.project(columns,answers,query,events;limit)
+    end
+    deepcopy(proof)
+end
+
+
 struct Node
     name::String
     parents::Vector{String}
@@ -141,7 +160,7 @@ function trace_structural_obligations!(book,ledger,frozen,event;limit=4096)
     answers=Int[identity.outputs;y]
     events=[identity.events;event]
     groups=[identity.groups;fact.group]
-    proof=R.project(columns,answers,query,events;limit)
+    proof=project(columns,answers,query,events;limit)
     if proof.status!="defined"
         return record(proof.status=="limited" ? :limited : :unresolved;losses,unavailable,proof)
     end
@@ -181,7 +200,7 @@ function retry(book,trial,scope,binding,command,values;limit=4096)
     query=Datum[get(values,k,nothing) for k in t.names]
     missing=String[t.names[i] for i in t.used if isnothing(query[i])]
     isempty(missing) || return (;status=:missing_read,missing)
-    proof=R.project(t.columns,t.answers,query,t.events;limit)
+    proof=project(t.columns,t.answers,query,t.events;limit)
     (;status=Symbol(proof.status),proof,trial,scope,binding,command,outcome=proof.answer)
 end
 # Install a new trial, never overwrite the refuted predicate. Paid roots

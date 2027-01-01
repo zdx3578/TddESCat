@@ -10,6 +10,21 @@ from tests.bench.check_real_public import frozen_offer_ranking, prospective_hist
 
 
 def supplier(p):
+    if "reverse_probe" in p:
+        from scripts.v22_operational import action, digest
+        probe = p["reverse_probe"]
+        aliases = {"revision_probe", "search_probe", "generated_probe", "factor_probe", "whole_probe",
+                   "regulation_probe", "observation_probe", "residual_omission_probe"}
+        require(p.get("source") == "effect_discrimination" and p.get("reason") == "test_directed_effect"
+                and p.get("control") is False and not aliases.intersection(p) and type(probe) is dict
+                and set(probe) == {"before", "command", "seal", "binding", "problem", "question"}
+                and p.get("question") == probe["question"] == digest(["effect_discrimination",
+                    ["reverse_experiment", probe["problem"], probe["command"]]])
+                and isinstance(p.get("action"), dict) and type(p["action"].get("id")) is int
+                and type(probe["command"]) is list and all(type(i) is int for i in probe["command"])
+                and list(action(p["action"])) == probe["command"] and p.get("subject") == [probe["problem"]],
+                "unbound directed experiment")
+        return "reverse_experiment"
     if "revision_probe" in p:
         aliases = {"search_probe", "generated_probe", "factor_probe", "whole_probe",
                    "regulation_probe", "observation_probe", "residual_omission_probe"}
@@ -201,7 +216,7 @@ def check_source_routes(arb, previous, continued, *, enabled, phase=False):
     require(type(phase) is bool and (not phase or enabled), "invalid phase protocol")
     sources = ("comparison", "query", "joint_method", "circuit", "regulation") + (
         ("phase_relation",) if phase else ()) + ("operational", "generated_route", "search_experiment", "factor_experiment",
-                                                 "whole_experiment", "revision_experiment")
+                                                 "whole_experiment", "revision_experiment", "reverse_experiment")
     exposed = {supplier(p) for p in offers}
     names = [name for name in sources if name in exposed]
     require(("source_replay" in arb) == bool(enabled and names), "exposure changed")

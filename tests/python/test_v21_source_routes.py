@@ -12,6 +12,22 @@ from tests.bench.v14_program_process import Fairness
 class SourceRoutes(unittest.TestCase):
     routes = phases = None
 
+    def test_directed_offer_has_a_distinct_owner(self):
+        from scripts.v21_source_routes import supplier
+        from scripts.v22_operational import digest
+        command = [6, 3, 0]
+        question = digest(["effect_discrimination", ["reverse_experiment", "hypothesis", command]])
+        probe = dict(before="before", problem="hypothesis", binding="observation", question=question,
+                     seal="frozen", command=command)
+        candidate = dict(reverse_probe=probe, question=question, action=dict(id=6, x=3, y=0),
+                         subject=["hypothesis"], control=False, source="effect_discrimination",
+                         reason="test_directed_effect")
+        self.assertEqual(supplier(candidate), "reverse_experiment")
+        for changes in (dict(control=True), dict(question="other"), dict(revision_probe=probe),
+                        dict(action=dict(id=6, x=3, y=1)), dict(reverse_probe=dict(probe, problem="other"))):
+            with self.assertRaises(ValueError):
+                supplier(dict(candidate, **changes))
+
     def test_real_consumer_has_to_use_the_rebuilt_decision(self):
         paid = dict(question="paid", action={"id": 1})
         removed = dict(question="other", action={"id": 2})
