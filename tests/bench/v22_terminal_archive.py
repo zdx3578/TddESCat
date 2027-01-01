@@ -209,10 +209,20 @@ def recheck(job):
         raise
 
 
-def run(root, output, jobs, *, raw=None):
+def kernel_sessions(captures, jobs, sessions=None):
+    """Each sequence gets its own kernel. Limit concurrency without moving a game across kernels."""
+    n = jobs if sessions is None else sessions
+    require(type(n) is int and type(jobs) is int and 1 <= jobs <= n <= len(captures), "invalid kernel grouping")
+    ordered = sorted(captures.items())
+    return [ordered[i::n] for i in range(n)]
+
+
+def run(root, output, jobs, *, raw=None, sessions=None):
     captures = population(root)
     require(type(jobs) is int and 1 <= jobs <= len(captures) and not output.resolve().is_relative_to(ROOT),
             "use a fresh external study directory and a positive worker count")
+    require(raw is None or sessions is None, "a sealed replay cannot change sessions")
+    schedule = kernel_sessions(captures, jobs, sessions)
     output.mkdir(parents=True, exist_ok=False)
     index = output/"registration.json"
     parent = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
@@ -222,9 +232,9 @@ def run(root, output, jobs, *, raw=None):
     if raw is None:
         runtime = runtime_paths(ROOT)
         command = julia_command(ROOT, runtime, "-O0", str(ROOT/"scripts/v22_revision_trials.jl"))
-        schedule = [list(captures.items())[i::jobs] for i in range(jobs)]
         code = producer()
-        save(index, dict(data, scope="long_native_stream", producer=code, command=command, schedule=schedule))
+        save(index, dict(data, scope="long_native_stream", producer=code, command=command,
+                         sessions=len(schedule), schedule=schedule))
         seal = file_digest(index)
         tasks = [(root, output, j, group, command, seal) for j, group in enumerate(schedule)]
         with ProcessPoolExecutor(max_workers=jobs, mp_context=get_context("spawn")) as pool:
@@ -256,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--jobs", type=int, required=True)
+    parser.add_argument("--sessions", type=int, help="fixed kernel count for collection, independent of --jobs")
     parser.add_argument("--review", type=Path)
     args = parser.parse_args()
-    run(args.archive.resolve(), args.output.resolve(), args.jobs, raw=args.review)
+    run(args.archive.resolve(), args.output.resolve(), args.jobs, raw=args.review, sessions=args.sessions)

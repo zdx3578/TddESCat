@@ -152,3 +152,61 @@ class NativeComparison(unittest.TestCase):
             for variant in (seq[:-1], seq+[dict(op="issue")]):
                 with self.assertRaises(ValueError):
                     compare([self.wire(seq), self.wire(variant)], seq)
+
+    def test_diagnostic_reports_every_crossed_count_and_still_rejects_other_changes(self):
+        from tests.bench.v22_revision_compare import compare
+        seq = [dict(op=op) for _ in range(3) for op in ("issue", "close")]
+        left, right = self.wire(seq), self.wire(seq, count=5, measure=2)
+        row = compare([left, right], seq, 3, explain_traffic=True)
+        self.assertEqual(row["scope"], "traffic_diagnostic")
+        self.assertFalse(row["same_counts"] or row["complete"])
+        self.assertNotIn("semantic", row)
+        self.assertEqual(row["changed_requests"], [dict(step=k, requests=[7, 5]) for k in (1, 2, 3)])
+        self.assertEqual([x["requests"] for x in row["windows"][0]["costs"]], [21, 15])
+        for override in (dict(nested=6), dict(count=True), dict(count=-1), dict(status=1), dict(visits=3)):
+            with self.assertRaises(ValueError):
+                compare([self.wire(seq), self.wire(seq, **override)], seq, 3, explain_traffic=True)
+
+    def test_fixed_kernel_history_across_parallelism(self):
+        from tests.bench.v22_terminal_archive import kernel_sessions
+        from tests.bench.v22_revision_compare import predecessors
+        captures = {g: g.upper() for g in "fabcd"}
+        plan = kernel_sessions(captures, 2)
+        self.assertEqual(plan, kernel_sessions(captures, 1, 2))
+        self.assertNotEqual(plan, kernel_sessions(captures, 1))
+        for jobs, sessions in ((0, 2), (2, 1), (1, False), (1, 6), (True, 2)):
+            with self.assertRaisesRegex(ValueError, "kernel grouping"):
+                kernel_sessions(captures, jobs, sessions)
+        reg = dict(scope="long_native_stream", captures=captures, jobs=1, sessions=2,
+                   schedule=[[list(v) for v in row] for row in plan])
+        self.assertEqual(predecessors(reg, "f", captures), ["a", "c"])
+        legacy = dict(reg, jobs=2)
+        del legacy["sessions"]
+        self.assertEqual(predecessors(legacy, "f", captures), ["a", "c"])
+        reg["schedule"][0].reverse()
+        with self.assertRaisesRegex(ValueError, "cache context"):
+            predecessors(reg, "f", captures)
+
+    def test_context_binds_the_registered_stream_and_its_history(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scripts.v21_capture_identity import file_digest
+        from scripts.v21_collect import save
+        from tests.bench.v22_revision_compare import registered_context
+        captures = dict(a="one", b="two")
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reg = root/"registration.json"
+            p = root/"b.jsonl.gz"
+            p.write_bytes(b"wire")
+            save(reg, dict(scope="long_native_stream", parent="revision", jobs=1, captures=captures,
+                           schedule=[[["a", "one"], ["b", "two"]]]))
+            save(root/"b.json", dict(source="two", registration=file_digest(reg), wire=file_digest(p)))
+            self.assertEqual(registered_context(p, "b", captures)["predecessors"], ["a"])
+            p.write_bytes(b"other")
+            with self.assertRaisesRegex(ValueError, "wrong original"):
+                registered_context(p, "b", captures)
+            p.write_bytes(b"wire")
+            reg.write_bytes(reg.read_bytes()+b" ")
+            with self.assertRaisesRegex(ValueError, "wrong original"):
+                registered_context(p, "b", captures)
