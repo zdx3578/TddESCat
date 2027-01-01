@@ -2736,7 +2736,10 @@ function response_stratum(scope,context,role,conditions,targets)
     return response_digest((;scope,context,role,conditions,targets))
 end
 
-function circuit_member_weights(evaluations,scope,stratum,models)
+include("ScoreCalibration.jl")
+using .ScoreCalibration: pullback_scores!
+
+function circuit_member_weights(evaluations,scope,stratum,models;exclude=(),invalid=())
     losses = Dict(m.id=>get(m,:log_prior,log(m.prior)) for m in models)
     excluded = Set{String}()
     prior_events = String[]
@@ -2744,11 +2747,14 @@ function circuit_member_weights(evaluations,scope,stratum,models)
     # later fit can cite its ancestors but starts its own prospective evidence.
     for event in sort!(collect(keys(evaluations)))
         r = evaluations[event]
-        r["scope"]==scope && r["stratum"]==stratum || continue
-        push!(prior_events,event)
+        r["scope"]==scope && r["stratum"]==stratum && event ∉ invalid || continue
+        if event ∉ exclude || any(m->m["status"]=="structural_conflict",r["members"])
+            push!(prior_events,event)
+        end
         for outcome in r["members"]
             id = outcome["id"]
             outcome["status"] in ("structural_conflict","scored") || continue
+            event in exclude && outcome["status"]=="scored" && continue
             score = updated_circuit_log_score(get(losses,id,nothing),outcome)
             if isnothing(score)
                 push!(excluded,id)
@@ -2760,6 +2766,27 @@ function circuit_member_weights(evaluations,scope,stratum,models)
     logs=normalized_log_weights(Dict(m.id=>losses[m.id] for m in models if m.id ∉ excluded))
     weights = Dict(id=>circuit_weight(value).weight for (id,value) in logs)
     return (;weights,logs,prior_events,excluded)
+end
+
+# When a calibrator owns a receipt, the old score is a frozen feature.
+# Structural exclusions always take precedence over a probability update.
+function circuit_score_ticket(model,prefix,scope,stratum,command,menu,models,evaluations,labels;
+                              features=Dict(),sources=Dict())
+    exclude=model.owned
+    score=circuit_member_weights(evaluations,scope,stratum,models;exclude,invalid=model.invalid)
+    C=ScoreCalibration
+    candidates=C.Input[]
+    for id in sort!(collect(keys(score.logs)))
+        haskey(labels,id) || continue
+        logscore=score.logs[id]
+        isfinite(logscore) || continue
+        label=labels[id]
+        origin=get(sources,id,id)
+        params=C.Feature["bias/"*label=>1.0,"slope/"*label=>logscore]
+        append!(params,get(features,id,C.Feature[]))
+        push!(candidates,C.input(label,origin,logscore;terms=params,dependencies=score.prior_events))
+    end
+    C.prepare(model,prefix,semantic_hash((scope,stratum)),command,menu,candidates)
 end
 
 function updated_circuit_log_score(prior,outcome)
