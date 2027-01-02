@@ -21,6 +21,19 @@ class Run:
 
 
 @dataclass(frozen=True)
+class Teacher:
+    """Fields from a confirmed program. No target values or command bindings."""
+    episode: int
+    key: str
+    trained: int
+    verified: int
+    fields: tuple
+
+    def identity(self):
+        return self.episode, self.key, self.trained, self.verified
+
+
+@dataclass(frozen=True)
 class Section:
     """A reachable projection is injective on the complete public address space."""
     fields: tuple
@@ -76,8 +89,39 @@ class ProjectionLearner:
         self.native = Descent(verify)
         self.samples = []
         self.section = None
+        self.parents = ()
+        self.borrowed = {}
         self.meter = Counter()
         self.last = None
+
+    def suggest(self, parents=()):
+        """The caller must establish disjoint sources on the current prefix.
+
+        Replacing or dropping a pair removes eligibility immediately. A cached
+        mathematical check alone does not constitute evidence for a loan.
+        """
+        require(not parents or (len(parents) == 2 and parents[0].episode != parents[1].episode
+                                and parents[0].key != parents[1].key
+                                and all(0 < p.trained < p.verified for p in parents)),
+                "missing independent derivations")
+        self.parents = tuple(parents)
+
+    def plan(self):
+        if self.section is not None:
+            return self.section
+        if not self.parents:
+            return None
+        width = len(self.grid.shape)
+        fields = tuple(sorted({i for p in self.parents for key in p.fields for i in key if 0 <= i < width}))
+        if fields not in self.borrowed:
+            # Check the exact permitted projection on the entire new domain,
+            # never on just the changed addresses or the teacher's grid.
+            require(fields in projections(self.grid), "projection absent from the language")
+            keys = [project(key, fields) for key in self.grid.keys]
+            injective = self.native.check(keys, self.grid.keys, self.meter) is None
+            self.borrowed[fields] = Section(fields, ()) if injective else None
+            self.meter["accepted" if injective else "noninjective"] += 1
+        return self.borrowed[fields]
 
     def observe(self, event, roots, repair, checked):
         if self.section or checked <= 0:
@@ -107,11 +151,15 @@ class ProjectionLearner:
         self.meter["no_injective_projection"] += 1
 
     def apply(self, event, columns, after):
-        program = self.section
-        require(program is not None and max(program.roots) < event, "unpaid section")
+        program = self.plan()
+        require(program is not None and (max(program.roots) < event if program.runs else bool(self.parents)),
+                "unpaid section")
         selected, cuts = program.reduce(columns, after, self.meter)
         self.last = dict(roots=program.roots, fields=program.fields, cuts=cuts,
                          retained=tuple(selected or ()), event=event)
+        if not program.runs:
+            self.last["teachers"] = tuple(p.identity() for p in self.parents)
+            self.meter["transfers"] += 1
         return selected
 
     def withdraw(self, event):

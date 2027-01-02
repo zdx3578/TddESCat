@@ -4,12 +4,36 @@ from itertools import product
 from random import Random
 import unittest
 
-from scripts.v22_meta_projection import ProjectionLearner, Section
+from scripts.v22_meta_projection import ProjectionLearner, Section, Teacher
 from scripts.v22_meta_sources import Repair, reduce_proof, select
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding
 from tests.python.test_v22_meta_history import runner, step
 from tests.python.test_v22_meta_kernel import factor
+
+
+class TransferTests(unittest.TestCase):
+    def test_new_domain_requires_a_new_proof_and_two_parents(self):
+        left = Teacher(1, "a", 2, 3, ((0,),))
+        flat = Teacher(2, "b", 1, 2, ((0,),))
+        right = Teacher(3, "c", 1, 2, ((1,),))
+        planner = ProjectionLearner(Binding((2, 2)), factor)
+        for pair in ((left,), (left, left), (left, Teacher(2, "a", 1, 2, ((1,),))),
+                     (left, Teacher(2, "b", 2, 2, ((1,),)))):
+            with self.assertRaises(ValueError):
+                planner.suggest(pair)
+        planner.suggest((left, flat))
+        self.assertIsNone(planner.plan())
+        self.assertEqual(planner.meter["noninjective"], 1)
+        planner.suggest((left, right))
+        columns = {("before",): bytes(4), (1,): bytes([1, 1, 1, 1])}
+        self.assertEqual(planner.apply(1, columns, columns[(1,)]), columns)
+        self.assertEqual(planner.last["teachers"], (left.identity(), right.identity()))
+        self.assertEqual(planner.last["roots"], ())
+        planner.suggest()
+        self.assertIsNone(planner.plan())
+        with self.assertRaises(ValueError):
+            planner.apply(2, columns, columns[(1,)])
 
 
 class ProjectionTests(unittest.TestCase):

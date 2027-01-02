@@ -9,6 +9,9 @@ from types import SimpleNamespace
 import unittest
 
 from scripts.v22_meta_sources import Positions
+from scripts.v22_meta_projection import Teacher
+from tests.bench.v22_method_codegen import Eligibility
+from tests.bench.v22_method_payments import contest, delta, entries
 from tests.bench.v21_unseen_protocol import RESET
 from tests.bench.v22_method_delivery import compare_journals, outcomes
 from tests.bench.v22_method_restore import replay, verify
@@ -18,6 +21,39 @@ from tests.python.test_v22_meta_kernel import factor
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_competition_auditor_reopens_rival_and_rejects_wrong_claim(self):
+        groups = [[["x"], "x", [], 3, "left", [2, 2, 0, 2, 6]],
+                  [["y"], "y", [], 4, "right", [1, 1, 0, 1, 4]]]
+        accounts = {(1, (g[1],)): list(g[5]) for g in groups}
+        issue = dict(command=[1, -1, -1], answer="base", competition=dict(
+            groups=groups, selected=["x"], probe=["x"], without=["y"], answer="left"))
+        payment = dict(outcome="right", novel=True, status="wrong", competition=dict(
+            group=["x"], probe_correct=False, alternative_correct=True, correct=False,
+            charged=True, work=3, exclusive=True))
+        self.assertEqual(contest(issue, payment, accounts), "left")
+        self.assertEqual(accounts[1, ("x",)], [3, 2, 1, 2, 9])
+        with self.assertRaisesRegex(ValueError, "prior utility"):
+            contest(issue, payment, accounts)
+        groups[0][-1] = list(accounts[1, ("x",)])
+        with self.assertRaisesRegex(ValueError, "reopened"):
+            contest(issue, payment, accounts)
+        self.assertEqual(delta("left", "right", "right")["added"], 1)
+        self.assertEqual(delta("wrong", "bad", "right")["wrong_to_wrong"], 1)
+        with self.assertRaises(ValueError):
+            list(entries(dict(archives=[]), BytesIO(b"unverified")))
+
+    def test_transfer_requires_disjoint_games_and_full_prefixes(self):
+        bank = SimpleNamespace(parents=[("x", (2, 2), {"a"}), ("y", (2, 2), {"b"})],
+                               teachers={i: Teacher(i, str(i), 1, 2, ((i,),)) for i in (0, 1)})
+        target = Eligibility(bank, "z", (2, 2), "c")
+        self.assertTrue(target.open("new"))
+        self.assertFalse(target.open("a"))
+        self.assertFalse(target.open("later"))
+        self.assertFalse(Eligibility(bank, "x", (2, 2), "c").open("new"))
+        self.assertFalse(Eligibility(bank, "z", (2, 2), "b").open("new"))
+        bank.parents[1][2].add("a")
+        self.assertFalse(Eligibility(bank, "z", (2, 2), "c").open("new"))
+
     def test_local_authority_cannot_be_attributed_to_a_template(self):
         overlap = contrast(b"x", b"x", b"a", b"x")
         self.assertEqual((overlap["gained"], overlap["gained_vs_local"]), (1, 0))

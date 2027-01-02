@@ -11,6 +11,7 @@ from scripts.v22_failure_algebra import require
 from scripts.v22_meta_history import History
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
+from scripts.v22_meta_projection import Teacher
 from scripts.v22_meta_sources import Positions, Repair, Selector, digest
 from scripts.v22_meta_writes import Template, expand, materialize
 from scripts.v22_view_construction import project
@@ -92,6 +93,7 @@ class Frozen:
             require(batch in TRAIN, "target entered teacher bank")
             self.parents.append((game, tuple(shape), frozenset([initial, *keys])))
         self.rules, self.traces = defaultdict(list), defaultdict(list)
+        self.teachers = {}
         self.counts = Counter(segments=len(self.parents), claims=len(document["rules"]),
                               definitions=len(document["definitions"]), templates=len(document["templates"]))
         definitions = {}
@@ -108,6 +110,8 @@ class Frozen:
                 require(trained < validation and proofs and (fields or not refuted),
                         "unverified or contradicted definition")
                 self.rules[cmd].append((source, key, definitions[key], fields, frozenset(yes)))
+                selectors = tuple(s.fields for s in definitions[key].selectors)
+                self.teachers.setdefault((source, key), Teacher(source, key, trained, validation, selectors))
                 self.counts["supported"] += 1
         for source, key, body, evidence, trained in map(restore, document["templates"]):
             require(max(evidence) == trained, "missing generating evidence")

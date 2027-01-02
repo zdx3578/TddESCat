@@ -410,7 +410,7 @@ def discover(ticket, after, positions, native, meter, *, problem=None, planner=N
         info["ambiguous"] = sorted(unresolved)
         meter["need_distinction"] += 1
         return None, info
-    compiled = problem is not None and planner is not None and planner.section is not None
+    compiled = problem is not None and planner is not None and planner.plan() is not None
     if compiled:
         retained = planner.apply(ticket.event, columns, after)
         if retained is None:
