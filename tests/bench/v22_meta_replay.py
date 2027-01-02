@@ -17,6 +17,7 @@ SETTINGS = dict(learned={}, coupled={"coupled": True, "require_use": False},
                 round_robin={"fixed": True}, explore={"seed": 220526},
                 without_rebinding={"rebind": False}, without_lifting={"lift": False},
                 explore_second={"seed": 220527}, explore_third={"seed": 220528},
+                paired_without_lifting={"paired": True, "lift": False},
                 attribution={"paired": True}, audit_only={"paired": True, "feedback": False})
 DEFAULT_ARMS = tuple(name for name, opts in SETTINGS.items() if not opts.get("paired"))
 

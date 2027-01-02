@@ -9,6 +9,7 @@ from hashlib import sha256
 
 from scripts.v22_failure_algebra import require
 from scripts.v22_meta_contribution import Contributions
+from scripts.v22_meta_contract import diagnose
 from scripts.v22_meta_factor import FactorSearch, Law, Router
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding, contexts
@@ -171,21 +172,35 @@ class Kernel:
         self.last_diagnosis = Counter()
         self.withdrawn = {}
 
-    def ask(self, command):
+    def _check(self, command):
         require(not self.closed and self.pending is None, "crossed request")
         require(type(command) is tuple and len(command) == 3 and all(type(x) is int for x in command)
                 and 1 <= command[0] <= 7 and
                 (all(0 <= x < 64 for x in command[1:]) if command[0] == 6
                  else command[1:] == (-1, -1)), "invalid issued command")
+
+    def _offers(self, command, event, meter):
+        offers, evaluated = [], {}
+        for scope in scopes(command) if command[0] != 7 else ():
+            source = self.live.get(scope)
+            if source is not None:
+                offers.extend(self.evaluate(scope, source, source.programs, meter, evaluated,
+                                            at_event=event))
+        return tuple(offers)
+
+    def preview(self, command):
+        """Pure prediction. No probe, pending pair, ledger write, random draw or payment."""
+        self._check(command)
+        offers = self._offers(command, self.event + 1, Counter())
+        return Ticket(self.event + 1, command, self.before, offers, self.select(offers), None)
+
+    def ask(self, command):
+        self._check(command)
         self.event += 1
         self.router.log.clear()
         self.native.new.clear()
-        offers, evaluated = [], {}
         active = scopes(command) if command[0] != 7 else ()
-        for scope in active:
-            source = self.live.get(scope)
-            if source is not None:
-                offers.extend(self.evaluate(scope, source, source.programs, self.meter, evaluated))
+        offers = self._offers(command, self.event, self.meter)
         selected = self.select(offers)
         pairs = ()
         if self.contributions:
@@ -200,9 +215,10 @@ class Kernel:
         self.pending = Ticket(self.event, command, self.before, tuple(offers), selected, probe, pairs)
         return self.pending
 
-    def evaluate(self, scope, source, programs, meter, evaluated):
+    def evaluate(self, scope, source, programs, meter, evaluated, *, at_event=None):
+        event = self.event if at_event is None else at_event
         for program in programs:
-            require(program.origins[-1] < self.event, "future premise")
+            require(program.origins[-1] < event, "future premise")
             meter["opportunities"] += 1
             law = program.generate()
             key = source.event, law
@@ -448,10 +464,14 @@ class Kernel:
                 if failed is not None and novel and max(offer.program.origins) >= failed:
                     self.meter["rebuilt_hit"] += 1
                     del self.withdrawn[offer.scope, offer.method]
+        reach = diagnose(table, scopes(ticket.command), self.live, self.past)
+        require(not reach["excluded"] or all(offer.endpoint != endpoint for offer in ticket.offers),
+                "a predicted endpoint contradicts the preservation proof")
         self.learn(table, ticket, wrong, contradicted)
         self.before, self.pending = endpoint, None
         result = dict(event=self.event, status="wrong" if wrong else "right", novel=novel,
-                      changed=len(table), demand=need, routes=tuple(self.router.log),
+                      changed=len(table), demand=need, reach=reach,
+                      transient=not table and any(ordered), routes=tuple(self.router.log),
                       outcome=sha256(endpoint).hexdigest())
         if comparisons:
             result["contributions"] = comparisons

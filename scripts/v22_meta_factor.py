@@ -6,6 +6,7 @@ from math import log, sqrt
 from random import Random
 
 from scripts.v22_failure_algebra import Diagram, require
+from scripts.v22_meta_contract import RowMap
 from scripts.v22_view_construction import project, subsets
 
 
@@ -72,15 +73,8 @@ class Law:
     fields: tuple
     mapping: tuple
 
-    def apply(self, table):
-        translation = dict(self.mapping)
-        result = []
-        for role, point in table:
-            change = translation.get(project(role, self.fields))
-            if change is None:
-                return None
-            result.append((role, plus(point, change)))
-        return tuple(result)
+    # Input columns are role and position. Column 2 is the translated value.
+    apply = RowMap(((0, 2),), plus)
 
 
 def minimal(candidates):
