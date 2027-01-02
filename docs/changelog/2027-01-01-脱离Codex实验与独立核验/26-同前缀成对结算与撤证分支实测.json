@@ -2032,7 +2032,9 @@
     "replay": {
       "common_outcomes_equal": true,
       "normalized": "33a484a9459cd033bf1b277a4943af2860eaa54ebba4d8473816f407a1bb731c",
-      "program_sha256": "a53e7bf3f78175145d3fbe70160cf9269fcbfd82406bd35131fba9d01082c63f",
+      "original_reader_sha256": "a53e7bf3f78175145d3fbe70160cf9269fcbfd82406bd35131fba9d01082c63f",
+      "program_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+      "rechecked_equal": true,
       "report": {
         "all": {
           "added": 3695,

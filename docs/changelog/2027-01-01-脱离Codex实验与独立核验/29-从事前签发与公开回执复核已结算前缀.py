@@ -128,8 +128,14 @@ def scope():
     return {key: Counter() for key in ("all", "first", "repeated", "generation", "source")}
 
 
+class PendingLine(Exception):
+    """只能延后正在运行的最后一笔结算或随附五步汇总。"""
+
+
 def ledger_row(stream, digest, kind, step, segment):
     raw = stream.readline()
+    if not raw.endswith(b"\n"):
+        raise PendingLine(kind)
     value = json.loads(raw)
     check(value["kind"] == kind and value["step"] == step and value["segment"] == segment, "ledger sequence")
     digest.update(raw)
@@ -237,7 +243,9 @@ def audit(game):
     report = scope()
     digest = sha256()
     seen = set()
-    completed = reviews = resets = isolated = peak = segment = 0
+    completed = reviews = resets = isolated = peak = segment = deferred = 0
+    sealed = clock["state"] == "closed"
+    checked_digest = digest.hexdigest()
     ref = pending = duration_anchor = first_seen = after = None
     segment_seen, past = set(), {}
     last_ns = -1
@@ -252,7 +260,10 @@ def audit(game):
             check(sequence == row["step"], "gap in signed records")
             if kind == "issue":
                 check(pending is None and ref == row["predecessor"] and ref, "unpaid issue")
-                offer = ledger_row(ledger, digest, "issue", sequence, segment)
+                try:
+                    offer = ledger_row(ledger, digest, "issue", sequence, segment)
+                except PendingLine as exc:
+                    raise ValueError("absent durable issue") from exc
                 check(
                     offer["before"] == sha256(after).hexdigest() and offer["event"] == len(past) + 1,
                     "wrong input",
@@ -280,10 +291,35 @@ def audit(game):
                         "different action",
                     )
                     completed += 1
-                    result = ledger_row(ledger, digest, kind, completed, segment)
-                    check(offer["event"] == result["event"], "different event")
                     if duration_anchor is None:
                         duration_anchor = now
+                    try:
+                        result = ledger_row(ledger, digest, kind, completed, segment)
+                        check(offer["event"] == result["event"], "different event")
+                        if completed % 5 == 0:
+                            ledger_row(ledger, digest, "review", completed, segment)
+                            reviews += 1
+                    except PendingLine as exc:
+                        # 每次签发先刷盘。最近的一笔付款可能尚在用户态缓冲中。
+                        # 此时原始回执和签发摘要已经核对，方法表现须等待完整明细。
+                        check(
+                            completed == limit
+                            and not sealed
+                            and clock["issued"] == limit
+                            and not (folder / "report.json").exists()
+                            and load(public / "supervision.json")["state"] == "RUNNING",
+                            "incomplete durable history",
+                        )
+                        deferred = 1
+                        report["deferred"] = dict(
+                            step=completed,
+                            row=str(exc),
+                            expected=row["transcript"],
+                            issue=pending["transcript"],
+                            event=ref,
+                        )
+                        pending = None
+                        break
                     key = offer["before"], cmd
                     if result["status"] == "boundary":
                         isolated += 1
@@ -303,19 +339,18 @@ def audit(game):
                         segment_seen.add(key)
                         next_segment = False
                     seen.add(key)
-                    if not completed % 5:
-                        ledger_row(ledger, digest, "review", completed, segment)
-                        reviews += 1
                     if next_segment:
                         segment += 1
                         segment_seen.clear()
                         past.clear()
                     pending = None
             check(digest.hexdigest() == row["transcript"], "broken ledger prefix")
+            if kind == "receipt":
+                checked_digest = row["transcript"]
             if completed == limit:
                 break
     check(
-        completed == limit and not pending and limit == report["all"]["n"] + isolated,
+        completed == limit and not pending and limit == report["all"]["n"] + isolated + deferred,
         "missing confirmed receipt",
     )
     check(
@@ -324,14 +359,15 @@ def audit(game):
         "clock not anchored at first dispatch",
     )
     check(clock["last_admitted_ns"] < clock["deadline_ns"], "late decision")
-    sealed = clock["state"] == "closed"
     report.update(
         paid=limit,
+        audited=limit - deferred,
+        waiting=deferred,
         resets_in_prefix=resets,
         boundaries=isolated,
         reviewed_windows=reviews,
-        tail_size=limit % 5,
-        transcript=digest.hexdigest(),
+        tail_size=(limit - deferred) % 5,
+        transcript=checked_digest,
         last_response=ref,
         peak_levels=peak,
         last_state=data["state"],
@@ -420,6 +456,8 @@ def campaign(root):
         totals=totals,
         pending=pending,
         paid=sum(r["paid"] for r in cases.values()),
+        audited=sum(r["audited"] for r in cases.values()),
+        waiting=sum(r["waiting"] for r in cases.values()),
         games=cases,
     )
 

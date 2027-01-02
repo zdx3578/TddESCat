@@ -1,0 +1,671 @@
+{
+  "code_and_regression_preceded_dispatch": true,
+  "command_budget": "unlimited",
+  "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+  "earliest_start": "2027-01-02T08:27:59.165449+08:00",
+  "engine": "0.9.3",
+  "environment": "official_offline_http",
+  "games": {
+    "ar25-e3c63847": {
+      "assigned_cpus": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "config_sha256": "7bc1fafa4dd60d83773f812bab64af5ba63508d3cc4915d0101d25e4211f26bc",
+      "confirmation_ns": 7073999999513443,
+      "deadline_ns": 7160398413819677,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "64b988a0cc3391534996371975236b880bc14d98295abcfc6d9a6939e4de03a6",
+      "first_receipt": "f61f46c86c6bc4b49162036d092d2c18826d2cd2141acb583f92e3f10d3c0468",
+      "issue_ns": 7073998410412099,
+      "metadata_sha256": "a649b91e229c6f1f40a3df91825d2e040e8fef567bffd44c350b93606bd3131d",
+      "projected_deadline_local": "2027-01-03T08:28:59.973887+08:00",
+      "reset_confirmed_ns": 7073129303305155,
+      "source_sha256": "5533cb51677292d28909b9ea754c49a4692f1730104b3715a374e7d0df55e08b",
+      "start_local": "2027-01-02T08:28:59.973887+08:00",
+      "start_ns": 7073998413819677,
+      "target_levels": 8
+    },
+    "bp35-0a0ad940": {
+      "assigned_cpus": [
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "config_sha256": "14e6e76a50ebcda1b24ed2cb3c067bd3d76d8f8b060101480b525b5196f9d44b",
+      "confirmation_ns": 7073999495567100,
+      "deadline_ns": 7160398361213667,
+      "first_action": {
+        "id": 3
+      },
+      "first_issue": "211148eef43728dbdc7967cb7de56dc31a75cd0ff2f0ae8a4a49b3db524d8068",
+      "first_receipt": "fdd10b446d6ebe7770490106630b01e2d45a0c7ab2183484450670b6332cf6d1",
+      "issue_ns": 7073998357600752,
+      "metadata_sha256": "227751616f07eade3791a50a54ec51a1db9a9412c687ebd33180e3a4852434ac",
+      "projected_deadline_local": "2027-01-03T08:28:59.921280+08:00",
+      "reset_confirmed_ns": 7073130895935831,
+      "source_sha256": "e9aecb52c629c3e742276c2db04b81f91555051d8617b6cbc58bac410824867f",
+      "start_local": "2027-01-02T08:28:59.921280+08:00",
+      "start_ns": 7073998361213667,
+      "target_levels": 9
+    },
+    "cd82-fb555c5d": {
+      "assigned_cpus": [
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "config_sha256": "fd7c37f7ea8717df0f974fe143e405c09f0f2ea605f356dad9cd0ae07a8b281a",
+      "confirmation_ns": 7073998494458348,
+      "deadline_ns": 7160397342255198,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "12bb6842a5ca7f3ae51532fafaea5b6f11adb511b25ee2e6d8fda9a837921446",
+      "first_receipt": "b9ea236babfbdfe2b3a79a0c01b09b05d73d7840cb6b27ce68d7be8c36dd4a7a",
+      "issue_ns": 7073997339338276,
+      "metadata_sha256": "2b47fb673b3e3e441bf28a114493a893b21ca8b6adaa7c50f7e69774699a9f25",
+      "projected_deadline_local": "2027-01-03T08:28:58.902322+08:00",
+      "reset_confirmed_ns": 7073129743522854,
+      "source_sha256": "dafeabff60a3a99b5c93629f8da0d8f555b873ef16a522247d6197b1b3addbcb",
+      "start_local": "2027-01-02T08:28:58.902322+08:00",
+      "start_ns": 7073997342255198,
+      "target_levels": 6
+    },
+    "cn04-65d47d14": {
+      "assigned_cpus": [
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "config_sha256": "4457d0d327d8c529852f56c87a84a291be03934c5b084120d9f2289a54e08348",
+      "confirmation_ns": 7073955949687968,
+      "deadline_ns": 7160355022373250,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "011e5690502e7565e022de6c45f30eb48f7abe33f9865a28c1f72c55a7ee4a1b",
+      "first_receipt": "6792761a7bc86690cf98801785cd05e0f6293e0f9a9f11a22d79c43897ceb5eb",
+      "issue_ns": 7073955016777482,
+      "metadata_sha256": "1398244ef3a302427add15ab0c92b5328ccc298feb4992033effceb1e84c0363",
+      "projected_deadline_local": "2027-01-03T08:28:16.582442+08:00",
+      "reset_confirmed_ns": 7073125158241912,
+      "source_sha256": "fe410eefbbcb3c03f0b483d593ddc12f047598f039095dd8bc1b3912d1227114",
+      "start_local": "2027-01-02T08:28:16.582442+08:00",
+      "start_ns": 7073955022373250,
+      "target_levels": 5
+    },
+    "dc22-4c9bff3e": {
+      "assigned_cpus": [
+        20,
+        21,
+        22,
+        23,
+        24
+      ],
+      "config_sha256": "74dac7244b962eaf2b1f476dca3f09ee411649ff74f8eaf063ae070301d026f6",
+      "confirmation_ns": 7074006961950976,
+      "deadline_ns": 7160405345648248,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "976ba429ae9ceb63d839d88d59cfec70d710a0c27d3386a2adf09137dc1cf00b",
+      "first_receipt": "4b783eef9be121417c178429d0826dbb7d5456b6c7240ffc126616bf41fd051b",
+      "issue_ns": 7074005342122276,
+      "metadata_sha256": "5079015fe97bc8b306c575cfc3e6ca1a68c9a2982e0093aa6b59dbe6d8e1db31",
+      "projected_deadline_local": "2027-01-03T08:29:06.905715+08:00",
+      "reset_confirmed_ns": 7073131191427015,
+      "source_sha256": "0ac1fed47a4ec3e1e62998c99014b0fdb17e07a1fa487720d316f5e773104c8f",
+      "start_local": "2027-01-02T08:29:06.905715+08:00",
+      "start_ns": 7074005345648248,
+      "target_levels": 6
+    },
+    "ft09-0d8bbf25": {
+      "assigned_cpus": [
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "config_sha256": "240b379c4b60288f56669021e269b4cc44e78c399f96c59bfa4e9e4ec2076183",
+      "confirmation_ns": 7074003576182376,
+      "deadline_ns": 7160402451159409,
+      "first_action": {
+        "id": 6,
+        "x": 12,
+        "y": 10
+      },
+      "first_issue": "ea22631c480a621a828c8a6e795b58266ae4f0131e15345efcb1d6440eab5458",
+      "first_receipt": "213f2cae6374e963aa8065e6d0e98e259254b2a74ed2db3138bbc7168e47b084",
+      "issue_ns": 7074002447432860,
+      "metadata_sha256": "f14fa6b516066501710ce915bc7fec3c78769df69aa38eee619ab74dc6dbed2c",
+      "projected_deadline_local": "2027-01-03T08:29:04.011226+08:00",
+      "reset_confirmed_ns": 7073130913359064,
+      "source_sha256": "aa5b54f48a29da9f276c3df0dc04de728002f523384ab868c85d56d819cd0783",
+      "start_local": "2027-01-02T08:29:04.011226+08:00",
+      "start_ns": 7074002451159409,
+      "target_levels": 6
+    },
+    "g50t-5849a774": {
+      "assigned_cpus": [
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "config_sha256": "51ffd82455daabd7db4f8ad36605571c572f8ca029372ebb54e20866e49b80a7",
+      "confirmation_ns": 7073938468143766,
+      "deadline_ns": 7160337605381878,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "a06b66a949fb2af68956a010184bdf345ebfdc6cfcabe47c83143854d2e91b97",
+      "first_receipt": "d475b8c3f05b84e44c80c409040f96c23587c996087e1544e173941a5b7b33ba",
+      "issue_ns": 7073937601956379,
+      "metadata_sha256": "7b2d271c97f488b73fed7adf77e2a2a48772db658ac1d52d5ba53f8baf5e393a",
+      "projected_deadline_local": "2027-01-03T08:27:59.165449+08:00",
+      "reset_confirmed_ns": 7073126652450303,
+      "source_sha256": "6f21f2065744e484ac38534f940158034e69f39add3b10a3d9fd258de7293aa9",
+      "start_local": "2027-01-02T08:27:59.165449+08:00",
+      "start_ns": 7073937605381878,
+      "target_levels": 7
+    },
+    "ka59-9f096b4a": {
+      "assigned_cpus": [
+        35,
+        36,
+        37,
+        38,
+        39
+      ],
+      "config_sha256": "56fb8b115fde7ad77c673cd4bd14f715acf833c11d7667417bb158de7aaacb6d",
+      "confirmation_ns": 7073990258486803,
+      "deadline_ns": 7160389350055894,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "c40c110a1235775d94b6ed75a07a3270bda82b5931001f9fe50b5ed38b981b3e",
+      "first_receipt": "0e48e1ec0111889febfc55e9ddb3b5870ef32ab9ba5024edd2b353a0ed0d292f",
+      "issue_ns": 7073989346061538,
+      "metadata_sha256": "eeb0fa8469a71197483eb75b8d14d0047084a66f2d98336aa130d8462c7b187e",
+      "projected_deadline_local": "2027-01-03T08:28:50.910122+08:00",
+      "reset_confirmed_ns": 7073132512259340,
+      "source_sha256": "d60295f9614c659f5fcf0625b95ad645e13b457c5c06745cdeb41dd5697a536c",
+      "start_local": "2027-01-02T08:28:50.910122+08:00",
+      "start_ns": 7073989350055894,
+      "target_levels": 7
+    },
+    "lf52-271a04aa": {
+      "assigned_cpus": [
+        40,
+        41,
+        42,
+        43,
+        44,
+        45
+      ],
+      "config_sha256": "4a99e76ee3a4d7f24abfb10c3bb9aad51b17400c14563f41e72be4492294d75b",
+      "confirmation_ns": 7074010922042694,
+      "deadline_ns": 7160409981995531,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "7c61bf5d706d0b341cefa24554b043455bbd7d85e5ec49f132a3c5bb19e77afb",
+      "first_receipt": "cd165fa3c8bceba6b1b4a0acf99d701fdcfb835a0236d184e75fb4058ab1d24e",
+      "issue_ns": 7074009978635855,
+      "metadata_sha256": "f52d3f297ff4bac1a294cb11e967c0edb6ec8a80789a0fc6680dc38de7876d51",
+      "projected_deadline_local": "2027-01-03T08:29:11.542062+08:00",
+      "reset_confirmed_ns": 7073130165411962,
+      "source_sha256": "a6b01973a0905a447f6b92d77745719ebb001f9f94ff5bb0076200ef16839030",
+      "start_local": "2027-01-02T08:29:11.542062+08:00",
+      "start_ns": 7074009981995531,
+      "target_levels": 10
+    },
+    "lp85-305b61c3": {
+      "assigned_cpus": [
+        46,
+        47,
+        48,
+        49,
+        50
+      ],
+      "config_sha256": "d26d408ed2fb6dc9f117a35de4ab5305c4a808a2c39161287945ca671557e408",
+      "confirmation_ns": 7074026193375127,
+      "deadline_ns": 7160425146732749,
+      "first_action": {
+        "id": 6,
+        "x": 11,
+        "y": 1
+      },
+      "first_issue": "8cddfd8918237d40c849329afd0a936b62535e522d11c53da6a19342cc2a9efd",
+      "first_receipt": "4025112df5ef3d075be4596612c6aacee626d420da475d5c6bd145013c5d57e0",
+      "issue_ns": 7074025143178747,
+      "metadata_sha256": "5e74d86b419d8658a819cb745fd5ed42d8581d29d2211acdcfab466f86f0dd46",
+      "projected_deadline_local": "2027-01-03T08:29:26.706800+08:00",
+      "reset_confirmed_ns": 7073131851591189,
+      "source_sha256": "7d10baec7dd29d07e574bd47ee1ec7912542a72632077a5446798221f41c4ae9",
+      "start_local": "2027-01-02T08:29:26.706800+08:00",
+      "start_ns": 7074025146732749,
+      "target_levels": 8
+    },
+    "ls20-9607627b": {
+      "assigned_cpus": [
+        51,
+        52,
+        53,
+        54,
+        55
+      ],
+      "config_sha256": "a1fd5f07413997e96c1d692fa231f53f1594b82ca853518b7f32aca2e4c621d5",
+      "confirmation_ns": 7074001584866968,
+      "deadline_ns": 7160400005478513,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "f2aa9beb7f679be6528090b72bb2cc7ccc8faf3d1a2080a26f889383fab05ca8",
+      "first_receipt": "73835add490684ba3a46a7e7b5c6d72da432d402864be7b2bd4463cca99a69af",
+      "issue_ns": 7074000002105086,
+      "metadata_sha256": "311c6ae235ec0c52127a3197800e36793092d6f5ca404f873ed04ea7a48819b5",
+      "projected_deadline_local": "2027-01-03T08:29:01.565546+08:00",
+      "reset_confirmed_ns": 7073131226323503,
+      "source_sha256": "298c810da2850d557c95d92a2cbd846df29a45d7134e20888617bedf5dafcd92",
+      "start_local": "2027-01-02T08:29:01.565546+08:00",
+      "start_ns": 7074000005478513,
+      "target_levels": 7
+    },
+    "m0r0-dadda488": {
+      "assigned_cpus": [
+        56,
+        57,
+        58,
+        59,
+        60
+      ],
+      "config_sha256": "0b9996ba3e70f5d47759bf85c83b5159eff2b0a61f391042957ba8cf97281a38",
+      "confirmation_ns": 7073968950959812,
+      "deadline_ns": 7160368056987073,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "b172094d047964385613fece0b071561bdf72aca804f203bea30a5949b35dc95",
+      "first_receipt": "6958ebc000cad826b79a6b49288cb0d9f23f74fa0e0b39d48713b3971ff46bfc",
+      "issue_ns": 7073968053515522,
+      "metadata_sha256": "61e9a001d091a6143f725d2f5eea4c4d0f0ffce049156280d8ce9a848ddb57c8",
+      "projected_deadline_local": "2027-01-03T08:28:29.617054+08:00",
+      "reset_confirmed_ns": 7073129615646413,
+      "source_sha256": "bf9a9e0dcda04a59f2cf9226bd373605830f224f20b2e7e743210fe26ae07bef",
+      "start_local": "2027-01-02T08:28:29.617054+08:00",
+      "start_ns": 7073968056987073,
+      "target_levels": 6
+    },
+    "r11l-aa269680": {
+      "assigned_cpus": [
+        61,
+        62,
+        63,
+        128,
+        129
+      ],
+      "config_sha256": "648170d507d509e0ddb84c316053f8a6c04b3e7b6eaf6fa080364279b40d3140",
+      "confirmation_ns": 7073992554347391,
+      "deadline_ns": 7160391645473059,
+      "first_action": {
+        "id": 6,
+        "x": 7,
+        "y": 36
+      },
+      "first_issue": "36132ce167b7c3252b763e64f36699dc2ae73709a8edb21d4504bfd6e5047b1b",
+      "first_receipt": "ee54191c3721cb7c945f61b6215e1c52daae48c463138f7b105086b9f3d4ccef",
+      "issue_ns": 7073991642063440,
+      "metadata_sha256": "294115d3795b720d9d3acd362edc9582d2ad2263864df93748c6eb03a1c62004",
+      "projected_deadline_local": "2027-01-03T08:28:53.205540+08:00",
+      "reset_confirmed_ns": 7073130009058307,
+      "source_sha256": "bdd08ca4c9d6efe38642bc44ac073f607d05cb2065561e8c03d2fcdcca513596",
+      "start_local": "2027-01-02T08:28:53.205540+08:00",
+      "start_ns": 7073991645473059,
+      "target_levels": 6
+    },
+    "re86-4e57566e": {
+      "assigned_cpus": [
+        130,
+        131,
+        132,
+        133,
+        134
+      ],
+      "config_sha256": "d0d09cd83f7bb5e5679f240b70d44692ed7e09549c4e93658262a29f966de8f9",
+      "confirmation_ns": 7073955229816157,
+      "deadline_ns": 7160354279511399,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "a588258367637118c1a76f5d3687c6b75658e919c3a3598b9daed64129ba59e8",
+      "first_receipt": "c1d43bfd5edb6aeb0359b1871f90c0767837ca09cd3293d37dd19e6b0c20e073",
+      "issue_ns": 7073954276730331,
+      "metadata_sha256": "e9c6f88bc8268b9a547c24ffda89f5a8070750d18419311c171a6ea0313edff3",
+      "projected_deadline_local": "2027-01-03T08:28:15.839578+08:00",
+      "reset_confirmed_ns": 7073130093207229,
+      "source_sha256": "f497400a2039dabed6adf56808d35ee963584de219064a8e05a567ba2ae33f3e",
+      "start_local": "2027-01-02T08:28:15.839578+08:00",
+      "start_ns": 7073954279511399,
+      "target_levels": 8
+    },
+    "s5i5-a48e4b1d": {
+      "assigned_cpus": [
+        135,
+        136,
+        137,
+        138,
+        139
+      ],
+      "config_sha256": "9ef940bfcf4c41901b7e2c37730b6652626e91094fb6dae1694531b8d5c5d664",
+      "confirmation_ns": 7074000404774223,
+      "deadline_ns": 7160399229396047,
+      "first_action": {
+        "id": 6,
+        "x": 9,
+        "y": 52
+      },
+      "first_issue": "d36a5fa06ec3ac8c430e2973a3b531a2383f7fcbf819eb124379d4d013491d62",
+      "first_receipt": "3d17979de6e90c0bfba54465cbba3128d8a6d75a2df62f92a835334b31485550",
+      "issue_ns": 7073999224009116,
+      "metadata_sha256": "66171362ec9c76ae5b6c5c7d19cc148968be6c4451ed95f0b32afdfb10e29433",
+      "projected_deadline_local": "2027-01-03T08:29:00.789463+08:00",
+      "reset_confirmed_ns": 7073135320349305,
+      "source_sha256": "4e0c7d1a813cc7f10a28b7c9f168c811450a4330d8717b1badc9bf76143cbfeb",
+      "start_local": "2027-01-02T08:29:00.789463+08:00",
+      "start_ns": 7073999229396047,
+      "target_levels": 8
+    },
+    "sb26-7fbdac44": {
+      "assigned_cpus": [
+        140,
+        141,
+        142,
+        143,
+        144
+      ],
+      "config_sha256": "aa01588260106dbd57ee8b9240157f3ee9d4b6edbc209e758b6584402be87872",
+      "confirmation_ns": 7073997887907316,
+      "deadline_ns": 7160396077853496,
+      "first_action": {
+        "id": 5
+      },
+      "first_issue": "b210d5b45dd9a1457d2ec2923db0bc98854c5735501294ab03e8a64d8b578f7f",
+      "first_receipt": "ed6e59ce2c9b236c25289f538c1089e79e2b20bed15d9b75d503f5593f6a83d9",
+      "issue_ns": 7073996074554561,
+      "metadata_sha256": "69c8bb8ee9a40b2c473322825b78bf65e7f2122764ed5f1fcb3bc1671e0a939f",
+      "projected_deadline_local": "2027-01-03T08:28:57.637921+08:00",
+      "reset_confirmed_ns": 7073127597445033,
+      "source_sha256": "dbb4877853a8d30f84e28d26f4a3d6ad7d2d1018602e82ccb5a62284043984f3",
+      "start_local": "2027-01-02T08:28:57.637921+08:00",
+      "start_ns": 7073996077853496,
+      "target_levels": 8
+    },
+    "sc25-f9b21a2f": {
+      "assigned_cpus": [
+        145,
+        146,
+        147,
+        148,
+        149,
+        150
+      ],
+      "config_sha256": "05c7e5122c24151ef89b6482bb0a09c6b4101a5aad8d7ca8753abbad69898d19",
+      "confirmation_ns": 7073998194134981,
+      "deadline_ns": 7160396697673679,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "b7d9389dcdf233b66e1ad1187919d3a81e4d64c342b87cdbca4e4c0a18377223",
+      "first_receipt": "861614382d1a5135635b8e53f10359b5b038e24ce0c3a2889ce874cc4b33e9af",
+      "issue_ns": 7073996694227199,
+      "metadata_sha256": "bef79682a4da5be3ef2759fcacedf6887fde1f19ea084e7e321436d3986b77bf",
+      "projected_deadline_local": "2027-01-03T08:28:58.257741+08:00",
+      "reset_confirmed_ns": 7073130983067268,
+      "source_sha256": "52fbcd9dfc6a2526cd31a845e39b5f6beea2154998f3aaa4bb5ef47f0bead131",
+      "start_local": "2027-01-02T08:28:58.257741+08:00",
+      "start_ns": 7073996697673679,
+      "target_levels": 6
+    },
+    "sk48-41055498": {
+      "assigned_cpus": [
+        151,
+        152,
+        153,
+        154,
+        155
+      ],
+      "config_sha256": "fbe3c4195fb8c7b2f57d6bfc6dcf55f93929d95396308ae0e1602af57a195772",
+      "confirmation_ns": 7073972547242577,
+      "deadline_ns": 7160371580359582,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "fa59c003cac7767e3abcaf413ca07e51fa589bd45d9efde7bd8b2d3970f40f56",
+      "first_receipt": "c6b493fa6c74aabc586fc708970e3bc31cf011ac3c1bf2566503be9470a4d032",
+      "issue_ns": 7073971576819340,
+      "metadata_sha256": "be16694317d11920c7d77e8d7dde84d48bbf49427525cd9c3cc035602d5a7d37",
+      "projected_deadline_local": "2027-01-03T08:28:33.140426+08:00",
+      "reset_confirmed_ns": 7073133203123789,
+      "source_sha256": "cebfbdf395c13812ec22938c2019a1d52fed66e9aa72a304f62c5d307ea452d3",
+      "start_local": "2027-01-02T08:28:33.140426+08:00",
+      "start_ns": 7073971580359582,
+      "target_levels": 8
+    },
+    "sp80-0ee2d095": {
+      "assigned_cpus": [
+        156,
+        157,
+        158,
+        159,
+        160
+      ],
+      "config_sha256": "88f61a7718ceb23f0a910b1a23ba956848a47fc3f5e3b777f97cf015b8ad88be",
+      "confirmation_ns": 7074014730740935,
+      "deadline_ns": 7160413730973266,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "ea7ab4c5ac880ba9aeb05725b4b8ef16c3b5a6b4fcf785981518f5b7570484d3",
+      "first_receipt": "4acf06a83f545bd99a64162fde2db746610261857b1ae6e96d638039217f5471",
+      "issue_ns": 7074013727520076,
+      "metadata_sha256": "50500006fdefb008e0d18db1f5923ad840faf9e30eb8d014029b99b4a720fafd",
+      "projected_deadline_local": "2027-01-03T08:29:15.291040+08:00",
+      "reset_confirmed_ns": 7073128182514972,
+      "source_sha256": "47ed137edd130c58ce8dfbb3997952437713273241c11107123d4aece3482df2",
+      "start_local": "2027-01-02T08:29:15.291040+08:00",
+      "start_ns": 7074013730973266,
+      "target_levels": 6
+    },
+    "su15-4c352900": {
+      "assigned_cpus": [
+        161,
+        162,
+        163,
+        164,
+        165
+      ],
+      "config_sha256": "efaf56dd7131aa4dc48cb78f6d1019647fdbcf69c8dd0012b9cc14591734c793",
+      "confirmation_ns": 7073992827319210,
+      "deadline_ns": 7160391794577404,
+      "first_action": {
+        "id": 6,
+        "x": 6,
+        "y": 57
+      },
+      "first_issue": "753ef3725fe80387c685e3eb07e49d2cea9baec72e705c1940888b417ce6c283",
+      "first_receipt": "5a6996ffafc415e81244d1a83de993ed2248ce4d6d2e2ff41d6cf6bc227a649a",
+      "issue_ns": 7073991791160555,
+      "metadata_sha256": "e5973dac0814814110b367ace8dc3b5e02f1dd5fa6f4e13084c702d6a39e5b13",
+      "projected_deadline_local": "2027-01-03T08:28:53.354644+08:00",
+      "reset_confirmed_ns": 7073131697817866,
+      "source_sha256": "45d4c402b14b4df7e68c13542ad015b449ad889d77b08c0807335e24deb9bd1c",
+      "start_local": "2027-01-02T08:28:53.354644+08:00",
+      "start_ns": 7073991794577404,
+      "target_levels": 9
+    },
+    "tn36-ab4f63cc": {
+      "assigned_cpus": [
+        166,
+        167,
+        168,
+        169,
+        170
+      ],
+      "config_sha256": "ba67fd13e4de58632d5e4888409211468caf08a6e935f9be7db636e88031d5ea",
+      "confirmation_ns": 7073996521165863,
+      "deadline_ns": 7160395626619306,
+      "first_action": {
+        "id": 6,
+        "x": 31,
+        "y": 16
+      },
+      "first_issue": "bfac67dc1d241c713a9bf8b6ceedcdf0488bfb1c39045fd9fe578634472497b1",
+      "first_receipt": "f7f4994af018c5fd3aa55ceae77fcbe360f03171336caead42cfc89fb7bf3eac",
+      "issue_ns": 7073995623257639,
+      "metadata_sha256": "db773ef9361199b03852000946d0da9d76e9144299c01250ff812c196c300584",
+      "projected_deadline_local": "2027-01-03T08:28:57.186686+08:00",
+      "reset_confirmed_ns": 7073130006055471,
+      "source_sha256": "fd6d5d7dc503ab82e0bb607a6683cd3b2c701cbbc91ee21860e0e97f80f0da73",
+      "start_local": "2027-01-02T08:28:57.186686+08:00",
+      "start_ns": 7073995626619306,
+      "target_levels": 7
+    },
+    "tr87-cd924810": {
+      "assigned_cpus": [
+        171,
+        172,
+        173,
+        174,
+        175
+      ],
+      "config_sha256": "05597aac48db084555214423e9d60dd5234791582d1331d42e70b34d6999f287",
+      "confirmation_ns": 7073954283895038,
+      "deadline_ns": 7160353354105102,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "0e5671be747f8f055e32b51d013e06ffd1b15471178557bff75778c045802966",
+      "first_receipt": "973bb4a5720e4429e50c8e4173d2a3cf465c5982f4f1bd0ac74a4c43ef7ba334",
+      "issue_ns": 7073953350751305,
+      "metadata_sha256": "d321e3a473015fe6c9a2377afbe2e8e4b367ca8770260c79f3afeb23f4bd08a6",
+      "projected_deadline_local": "2027-01-03T08:28:14.914172+08:00",
+      "reset_confirmed_ns": 7073129842313042,
+      "source_sha256": "3274657a6499af5c7a52390d58a5c5441497ed70b84388e418fdfa6c9601e305",
+      "start_local": "2027-01-02T08:28:14.914172+08:00",
+      "start_ns": 7073953354105102,
+      "target_levels": 6
+    },
+    "tu93-2b534c15": {
+      "assigned_cpus": [
+        176,
+        177,
+        178,
+        179,
+        180
+      ],
+      "config_sha256": "83bb1c0d4d108fe670969c8d2dc133f351217d337b7a2c8e4a620e5d786126cf",
+      "confirmation_ns": 7073997396862903,
+      "deadline_ns": 7160396492762041,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "355f8e9df6616b3d8c81f2100098d15758d8a2936f77174153871cb957ab92e3",
+      "first_receipt": "b1261616f2880476bde62e7989d75d37dd6d815d77aa9b6ff7f95209f770adf0",
+      "issue_ns": 7073996489516478,
+      "metadata_sha256": "34b57148d2842665c5046b9fffac4c5204580b2ec78049210219f24d3a9bf9ba",
+      "projected_deadline_local": "2027-01-03T08:28:58.052829+08:00",
+      "reset_confirmed_ns": 7073131268594635,
+      "source_sha256": "782e88eb0817402d0000f25a4325940f45f4194746ffa7c7e3ed86914311d83f",
+      "start_local": "2027-01-02T08:28:58.052829+08:00",
+      "start_ns": 7073996492762041,
+      "target_levels": 9
+    },
+    "vc33-9851e02b": {
+      "assigned_cpus": [
+        181,
+        182,
+        183,
+        184,
+        185
+      ],
+      "config_sha256": "8157de90f769026262c5cac196285bfebe3a37d31fd0b58f4f8eae9dc7506e3d",
+      "confirmation_ns": 7073973410401638,
+      "deadline_ns": 7160372379716057,
+      "first_action": {
+        "id": 6,
+        "x": 38,
+        "y": 29
+      },
+      "first_issue": "bd430b86c411e39474a4130012c08a9554cad17f2dd49debe0df4409a26a519e",
+      "first_receipt": "46d0cc3f2f3d161a432afb096a8be30c49d984c2bd076baa1f59500877a8809d",
+      "issue_ns": 7073972376505995,
+      "metadata_sha256": "d9e4331c55c508a0f9efda687c2b7ec0909c9b29f563a3c22cb8ca8b6c595653",
+      "projected_deadline_local": "2027-01-03T08:28:33.939783+08:00",
+      "reset_confirmed_ns": 7073130259813590,
+      "source_sha256": "0af7a3c0fe201c1ae4c6168c8d62e83c4ae87f0a72b37732011cccfd59de31dc",
+      "start_local": "2027-01-02T08:28:33.939783+08:00",
+      "start_ns": 7073972379716057,
+      "target_levels": 7
+    },
+    "wa30-ee6fef47": {
+      "assigned_cpus": [
+        186,
+        187,
+        188,
+        189,
+        190,
+        191
+      ],
+      "config_sha256": "269093a8d5206c10de6e8b78847c66ff6ac18f2979f3addfe34488f118c186f6",
+      "confirmation_ns": 7073938533074539,
+      "deadline_ns": 7160337664890068,
+      "first_action": {
+        "id": 1
+      },
+      "first_issue": "c990c144c95d4bf2f660ddc7cabff944077f59fc969230ef6f06d31985b058f9",
+      "first_receipt": "1f789a42f1ac4d512d31bb50596081ef9b5dd7523e11e609aa8041c86f25f526",
+      "issue_ns": 7073937661495410,
+      "metadata_sha256": "81a7336e4ee562a1a1f817d16209343c120448a333f2b77c73895c4cbce92ead",
+      "projected_deadline_local": "2027-01-03T08:27:59.224957+08:00",
+      "reset_confirmed_ns": 7073128829869340,
+      "source_sha256": "0c8b63caee2d092d6c0750fd74e417de682d09973b549046394dadf0437b1477",
+      "start_local": "2027-01-02T08:27:59.224957+08:00",
+      "start_ns": 7073937664890068,
+      "target_levels": 9
+    }
+  },
+  "host": "82",
+  "latest_start": "2027-01-02T08:29:26.706800+08:00",
+  "manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108",
+  "native_cpus": 128,
+  "official_catalog": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+  "official_sessions": 25,
+  "ordinary_budget": "unlimited",
+  "origin": "per_game_first_ordinary_issue",
+  "play_seconds": 86400,
+  "profile": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+  "program_authority": false,
+  "regression_manifest": "afc592a3ff4f384538160bab604e4b2ecec14cb7cf17b7ce61fa6ee8efdc1fa2",
+  "regression_seconds": 3650.207103096,
+  "scope": "launch_and_first_ordinary_receipt_only",
+  "shared_evidence": false,
+  "source": "a27ae4e1a7f517f0740039b43758c21fd18e2a86aba75a1f1e37e57001b60252",
+  "spawned": "2027-01-02T08:10:55.780898+08:00",
+  "toolkit": "0.9.10",
+  "workers": 25
+}
