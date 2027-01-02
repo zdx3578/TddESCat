@@ -96,7 +96,7 @@ class Audit:
         self.times = defaultdict(list)
         self.files = []
 
-    def finish(self, history, reader, control):
+    def finish(self, history, reader, control, competition=None):
         if history is None:
             return
         history.index.verify()
@@ -109,6 +109,9 @@ class Audit:
             self.work[name].update(meter)
         if reader.planner:
             self.work["projection"].update(reader.planner.meter)
+        if competition:
+            self.work["competition"].update(competition.meter)
+            self.learning.update(repr([(k, v.seal()) for k, v in competition.credit.items()]).encode())
         self.learning.update(repr((history.index.generated.examples, history.index.generated.templates,
                                    tuple(history.proofs), tuple(history.carriers))).encode())
         self.traffic["segments"] += 1
@@ -134,9 +137,11 @@ class Audit:
             self.reach["revised_gains"] += int(answers["generated"] == truth)
             self.reach["revised_losses"] += int(answers["withdrawn"] == truth)
 
-    def archive(self, batch, game, name, stream, gate, output, incremental, compile_reads=False):
+    def archive(self, batch, game, name, stream, gate, output, incremental, compile_reads=False,
+                choice="off"):
         start, control = perf_counter_ns(), None
-        model = Session(gate, output, live=False, incremental=incremental, compile_reads=compile_reads)
+        model = Session(gate, output, live=False, incremental=incremental, compile_reads=compile_reads,
+                        choice=choice)
         local = Counter()
         for issue in stream:
             cmd = issue.command
@@ -154,13 +159,18 @@ class Audit:
                     plan = model.history.pending
                     answers = dict(plan.answers, no_lift=no_lift.answer)
                     unassigned = fallback(plan, model.reader, no_lift)
+                    if model.competition:
+                        trial = model.competition.pending
+                        answers["competition"] = trial.answer if trial else plan.ticket.answer
+                        unassigned["competition"] = (unassigned["active"] and
+                                                     (trial is None or trial.selected is None))
                     self.events.update(canonical([batch, name, issue.step, cmd,
                                                   [sha256(a).hexdigest() for a in answers.values()],
                                                   unassigned]))
             # No command being measured is selected from this receipt.
             reply = next(stream)
             shape = reply.height, reply.width
-            reader, book = model.reader, model.history
+            reader, book, contest = model.reader, model.history, model.competition
             if cmd != RESET:
                 size = reply.height * reply.width
                 frames = tuple(reply.pixels[i:i+size] for i in range(0, len(reply.pixels), size))
@@ -177,11 +187,11 @@ class Audit:
             else:
                 model.start(shape, reply.image)
             if not reply.aligned:
-                self.finish(book, reader, control)
+                self.finish(book, reader, control, contest)
                 if self.bank is not None:
                     self.source = batch, game, name, token(RESET, reply.image)
                 control = Kernel(shape, reply.image, gate.factor, paired=True, lift=False)
-        self.finish(model.history, model.reader, control)
+        self.finish(model.history, model.reader, control, model.competition)
         final = model.report()
         require(final["counts"]["commands"] == local["issued"], "lost or duplicated dispatch")
         mark = perf_counter_ns()
@@ -259,6 +269,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--direct", action="store_true")
     parser.add_argument("--compiled", action="store_true")
+    parser.add_argument("--choice", default="off", choices=("off", "compare", "schedule"))
     parser.add_argument("--freeze", type=Path, help="write the fixed initial half before opening the rest")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--limit", type=int)
@@ -269,7 +280,7 @@ def main():
     journal = args.output.with_suffix(".ledger")
     with native(args.gap) as gate, journal.open("xb") as stream:
         for n, record in enumerate(records(catalog, args.root, games(catalog)), 1):
-            audit.archive(*record, gate, stream, not args.direct, args.compiled)
+            audit.archive(*record, gate, stream, not args.direct, args.compiled, args.choice)
             if audit.bank is not None and n == len(TRAIN)*25:
                 checkpoint = perf_counter_ns()
                 with args.freeze.open("xb") as destination:
@@ -283,7 +294,7 @@ def main():
             if args.limit and n >= args.limit:
                 break
         result = audit.report()
-        result.update(native=gate.report(), direct=args.direct, compiled=args.compiled,
+        result.update(native=gate.report(), direct=args.direct, compiled=args.compiled, choice=args.choice,
                       index=sha256(args.index.read_bytes()).hexdigest())
     result["elapsed_ns"] = perf_counter_ns() - start
     args.output.write_text(json.dumps(result, sort_keys=True, ensure_ascii=False) + "\n")

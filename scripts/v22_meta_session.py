@@ -8,6 +8,7 @@ from pathlib import Path
 import tomllib
 
 from scripts.v22_failure_algebra import require
+from scripts.v22_meta_choice import Competition
 from scripts.v22_meta_history import History
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
@@ -33,7 +34,10 @@ def unpack(raw):
 
 class Session:
     def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True, refine=True,
-                 recall=True, incremental=True, frozen=None, compile_reads=False):
+                 recall=True, incremental=True, frozen=None, compile_reads=False, choice="off"):
+        require(choice == "off" or (choice in ("compare", "schedule") and recall and sources and refine),
+                "method choice needs both observers and paid obligations")
+        self.choice, self.competition = choice, None
         self.sources, self.reader = sources, None
         self.refine = refine
         self.recall, self.incremental, self.frozen = recall, incremental, frozen
@@ -68,9 +72,23 @@ class Session:
         if self.recall:
             self.history = History(self.kernel, self.gate.factor, incremental=self.incremental,
                                    frozen=self.frozen)
+        if self.choice != "off":
+            self.competition = Competition()
 
     def preview(self, menu, admitted, *, protected=()):
         return preview(self.kernel, self.reader, self.history, menu, admitted, protected=protected)
+
+    def withdraw_support(self, event):
+        """Remove proof support from both observers, preserving the original public history."""
+        require(self.ticket is None and self.kernel and 0 < event <= self.kernel.event,
+                "support is not part of this paid prefix")
+        if self.history:
+            self.history.withdraw(event)
+        if self.reader:
+            self.reader.withdraw(event)
+        if self.competition:
+            self.competition.credit.clear()
+        self.write("withdraw", dict(event=event))
 
     def issue(self, command, shape, image):
         require(self.ticket is None and self.kernel is not None and not self.kernel.closed and
@@ -85,6 +103,10 @@ class Session:
         if self.history and command[0] != 7:
             revision = self.reader.revisions.pending if self.reader and self.reader.revisions else None
             record["recall"] = self.history.issue(self.ticket, revision).seal()
+            if self.competition:
+                contest = self.competition.issue(self.history.pending)
+                if contest:
+                    record["competition"] = contest.seal()
         record["rules"] = [[(law.fields, law.mapping) for law in offer.program.rules]
                            for offer in self.ticket.offers]
         self.write("issue", record)
@@ -96,12 +118,25 @@ class Session:
         result = self.kernel.pay(self.ticket, frames[-1] if aligned else None,
                                  windows=frames if aligned else ())
         count = Counter(commands=1, aligned=int(aligned))
+        recovery = None
+        if self.competition and self.competition.pending:
+            trial = self.competition.pending
+            verdict = self.competition.settle(self.history.pending, result, frames[-1] if aligned else None)
+            result["competition"] = verdict
+            if aligned:
+                count.update(contests=1, chosen=int(trial.selected is not None),
+                             competition_hits=int(verdict["correct"]))
+                if (self.choice == "schedule" and verdict["recovered"] and
+                        self.kernel.problem.cause != "selection"):
+                    recovery = trial
+                    count["avoided_fits"] += 1
         if self.reader and self.reader.pending is not None:
             problem = self.kernel.problem if self.refine else None
             if problem:
                 result["problem"] = problem.seal()
             source = self.reader.settle(self.reader.pending, frames[-1] if aligned else None,
                                         result.get("novel", False), problem=problem,
+                                        recovery=recovery,
                                         windows=frames if aligned else ())
             result["sources"] = source
             if aligned:

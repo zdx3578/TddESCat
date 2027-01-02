@@ -520,9 +520,13 @@ class SourceLearning:
             elif event == supported.validated:
                 supported.validated = None
 
-    def settle(self, prediction, after, novel, *, windows=(), problem=None):
+    def settle(self, prediction, after, novel, *, windows=(), problem=None, recovery=None):
         require(prediction is self.pending and prediction is not None, "unbound source outcome")
         ticket = prediction.ticket
+        require(recovery is None or (problem is not None and problem.cause != "selection"
+                                     and (problem.event, problem.command) == (ticket.event, ticket.command)
+                                     and recovery.recovers(ticket, after)),
+                "no paid replacement for this construction")
         require(after is None or (type(after) is bytes and len(after) == len(ticket.before)
                                   and ticket.command[0] != 7), "invalid endpoint")
         require(not windows or (after is not None and windows[-1] == after and
@@ -555,7 +559,13 @@ class SourceLearning:
                 known.validated = ticket.event
                 status["validated"] = known.key
                 self.meter["validated"] += 1
-        if not other:
+        if recovery is not None:
+            # Preserve the original counterexample and all tests. Only the
+            # search for another explanation of this paid endpoint is deferred.
+            status["demand"] = dict(consumer=(problem.event, problem.cause),
+                                    covered_by=recovery.selected.seal())
+            self.meter["avoided_fits"] += 1
+        elif not other:
             prior_work = self.meter["checked_rows"]
             candidate, evidence = discover(ticket, after, self.positions, self.native, self.meter,
                                            problem=problem, planner=self.planner)
