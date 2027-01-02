@@ -4,6 +4,7 @@ This is a second, separately scored use of the frozen programs. Nothing
 here can choose a command, promote a shadow teacher or access a game.
 """
 from collections import Counter, defaultdict
+from copy import copy
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
@@ -461,6 +462,17 @@ class SourceLearning:
         self.rejected = set()
         self.pending = None
         self.revisions = Revisions() if refine else None
+
+    def preview(self, ticket):
+        """Open a disposable read view. Even memoized partitions stay local."""
+        require(self.pending is None, "source preview during dispatch")
+        branch = copy(self)
+        branch.positions = copy(self.positions)
+        for attr in ("columns", "partitions", "witness", "past"):
+            setattr(branch.positions, attr, getattr(self.positions, attr).copy())
+        branch.revisions = copy(self.revisions)
+        branch.issue(ticket)
+        return branch.revisions.pending if branch.revisions else None
 
     def issue(self, ticket):
         require(self.pending is None, "unpaid source experiment")

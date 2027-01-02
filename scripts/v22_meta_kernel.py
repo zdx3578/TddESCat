@@ -217,6 +217,7 @@ class Kernel:
         self.last_diagnosis = Counter()
         self.withdrawn = {}
         self.problem = None
+        self.edits = ()
 
     def _check(self, command):
         require(not self.closed and self.pending is None, "crossed request")
@@ -445,6 +446,7 @@ class Kernel:
             self.closed = True
             self.pending = None
             self.problem = None
+            self.edits = ()
             if self.contributions:
                 self.meter["trials_isolated"] += len(ticket.pairs) + len(self.contributions.pending)
                 self.contributions.pending.clear()
@@ -457,6 +459,7 @@ class Kernel:
             ordered.append(transition(last, frame, self.grid))
             last = frame
         table = ordered[0] if len(ordered) == 1 else transition(self.before, endpoint, self.grid)
+        self.edits = table
         self.meter["window_edits"] += sum(map(len, ordered))
         self.meter["endpoint_edits"] += len(table)
         key = ticket.command, self.before

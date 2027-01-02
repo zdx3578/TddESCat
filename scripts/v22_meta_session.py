@@ -8,6 +8,7 @@ from pathlib import Path
 import tomllib
 
 from scripts.v22_failure_algebra import require
+from scripts.v22_meta_history import History
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
 from scripts.v22_meta_sources import SourceLearning
@@ -30,9 +31,12 @@ def unpack(raw):
 
 
 class Session:
-    def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True, refine=True):
+    def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True, refine=True,
+                 recall=True, incremental=True, frozen=None):
         self.sources, self.reader = sources, None
         self.refine = refine
+        self.recall, self.incremental, self.frozen = recall, incremental, frozen
+        self.history = None
         self.paired, self.profile = paired, profile
         self.gate, self.stream, self.live = gate, stream, live
         self.kernel = None
@@ -58,6 +62,9 @@ class Session:
         self.kernel = Kernel(shape, image, self.gate.factor, paired=self.paired, profile=self.profile)
         if self.sources:
             self.reader = SourceLearning(self.kernel.grid, self.gate.factor, refine=self.refine)
+        if self.recall:
+            self.history = History(self.kernel, self.gate.factor, incremental=self.incremental,
+                                   frozen=self.frozen)
 
     def issue(self, command, shape, image):
         require(self.ticket is None and self.kernel is not None and not self.kernel.closed and
@@ -69,6 +76,9 @@ class Session:
             record["recommendation"] = self.reader.issue(self.ticket).seal()
             if self.reader.revisions:
                 record["preconditions"] = self.reader.revisions.pending.seal()
+        if self.history and command[0] != 7:
+            revision = self.reader.revisions.pending if self.reader and self.reader.revisions else None
+            record["recall"] = self.history.issue(self.ticket, revision).seal()
         record["rules"] = [[(law.fields, law.mapping) for law in offer.program.rules]
                            for offer in self.ticket.offers]
         self.write("issue", record)
@@ -96,6 +106,14 @@ class Session:
                              source_validated=int("validated" in source), source_refuted=int("refuted" in source),
                              source_gained=int(source["net"] > 0), source_lost=int(source["net"] < 0),
                              combined_correct=int(source["correct"]))
+        if self.history and self.history.pending:
+            recovery = self.history.settle(self.history.pending, result, frames)
+            result["recall"] = recovery
+            for name, correct in recovery.get("correct", {}).items():
+                count["recall/" + name] = int(correct)
+            if self.history.native.new:
+                result["recall_proofs"] = tuple(self.history.native.new)
+                self.history.native.new.clear()
         if aligned:
             correct = result["status"] == "right"
             changed = bool(result["changed"])
@@ -118,6 +136,7 @@ class Session:
             self.window.clear()
         if not aligned:
             self.start(shape, frames[-1])
+        return result
 
     def audit(self, command, prior, data, aligned):
         require(not self.live, "a receipt cannot open a prospective experiment")
