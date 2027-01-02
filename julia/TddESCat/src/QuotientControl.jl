@@ -21,10 +21,7 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
         end
     end
     candidate_count=length(report.candidates)
-    command_read=enabled && all(report.confirmed) do item
-        item.rule.reference===:click || any(axis->axis.program[1] in
-            (:current_kind,:click,:displacement,:from_effect),item.rule.axes)
-    end
+    command_read=enabled && endpoint_command_read(report.confirmed)
     # An autonomous clock is not evidence for choosing a button.
     series=get(memory.fibers,TemporalKey,nothing)
     eligible=command_read ? Edit[edit for edit in report.edits if
@@ -32,7 +29,7 @@ function integrate_quotient!(memory,frame,command,output,reads,unchanged,contest
     allocation=integrate_members!(report,visible,extra,eligible,unchanged,contested,series,enabled || recurrent || hold)
     append!(output,((0,edit...) for edit in allocation.extra))
     usage=copy(allocation.invented)
-    if enabled && any(item->any(is_invented_read,item.rule.axes),report.confirmed)
+    if enabled && endpoint_invented(report.confirmed)
         sort!(union!(usage,report.edits))
     end
     distinctions=NamedTuple[]
@@ -387,8 +384,9 @@ function paid_quotient_bindings(memory,forecast;diagrams=false)
     report=memory.quotient.predictions[forecast.command]
     report.admitted || !q.enabled || error("Unconfirmed endpoint read")
     if q.enabled
-        samples=diagrams ? memory.quotient.samples[first(first(report.confirmed).identity)] : nothing
-        items=((x.identity,x.rule.dependencies,x.rule) for x in report.confirmed)
+        witnesses=endpoint_witnesses(report.confirmed)
+        samples=diagrams ? memory.quotient.samples[first(first(witnesses).identity)] : nothing
+        items=((x.identity,x.rule.dependencies,x.rule) for x in witnesses)
         push!(groups,paid_quotient_group("endpoint",nothing,report.edits,items,samples))
     end
     for i in q.applied

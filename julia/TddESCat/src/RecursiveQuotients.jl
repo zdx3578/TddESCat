@@ -20,6 +20,7 @@ include("QuotientProducts.jl")
 include("QuotientTrials.jl")
 include("PortTrialProducts.jl")
 include("PortWitnesses.jl")
+include("EndpointTrialProducts.jl")
 include("QuotientMembers.jl")
 include("ResponseIncidence.jl")
 include("RoleBindings.jl")
@@ -483,6 +484,11 @@ function quotient_forecast(memory,frame,command)
         if !isnothing(rules) && !isempty(rules)
             scan=QuotientBindingScan(input)
             read_quotient_sources!(reads,rules)
+            if rules isa QuotientCatalog && learning.trials isa QuotientTrials
+                endpoint=predict_endpoints(learning.trials,rules,scan)
+                members=member_predictions(learning,input,reads)
+                return (;endpoint...,members,reads=sort!(unique!(reads)))
+            end
             for rule in bound_quotients(rules,scan,:endpoint)
                 candidate=instantiate_quotient(rule,scan)
                 isnothing(candidate) || push!(candidates,candidate)
@@ -508,18 +514,11 @@ function learn_quotient!(memory,change,frame;menu=Int[],response_roots=String[],
     if !isnothing(memory.previous)
         # This lookup reads only the prior prefix, including on replay.
         report=quotient_forecast(memory,frame,change.command)
-        count_quotient!(learning,:invented_candidates,
-            count(item->any(is_invented_read,item.rule.axes),report.candidates))
         count_quotient!(learning,:trial_steps,Int(!isempty(report.candidates)))
         count_quotient!(learning,:disputes,Int(report.conflict))
         count_quotient!(learning,:admitted_steps,Int(report.admitted))
         count_quotient!(learning,:admitted_correct,Int(report.admitted && report.edits==change.endpoint))
-        for candidate in report.candidates
-            old=get(learning.trials,candidate.identity,(0,0))
-            valid=candidate.result==change.endpoint
-            learning.trials[candidate.identity]=(old[1]+Int(valid),old[2]+Int(!valid))
-            count_quotient!(learning,valid ? :confirmations : :refutations)
-        end
+        settle_endpoint_trials!(learning,report.candidates,change.endpoint)
         input=quotient_input(memory.previous,copy(frame),change.command)
         learn_members!(learning,input,change,report)
         scope=quotient_scope(input)

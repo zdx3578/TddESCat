@@ -1,4 +1,4 @@
-# Whole ports have no inverse click search. Their keys are words of
+# Whole ports and endpoint predictions share a trie. Keys are words of
 # (program, observed value) in root order. Each terminal is the complete
 # success/refutation pair of ONE word, irrespective of suffix sharing.
 const TrialCounts=Tuple{Int,Int}
@@ -72,7 +72,14 @@ function replace_trials!(db,key,node)
     db.words=Base.checked_add(db.words-trial_size(get(db.roots,key,nothing)),node.size)
     db.roots[key]=node
 end
-function port_word(key)
+function trial_word(key)
+    # Endpoint identities have five fields. Their three-field header can
+    # never alias the six-field port header or a flat inverse click key.
+    if key isa Tuple && length(key)==5 && first(key) isa QuotientScope
+        scope,reference,programs,values,answer=key
+        length(programs)==length(values) || error("Unaligned endpoint reading")
+        return (scope,reference,answer),zip(programs,values)
+    end
     key isa Tuple && length(key) in (2,3) || return nothing
     outer,relative=length(key)==2 ? key : (key,nothing)
     outer isa Tuple && length(outer)==3 || return nothing
@@ -83,7 +90,7 @@ function port_word(key)
     (scope,observed,relative,input,reference,only(answer)),zip(programs,values)
 end
 function Base.get(db::QuotientTrials,key,default)
-    parts=port_word(key)
+    parts=trial_word(key)
     isnothing(parts) && return get(db.flat,key,default)
     header,letters=parts
     node=get(db.roots,header,nothing)
@@ -100,14 +107,14 @@ function Base.getindex(db::QuotientTrials,key)
     result
 end
 function Base.setindex!(db::QuotientTrials,value,key)
-    parts=port_word(key)
+    parts=trial_word(key)
     if isnothing(parts)
         db.flat[key]=value
     else
-        # Explicit single-rule consumers may still write a port trial.
+        # Explicit single-rule consumers use the same exact key.
         header,letters=parts
         delta=value .- get(db,key,no_trial)
-        all(>=(0),delta) && value!=no_trial || error("Rewritten port trial")
+        all(>=(0),delta) && value!=no_trial || error("Rewritten quotient trial")
         delta==no_trial && return db
         branch=trial_node(delta,TrialEdges())
         for letter in reverse(collect(letters))

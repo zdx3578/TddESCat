@@ -95,26 +95,31 @@ function combine_trials!(work,roots,lo,hi)
     mid=(lo+hi)÷2
     merge_trials!(work,combine_trials!(work,roots,lo,mid),combine_trials!(work,roots,mid+1,hi))
 end
-function settle_port_trials!(learning,candidates,actual)
-    isempty(candidates) && return
-    db=learning.trials
+function settle_trial_products!(account,db,products,actual)
     batches=Dict{Tuple,Vector{TrialNode}}()
     work=TrialUnion()
-    for product in candidates.products
+    for product in products
         valid=product.value==actual
         terminal=intern_trial!(work,valid ? (1,0) : (0,1),TrialEdges())
         paid=product_trials!(work,port_letters(db,product,true),terminal)
         push!(get!(Vector{TrialNode},batches,product.header),paid)
-        count_quotient!(learning,valid ? :member_confirmations : :member_refutations,product.size)
-        if product.invented>0
-            count_quotient!(learning,:invented_member_attempts,product.invented)
-            count_quotient!(learning,:invented_member_correct,valid ? product.invented : 0)
-        end
+        account(product,valid)
     end
     for (header,roots) in batches
         node=combine_trials!(work,roots,1,length(roots))
         prior=get(db.roots,header,nothing)
         replace_trials!(db,header,isnothing(prior) ? node : merge_trials!(work,prior,node))
+    end
+    work
+end
+function settle_port_trials!(learning,candidates,actual)
+    isempty(candidates) && return
+    work=settle_trial_products!(learning.trials,candidates.products,actual) do product,valid
+        count_quotient!(learning,valid ? :member_confirmations : :member_refutations,product.size)
+        if product.invented>0
+            count_quotient!(learning,:invented_member_attempts,product.invented)
+            count_quotient!(learning,:invented_member_correct,valid ? product.invented : 0)
+        end
     end
     count_quotient!(learning,:port_products,length(candidates.products))
     count_quotient!(learning,:port_bindings,length(candidates))

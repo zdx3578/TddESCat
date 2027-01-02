@@ -83,13 +83,16 @@ end
 # Use exactly the historical ordering, including interleaved axis origins
 # and same-root alternatives. A surviving binding belongs to one class.
 const OrderedReading=Tuple{Tuple{Int,Int,Vector{Int},Vector{Int}},QuotientRule}
+function push_ordered_reading!(out,block,order,reference_index)
+    key=(reference_index,length(order),Int[a[1] for a in order],Int[a[2] for a in order])
+    rule=QuotientRule(block.reference,QuotientAxis[a[3] for a in order],block.proof,
+        block.answers,block.unresolved,block.dependencies,block.kinds)
+    push!(out,(key,rule))
+end
 function collect_readings!(out,block,choices,reference_index)
     for recipe in Iterators.product(choices...)
         order=sort!(collect(QuotientOption,recipe);by=first)
-        key=(reference_index,length(order),Int[a[1] for a in order],Int[a[2] for a in order])
-        rule=QuotientRule(block.reference,QuotientAxis[a[3] for a in order],block.proof,
-            block.answers,block.unresolved,block.dependencies,block.kinds)
-        push!(out,(key,rule))
+        push_ordered_reading!(out,block,order,reference_index)
     end
 end
 function ordered_readings(rows)

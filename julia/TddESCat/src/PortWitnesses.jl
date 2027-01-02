@@ -34,6 +34,10 @@ function confirmed_paths(db,product)
     isnothing(root) && return missing
     axes=port_letters(db,product,false)
     isnothing(axes) && return missing
+    confirmed_paths(axes,root)
+end
+function confirmed_paths(axes::PortLetters,root::TrialNode)
+    missing=PortSelection(0,Dict())
     cache=Dict{Tuple{Tuple,Int,TrialNode},PortSelection}()
     leaf=PortSelection(1,Dict(0=>QuotientOption[]))
     function visit(slots,lower,prior)
