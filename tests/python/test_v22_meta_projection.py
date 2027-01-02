@@ -1,18 +1,58 @@
 """The compiled query answers existence only. It never supplies a predicted pixel."""
 from collections import Counter
 from itertools import product
+import json
 from random import Random
 import unittest
 
-from scripts.v22_meta_projection import ProjectionLearner, Section, Teacher
+from scripts.v22_meta_projection import AddressProofs, ProjectionLearner, Section, Teacher
 from scripts.v22_meta_sources import Repair, reduce_proof, select
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding
+from tests.bench.v22_method_codegen import verify_reference
 from tests.python.test_v22_meta_history import runner, step
 from tests.python.test_v22_meta_kernel import factor
 
 
 class TransferTests(unittest.TestCase):
+    def test_compares_programs_on_wire_without_discarding_different_roots_or_work(self):
+        item = dict(bundle="freeze", examples={"parents": ((1, "a", 3, 6),), "command": (5, -1, -1)},
+                    native=dict(versions=["a"], verifier="b"), digest="trace", counts={"trained": 1},
+                    local={"checked": 8}, transfer=dict(checked=15, planner_checks=10, reductions=2))
+        initial = json.loads(json.dumps(item))
+        item["transfer"].update(checked=10, planner_checks=5, proof_reuse=1)
+        verify_reference(item, initial)
+        item["transfer"]["checked"] -= 1
+        with self.assertRaisesRegex(ValueError, "unbalanced"):
+            verify_reference(item, initial)
+        item["transfer"]["checked"] += 1
+        item["examples"]["parents"] = ((2, "a", 3, 6),)
+        with self.assertRaisesRegex(ValueError, "examples"):
+            verify_reference(item, initial)
+
+    def test_reusable_proofs_do_not_share_the_obligation_or_the_witnesses(self):
+        cache = AddressProofs(factor)
+        teachers = (Teacher(1, "a", 1, 2, ((0,),)), Teacher(2, "b", 1, 2, ((1,),)))
+        for index in range(2):
+            learner = ProjectionLearner(Binding((2, 2)), factor, address_proofs=cache)
+            self.assertIsNone(learner.plan())
+            learner.suggest(teachers)
+            self.assertEqual(learner.plan().fields, (0, 1))
+            self.assertEqual(learner.meter["proof_reuse"], index)
+            self.assertEqual(learner.meter["checked_rows"], 4 * (1-index))
+            learner.suggest()
+            self.assertIsNone(learner.plan())
+        with self.assertRaises(ValueError):
+            cache.injective(Descent(lambda *args: None), Binding((2, 2)), (0, 1), Counter())
+        one = Binding((2, 2))
+        one.keys = tuple(reversed(one.keys))
+        meter = Counter()
+        self.assertTrue(cache.injective(Descent(factor), one, (0, 1), meter))
+        self.assertEqual(meter["checked_rows"], 4)
+        self.assertFalse(cache.injective(Descent(factor), one, (0,), meter))
+        self.assertFalse(cache.injective(Descent(factor), one, (0,), meter))
+        self.assertEqual(meter["proof_reuse"], 1)
+
     def test_new_domain_requires_a_new_proof_and_two_parents(self):
         left = Teacher(1, "a", 2, 3, ((0,),))
         flat = Teacher(2, "b", 1, 2, ((0,),))

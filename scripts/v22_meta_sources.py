@@ -465,7 +465,7 @@ class SourceLearning:
     support is necessary to choose it. An observed contradiction defeats
     that rule in this command scope, even on repeated input.
     """
-    def __init__(self, grid, verify, *, refine=False, compile_reads=False):
+    def __init__(self, grid, verify, *, refine=False, compile_reads=False, address_proofs=None):
         self.positions = Positions(grid)
         self.native = Descent(verify)
         self.meter = Counter()
@@ -473,7 +473,8 @@ class SourceLearning:
         self.rejected = set()
         self.pending = None
         self.revisions = Revisions() if refine else None
-        self.planner = ProjectionLearner(grid, verify) if compile_reads else None
+        self.planner = (ProjectionLearner(grid, verify, address_proofs=address_proofs)
+                        if compile_reads else None)
 
     def preview(self, ticket):
         """Open a disposable read view. Even memoized partitions stay local."""

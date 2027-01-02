@@ -33,6 +33,29 @@ class Teacher:
         return self.episode, self.key, self.trained, self.verified
 
 
+class AddressProofs:
+    """Share one finite mathematical statement, never a teacher's permission.
+
+    An entry is valid only for the same verifier and exactly the same
+    ordered address domain. There is no time, colour or action data here.
+    """
+    def __init__(self, verify):
+        self.verify = verify
+        self.checked = {}
+
+    def injective(self, native, grid, fields, meter):
+        require(native.verify == self.verify and fields in projections(grid),
+                "foreign verifier or unsupported projection")
+        key = grid.shape, grid.keys, fields
+        if key in self.checked:
+            meter["proof_reuse"] += 1
+            return self.checked[key]
+        keys = [project(key, fields) for key in grid.keys]
+        valid = native.check(keys, grid.keys, meter) is None
+        self.checked[key] = valid
+        return valid
+
+
 @dataclass(frozen=True)
 class Section:
     """A reachable projection is injective on the complete public address space."""
@@ -84,12 +107,13 @@ class Section:
 
 class ProjectionLearner:
     """Only materialize after reuse, independent support and measured verification work."""
-    def __init__(self, grid, verify):
+    def __init__(self, grid, verify, *, address_proofs=None):
         self.grid = grid
         self.native = Descent(verify)
         self.samples = []
         self.section = None
         self.parents = ()
+        self.address_proofs = address_proofs or AddressProofs(verify)
         self.borrowed = {}
         self.meter = Counter()
         self.last = None
@@ -116,9 +140,7 @@ class ProjectionLearner:
         if fields not in self.borrowed:
             # Check the exact permitted projection on the entire new domain,
             # never on just the changed addresses or the teacher's grid.
-            require(fields in projections(self.grid), "projection absent from the language")
-            keys = [project(key, fields) for key in self.grid.keys]
-            injective = self.native.check(keys, self.grid.keys, self.meter) is None
+            injective = self.address_proofs.injective(self.native, self.grid, fields, self.meter)
             self.borrowed[fields] = Section(fields, ()) if injective else None
             self.meter["accepted" if injective else "noninjective"] += 1
         return self.borrowed[fields]

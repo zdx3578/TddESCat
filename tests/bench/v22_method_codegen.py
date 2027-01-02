@@ -11,6 +11,7 @@ from time import perf_counter_ns
 from scripts.v22_failure_algebra import require
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
+from scripts.v22_meta_projection import AddressProofs
 from scripts.v22_meta_sources import SourceLearning
 from tests.bench.v21_unseen_protocol import RESET, canonical
 from tests.bench.v22_failure_teaching import ORDER, games, records
@@ -58,11 +59,12 @@ def cost(reader):
                    addresses=reader.planner.meter["address_tests"],
                    intersections=reader.planner.meter["intersections"],
                    admitted=reader.planner.meter["accepted"], rejected=reader.planner.meter["noninjective"],
-                   borrowed=reader.planner.meter["transfers"])
+                   borrowed=reader.planner.meter["transfers"], proof_reuse=reader.planner.meter["proof_reuse"])
 
 
-def test(bank, definitions, catalog, root, gate):
+def test(bank, definitions, catalog, root, gate, *, share=False):
     seen = set(bank.exposure)
+    proofs = AddressProofs(gate.factor) if share else None
     results, work = Counter(), [Counter(), Counter()]
     times, trace, examples = [0, 0], sha256(), {}
     novel_definitions = set()
@@ -145,8 +147,8 @@ def test(bank, definitions, catalog, root, gate):
                     work[i].update(cost(reader))
                 extent = receipt.height, receipt.width
                 kernel = Kernel(extent, receipt.image, gate.factor, paired=True)
-                readers = [SourceLearning(kernel.grid, gate.factor, refine=True, compile_reads=True)
-                           for _ in range(2)]
+                readers = [SourceLearning(kernel.grid, gate.factor, refine=True, compile_reads=True,
+                                          address_proofs=p) for p in (None, proofs)]
                 eligible = Eligibility(bank, game, extent, token(RESET, receipt.image))
                 linked = {}
         for i, reader in enumerate(readers):
@@ -157,12 +159,32 @@ def test(bank, definitions, catalog, root, gate):
                 examples=examples, digest=trace.hexdigest())
 
 
+def verify_reference(report, reference):
+    # Coordinates and teacher identities are tuples before serialization,
+    # arrays in the sealed archive. Compare on the wire, including each root.
+    for k in ("digest", "counts", "examples", "bundle"):
+        require(canonical(report[k]) == canonical(reference[k]), "different student " + k)
+    for k in ("verifier", "versions"):
+        require(report["native"][k] == reference["native"][k], "different native " + k)
+    for arm in ("local", "transfer"):
+        old, new = reference[arm], report[arm]
+        for k in set(old) | set(new):
+            if arm == "transfer" and k in ("planner_checks", "checked", "proof_reuse"):
+                continue
+            require(new.get(k, 0) == old.get(k, 0), "wrong " + arm + " work: " + k)
+    old, new = reference["transfer"], report["transfer"]
+    require(new["planner_checks"] - old["planner_checks"] == new["checked"] - old["checked"],
+            "unbalanced projection proof work")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("index", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("gap", type=Path)
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("--share", action="store_true")
+    parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
     with gzip.open(args.bundle) as source:
         obj = json.load(source)
@@ -170,8 +192,12 @@ def main():
     definitions = set(obj["definitions"])
     del obj
     with native(args.gap) as gate:
-        report = test(bank, definitions, json.loads(args.index.read_bytes()), args.root, gate)
+        report = test(bank, definitions, json.loads(args.index.read_bytes()), args.root, gate, share=args.share)
         report.update(native=gate.report(), bundle=sha256(args.bundle.read_bytes()).hexdigest())
+    if args.reference:
+        reference = json.loads(args.reference.read_bytes())
+        verify_reference(report, reference)
+        report["reference"] = sha256(args.reference.read_bytes()).hexdigest()
     print(json.dumps(report, sort_keys=True))
 
 
