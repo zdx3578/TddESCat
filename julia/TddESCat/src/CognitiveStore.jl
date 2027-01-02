@@ -1230,7 +1230,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             epoch.by_slot[slot]=nothing
             delete!(epoch.private_tables,slot)
             nodes[slot] = nothing
-            empty!(epoch.edges[slot])
+            # The next owner of a free slot may have no edges. An empty
+            # vector otherwise keeps the entire retired queue's allocation.
+            sizehint!(empty!(epoch.edges[slot]),0)
             delete!(epoch.digest_columns,slot)
             push!(epoch.free,slot)
             # A slot outside the new root no longer affects the saved graph.
@@ -1454,7 +1456,13 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
     end
     root = unpack(wire["root"])
     if !isnothing(epoch)
-        identities = IdDict{Any,Int}(objects[id]=>id for id in seen)
+        # Do not specialize Pair{typeof(value),Int} for every decoded shape.
+        # IdDict accepts heterogeneous keys and preserves last-slot wins.
+        identities = IdDict{Any,Int}()
+        sizehint!(identities,length(seen))
+        for id in seen
+            identities[objects[id]]=id
+        end
         # Decoder interning can make equal immutable values share an identity.
         # In that case retain the decoded graph and start a fresh writer.
         if length(identities)==length(seen)

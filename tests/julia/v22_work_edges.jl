@@ -16,6 +16,39 @@ function check!(epoch,x)
     result
 end
 
+@testset "退役的长队列释放边缓冲，仍在用的别名和回读顺序保持不变" begin
+    first_program=T.ScalarProgram(17)
+    second_program=T.ScalarProgram(19)
+    frontier=Tuple[(i%2==0 ? first_program : second_program,(("n",i%5),)) for i in 1:8192]
+    keep=Tuple[(first_program,(("n",i),)) for i in 1:34]
+    epoch=T.CognitiveEpoch()
+    before=T.pack_cognition((;frontier,alias=frontier,keep);epoch)
+    original=T.parse_json(T.JSON.json((;schema_version=1,epoch.nodes,epoch.types,before.root)))
+    slot=epoch.objects[frontier]
+    live=epoch.objects[keep]
+    expected=copy(epoch.edges[live])
+    @test length(epoch.edges[slot])==2length(frontier)
+    T.pack_cognition((;alias=frontier,keep);epoch)
+    @test slot in epoch.live && length(epoch.edges[slot])==2length(frontier)
+    T.pack_cognition((;keep);epoch)
+    @test slot in epoch.free && isempty(epoch.edges[slot])
+    @test Base.summarysize(epoch.edges[slot])==Base.summarysize(Int[])
+    @test epoch.edges[live]==expected
+    @test !haskey(epoch.objects,frontier)
+    # An earlier dispatch remains readable after the slot has been retired.
+    restored=T.CognitiveEpoch()
+    old=T.unpack_cognition(original;epoch=restored)
+    @test old.frontier===old.alias && old.frontier==frontier && old.keep==keep
+    @test restored.objects[old.frontier]==slot && restored.edges[live]==expected
+    T.pack_cognition((;keep=old.keep);epoch=restored)
+    @test Base.summarysize(restored.edges[slot])==Base.summarysize(Int[])
+    replacement=Tuple[(second_program,(("replacement",i),)) for i in 1:35]
+    root=(;keep,replacement)
+    check!(epoch,root)
+    @test length(epoch.edges[epoch.objects[replacement]])==2length(replacement)
+    @test epoch.edges[live]==expected
+end
+
 @testset "数值工作队列按原槽位和行序校验，保留重边及更换过的程序" begin
     a=T.ScalarProgram(big(2)^72+1,("x",))
     b=T.ScalarProgram(2)
