@@ -2290,7 +2290,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         diagrams=PublicSourceDiagram()
         leaves=relation_leaf_cache()
         reader=ranking_name_inputs()
-        rows=[project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves,reader) for action in values.actions]
+        # Later goal bindings and the selected supplement can have a model
+        # even when every row in the initial menu has chosen=nothing.
+        rows=NamedTuple[project_action(action,numeric_cache,work,false,partition,identities,diagrams,leaves,reader)
+                        for action in values.actions]
         report_ranking_names!(reader)
         rows
     finally

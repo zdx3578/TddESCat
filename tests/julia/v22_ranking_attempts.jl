@@ -166,4 +166,26 @@ end
     @test length(decision.scalar_work.competition)==length(votes)+1
 end
 
+@testset "初始选项都无模型时仍能追加和替换携带模型的候选" begin
+    data=case(1)
+    decision=rank(data,0)
+    @test !isempty(decision.ranked) && all(r->isnothing(r.chosen),decision.ranked)
+    initial=copy(decision.ranked)
+    competition=deepcopy(decision.scalar_work)
+    click=Dict("id"=>6,"x"=>1,"y"=>1)
+    extra=decision.supplement(click)
+    @test all(r->r.action!=click,initial)
+    for version in (1,2)
+        chosen=(model=only(data.k.active),version=version)
+        item=merge(extra.item,(;chosen))
+        # Reproduce the narrow vector built by an untyped comprehension.
+        @test_throws ErrorException push!([first(initial)],item)
+        tracked=merge(decision,(supplement=action->(;item,extra.record),))
+        @test T.selected_scalar_supplement!(tracked,click)==extra.record
+        @test only(filter(r->r.action==click,decision.ranked)).chosen===chosen
+        @test filter(r->r.action!=click,decision.ranked)==initial
+        @test decision.scalar_work==competition
+    end
+end
+
 end

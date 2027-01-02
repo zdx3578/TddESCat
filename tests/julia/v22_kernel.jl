@@ -32,6 +32,16 @@ const A=T.AdjacentEffects
     @test isnothing(N.with_backend(()->A.ACTIVE_QUOTIENT[],nothing;frozen=true))
     @test_throws ErrorException N.with_backend(()->nothing,merge(identity,Dict("program"=>"old")))
     @test A.action_reply(split("factor $version 20 4 2 3 4"),"factor",20,4)==[3,4]
+    @test A.action_reply(eachsplit(" \tfactor $version 20  4 0\n"),"factor",20,4)==Int[]
+    typed=A.action_reply(eachsplit("factor $version 20 4 2\t-9  7\r\n"),"factor",20,4,Int32)
+    @test typed isa Vector{Int32} && typed==[-9,7]
+    for width in ("","-1","1","9223372036854775807","0 1","3 1 2","1 1 2")
+        @test_throws ErrorException A.action_line("factor $version 20 4 $width","factor",20,4)
+    end
+    @test_throws ArgumentError A.action_reply(eachsplit("factor $version 20 4 1 z"),"factor",20,4)
+    body=collect(-4096:4096)
+    text="minima $version 20 4 $(length(body)) "*join(body," ") * "\n"
+    @test A.action_line(text,"minima",20,4)==body
     for bad in ("factor $version 21 4 2 3 4","factor $version 20 3 2 3 4","projection $version 20 4 2 3 4",
                 "factor $version 20 4 1 3 4","factor $(version-1) 20 4 2 3 4")
         @test_throws ErrorException A.action_reply(split(bad),"factor",20,4)

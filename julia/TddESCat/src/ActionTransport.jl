@@ -31,12 +31,40 @@ mutable struct ActionKernel
     guard::ReentrantLock
 end
 
-function action_reply(fields,tag,id,sequence,::Type{T}=Int) where T<:Integer
-    length(fields)>=5 && fields[1]==tag &&
-        parse.(Int,fields[2:5])==[ACTION_PROTOCOL,id,sequence,length(fields)-5] ||
-        error("Wrong action session, sequence, operation or width for $tag")
-    parse.(T,fields[6:end])
+function action_reply(fields,tag,id,sequence,::Type{T}=Int;max_width=nothing) where T<:Integer
+    # A minima reply can contain millions of fields. Keep only the typed
+    # result, without building a token vector and a second slice of its body.
+    invalid()=error("Wrong action session, sequence, operation or width for $tag")
+    expected=(ACTION_PROTOCOL,id,sequence)
+    values=T[]
+    width=-1
+    count=0
+    for field in fields
+        count+=1
+        if count==1
+            field==tag || invalid()
+        elseif count<5
+            parse(Int,field)==expected[count-1] || invalid()
+        elseif count==5
+            width=parse(Int,field)
+            width>=0 || invalid()
+            if !isnothing(max_width)
+                width<=max_width || invalid()
+                sizehint!(values,width)
+            end
+        else
+            count-5<=width || invalid()
+            push!(values,parse(T,field))
+        end
+    end
+    count>=5 && count-5==width || invalid()
+    return values
 end
+
+# Each integer in the body needs at least one digit and a separator.
+# Bound the reservation by the bytes actually received.
+action_line(line,tag,id,sequence,::Type{T}=Int) where T<:Integer =
+    action_reply(eachsplit(line),tag,id,sequence,T;max_width=sizeof(line)÷2)
 
 # Callers serialize the count and body only. Derive the wire number and
 # the reply tag from the same symbol, before reserving a session sequence.
@@ -93,7 +121,7 @@ function action_exchange(w::ActionKernel,request,tag,::Type{T}=Int) where T<:Int
         line=readline(w.process;keep=true)
         endswith(line,'\n') || error("Truncated native action reply")
         w.received+=sizeof(line)
-        answer=action_reply(split(line),tag,w.session,w.sequence,T)
+        answer=action_line(line,tag,w.session,w.sequence,T)
         requests,sent,received,elapsed=w.traffic[operation]
         w.traffic[operation]=(requests+1,sent+length(bytes),received+sizeof(line),
                               elapsed+Int(time_ns()-started))
