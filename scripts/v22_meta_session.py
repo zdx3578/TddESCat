@@ -8,7 +8,7 @@ from pathlib import Path
 import tomllib
 
 from scripts.v22_failure_algebra import require
-from scripts.v22_meta_choice import Competition
+from scripts.v22_meta_choice import Competition, reconcile
 from scripts.v22_meta_history import History
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
@@ -33,10 +33,21 @@ def unpack(raw):
 
 
 class Session:
+    @classmethod
+    def observer(cls, gate, stream, *, live, profile=None):
+        """Shared plan for new immutable runs and their independent replay.
+
+        Keep the baseline and every competing payment. The separate
+        scheduling experiment can change the training history.
+        """
+        return cls(gate, stream, live=live, profile=profile, incremental="witness",
+                   compile_reads=True, choice="consensus")
+
     def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True, refine=True,
                  recall=True, incremental=True, frozen=None, compile_reads=False, choice="off"):
-        require(choice == "off" or (choice in ("compare", "schedule") and recall and sources and refine),
+        require(choice == "off" or (choice in ("compare", "schedule", "consensus") and recall and sources and refine),
                 "method choice needs both observers and paid obligations")
+        self.consensus = None
         self.choice, self.competition = choice, None
         self.sources, self.reader = sources, None
         self.refine = refine
@@ -107,6 +118,9 @@ class Session:
                 contest = self.competition.issue(self.history.pending)
                 if contest:
                     record["competition"] = contest.seal()
+                if self.choice == "consensus":
+                    self.consensus = reconcile(self.history.pending, self.reader.pending, revision, contest)
+                    record["consensus"] = self.consensus.seal()
         record["rules"] = [[(law.fields, law.mapping) for law in offer.program.rules]
                            for offer in self.ticket.offers]
         self.write("issue", record)
@@ -119,6 +133,14 @@ class Session:
                                  windows=frames if aligned else ())
         count = Counter(commands=1, aligned=int(aligned))
         recovery = None
+        if self.consensus:
+            if aligned:
+                right = self.consensus.answer == frames[-1]
+                net = int(right) - int(self.ticket.answer == frames[-1])
+                result["consensus"] = dict(correct=right, net=net)
+                count.update(consensus_hits=int(right), consensus_added=int(net > 0),
+                             consensus_lost=int(net < 0))
+            self.consensus = None
         if self.competition and self.competition.pending:
             trial = self.competition.pending
             verdict = self.competition.settle(self.history.pending, result, frames[-1] if aligned else None)
@@ -191,11 +213,17 @@ class Session:
 
     def report(self):
         require(self.ticket is None and self.steps == self.stats["commands"], "missing payment")
+        if self.choice == "consensus":
+            require(self.stats["consensus_hits"] == self.stats["correct"] +
+                    self.stats["consensus_added"] - self.stats["consensus_lost"], "unbalanced consensus")
         if self.sources:
             require(self.stats["combined_correct"] == self.stats["correct"] +
                     self.stats["source_gained"] - self.stats["source_lost"], "unbalanced source payments")
-        return dict(prospective=self.live, authority=False, counts=dict(self.stats),
+        return dict(prospective=self.live, authority=False, counts=dict(self.stats), method_policy=self.policy(),
                     segments=self.segments, transcript=self.digest.hexdigest(), tail=dict(self.window))
+
+    def policy(self):
+        return dict(incremental=self.incremental, compile_reads=self.compile_reads, choice=self.choice)
 
 
 @contextmanager

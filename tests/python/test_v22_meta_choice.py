@@ -1,10 +1,12 @@
 """Method competition is sealed before an endpoint, including the reopened rival."""
 from hashlib import sha256
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts.v22_meta_choice import Candidate, Competition
+from scripts.v22_meta_choice import Candidate, Competition, reconcile
+from tests.bench.v22_consensus_review import independent
 from tests.python.test_v22_meta_history import runner, step
 
 
@@ -22,6 +24,43 @@ def example(i):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_consensus_is_paid_without_lending_its_receipt_to_the_competition(self):
+        model = runner(choice="consensus")
+        for i in range(1, 5):
+            step(model, example(i))
+        command = (1, -1, -1)
+        model.issue(command, (1, 2), model.kernel.before)
+        self.assertIsNone(model.competition.pending.selected)
+        self.assertEqual(model.consensus.reason, "agreed")
+        self.assertEqual(model.consensus.answer, bytes([1, 2]))
+        record = json.loads(model.stream.getvalue().splitlines()[-1])["record"]
+        self.assertEqual(independent(record), record["consensus"])
+        record["recall"]["admission"] = []
+        with self.assertRaisesRegex(ValueError, "inactive term"):
+            independent(record)
+        result = model.settle(command, True, (1, 2), (bytes([1, 2]),))
+        self.assertTrue(result["consensus"]["correct"])
+        self.assertFalse(result["competition"]["correct"])
+        self.assertIsNone(model.consensus)
+        self.assertFalse(model.report()["authority"])
+
+    def test_conflicting_detectors_and_existing_authority(self):
+        ticket = SimpleNamespace(command=(1, -1, -1), event=4, selected=None, answer=b"a")
+        plan = SimpleNamespace(ticket=ticket, admitted=[], picks={"split": None})
+        prediction = SimpleNamespace(ticket=ticket, rule="one", use=True, validation=2, answer=b"b")
+        rule = SimpleNamespace(permission=((1,), 3), key="two", candidate=b"c")
+        tests = SimpleNamespace(event=4, command=ticket.command, tests=[rule])
+        outcome = reconcile(plan, prediction, tests, None)
+        self.assertEqual((outcome.answer, outcome.reason, outcome.explicit), (b"a", "conflict", False))
+        rule.candidate = b"b"
+        self.assertEqual(reconcile(plan, prediction, tests, None).answer, b"b")
+        ticket.selected = 0
+        self.assertEqual(reconcile(plan, prediction, tests, None).answer, b"a")
+        ticket.selected = None
+        rule.permission = ((1,), 4)
+        with self.assertRaises(ValueError):
+            reconcile(plan, prediction, tests, None)
+
     @patch("scripts.v22_meta_choice.candidates")
     def test_aliases_have_one_account_and_withdraw_together(self, make):
         c = Competition()

@@ -164,6 +164,9 @@ class Audit:
                         answers["competition"] = trial.answer if trial else plan.ticket.answer
                         unassigned["competition"] = (unassigned["active"] and
                                                      (trial is None or trial.selected is None))
+                    if model.consensus:
+                        answers["consensus"] = model.consensus.answer
+                        unassigned["consensus"] = not model.consensus.explicit
                     self.events.update(canonical([batch, name, issue.step, cmd,
                                                   [sha256(a).hexdigest() for a in answers.values()],
                                                   unassigned]))
@@ -271,7 +274,7 @@ def main():
     policy.add_argument("--direct", action="store_true")
     policy.add_argument("--witness", action="store_true", help="reuse aliases and counterexamples without subscriptions")
     parser.add_argument("--compiled", action="store_true")
-    parser.add_argument("--choice", default="off", choices=("off", "compare", "schedule"))
+    parser.add_argument("--choice", default="off", choices=("off", "compare", "schedule", "consensus"))
     parser.add_argument("--freeze", type=Path, help="write the fixed initial half before opening the rest")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--limit", type=int)

@@ -155,7 +155,7 @@ def serve(public, initial, gate, incoming, outgoing):
         def profile(row):
             append(costs, dict(segment=session.segments, step=session.steps, **row))
 
-        session = Session(gate, ledger, live=True, profile=profile)
+        session = Session.observer(gate, ledger, live=True, profile=profile)
         observer = Observer(public, session, anchors)
         observer.confirm(initial)
         print("ready", file=outgoing, flush=True)
@@ -188,7 +188,9 @@ def audit(public, gate):
     directory = public/"method-observer"
     claimed = read(directory, "report.json")
     with TemporaryFile() as replay, (directory/"bindings.jsonl").open("rb") as anchors:
-        session = Session(gate, replay, live=False)
+        session = Session.observer(gate, replay, live=False)
+        require(claimed.get("method_policy") == session.policy(),
+                "different observer policy, replay with the original implementation")
         prior = ref = sequence = None
         last_ns = -1
 

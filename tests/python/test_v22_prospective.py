@@ -98,9 +98,22 @@ class ProspectTests(unittest.TestCase):
         self.assertEqual(report["counts"]["commands"], 5)
         self.assertEqual(report["counts"]["aligned"], 4)
         self.assertEqual(report["segments"], 3)
+        self.assertEqual(report["method_policy"],
+                         dict(incremental="witness", compile_reads=True, choice="consensus"))
+        rows = [json.loads(line) for line in (self.folder/"ledger.jsonl").read_bytes().splitlines()]
+        self.assertEqual(sum("consensus" in r["record"] for r in rows if r["kind"] == "issue"), 4)
+        self.assertEqual(sum("consensus" in r["record"] for r in rows if r["kind"] == "receipt"), 4)
         self.assertFalse(report["authority"])
         self.assertFalse(report["prospective"])
         self.assertFalse(report["tail"])
+        source = self.folder/"report.json"
+        original = source.read_bytes()
+        altered = json.loads(original)
+        altered.pop("method_policy")
+        source.write_text(json.dumps(altered))
+        with self.assertRaisesRegex(ValueError, "original implementation"):
+            audit(self.public, Gate())
+        source.write_bytes(original)
         anchors = self.folder/"bindings.jsonl"
         prior = anchors.read_bytes()
         anchors.write_bytes(prior.replace(b'"step":1', b'"step":2', 1))

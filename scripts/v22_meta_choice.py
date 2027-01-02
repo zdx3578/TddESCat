@@ -49,6 +49,60 @@ class Contest:
                     answer=sha256(self.answer).hexdigest())
 
 
+@dataclass(frozen=True)
+class Consensus:
+    answer: bytes
+    explicit: bool
+    reason: str
+    support: tuple = ()
+
+    def seal(self):
+        return dict(answer=sha256(self.answer).hexdigest(), explicit=self.explicit,
+                    reason=self.reason, support=self.support)
+
+
+def reconcile(plan, prediction, revision, trial):
+    """One confirmed opinion needs no second win at the family level.
+
+    Defer actual conflicts to the already sealed competition. In particular,
+    the silent hold on an uncovered input is not a competing observation.
+    """
+    ticket = plan.ticket
+    require(prediction.ticket is ticket and revision.event == ticket.event and
+            revision.command == ticket.command and (not trial or trial.plan is plan),
+            "crossed consensus")
+    chosen = trial and trial.selected
+    answer = trial.answer if chosen else ticket.answer
+    explicit = ticket.selected is not None or bool(chosen)
+    if ticket.selected is not None:
+        return Consensus(answer, explicit, "active")
+    # On a fixed preimage valid canonical tables have identical outputs iff
+    # their writes coincide. Check identity before expanding another frame.
+    tables = {e.table for e, _ in plan.admitted}
+    if len(tables) > 1:
+        return Consensus(answer, explicit, "conflict")
+    opinions, support = set(), []
+    entry = plan.picks["split"]
+    if tables and entry is None:
+        return Consensus(answer, explicit, "unresolved")
+    if entry is not None:
+        require(entry.table in tables, "unconfirmed local recall")
+        opinions.add(plan.answers["split"])
+        support.append(("recall", entry.number))
+    if prediction.use:
+        require(prediction.validation < ticket.event, "premature selector")
+        opinions.add(prediction.answer)
+        support.append(("validated", prediction.rule, prediction.validation))
+    for test in revision.tests:
+        if test.permission:
+            require(test.permission[1] < ticket.event, "premature condition")
+            opinions.add(test.candidate)
+            support.append(("conditional", test.key, test.permission))
+    if len(opinions) == 1:
+        return Consensus(opinions.pop(), True, "agreed", tuple(support))
+    return Consensus(answer, explicit, "conflict" if opinions else "unresolved")
+
+
 def candidates(plan, meter):
     """Operator families come from the executable, not the failure label."""
     by_method = defaultdict(list)

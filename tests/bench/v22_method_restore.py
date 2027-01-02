@@ -23,7 +23,7 @@ class Journal:
 def replay(stream, gate, policy, cut, *, stop=False, expected=None, remove=None):
     start, journal = perf_counter_ns(), Journal()
     require(cut > 0 and not (stop and expected), "bad cut")
-    session = Session(gate, journal, live=False, compile_reads=True, incremental=policy, choice="schedule")
+    session = Session(gate, journal, live=False, compile_reads=True, incremental=policy, choice="consensus")
     chain = sha256()
     command = prior = state = first = None
     elapsed = 0
@@ -75,7 +75,8 @@ def verify(source, gate, cut, remove=None):
     reference = run(False)
     prefix = run(True, stop=True)
     resumed = run("witness", expected=prefix["prefix"])
-    require(reference["prefix"] == resumed["prefix"] and reference["report"] == resumed["report"] and
+    require(reference["prefix"] == resumed["prefix"] and
+            all(reference["report"][k] == v for k, v in resumed["report"].items() if k != "method_policy") and
             reference["records"] == resumed["records"] and
             prefix["records"] == reference["records"][:len(prefix["records"])] and
             resumed["first"] == reference["first"], "recovered observer changed a decision")

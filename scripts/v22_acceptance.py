@@ -15,11 +15,11 @@ from time import sleep, time_ns
 import tomllib
 import traceback
 
-ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
-    sys.path[:0] = [str(ROOT/"python/src"), str(ROOT), str(ROOT/"scripts")]
+    _root = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(_root/"python/src"), str(_root), str(_root/"scripts")]
 
-from scripts.v21_capture_identity import (COMMON_AGENT, COMMON_PROFILE, SUITE, action_category_identity,
+from scripts.v21_capture_identity import (COMMON_AGENT, COMMON_PROFILE, ROOT, SUITE, action_category_identity,
                                           capture_identity, file_digest, runtime_template, verifier_identity)
 from scripts.v21_collect import collect_one, plan, save
 from scripts.v21_public25 import batch
@@ -250,7 +250,7 @@ def run_game(work):
             settings = runtime_config(ROOT).with_name("action-category.toml")
             methods = report/game/"method-audit.jsonl"
             with configured(settings) as gate, methods.open("xb") as journal:
-                observer = Session(gate, journal, live=False)
+                observer = Session.observer(gate, journal, live=False)
                 detail = inspect(Path(row["public"]), report/game/"receipts", require_projections=True,
                                  require_native=True, health_review=health, review_times=times,
                                  strict_regions=True, strict_projection=True, strict_availability=True,

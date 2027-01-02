@@ -27,6 +27,7 @@ println("syntax ",length(ARGS))"""
 PYTHON = """import json,unittest
 from pathlib import Path
 program=unittest.defaultTestLoader.discover("tests/python",pattern="test_*.py")
+program.addTests(unittest.defaultTestLoader.loadTestsFromName("tests.bench.test_v22_meta_contract"))
 def flatten(tests):
     for t in tests:
         if isinstance(t,unittest.TestSuite):
@@ -41,6 +42,7 @@ skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_day.", "test_v22_prospective.", "test_v22_meta_sources.", "test_v22_meta_preconditions.",
           "test_v22_meta_history.", "test_v22_method_preview.", "test_v22_meta_projection.",
           "test_v22_method_delivery.", "test_v22_meta_choice.", "test_v22_prefix_costs.",
+          "tests.bench.test_v22_meta_contract.",
           "test_v22_meta_contribution.", "test_v22_meta_kernel.", "test_v22_view_construction.", "test_v22_failure_algebra.",
           "test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "test_v22_prefix_review.",
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_case_review.", "test_v22_goal_effects.",
