@@ -206,7 +206,12 @@ class History:
                             entry.family[1] != "identity"):
                         continue
                     require(entry.roots[-1] < ticket.event, "future recall")
-                    if self.index.test(entry.table, commit=commit, cache=cache):
+                    valid = self.index.test(entry.table, commit=commit, cache=cache)
+                    if commit:
+                        label = "identity" if entry.family[1] == "identity" else "history"
+                        self.meter["tried/" + label] += 1
+                        self.meter["accepted/" + label] += int(valid)
+                    if valid:
                         yield entry
 
     @staticmethod
