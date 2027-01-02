@@ -42,6 +42,46 @@ class RowMap:
         return tuple(result)
 
 
+@dataclass(frozen=True)
+class RowBranch:
+    """Dispatch each occurrence exactly once. A rejected branch aborts the map."""
+
+    predicate: Callable
+    yes: object
+    no: object
+
+    def __get__(self, instance, owner):
+        return self if instance is None else MethodType(self, instance)
+
+    def __call__(self, law, table):
+        result = []
+        for row in table:
+            operation = self.yes if self.predicate(*row) else self.no
+            part = operation(law, (row,))
+            if part is None:
+                return None
+            result.extend(part)
+        return tuple(result)
+
+
+def _effect(operation, origins):
+    if type(operation) is RowBranch:
+        left, right = (_effect(branch, origins) for branch in (operation.yes, operation.no))
+        if left[0] != 1 or right[0] != 1:
+            return None, ()
+        return 1, tuple(a if a == b else None for a, b in zip(left[1], right[1], strict=True))
+    if type(operation) is not RowMap or type(operation.emissions) is not tuple:
+        return None, ()
+    count = len(operation.emissions)
+    if count != 1:
+        return count, ()
+    fields, = operation.emissions
+    if type(fields) is not tuple or len(fields) != len(origins) or any(
+            type(index) is not int or not 0 <= index <= len(origins) for index in fields):
+        return None, ()
+    return 1, project((*origins, None), fields)
+
+
 def contract(*operations):
     """Propagate input origins through single-emission maps, failing closed.
 
@@ -54,17 +94,10 @@ def contract(*operations):
         operations = (Law.apply,)
     origins = (0, 1)
     for operation in operations:
-        if type(operation) is not RowMap or type(operation.emissions) is not tuple:
-            return dict(primitive="unknown", emitted=None, origins=(), preserved=())
-        count = len(operation.emissions)
+        count, origins = _effect(operation, origins)
         if count != 1:
-            return dict(primitive="row_map/v1", emitted=count, origins=(), preserved=())
-        fields, = operation.emissions
-        if type(fields) is not tuple or len(fields) != len(origins) or any(
-                type(index) is not int or not 0 <= index <= len(origins) for index in fields):
-            return dict(primitive="unknown", emitted=None, origins=(), preserved=())
-        # Computed expressions have no guaranteed source identity.
-        origins = project((*origins, None), fields)
+            return dict(primitive="unknown" if count is None else "row_map/v1",
+                        emitted=count, origins=(), preserved=())
     preserved = tuple(index for index, origin in enumerate(origins) if origin == index)
     return dict(primitive="row_map/v1", emitted=1, origins=origins, preserved=preserved)
 

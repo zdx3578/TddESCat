@@ -3,7 +3,7 @@ from collections import defaultdict
 import unittest
 from unittest.mock import patch
 
-from scripts.v22_meta_contract import RowMap, contract, diagnose
+from scripts.v22_meta_contract import RowBranch, RowMap, contract, diagnose
 from scripts.v22_meta_factor import Law, plus
 from scripts.v22_meta_kernel import Program, Source, signature, surface, transition
 from scripts.v22_view_construction import Binding
@@ -51,6 +51,19 @@ class ContractTest(unittest.TestCase):
         self.assertIsNone(surface(self.grid, self.before, self.table + self.table))
         self.assertIsNone(surface(self.grid, bytes([7]) * 32, self.table))
         self.assertIsNone(surface(self.grid, self.before, (((0, 1, 0), (0, 32)),)))
+
+    def test_branch_requires_a_proof_for_the_unobserved_side_too(self):
+        identity = RowMap(((0, 1),), plus)
+        mixed = RowBranch(lambda role, point: point[-1] == 0, identity, Law.apply)
+        self.assertEqual(contract(identity, mixed)["preserved"], (0,))
+        result = mixed(self.law, self.table)
+        self.assertEqual(signature(result), signature(self.table))
+        self.assertNotEqual(result, self.table)
+        for other in (RowMap((), plus), RowMap(((0, 1), (0, 2)), plus),
+                      RowMap(((1, 0),), plus), lambda law, rows: rows):
+            hidden = RowBranch(lambda *_: True, identity, other)
+            self.assertEqual(hidden(self.law, self.table), self.table)
+            self.assertFalse(contract(mixed, hidden)["preserved"])
 
     def test_settlement_uses_only_eligible_pre_learning_sources(self):
         active, hidden = ((), ()), ((0,), (1,))

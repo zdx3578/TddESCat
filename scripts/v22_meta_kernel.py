@@ -11,6 +11,7 @@ from scripts.v22_failure_algebra import require
 from scripts.v22_meta_contribution import Contributions
 from scripts.v22_meta_contract import diagnose
 from scripts.v22_meta_factor import FactorSearch, Law, Router
+from scripts.v22_meta_sources import obstruction
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import Binding, contexts
 
@@ -109,7 +110,7 @@ def gain(guess, before, after):
     return int(guess == after) - int(before == after)
 
 
-def obligation(ticket, endpoint, edits):
+def obligation(ticket, endpoint, edits, grid=None):
     """Distinguish selection, absent local answers and incompatible commitments.
 
     Return only witnesses from the paid computation. They never enter the
@@ -117,26 +118,70 @@ def obligation(ticket, endpoint, edits):
     """
     forecasts = tuple(dict.fromkeys((ticket.before, *(offer.endpoint for offer in ticket.offers))))
     if endpoint in forecasts:
-        return dict(cause="selection", alternatives=len(forecasts))
+        return dict(cause="selection", alternatives=len(forecasts), available=forecasts.index(endpoint))
     if len(forecasts) == 1:
-        return dict(cause="uncovered", missing=len(edits))
+        sites = (tuple(grid.indices[point] for _, point in edits) if grid is not None else
+                 tuple(i for i, (a, b) in enumerate(zip(ticket.before, endpoint, strict=True)) if a != b))
+        return dict(cause="uncovered", missing=len(sites), sites=sites)
     # Keep one row per distinct support. Other positions agreeing with all
     # candidates cannot cause a conflict. Zero support and joint obstruction
     # may coexist, so continue through the full domain.
     universe = (1 << len(forecasts)) - 1
-    remaining, missing, witness = universe, 0, []
+    remaining, missing, witness = universe, [], []
     for site, values in enumerate(zip(endpoint, *forecasts, strict=True)):
         if values.count(values[0]) == len(values):
             continue
         support = sum(1 << index for index, value in enumerate(values[1:]) if value == values[0])
         if not support:
-            missing += 1
+            missing.append(site)
         elif remaining & support != remaining:
             witness.append((site, support))
             remaining &= support
     require(missing or not remaining, "unexplained forecast failure")
-    return dict(cause=("both" if not remaining else "uncovered") if missing else "joint",
-                missing=missing, intersection=() if remaining else tuple(witness))
+    if not remaining:
+        # Remove redundant constraints, not individual proposals. The masks
+        # refer to the ordered, distinct endpoints in the issued ticket.
+        core = obstruction(witness, universe)
+    else:
+        core = ()
+    return dict(cause=("both" if core else "uncovered") if missing else "joint",
+                missing=len(missing), sites=tuple(missing), intersection=core)
+
+
+@dataclass(frozen=True)
+class Problem:
+    """A paid obligation. Full targets are only available to training operators."""
+    event: int
+    command: tuple
+    cause: str
+    requirements: tuple
+    supports: tuple
+    alternatives: tuple
+    carrier: tuple
+    active: tuple
+    historical: tuple
+    excluded: bool
+
+    @classmethod
+    def bind(cls, ticket, after, table, need, reach):
+        if not need:
+            return None
+        choices = {ticket.before: []}
+        for offer in ticket.offers:
+            choices.setdefault(offer.endpoint, []).append((offer.scope, offer.program.origins))
+        missing = need.get("sites", ())
+        core = need.get("intersection", ())
+        sites = (*missing, *(site for site, _ in core))
+        rows = tuple((site, ticket.before[site], after[site]) for site in sites)
+        return cls(ticket.event, ticket.command, need["cause"], rows, core,
+                   tuple(tuple(group) for group in choices.values()), signature(table),
+                   reach["matching"], reach["prior"], reach["excluded"])
+
+    def seal(self):
+        return dict(consumer="endpoint", event=self.event, command=self.command, cause=self.cause,
+                    alternatives=self.alternatives, supports=self.supports,
+                    requirements=self.requirements, active=self.active,
+                    historical=self.historical, excluded=self.excluded)
 
 
 class Kernel:
@@ -171,6 +216,7 @@ class Kernel:
         self.local_credit = defaultdict(Counter)
         self.last_diagnosis = Counter()
         self.withdrawn = {}
+        self.problem = None
 
     def _check(self, command):
         require(not self.closed and self.pending is None, "crossed request")
@@ -348,13 +394,14 @@ class Kernel:
             agenda.advance()
         return tuple(promoted)
 
-    def learn(self, table, issued, missed, contradicted):
+    def learn(self, table, issued, problem, contradicted):
+        missed = problem is not None
         self.meter["new_problem"] += int(missed)
         if not table:
             for scope in scopes(issued.command):
                 self.live.pop(scope, None)
             return
-        carrier = signature(table)
+        carrier = problem.carrier if missed else signature(table)
         tasks = {}
         for scope in scopes(issued.command):
             prior = self.past[scope].get(carrier)
@@ -397,6 +444,7 @@ class Kernel:
         if endpoint is None:
             self.closed = True
             self.pending = None
+            self.problem = None
             if self.contributions:
                 self.meter["trials_isolated"] += len(ticket.pairs) + len(self.contributions.pending)
                 self.contributions.pending.clear()
@@ -415,7 +463,7 @@ class Kernel:
         novel = key not in self.seen
         self.seen.add(key)
         wrong = ticket.answer != endpoint
-        need = obligation(ticket, endpoint, table) if wrong else None
+        need = obligation(ticket, endpoint, table, self.grid) if wrong else None
         if need:
             self.meter["demand/" + need["cause"]] += 1
         self.meter["wrong"] += int(wrong)
@@ -467,7 +515,8 @@ class Kernel:
         reach = diagnose(table, scopes(ticket.command), self.live, self.past)
         require(not reach["excluded"] or all(offer.endpoint != endpoint for offer in ticket.offers),
                 "a predicted endpoint contradicts the preservation proof")
-        self.learn(table, ticket, wrong, contradicted)
+        self.problem = Problem.bind(ticket, endpoint, table, need, reach)
+        self.learn(table, ticket, self.problem, contradicted)
         self.before, self.pending = endpoint, None
         result = dict(event=self.event, status="wrong" if wrong else "right", novel=novel,
                       changed=len(table), demand=need, reach=reach,

@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 
 from scripts.v22_failure_algebra import indices, require
+from scripts.v22_meta_preconditions import Revisions
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import equality_shape, project, subsets
 
@@ -119,6 +120,42 @@ class Positions:
                 column[site] = value
         self.columns[dropped] = tuple(column)
         return self.columns[dropped]
+
+    def contenders(self, site, dropped, fibre=None):
+        """Actual rival witnesses, with no target value in the selection keys."""
+        domain = self.past if 0 in dropped else self.current
+        if fibre is None:
+            fibre = self.fibre(self.grid.keys[site], dropped)
+        for value, mask in domain.items():
+            support = mask & fibre
+            if not support:
+                continue
+            for index in ((support & -support).bit_length()-1, support.bit_length()-1):
+                source = self.witness[value, index] if 0 in dropped else self.event-1
+                yield index, source, value
+
+    def ordered(self, dropped, reverse):
+        """Read an extreme address, with the occurrence as a secondary key."""
+        slot = ("ordered", dropped, reverse)
+        if slot in self.columns:
+            return self.columns[slot]
+        spatial = tuple(i for i in dropped if i)
+        parts = self.partitions.get(spatial)
+        if spatial and not parts:
+            self.read(dropped)
+            parts = self.partitions[spatial]
+        column = [None]*len(self.prefix)
+        for part in parts if spatial else (1 << i for i in range(len(column))):
+            rows = sorted(self.contenders(None, dropped, part), key=lambda row: row[:2], reverse=reverse)
+            # One occurrence at one address cannot have two observed values.
+            if not rows:
+                continue
+            first = rows[0][-1]
+            second = next((v for _, _, v in rows if v != first), None)
+            for index in indices(part):
+                column[index] = second if self.prefix[index] == first else first
+        self.columns[slot] = tuple(column)
+        return self.columns[slot]
 
 
 def obstruction(rows, universe):
@@ -255,6 +292,8 @@ class Repair:
         for slot in self.slots:
             if slot[0] == "read":
                 columns.append(positions.read(slot[1]))
+            elif slot[0] == "ordered":
+                columns.append(positions.ordered(*slot[1:]))
             elif slot in current:
                 columns.append(current[slot])
             else:
@@ -267,7 +306,48 @@ class Repair:
         return results.pop() if len(results) == 1 else None
 
 
-def discover(ticket, after, positions, native, meter):
+def distinguish(columns, unresolved, missing, positions, after, native, meter):
+    """Generate ordering reads only for witnessed ambiguous fibres."""
+    queries, checked = [], set()
+    for site, masks in missing:
+        if site not in unresolved:
+            continue
+        for dropped, _ in masks:
+            if dropped in checked:
+                continue
+            rows = tuple(row for row in positions.contenders(site, dropped)
+                         if row[-1] != positions.prefix[site])
+            if len({v for _, _, v in rows}) < 2:
+                continue
+            checked.add(dropped)
+            pair = native.check([()] * len(rows), [row[-1] for row in rows], meter)
+            require(pair is not None, "expected an ambiguous read")
+            queries.append((site, dropped, tuple(rows[i] for i in pair)))
+            for reverse in (False, True):
+                column = positions.ordered(dropped, reverse)
+                covered = {i for i in unresolved if column[i] == after[i]}
+                if covered:
+                    columns["ordered", dropped, reverse] = column
+                    unresolved.difference_update(covered)
+            if not unresolved:
+                return queries
+    return queries
+
+
+def reduce_proof(grid, columns, after, rules, native, meter):
+    """Re-synthesize after each deletion. Changing arity changes equality tests."""
+    retained = dict(columns)
+    for slot in reversed(tuple(columns)[1:]):
+        trial = {k: v for k, v in retained.items() if k != slot}
+        meter["deletion_checks"] += 1
+        replacement = select(grid, tuple(trial.values()), after, native, meter)
+        if replacement:
+            retained, rules = trial, replacement
+            meter["pruned_inputs"] += 1
+    return Repair(tuple(retained), rules)
+
+
+def discover(ticket, after, positions, native, meter, *, problem=None):
     """Targets are only training constraints. Only the resulting operator travels."""
     require(positions.event == ticket.event and positions.prefix == ticket.before,
             "foreign preimage")
@@ -275,7 +355,19 @@ def discover(ticket, after, positions, native, meter):
     if after in columns.values():
         return None, {"covered": True}
     missing, restrictions, alternatives = [], [], set()
-    for site, row in enumerate(zip(*columns.values(), strict=True)):
+    if problem is not None:
+        require((problem.event, problem.command) == (ticket.event, ticket.command),
+                "crossed generation demand")
+        require(all(ticket.before[i] == before and after[i] == value
+                    for i, before, value in problem.requirements), "wrong failure witnesses")
+        meter["consumed_problems"] += 1
+        # The paid problem already carries every unprovided site and a
+        # minimal inconsistent subset. Check the whole grid again at fit.
+        scan = ((i, tuple(column[i] for column in columns.values()))
+                for i, _, _ in problem.requirements)
+    else:
+        scan = enumerate(zip(*columns.values(), strict=True))
+    for site, row in scan:
         if blocked(row):
             if row[0] == after[site]:
                 continue
@@ -291,6 +383,12 @@ def discover(ticket, after, positions, native, meter):
     core = obstruction(restrictions, (1 << len(columns))-1)
     gaps = tuple(i for i, reads in missing if not reads)
     info = dict(missing=missing, joint=core, absent=gaps)
+    if problem is not None:
+        required = {i for i, _, _ in problem.requirements}
+        require(all(i in required for i, _ in missing) and
+                len(missing) + len(problem.supports) == len(required) and
+                bool(core) == bool(problem.supports), "missing generation input")
+        info["consumer"] = problem.event, problem.cause
     require(missing or core, "unexplained paid obligation")
     meter.update(missing_sites=len(missing), conflict_rows=len(core), absent=len(gaps))
     if gaps:
@@ -303,6 +401,9 @@ def discover(ticket, after, positions, native, meter):
         if covered:
             columns["read", mask] = column
             unresolved.difference_update(covered)
+    if unresolved and problem is not None:
+        info["queries"] = distinguish(columns, unresolved, missing, positions, after, native, meter)
+        meter["discriminations"] += len(info["queries"])
     if unresolved:
         info["ambiguous"] = sorted(unresolved)
         meter["need_distinction"] += 1
@@ -311,7 +412,8 @@ def discover(ticket, after, positions, native, meter):
     if not rules:
         meter["no_selector"] += 1
         return None, info
-    repair = Repair(tuple(columns), rules)
+    repair = (Repair(tuple(columns), rules) if problem is None else
+              reduce_proof(positions.grid, columns, after, rules, native, meter))
     require(repair.emit(ticket, positions) == after, "training reconstruction")
     meter["generated"] += 1
     return repair, info
@@ -351,13 +453,14 @@ class SourceLearning:
     support is necessary to choose it. An observed contradiction defeats
     that rule in this command scope, even on repeated input.
     """
-    def __init__(self, grid, verify):
+    def __init__(self, grid, verify, *, refine=False):
         self.positions = Positions(grid)
         self.native = Descent(verify)
         self.meter = Counter()
         self.active = {}
         self.rejected = set()
         self.pending = None
+        self.revisions = Revisions() if refine else None
 
     def issue(self, ticket):
         require(self.pending is None, "unpaid source experiment")
@@ -373,11 +476,15 @@ class SourceLearning:
                     "future repair")
         use = candidate is not None and checked is not None
         self.pending = Prediction(ticket, key, candidate, use, proof, checked)
+        if self.revisions:
+            self.revisions.issue(self.pending, self.positions)
         return self.pending
 
     def withdraw(self, event):
         """Invalidate a proof path without treating the hypothesis as refuted."""
         require(self.pending is None, "withdrawal during dispatch")
+        if self.revisions:
+            self.revisions.withdraw(event, self.native)
         for command, supported in tuple(self.active.items()):
             for root, sources in tuple(supported.proofs.items()):
                 if event in sources:
@@ -387,13 +494,18 @@ class SourceLearning:
             elif event == supported.validated:
                 supported.validated = None
 
-    def settle(self, prediction, after, novel):
+    def settle(self, prediction, after, novel, *, windows=(), problem=None):
         require(prediction is self.pending and prediction is not None, "unbound source outcome")
         ticket = prediction.ticket
         require(after is None or (type(after) is bytes and len(after) == len(ticket.before)
                                   and ticket.command[0] != 7), "invalid endpoint")
+        require(not windows or (after is not None and windows[-1] == after and
+                                 all(type(x) is bytes and len(x) == len(after) for x in windows)),
+                "wrong ordered source receipt")
         self.pending = None
         if after is None:
+            if self.revisions:
+                self.revisions.settle(prediction, None, False, {}, None, self.native, ())
             return dict(status="boundary")
         command, baseline = ticket.command, ticket.answer
         known = self.active.get(command)
@@ -415,15 +527,17 @@ class SourceLearning:
                 status["validated"] = known.key
                 self.meter["validated"] += 1
         if not other:
-            candidate, evidence = discover(ticket, after, self.positions, self.native, self.meter)
+            candidate, evidence = discover(ticket, after, self.positions, self.native, self.meter,
+                                           problem=problem)
             status["demand"] = evidence
             if candidate:
                 key = digest(candidate.data())
                 # A proof can only use observations already paid at fit time.
                 inputs = {ticket.event, ticket.event-1}
                 for offer in ticket.offers:
-                    inputs.update(offer.program.origins)
-                if any(slot[0] == "read" and 0 in slot[1] for slot in candidate.slots):
+                    if ("proposal", offer.method) in candidate.slots:
+                        inputs.update(offer.program.origins)
+                if any(slot[0] in ("read", "ordered") and 0 in slot[1] for slot in candidate.slots):
                     inputs.update(self.positions.witness.values())
                 known = self.active.get(command)
                 if (command, key) in self.rejected:
@@ -435,6 +549,9 @@ class SourceLearning:
                         status["definition"] = candidate.data()
                     known.proofs[ticket.event] = tuple(sorted(inputs))
                     status.update(generated=key, inputs=known.proofs[ticket.event])
+        if self.revisions:
+            status["revision"] = self.revisions.settle(
+                prediction, after, novel, status, self.active.get(command), self.native, windows)
         if self.native.new:
             status["proofs"] = tuple(self.native.new)
         return status
