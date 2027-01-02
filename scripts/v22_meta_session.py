@@ -11,6 +11,7 @@ from scripts.v22_failure_algebra import require
 from scripts.v22_meta_history import History
 from scripts.v22_meta_kernel import Kernel
 from scripts.v22_meta_native import native
+from scripts.v22_meta_preview import preview
 from scripts.v22_meta_sources import SourceLearning
 
 
@@ -65,6 +66,9 @@ class Session:
         if self.recall:
             self.history = History(self.kernel, self.gate.factor, incremental=self.incremental,
                                    frozen=self.frozen)
+
+    def preview(self, menu, admitted, *, protected=()):
+        return preview(self.kernel, self.reader, self.history, menu, admitted, protected=protected)
 
     def issue(self, command, shape, image):
         require(self.ticket is None and self.kernel is not None and not self.kernel.closed and
