@@ -30,6 +30,22 @@ end
 content_hash_file(path) = open(content_hash_io, path, "r")
 
 function content_hash_io(io)
+    return stream_content_hash() do ctx
+        buffer=Vector{UInt8}(undef,64*1024)
+        while !eof(io)
+            n=readbytes!(io,buffer)
+            feed_content_hash!(ctx,buffer,n)
+        end
+    end
+end
+
+function feed_content_hash!(ctx,buffer::Vector{UInt8},count=length(buffer))
+    0<=count<=length(buffer) || throw(BoundsError(buffer,count))
+    ccall((:EVP_DigestUpdate,libcrypto),Cint,(Ptr{Cvoid},Ptr{UInt8},Csize_t),
+        ctx,buffer,count)==1 || error("Could not update a SHA-256 file digest")
+end
+
+function stream_content_hash(feed)
     # OpenSSL uses the host's SHA-256 instructions when available. Keep the
     # same content address as the ordinary in-memory SHA-256 path.
     ctx = ccall((:EVP_MD_CTX_new, libcrypto), Ptr{Cvoid}, ())
@@ -38,12 +54,7 @@ function content_hash_io(io)
         method = ccall((:EVP_sha256, libcrypto), Ptr{Cvoid}, ())
         ccall((:EVP_DigestInit_ex, libcrypto), Cint, (Ptr{Cvoid},Ptr{Cvoid},Ptr{Cvoid}),
             ctx,method,C_NULL)==1 || error("Could not initialize a SHA-256 file digest")
-        buffer = Vector{UInt8}(undef, 64 * 1024)
-        while !eof(io)
-            count = readbytes!(io, buffer)
-            ccall((:EVP_DigestUpdate, libcrypto), Cint, (Ptr{Cvoid},Ptr{UInt8},Csize_t),
-                ctx,buffer,count)==1 || error("Could not update a SHA-256 file digest")
-        end
+        feed(ctx)
         digest = Vector{UInt8}(undef, 32)
         output_size = Ref{Cuint}(0)
         ccall((:EVP_DigestFinal_ex, libcrypto), Cint, (Ptr{Cvoid},Ptr{UInt8},Ref{Cuint}),
@@ -406,14 +417,36 @@ end
 # A verdict stores only what was learned after dispatch. Its input columns
 # belong to the sealed, ordered declarations. Never mix rows across actions.
 const SEALED_VERDICT_FORMAT="sealed-effect-verdicts/v1"
+const PRIOR_VERDICT_FORMAT="sealed-effect-verdicts/v2"
 const VERDICT_INPUTS=(:definition,:channel,:context,:qualification,:query_ref,:definition_version,:semantic_digest)
 const VERDICT_OUTPUTS=(:actual,:raw_value,:raw_effect,:observable,:observation_reason,:applicability,:agreement,
     :status,:independent,:joint_status,:phase,:window,:event)
 
+const VERDICT_WITH_PRIOR=(VERDICT_OUTPUTS...,:prior_evidence)
+const VERDICT_WITH_READING=(VERDICT_WITH_PRIOR...,:typed_observation)
+const READING_FIELDS=(:interface,:operand,:value,:model,:port,:query,:status)
+
 function verdict_slot!(positions,templates,c)
-    # Additional per-query evidence must stay in the original representation.
-    keys(c)==(VERDICT_INPUTS...,VERDICT_OUTPUTS...) || return 0
-    result=NamedTuple{VERDICT_OUTPUTS}(c)
+    # A qualification may explicitly record no prior evidence. That differs
+    # from a query which never asked for it. Other extra columns still fall
+    # back to the full representation.
+    result=if keys(c)==(VERDICT_INPUTS...,VERDICT_OUTPUTS...)
+        NamedTuple{VERDICT_OUTPUTS}(c)
+    elseif keys(c) in ((VERDICT_INPUTS...,VERDICT_WITH_PRIOR...),(VERDICT_INPUTS...,VERDICT_WITH_READING...))
+        prior=c.prior_evidence
+        isnothing(prior) || (prior isa NamedTuple{(:status,:event)} &&
+            prior.status isa Union{Symbol,AbstractString} && prior.event isa AbstractString) || return 0
+        if hasproperty(c,:typed_observation)
+            reading=c.typed_observation
+            reading isa NamedTuple{READING_FIELDS} && reading.query==c.query_ref &&
+                reading.status==c.status && isequal(reading.value,c.actual) || return 0
+            NamedTuple{VERDICT_WITH_READING}(c)
+        else
+            NamedTuple{VERDICT_WITH_PRIOR}(c)
+        end
+    else
+        return 0
+    end
     # Distinct typed verdicts (e.g. true and 1) must not alias in a Julia Dict.
     return get!(positions,(typeof(result),result)) do
         push!(templates,result)
@@ -436,7 +469,8 @@ function pack_effect_verdicts(checks,view)
         SHA.update!(order,codeunits(c.query_ref))
         slots[i]=slot
     end
-    return (;format=SEALED_VERDICT_FORMAT,view.decision_sha256,view.count,
+    format=any(t->hasproperty(t,:prior_evidence),templates) ? PRIOR_VERDICT_FORMAT : SEALED_VERDICT_FORMAT
+    return (;format,view.decision_sha256,view.count,
         query_sha256=bytes2hex(SHA.digest!(order)),output_sha256=response_digest((;templates,slots)),templates,slots)
 end
 
@@ -446,7 +480,7 @@ function checked_verdict_table(check)
     n=table["count"]
     n isa Int && n>EFFECT_DECLARATIONS_CHUNK_ROWS && table["slots"] isa AbstractVector &&
         table["templates"] isa AbstractVector && length(table["slots"])==n &&
-        table["format"]==SEALED_VERDICT_FORMAT && length(table)==7 &&
+        table["format"] in (SEALED_VERDICT_FORMAT,PRIOR_VERDICT_FORMAT) && length(table)==7 &&
         view==Dict("format"=>"sealed-effect-coverage/v1","decision_sha256"=>table["decision_sha256"],"count"=>n) ||
         error("Invalid sealed verdict metadata")
     seen=0
@@ -456,9 +490,31 @@ function checked_verdict_table(check)
     end
     seen==length(table["templates"]) && 2seen<=n || error("Unreferenced verdict template")
     fields=Set(string.(VERDICT_OUTPUTS))
+    extended=Set(string.(VERDICT_WITH_PRIOR))
+    measured=Set(string.(VERDICT_WITH_READING))
+    signature=Set(string.(READING_FIELDS))
+    has_prior=false
     for row in table["templates"]
-        keys(row)==fields && row["event"]==check["event_ref"] || error("Changed verdict output columns or event")
+        row isa AbstractDict || error("Invalid verdict template")
+        if haskey(row,"prior_evidence")
+            has_prior=true
+            prior=row["prior_evidence"]
+            isnothing(prior) || (prior isa AbstractDict && keys(prior)==Set(("event","status")) &&
+                prior["status"] isa String && prior["event"] isa String) || error("Invalid prior verdict evidence")
+            if haskey(row,"typed_observation")
+                reading=row["typed_observation"]
+                keys(row)==measured && reading isa AbstractDict && keys(reading)==signature &&
+                    reading["query"] isa String && reading["status"]==row["status"] &&
+                    isequal(reading["value"],row["actual"]) || error("Invalid typed verdict observation")
+            else
+                keys(row)==extended || error("Changed prior verdict output columns")
+            end
+        else
+            keys(row)==fields || error("Changed verdict output columns")
+        end
+        row["event"]==check["event_ref"] || error("Changed verdict event")
     end
+    has_prior==(table["format"]==PRIOR_VERDICT_FORMAT) || error("Wrong prior verdict format")
     compute_digest(Dict(k=>table[k] for k in ("templates","slots")))==table["output_sha256"] ||
         error("Changed sealed verdict assignment")
     return table
@@ -480,8 +536,10 @@ function expand_effect_verdicts!(check,claims,decision_sha256)
         SHA.update!(order,codeunits(ref))
         row=Dict{String,Any}(k=>q[k] for k in fields)
         merge!(row,table["templates"][table["slots"][i]])
-        for key in ("actual","raw_value")
-            row[key] isa Union{AbstractArray,AbstractDict} && (row[key]=deepcopy(row[key]))
+        haskey(row,"typed_observation") && row["typed_observation"]["query"]!=ref &&
+            error("Typed observation belongs to another query")
+        for key in ("actual","raw_value","prior_evidence","typed_observation")
+            get(row,key,nothing) isa Union{AbstractArray,AbstractDict} && (row[key]=deepcopy(row[key]))
         end
         restored[i]=row
     end

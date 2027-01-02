@@ -1563,13 +1563,82 @@ function cognitive_zlib_encode(source::Vector{UInt8},native::Bool)
 end
 
 
+const COGNITIVE_LARGE_MIN=131_072
+const COGNITIVE_LARGE_MAX=1_048_576
+const COGNITIVE_LARGE_MASK=0x3ffff
+
+# Both a materialized page and a streaming producer use the same codec contest,
+# verification receipts, raw fallbacks and content addresses.
+function publish_cognitive_chunk!(store,chunks,raw_chunks,source,whole,metrics)
+    whole_digest=nothing
+    # The raw receipt remains independently addressable. This choice
+    # controls the physical representation read by cognitive recovery.
+    native=length(source)>=65_536 && COGNITIVE_LIBDEFLATE()
+    encoded = () -> cognitive_duration(metrics,"codec_ns") do
+        cognitive_zlib_encode(source,native)
+    end
+    certified = Ref{Any}(nothing)
+    decision = if isnothing(COMPRESSION_RUN[])
+        (;value=encoded(),alternate=true)
+    else
+        digest = if whole
+            whole_digest=cognitive_duration(()->content_hash(source),metrics,"raw_hash_ns")
+        else
+            content_hash(source)
+        end
+        ledger=COMPRESSION_RUN[]
+        # Same run, codec, compression level and sealed byte string.
+        # The physical winner is reconsidered on every use: material
+        # already on disk and the metadata cost may have changed.
+        key=(store.public_dir,digest,length(source),native ? 7 : 1)
+        prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
+        hit=!isnothing(prior) && isfile(blob_path(store,prior))
+        built = @timed if hit
+            count_work!("chunk_encodes_skipped")
+            cognitive_duration(()->read_blob(store,prior),metrics,"codec_ns")
+        else
+            encoded()
+        end
+        raw_live = isfile(store_path(store,"blobs",digest))
+        # read_blob verified the compressed bytes on this use.
+        # Recheck physical presence even when the bytes were reused.
+        hit && count_work!("checkpoint_codec_hash_reuses")
+        coded_id=hit ? prior : content_hash(built.value)
+        coded_live = isfile(store_path(store,"blobs",coded_id))
+        before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
+        after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
+        metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
+        reads = [digest,string(raw_live,"/",coded_live,"/",metadata)]
+        selected=cognitive_duration(metrics,"compression_verification_and_receipts_ns") do
+            compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
+                (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
+                consumer="cognitive-owner-reader",objective=:stored_bytes,
+                size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
+                setup_ns=compression_ns(built),setup_allocated=built.bytes,certified_operands=certified)
+        end
+        if !isnothing(certified[]) && certified[].alternative.storage=="blobs"
+            lock(() -> ledger.certified_zlib[key]=certified[].alternative.sha256,ledger.lock)
+        end
+        selected
+    end
+    stored = if decision.alternate && !isnothing(certified[])
+        # A fresh reversible certificate already sealed its compressed operand.
+        certified[].alternative.sha256
+    else
+        cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns")
+    end
+    push!(chunks,stored)
+    decision.alternate || push!(raw_chunks,length(chunks))
+    return whole_digest
+end
+
 function write_cognitive_chunks(store,bytes,single;metrics=nothing)
     first = 1
     rolling = zero(UInt64)
     chunks = String[]
     raw_chunks = Int[]
-    large=length(bytes)>=131_072
-    min_bytes,max_bytes,mask=large ? (131_072,1_048_576,0x3ffff) : (16_384,262_144,0xffff)
+    large=length(bytes)>=COGNITIVE_LARGE_MIN
+    min_bytes,max_bytes,mask=large ? (COGNITIVE_LARGE_MIN,COGNITIVE_LARGE_MAX,COGNITIVE_LARGE_MASK) : (16_384,262_144,0xffff)
     # Packed pages already supply their one exact boundary. No rolling
     # hash, per-byte scan or temporary slice is needed for that case.
     whole_digest=nothing
@@ -1580,71 +1649,19 @@ function write_cognitive_chunks(store,bytes,single;metrics=nothing)
         if i==lastindex(bytes) || !single && (count>=max_bytes || (count>=min_bytes && iszero(rolling & mask)))
             source = count==length(bytes) && bytes isa Vector{UInt8} ? bytes :
                 Vector{UInt8}(@view bytes[first:i])
-            # The raw receipt remains independently addressable. This choice
-            # controls the physical representation read by cognitive recovery.
-            native=length(source)>=65_536 && COGNITIVE_LIBDEFLATE()
-            encoded = () -> cognitive_duration(metrics,"codec_ns") do
-                cognitive_zlib_encode(source,native)
-            end
-            certified = Ref{Any}(nothing)
-            decision = if isnothing(COMPRESSION_RUN[])
-                (;value=encoded(),alternate=true)
-            else
-                digest = if source===bytes
-                    whole_digest=cognitive_duration(()->content_hash(source),metrics,"raw_hash_ns")
-                else
-                    content_hash(source)
-                end
-                ledger=COMPRESSION_RUN[]
-                # Same run, codec, compression level and sealed byte string.
-                # The physical winner is reconsidered on every use: material
-                # already on disk and the metadata cost may have changed.
-                key=(store.public_dir,digest,length(source),native ? 7 : 1)
-                prior=lock(() -> get(ledger.certified_zlib,key,nothing),ledger.lock)
-                hit=!isnothing(prior) && isfile(blob_path(store,prior))
-                built = @timed if hit
-                    count_work!("chunk_encodes_skipped")
-                    cognitive_duration(()->read_blob(store,prior),metrics,"codec_ns")
-                else
-                    encoded()
-                end
-                raw_live = isfile(store_path(store,"blobs",digest))
-                # read_blob verified the compressed bytes on this use.
-                # Recheck physical presence even when the bytes were reused.
-                hit && count_work!("checkpoint_codec_hash_reuses")
-                coded_id=hit ? prior : content_hash(built.value)
-                coded_live = isfile(store_path(store,"blobs",coded_id))
-                before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
-                after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
-                metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
-                reads = [digest,string(raw_live,"/",coded_live,"/",metadata)]
-                selected=cognitive_duration(metrics,"compression_verification_and_receipts_ns") do
-                    compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
-                        (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
-                        consumer="cognitive-owner-reader",objective=:stored_bytes,
-                        size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
-                        setup_ns=compression_ns(built),setup_allocated=built.bytes,certified_operands=certified)
-                end
-                if !isnothing(certified[]) && certified[].alternative.storage=="blobs"
-                    lock(() -> ledger.certified_zlib[key]=certified[].alternative.sha256,ledger.lock)
-                end
-                selected
-            end
-            stored = if decision.alternate && !isnothing(certified[])
-                # A fresh reversible certificate already sealed its compressed operand.
-                certified[].alternative.sha256
-            else
-                cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns")
-            end
-            push!(chunks,stored)
-            decision.alternate || push!(raw_chunks,length(chunks))
+            digest=publish_cognitive_chunk!(store,chunks,raw_chunks,source,source===bytes,metrics)
+            isnothing(digest) || (whole_digest=digest)
             first = i+1
             rolling = zero(UInt64)
         end
     end
     isnothing(whole_digest) || count_work!("checkpoint_source_hash_reuses")
     digest=isnothing(whole_digest) ? cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns") : whole_digest
-    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),sha256=digest)
+    return cognitive_chunk_owner(chunks,raw_chunks,length(bytes),digest)
+end
+
+function cognitive_chunk_owner(chunks,raw_chunks,bytes,digest)
+    owner = (;codec="zlib-gear-v1",chunks,bytes,sha256=digest)
     return isempty(raw_chunks) ? owner : merge(owner,(;codec="gear-v2",raw_chunks))
 end
 
@@ -1666,6 +1683,7 @@ function read_cognitive_owner(store,owner)
     return bytes
 end
 
+include("CognitiveStream.jl")
 include("CognitivePages.jl")
 include("ConstructionCursors.jl")
 

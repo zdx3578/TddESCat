@@ -60,9 +60,18 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
         return merge(result,(;verdict=get(something(pending,Dict()),"status",nothing),check=nothing,
             residuals=nothing,qualifications=nothing,goal=nothing))
     end
-    raw=read(path,String)
-    check_digest=content_hash(raw)
-    check=parse_json(raw)
+    proof=parse_json(String(read_blob(store,verdict.proof)))
+    proof["event"]==ref && proof["verdict"]==verdict.verdict ||
+        error("Window diagnosis changed the original adjudication")
+    check_digest=proof["check"]
+    if reference_version===1
+        (;check,answer_count)=read_window_check(path,check_digest,WINDOW_DIAGNOSIS_FIELDS)
+    else
+        # The legacy format embeds the expanded answers themselves.
+        raw=read(path,String)
+        content_hash(raw)==check_digest || error("Window diagnosis changed the original adjudication")
+        check=parse_json(raw)
+    end
     check["event_ref"]==ref || error("Window diagnosis found another intervention's check")
     relation=something(get(check,"public_relation_feedback",nothing),Dict())
     coverage=something(get(check,"coverage",nothing),Dict())
@@ -99,9 +108,6 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
     if haskey(check,"control_followup")
         result=merge(result,(;control_followup=check["control_followup"]))
     end
-    proof=parse_json(String(read_blob(store,verdict.proof)))
-    proof["event"]==ref && proof["check"]==check_digest && proof["verdict"]==verdict.verdict ||
-        error("Window diagnosis changed the original adjudication")
     if !isnothing(observations)
         observations[ref]=check["self_assessment"]
     end
@@ -120,7 +126,7 @@ function diagnosis_intervention(store,event,state,progress;version=1,reference_v
         # The verdict proof already commits to the exact bytes of the ordered answers.
         answers=get(check,"effect_query_checks",nothing)
         count_answers=answers isa AbstractDict ? checked_verdict_table(check)["count"] :
-            answers isa AbstractVector ? length(answers) : error("Missing ordered effect answers")
+            !isnothing(answer_count) ? answer_count : error("Missing ordered effect answers")
         result=merge(result,(effect_query_ref=(version=1,check=check_digest,
             field="effect_query_checks",count=count_answers),))
     elseif reference_version===0
@@ -758,9 +764,8 @@ function finalized_window_request_feedback(store,finished)
             # Only an addressed comparison needs this second read. Bind
             # both forecasts to their sealed feedback before consumption.
             event=read_json(store_path(store,"events",finished.event*".json"))
-            raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
-            content_hash(raw)==check_seal || error("Changed window receipt")
-            check=parse_json(raw)
+            path=store_path(store,"checks",event["command_ref"]*".json")
+            check=read_window_check(path,check_seal,WINDOW_FEEDBACK_FIELDS).check
             check["event_ref"]==finished.event && get(check,"preservation_comparison",nothing)==summary["preservation"] &&
                 check["operator_judgment"]==summary["operator"] || error("Detached window comparison")
             comparisons=get(summary,"comparisons",Dict())
@@ -793,9 +798,8 @@ function finalized_window_request_feedback(store,finished)
             preservation=window_feedback_outcome(get(summary,"preservation",nothing)))
     end
     event=read_json(store_path(store,"events",finished.event*".json"))
-    raw=read(store_path(store,"checks",event["command_ref"]*".json"),String)
-    content_hash(raw)==check_seal || error("Window request feedback differs from the original check seal")
-    check=parse_json(raw)
+    path=store_path(store,"checks",event["command_ref"]*".json")
+    check=read_window_check(path,check_seal,WINDOW_FEEDBACK_FIELDS).check
     check["event_ref"]==finished.event || error("Window request feedback found another intervention's check")
     return summarize_window_request_feedback(check)
 end

@@ -435,7 +435,8 @@ def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_hea
     if not isinstance(table, dict):
         return expand_revision_terms(check, revision_headers=revision_headers)
     if (set(table) != {"format", "decision_sha256", "count", "query_sha256", "output_sha256", "templates", "slots"}
-            or table["format"] != "sealed-effect-verdicts/v1" or type(table["count"]) is not int
+            or table["format"] not in ("sealed-effect-verdicts/v1", "sealed-effect-verdicts/v2")
+            or type(table["count"]) is not int
             or not isinstance(decision_sha256, str) or not re.fullmatch("[0-9a-f]{64}", decision_sha256)
             or table["decision_sha256"] != decision_sha256 or not isinstance(table["slots"], list)
             or not isinstance(table["templates"], list) or not table["count"] == len(table["slots"]) > 2048
@@ -444,8 +445,31 @@ def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_hea
                                                    decision_sha256=decision_sha256, count=table["count"])):
         raise ValueError("Invalid sealed verdict metadata")
     templates = table["templates"]
-    if any(not isinstance(t, dict) or t.keys() != VERDICT_OUTPUTS or t["event"] != check["event_ref"] for t in templates):
-        raise ValueError("Changed verdict columns or receipt event")
+    has_prior = False
+    for template in templates:
+        if not isinstance(template, dict):
+            raise ValueError("Invalid verdict template")
+        fields = VERDICT_OUTPUTS
+        if "prior_evidence" in template:
+            has_prior = True
+            fields = VERDICT_OUTPUTS | {"prior_evidence"}
+            prior = template["prior_evidence"]
+            if prior is not None and (not isinstance(prior, dict) or prior.keys() != {"status", "event"}
+                                      or not all(isinstance(value, str) for value in prior.values())):
+                raise ValueError("Invalid prior verdict evidence")
+            if "typed_observation" in template:
+                fields = fields | {"typed_observation"}
+                reading = template["typed_observation"]
+                if (not isinstance(reading, dict)
+                        or reading.keys() != {"interface", "operand", "value", "model", "port", "query", "status"}
+                        or not isinstance(reading["query"], str) or reading["status"] != template.get("status")
+                        or type(reading["value"]) is not type(template.get("actual"))
+                        or reading["value"] != template.get("actual")):
+                    raise ValueError("Invalid typed verdict observation")
+        if template.keys() != fields or template["event"] != check["event_ref"]:
+            raise ValueError("Changed verdict columns or receipt event")
+    if has_prior != (table["format"] == "sealed-effect-verdicts/v2"):
+        raise ValueError("Wrong prior verdict format")
     from tests.bench.v14_computation_process import digest
 
     if digest(dict(templates=templates, slots=table["slots"])) != table["output_sha256"]:
@@ -463,8 +487,10 @@ def expand_effect_verdicts(check, declarations, decision_sha256, *, revision_hea
         order.update(ref.encode("ascii"))
         row = {k: q[k] for k in VERDICT_INPUTS}
         row.update(templates[slot - 1])
-        for key in ("actual", "raw_value"):
-            if isinstance(row[key], (dict, list)):
+        if "typed_observation" in row and row["typed_observation"]["query"] != ref:
+            raise ValueError("Typed observation belongs to another query")
+        for key in ("actual", "raw_value", "prior_evidence", "typed_observation"):
+            if isinstance(row.get(key), (dict, list)):
                 row[key] = _copy_json_tree(row[key])
         restored.append(row)
     if used != len(templates) or order.hexdigest() != table["query_sha256"]:

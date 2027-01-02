@@ -161,7 +161,7 @@ function wait_worker(job, public_dir)
 end
 
 function save_learning_input(store,path,input)
-    blob = write_cognitive_owner(store,codeunits(JSON.json(pack_cognition(input;store))))
+    blob = write_cognitive_json(store,pack_cognition(input;store))
     atomic_json(path,blob)
 end
 

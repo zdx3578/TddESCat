@@ -343,3 +343,42 @@ end
     end
     @test_throws ErrorException T.construction_slice_publication(receipt,merge(output,(question="other",)),image,"c")
 end
+
+@testset "窗口只读取所需字段，仍校验整份回执、数组和末尾" begin
+    T=TddESCat
+    mktempdir() do path
+        file=joinpath(path,"paid.json")
+        function project(raw, fields=T.WINDOW_DIAGNOSIS_FIELDS)
+            write(file,raw)
+            T.read_window_check(file,T.content_hash(raw),fields)
+        end
+        for n in (0,1,8193)
+            ignored=repeat("文字与括号 },[ \" 段",n)
+            answers=fill((;status="supported",actual=[1,2,3]),n)
+            raw=" \n"*T.JSON.json((;extra=ignored,event_ref="收到",effect_query_checks=answers,
+                operator_judgment=(event="收到",),window_comparisons=(history=(id="b",),),
+                window_history_feedback=(id="b",status="confirmed"),policy=(key=" ]}, ",)))*"\n "
+            full=T.parse_json(raw)
+            short=project(raw)
+            @test short.answer_count==n
+            @test !haskey(short.check,"effect_query_checks")
+            @test short.check==filter(p->p.first in T.WINDOW_DIAGNOSIS_FIELDS && p.first!="effect_query_checks",full)
+            observed=T.read_window_check(file,T.content_hash_file(file),T.WINDOW_FEEDBACK_FIELDS)
+            @test isnothing(observed.answer_count)
+            @test observed.check==filter(p->p.first in T.WINDOW_FEEDBACK_FIELDS,full)
+            @test isequal(observed.check["window_history_feedback"],full["window_history_feedback"])
+            # Even changes to an unrequested field have to invalidate the original seal.
+            write(file,replace(raw,"\"extra\""=>"\"other\""))
+            @test_throws ErrorException T.read_window_check(file,T.content_hash(raw),T.WINDOW_FEEDBACK_FIELDS)
+            @test_throws ArgumentError project(raw*"[]")
+        end
+        @test_throws ArgumentError project("{\"event_ref\":\"e\",\"other\":[1,]}")
+        @test_throws ArgumentError project("[]")
+        @test_throws ArgumentError project("{\"effect_query_checks\":[[],[1,}]]}")
+        @test_throws ArgumentError project("{\"unused\":NaN}")
+        wire=project("{\"effect_query_checks\":[1,2],\"effect_query_checks\":{\"count\":9}}")
+        @test isnothing(wire.answer_count)
+        @test wire.check["effect_query_checks"]==Dict("count"=>9)
+        @test_throws KeyError T.checked_verdict_table(wire.check)
+    end
+end

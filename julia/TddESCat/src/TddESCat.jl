@@ -7,6 +7,7 @@ using Dates
 import CodecZlib
 import HTTP
 import JSON
+import Mmap
 import Preferences
 
 include("Config.jl")
@@ -184,6 +185,7 @@ include("GoalWriteSupport.jl")
 include("GoalProducerAudit.jl")
 include("GoalRegression.jl")
 include("WindowRouting.jl")
+include("WindowCheckReader.jl")
 include("WindowDiagnosis.jl")
 include("UnifiedSearch.jl")
 include("JointRoleMethods.jl")

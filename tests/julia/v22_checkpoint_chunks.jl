@@ -109,4 +109,56 @@ end
     end
 end
 
+@testset "学习输入按流式边界封存，不改变原始字节、分块和证书" begin
+    rng=Xoshiro(488)
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        for n in (0,1,16_383,16_384,65_536,131_071,131_072,131_073,1_048_576,2_300_579)
+            data=rand(rng,UInt8,n)
+            old=T.write_cognitive_owner(store,codeunits(String(copy(data))))
+            for block in (7777,131_072,1_700_000)
+                got=T.write_cognitive_stream(store) do sink
+                    for i in 1:block:n
+                        write(sink,view(data,i:min(n,i+block-1)))
+                        @test length(sink.buffer)<T.COGNITIVE_LARGE_MAX
+                    end
+                end
+                @test got==old
+                @test T.read_cognitive_owner(store,T.parse_json(T.JSON.json(got)))==data
+            end
+        end
+        for x in (nothing,Dict("field"=>repeat("记录\t\n",150_000)),
+                  [(;key=i,choice=i%2==1,answer=[i,-i]) for i in 1:42_053])
+            wire=T.JSON.json(x)
+            @test T.write_cognitive_json(store,x)==T.write_cognitive_owner(store,codeunits(wire))
+        end
+        @test_throws ErrorException T.write_cognitive_stream(store) do sink
+            write(sink,fill(UInt8(4),2_000_001))
+            error("producer failed")
+        end
+        refs=Ref{Any}()
+        T.write_cognitive_stream(store) do sink
+            refs[]=sink
+            write(sink,UInt8[4])
+        end
+        @test_throws ErrorException write(refs[],UInt8[4])
+    end
+    for enabled in (true,false)
+        x=(;events=[(;a=i,b=string(i),n=nothing) for i in 1:12_733])
+        function seal(stream)
+            mktempdir() do dir
+                Base.ScopedValues.with(T.MEASURE_COMPRESSION=>enabled) do
+                    T.with_compression_run(T.RunStore(dir)) do store
+                        owner=stream ? T.write_cognitive_json(store,x) :
+                            T.write_cognitive_owner(store,codeunits(T.JSON.json(x)))
+                        @test String(T.read_cognitive_owner(store,T.parse_json(T.JSON.json(owner))))==T.JSON.json(x)
+                        return owner
+                    end
+                end
+            end
+        end
+        @test seal(true)==seal(false)
+    end
+end
+
 end
