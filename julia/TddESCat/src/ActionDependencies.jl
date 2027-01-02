@@ -299,15 +299,23 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
         others=companions(q)
         equivalent=map(proof,others)
         origin=merge(origin,(;equivalent))
-        basis=[q;others]
-        witnesses=[choice;equivalent]
+        # Different ports can return different types, even under one control
+        # proof. Project each declaration directly without converting later
+        # ports to the selected port's value or witness type.
+        add_effect_read_references!(refs,q)
+        add_effect_read_watches!(watches,choice)
+        for (other,witness) in zip(others,equivalent)
+            add_effect_read_references!(refs,other)
+            add_effect_read_watches!(watches,witness)
+        end
         if !isnothing(lane)
             origin=merge(origin,(;control_bases,control_lane=lane))
-            append!(basis,(declarations[r] for r in full_basis))
-            append!(witnesses,(proof(declarations[r]) for r in full_basis))
+            for r in full_basis
+                declaration=declarations[r]
+                add_effect_read_references!(refs,declaration)
+                add_effect_read_watches!(watches,proof(declaration))
+            end
         end
-        foreach(q->add_effect_read_references!(refs,q),basis)
-        foreach(p->add_effect_read_watches!(watches,p),witnesses)
         return (;id,origin,reads=sort!(unique(refs)),watches=unique(watches))
     end
 end

@@ -490,3 +490,48 @@ end
         isnothing(path) || T.atomic_json(path,(;traces=traces[1:end-1],groups,history,planned,broad_trace,switched_trace))
     end
 end
+
+@testset "Mixed control ports preserve each dependency and its original value type" begin
+    action=Dict("id"=>2)
+    event=Dict("event_id"=>"receipt","before_ref"=>"before","sequence"=>3,"action"=>action)
+    function mixed(ref,port,value;version="rule")
+        channel=port==1 ? "translation" : "pigment"
+        (;definition="def-"*ref,definition_version=version,context="input",
+            query_ref=ref,before_ref="before",qualification="scope-"*ref,
+            port,channel,action,window=:final,phase=-1,value,holds=true,semantics=:sufficient,
+            operand_digest="bind-"*channel,reads=["source-"*ref],definition_reads=["parent-"*ref],
+            output_reads=[(definition="reader-"*ref,scope="role-"*ref)])
+    end
+    for values in (((-2,0),0),(0,(-2,0)),(1,1.5)), with_alternate in (false,true)
+        claims=NamedTuple[mixed("a",1,values[1]),mixed("b",2,values[2]),
+            mixed("a2",1,values[1]),mixed("b2",2,values[2])]
+        alternatives=NamedTuple[]
+        if with_alternate
+            push!(claims,mixed("c",1,values[1];version="other"),mixed("d",2,values[2];version="other"))
+            push!(alternatives,(version="other",joint=false,ports=[["c"],["d"]]))
+        end
+        unrelated=mixed("unused",2,values[2];version="unused")
+        selected=copy(claims)
+        push!(claims,unrelated)
+        proofs=[(kind=:effect,query_ref=r,question="Q",consumer=:base) for r in ["b","a"]]
+        checks=[(;q.query_ref,status=q.query_ref=="b" ? :counterexample : :supported) for q in claims]
+        primary=T.frozen_effect_primary(proofs,claims)
+        @test primary.queries==["a","b"]
+        for grouped in (false,true)
+            uses=T.receipt_effect_reads(claims,checks,proofs,(),event;alternatives,primary,grouped)
+            @test [r.origin.query for r in uses]==["a","b"]
+            @test [r.origin.control_lane for r in uses]==[1,2]
+            @test last(uses).origin.choice.status==:counterexample
+            for r in uses
+                @test length(r.origin.control_bases)==1+with_alternate
+                @test Set(v.query for b in r.origin.control_bases for p in b.ports for v in p)==Set(q.query_ref for q in selected)
+                @test all(q->all(in(r.reads),[q.reads;q.definition_reads;q.definition_version]),selected)
+                @test all(q->T.effect_dependency_watch(q.definition,q.qualification) in r.watches,selected)
+                @test all(q->T.effect_dependency_watch("reader-"*q.query_ref,"role-"*q.query_ref) in r.watches,selected)
+                @test "source-unused" ∉ r.reads
+                @test allunique(r.watches) && issorted(r.reads) && allunique(r.reads)
+            end
+            @test_throws KeyError T.receipt_effect_reads(claims,checks[2:end],proofs,(),event;alternatives,primary,grouped)
+        end
+    end
+end
