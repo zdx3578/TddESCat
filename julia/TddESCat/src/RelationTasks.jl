@@ -552,7 +552,17 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     measurements=isnothing(scientific) ? Dict() : scientific.measurements
     feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups,
         boundary=receipt_query_boundary(prev,next),measurements)
-    if !isnothing(proposal) && proposal.intent in
+    if !isnothing(proposal) && proposal.intent==:explore_observed_frontier_path &&
+            hasproperty(proposal,:preparation) && hasproperty(proposal.preparation,:policy_sha256)
+        # A branching policy commits to a set of public successors, not
+        # a scalar expected context. Use the same frozen history scopes as
+        # the route and service settlements, including their unread status.
+        proof=proposal.preparation
+        frontier_preparation_action(proof)==effects.action || error("Unbound frontier branch receipt")
+        answer=frontier_preparation_outcome(agenda,proof,index)
+        result=answer.matched ? :established : get(answer,:status,nothing)==:unread ? :unresolved : :refuted
+        feedback=merge(feedback,(;result))
+    elseif !isnothing(proposal) && proposal.intent in
             (:recover_confirmed_progress,:restore_failure_experiment_context,:explore_observed_frontier_path)
         observed = sample.next_context == proposal.obligation.expected &&
             sample.advanced == proposal.obligation.advanced && sample.state == "NOT_FINISHED"

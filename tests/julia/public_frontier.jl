@@ -9,6 +9,39 @@ function recorded(ref,previous,frame,action,available;state="NOT_FINISHED")
     return (event=Dict("event_id"=>ref,"before_ref"=>previous),observation=observation)
 end
 
+@testset "Branched relation feedback uses the issued history fibre" begin
+    image(k)=reshape(UInt8[k,0,0,0],2,2)
+    start=recorded("prior",nothing,image(0),0,[1,2])
+    choices=[recorded("s$i","prior",image(i),1,[1,2]) for i in 1:3]
+    action=Dict("id"=>1)
+    history=(TC.action_key(action),)
+    branches=[(;state=(TC.relation_context(choices[i].observation),history),
+               scope=(width=1,receipts=false),next=i+1) for i in 1:2]
+    preparation=(;action,branches,policy_sha256="frozen",question=(;residual=(;)))
+    # This is the obligation emitted by branch_frontier_offer. There is no
+    # designated single next context, even when only one branch survives.
+    obligation=(;target=first(branches[1].state),future_experiment=Dict("id"=>2),baseline=action)
+    function run(row,proof=preparation;unread=false)
+        agenda=TC.RelationAgenda()
+        proposal=(;action,intent=:explore_observed_frontier_path,tests=NamedTuple[],
+                  reads=String[],obligation,preparation=proof)
+        effects=TC.observed_effects(start,row)
+        if unread
+            effects=TC.PublicEffects((getfield(effects,k) for k in fieldnames(TC.PublicEffects) if k!=:pattern)...)
+        end
+        result=TC.observe_relations!(agenda,start,row,effects,nothing,NamedTuple[],proposal)
+        outcome=TC.frontier_preparation_outcome(agenda,proof,1)
+        return result.feedback.result,outcome.status,outcome.next_node
+    end
+    @test run(choices[1])==(:established,:confirmed,2)
+    @test run(choices[2])==(:established,:confirmed,3)
+    @test run(choices[3])==(:refuted,:withdrawn,nothing)
+    other=(;state=(first(branches[1].state),(TC.action_key(Dict("id"=>2)),)),
+           scope=branches[1].scope,next=2)
+    @test run(choices[1],merge(preparation,(branches=[other],)))==(:refuted,:withdrawn,nothing)
+    @test run(choices[1];unread=true)==(:unresolved,:unread,nothing)
+end
+
 @testset "Frontier routes reach new experiments and reject a contradicted edge" begin
     agenda, search = TC.RelationAgenda(), TC.PublicFrontier()
     left, right = zeros(UInt8,4,4), zeros(UInt8,4,4)
