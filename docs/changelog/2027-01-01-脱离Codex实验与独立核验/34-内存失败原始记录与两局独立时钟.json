@@ -1,0 +1,276 @@
+{
+  "analysis_host": "本机",
+  "public_host": "ssh 82",
+  "original": "0efba89eaacc01302824085ecb55004f90c0aeca",
+  "repair": "2e125242cbaddaa059b7cfd6276c41fdfeedecb9",
+  "origin_sessions": {
+    "cn04-65d47d14": {
+      "cognitive_manifest": "a637199ba3a2a025528acb82c75f46c76ef4ca2f0f8071d7249ceece070e7842",
+      "command": "c000000098",
+      "confirmed": 95,
+      "grade_exit": 1,
+      "grade_sha256": "501d78f26ccfe0174f5271b045c58f0cab482bf003492062aa86fdbf74f97c9f",
+      "introspection_status": "inconclusive",
+      "issued": 95,
+      "log_sha256": "89fbac32c4358275fb6cfb4051c1012b94825b93211b081e21338f8ff31816e9",
+      "manifest_event": "e-82442f3e53ef988d-c000000097",
+      "maxrss_kib": 22948228,
+      "original_replay": {
+        "applied": 96,
+        "through_event": "e-82442f3e53ef988d-c000000097",
+        "total": 96
+      },
+      "phase": "settled",
+      "progress": {
+        "F": 0,
+        "L": 95,
+        "N": 95,
+        "O": 0,
+        "R": 0,
+        "T": 0
+      },
+      "supervision_exit": 137,
+      "supervision_sha256": "9cb773b549519dd67cb182b87291d0beca53a2320af219c38ae33bf29b5ec65b",
+      "terminal_stage": "seal"
+    },
+    "ls20-9607627b": {
+      "cognitive_manifest": "092c68b1fd7bda8acfdfc2ad2668f594c2e7d663c3bf016ae34957b9d30f2485",
+      "command": "c000000053",
+      "confirmed": 51,
+      "grade_exit": 1,
+      "grade_sha256": "097469b96839b63f946a3f33fa94e7e18182e8977f4dd8e9aa145c994a6e470b",
+      "introspection_status": "inconclusive",
+      "issued": 51,
+      "log_sha256": "311dcb303c2df28bd4a740c0a763823cd4ee92beb50cba398574e9b1e9974664",
+      "manifest_event": "e-98caba85d9faa350-c000000053",
+      "maxrss_kib": 9546844,
+      "original_replay": {
+        "applied": 52,
+        "through_event": "e-98caba85d9faa350-c000000053",
+        "total": 52
+      },
+      "phase": "event_fit",
+      "progress": {
+        "F": 0,
+        "L": 50,
+        "N": 51,
+        "O": 1,
+        "R": 0,
+        "T": 0
+      },
+      "supervision_exit": 1,
+      "supervision_sha256": "891268574dda05b0d2f5d472da195b07332e5b59eea7a86e1d9707bc447c0892",
+      "terminal_stage": "failed"
+    },
+    "wa30-ee6fef47": {
+      "cognitive_manifest": "ce092659e5b396cf9061f28d2679deef186c9a201ebf9c2262473daaf0f793d0",
+      "command": "c000000090",
+      "confirmed": 88,
+      "grade_exit": 1,
+      "grade_sha256": "549fd18bfada6f32c503380e5dde82867d2b473c4d005da92c65b0ab4566174e",
+      "introspection_status": "missing",
+      "issued": 88,
+      "log_sha256": "0b8450dd1e450940cc0405a38ec1c3d1f3804edf1065442f63d23acdc2a8a716",
+      "manifest_event": "e-de8ca50ad15a0e85-c000000090",
+      "maxrss_kib": 10360180,
+      "original_replay": {
+        "applied": 89,
+        "through_event": "e-de8ca50ad15a0e85-c000000090",
+        "total": 89
+      },
+      "phase": "settled",
+      "progress": {
+        "F": 0,
+        "L": 88,
+        "N": 88,
+        "O": 0,
+        "R": 0,
+        "T": 0
+      },
+      "supervision_exit": 1,
+      "supervision_sha256": "9f45e586a28eaea86dc8b1203f1dcce7f5f44f6706f2220e33955a0241b43971",
+      "terminal_stage": "failed"
+    }
+  },
+  "ls20": {
+    "checkpoint": "finalized_window_request_feedback",
+    "comparison": "按原 dispatch 解码有序声明，分别使用 Julia 和 Python 逐行还原判决。重封存只发生于本机样本副本。",
+    "inputs": [
+      {
+        "command": "c000000052",
+        "decision_sha256": "0604c97e40218d7081005129c88e137c36423b6ce571eab67b9c155272b14c17",
+        "check_sha256": "8cfad38f2a57bbd327a3c3b64435f45109fd171768b0e1bed334665099cb3844",
+        "bytes": 221939427,
+        "rows": 239482,
+        "prior": 16,
+        "typed": 16,
+        "templates": 44,
+        "table_bytes": 733715,
+        "new_check_bytes": 14785717,
+        "new_check_sha256": "9580dc5821458d1110b17da0bc28eb746c70744d454e71f840fa3b6c47bf75f9",
+        "feedback_read_julia_allocated": 23904,
+        "diagnosis_read_julia_allocated": 1196448,
+        "python_mismatch": 0,
+        "julia_mismatch": 0
+      },
+      {
+        "command": "c000000053",
+        "decision_sha256": "0e0a5e45ae874713665c8d63b3fdbde2263d92988229109e258d8e679a799bcf",
+        "check_sha256": "a1d3cebeac94ed7c7af827ced14ea057a2b9e6e2b5be5f0b7f25c30cf95d49fa",
+        "bytes": 206171878,
+        "rows": 223136,
+        "prior": 16,
+        "typed": 0,
+        "templates": 9,
+        "table_bytes": 449233,
+        "new_check_bytes": 12766566,
+        "new_check_sha256": "76348cb65d8b4d2fd3c8688212467ff15917eb9225880c486a4802dd39db38d2",
+        "feedback_read_julia_allocated": 192376,
+        "diagnosis_read_julia_allocated": 1926040,
+        "python_mismatch": 0,
+        "julia_mismatch": 0
+      }
+    ]
+  },
+  "wa30": {
+    "checkpoint": "save_learning_input",
+    "sample": "learning/policy-inputs/e-de8ca50ad15a0e85-c000000082.json",
+    "bytes": 399523401,
+    "chunks": 928,
+    "source_sha256": "efd1591409f663df7d0f1b87e48697b3e7167ad46d574a5b678b267e1776e79f",
+    "fragmented_write_bytes": 65519,
+    "original_chunks_matched": 928,
+    "reserialization": {
+      "source": "同一份解码值，重新编码的字段顺序可能不同于原始字节。",
+      "output_sha256": "f678a8a0194977a175e94bf36228e4960b5cf3b1df1469e5f3345469ebaf05ab",
+      "owner_file_sha256": "4b14c0a29089826c912881f69b4e8e276c5edbecf2080983f0d40481706ab558",
+      "bulk": {
+        "allocated": 1955570944,
+        "seconds": 55.126570676,
+        "peak_before_bytes": 3519840256,
+        "peak_after_bytes": 4222300160,
+        "maxrss_process_kib": 4211596
+      },
+      "stream": {
+        "allocated": 583910216,
+        "seconds": 6.787395614,
+        "peak_before_bytes": 3557588992,
+        "peak_after_bytes": 3557588992,
+        "maxrss_process_kib": 4082728
+      }
+    },
+    "owners_recheck": {
+      "key": "owners/e-de8ca50ad15a0e85-c000000088",
+      "manifest": "3fc052f3200fcec194d4391897a3373db2cae78204c64da129be01a157ffa920",
+      "method": "按原始 due 的每个有效版本重算第一次未被取代的 checked，独立于终局验收。",
+      "distinct": 198,
+      "changed": 1,
+      "live_status": "inconclusive",
+      "live_error": "MemoryError: Unable to allocate output buffer.",
+      "offline_status": "verified",
+      "reachable": 2922717
+    }
+  },
+  "targeted_local": {
+    "python": 107,
+    "skips": 0,
+    "julia_assertions": 5789,
+    "julia_testsets": 43
+  },
+  "native_82": {
+    "assertions": 786,
+    "sets": 6
+  },
+  "new_sessions": {
+    "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+    "checker_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+    "command_budget": "unlimited",
+    "commit": "2e125242cbaddaa059b7cfd6276c41fdfeedecb9",
+    "cpu_assignment": {
+      "ls20-9607627b": "51,52,53,54,55",
+      "wa30-ee6fef47": "186,187,188,189,190,191"
+    },
+    "execution_mode": "native_host",
+    "game_ids": [
+      "ls20-9607627b",
+      "wa30-ee6fef47"
+    ],
+    "manifest_sha256": "8b3db41f05e023312a53e622f647a39402195806fc4d93529efb6d1e49893124",
+    "method_authority": false,
+    "ordinary_action_budget": "unlimited",
+    "prior_failure": {
+      "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+      "failures": {
+        "ls20-9607627b": {
+          "confirmed": 51,
+          "result_sha256": "097469b96839b63f946a3f33fa94e7e18182e8977f4dd8e9aa145c994a6e470b",
+          "supervision_sha256": "891268574dda05b0d2f5d472da195b07332e5b59eea7a86e1d9707bc447c0892"
+        },
+        "wa30-ee6fef47": {
+          "confirmed": 88,
+          "result_sha256": "549fd18bfada6f32c503380e5dde82867d2b473c4d005da92c65b0ab4566174e",
+          "supervision_sha256": "9f45e586a28eaea86dc8b1203f1dcce7f5f44f6706f2220e33955a0241b43971"
+        }
+      },
+      "origin_manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108"
+    },
+    "profile_sha256": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+    "scope": "cold_failed_retest",
+    "sessions": {
+      "ls20-9607627b": {
+        "agent_sha256": "2318a20d3c9dd29a83db6c068f3c4b7ef353198eacabb5a627d82048c3c4e8e5",
+        "deadline_ns": 7175901668285835,
+        "decision": "aab830b90eb7752db73a19bd2397ec37be8e60db2e8e0655695906223e19f865",
+        "event": "e-f4a383553cbbdc15-c000000003",
+        "first": "2027-01-02T12:47:23.228353+08:00",
+        "first_action": {
+          "id": 1
+        },
+        "first_issue": "f2aa9beb7f679be6528090b72bb2cc7ccc8faf3d1a2080a26f889383fab05ca8",
+        "first_receipt": "73835add490684ba3a46a7e7b5c6d72da432d402864be7b2bd4463cca99a69af",
+        "first_response": "ba27286c7e712aba63e821f2364230ea88119257c54c95b83716a19cdf01bb93",
+        "issue_ns": 7089501664049271,
+        "nominal_end": "2027-01-03T12:47:23.228353+08:00",
+        "prefix": {
+          "audited": 0,
+          "paid": 1,
+          "transcript": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "waiting": 1
+        },
+        "receipt_ns": 7089502633743875,
+        "reset": "e-f4a383553cbbdc15-c000000002",
+        "start_ns": 7089501668285835
+      },
+      "wa30-ee6fef47": {
+        "agent_sha256": "27795c4db2b220c64235895ed91c90f91d8a20ef40db5142123978f1a00c5804",
+        "deadline_ns": 7175910780342952,
+        "decision": "51c1eb909ab9eb75eacec50d394822c5fdf2f1ad438c6389d1e431dc0aa72102",
+        "event": "e-4c7b089f5ce8e87f-c000000003",
+        "first": "2027-01-02T12:47:32.340410+08:00",
+        "first_action": {
+          "id": 1
+        },
+        "first_issue": "c990c144c95d4bf2f660ddc7cabff944077f59fc969230ef6f06d31985b058f9",
+        "first_receipt": "1f789a42f1ac4d512d31bb50596081ef9b5dd7523e11e609aa8041c86f25f526",
+        "first_response": "a5b92fbb1a83e14226430bfb937f47f11aeda84b1711488b0f880e0f20dfac96",
+        "issue_ns": 7089510774115204,
+        "nominal_end": "2027-01-03T12:47:32.340410+08:00",
+        "prefix": {
+          "audited": 0,
+          "paid": 1,
+          "transcript": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "waiting": 1
+        },
+        "receipt_ns": 7089511816856618,
+        "reset": "e-4c7b089f5ce8e87f-c000000002",
+        "start_ns": 7089510780342952
+      }
+    },
+    "shared_evidence": false,
+    "submission": "2027-01-02T12:25:43.197130+08:00",
+    "time_origin": "per_game_first_ordinary_issue",
+    "transport_retry": false,
+    "wall_clock_budget_seconds": 86400,
+    "workers": 2
+  }
+}
