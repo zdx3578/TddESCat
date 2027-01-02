@@ -1,0 +1,1179 @@
+{
+  "additional_unrestarted_failures": {
+    "m0r0-dadda488": {
+      "batch": "day-0efba89e",
+      "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+      "exit_code": 1,
+      "paid": 139,
+      "issued": 139,
+      "last_stages": [
+        {
+          "stage": "ranking",
+          "command": "c000000142",
+          "before": "e-047c301740352f74-c000000141"
+        },
+        {
+          "stage": "failed",
+          "command": "c000000142",
+          "before": "e-047c301740352f74-c000000141"
+        }
+      ],
+      "errors": [
+        "ValueError: truncated observer stream",
+        "ERROR: LoadError: IOError: shutdown: socket operation on non-socket (ENOTSOCK)",
+        "caused by: OutOfMemoryError()"
+      ],
+      "sha256": {
+        "public/solver.log": "3f1cca4acb6bf6de336f64799c87fc4dd71bfebad1d3c8ffff2318d7a705adf2",
+        "public/supervision.json": "55b1f4fc077b2e79e4f61b6b834e545dd1a31b907f2f83b9e3c505f457129607",
+        "public/play-clock.json": "44a478432326924a930871c2d101bf42896cfe939ffb9105078b2fb44bef6492",
+        "public/learning/execution.jsonl": "4f4a71568fb90c225cb797603bd93b49c7f9c8555af84d8ef2711590d9adccee",
+        "grade/campaign-result.json": "fa6c9accba63c00e02d85de9f50617c46ecb7b060cd61d4c11f5d04179c8a29e"
+      }
+    }
+  },
+  "original": "0efba89eaacc01302824085ecb55004f90c0aeca",
+  "original_failures": {
+    "cd82-fb555c5d": {
+      "confirmed": 210,
+      "issued": 210,
+      "resets": 3,
+      "supervision_exit": 1,
+      "grade_sha256": "802bee82e3875023a626ad629539f65059d2df1e4c823a4bd39ce62b47cd9e74",
+      "supervision_sha256": "736ec03fb003a9d52ccca4ab0f5264689f455825dfbca6a490c93042954b1f1b",
+      "log_sha256": "6447f44202cdb2729979d32b92e11f76bdb34301bd279de4ce8efc22e44f702e",
+      "phase": "failed",
+      "command": "c000000214",
+      "last_stages": [
+        "public_roundtrip",
+        "validate_receipt",
+        "ingest",
+        "settle_queries",
+        "failed"
+      ],
+      "original_replay": {
+        "applied": 213,
+        "total": 213,
+        "through_event": "e-fb7b53c3cc0e9b4b-c000000214"
+      },
+      "introspection_status": "inconclusive",
+      "structural": {
+        "due": 485,
+        "verified": 483,
+        "violated": 0,
+        "inconclusive": 2,
+        "decidable": 0.9958762886597938,
+        "status": "inconclusive"
+      },
+      "rechecked": {
+        "due": 485,
+        "verified": 483,
+        "violated": 0,
+        "inconclusive": 2,
+        "decidable": 0.9958762886597938,
+        "status": "inconclusive"
+      },
+      "cognitive_manifest": "c4ed3623198e9bea5bc3856bb9dc6ca856248ba22764d702eb10ecbe7287ef92",
+      "missing_actions": 1,
+      "peak": 0,
+      "target": 6
+    },
+    "cn04-65d47d14": {
+      "confirmed": 95,
+      "issued": 95,
+      "resets": 1,
+      "supervision_exit": 137,
+      "grade_sha256": "501d78f26ccfe0174f5271b045c58f0cab482bf003492062aa86fdbf74f97c9f",
+      "supervision_sha256": "9cb773b549519dd67cb182b87291d0beca53a2320af219c38ae33bf29b5ec65b",
+      "log_sha256": "89fbac32c4358275fb6cfb4051c1012b94825b93211b081e21338f8ff31816e9",
+      "phase": "seal",
+      "command": "c000000098",
+      "last_stages": [
+        "spatial",
+        "programs",
+        "arbitration",
+        "prediction",
+        "seal"
+      ],
+      "original_replay": {
+        "applied": 96,
+        "total": 96,
+        "through_event": "e-82442f3e53ef988d-c000000097"
+      },
+      "introspection_status": "inconclusive",
+      "structural": {
+        "due": 211,
+        "verified": 211,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "rechecked": {
+        "due": 211,
+        "verified": 211,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "cognitive_manifest": "a637199ba3a2a025528acb82c75f46c76ef4ca2f0f8071d7249ceece070e7842",
+      "missing_actions": 0,
+      "peak": 0,
+      "target": 5
+    },
+    "su15-4c352900": {
+      "confirmed": 100,
+      "issued": 100,
+      "resets": 4,
+      "supervision_exit": 1,
+      "grade_sha256": "d04bbfdc0e3681794dfdf3cb00e2d94f651b6b91e4f0d2beb899c2682eb61133",
+      "supervision_sha256": "7a9bf6ca89f6fbcb94001cff1ebd156f21c8ebdb372cb4390fb52d3cf0200137",
+      "log_sha256": "cdfc3c164d7f2afa042c1add800d17ad06372f9c5814b8922f8bf1f6e4553c26",
+      "phase": "failed",
+      "command": "c000000106",
+      "last_stages": [
+        "count_plan_feedback",
+        "persist_prediction",
+        "ticket",
+        "pre_dispatch_checkpoint",
+        "failed"
+      ],
+      "original_replay": {
+        "applied": 104,
+        "total": 104,
+        "through_event": "e-25b6c2870d0694a0-c000000105"
+      },
+      "introspection_status": "inconclusive",
+      "structural": {
+        "due": 226,
+        "verified": 226,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "rechecked": {
+        "due": 226,
+        "verified": 226,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "cognitive_manifest": "011f1aa44cd5146e3fd54de3d74b2761e0429fb39753878cc528908bc91439bf",
+      "missing_actions": 0,
+      "peak": 0,
+      "target": 9
+    },
+    "tn36-ab4f63cc": {
+      "confirmed": 55,
+      "issued": 55,
+      "resets": 1,
+      "supervision_exit": 137,
+      "grade_sha256": "7e623262ac24f35877bfd74dc6d1cec83719d7a2262f54819220366293686eb7",
+      "supervision_sha256": "e5b5a850013b9cb4c632941eaa5813cd3bdfa38d83c6d2c8ffa7b3f505e5d32a",
+      "log_sha256": "ae3668e83a2cb0675c7645b1dbf0adcdcb0756bcac4a0ff518cf3bc0f59e05f9",
+      "phase": "pre_dispatch_checkpoint",
+      "command": "c000000058",
+      "last_stages": [
+        "persist_decision",
+        "count_plan_feedback",
+        "persist_prediction",
+        "ticket",
+        "pre_dispatch_checkpoint"
+      ],
+      "original_replay": {
+        "applied": 56,
+        "total": 56,
+        "through_event": "e-b53d88ec77771453-c000000057"
+      },
+      "introspection_status": "inconclusive",
+      "structural": {
+        "due": 122,
+        "verified": 122,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "rechecked": {
+        "due": 122,
+        "verified": 122,
+        "violated": 0,
+        "inconclusive": 0,
+        "decidable": 1,
+        "status": "verified"
+      },
+      "cognitive_manifest": "9c86c15d5d3f2a038b34dc03c1fe064c10a474d205c5c22150f60dda3c35f13d",
+      "missing_actions": 0,
+      "peak": 0,
+      "target": 7
+    }
+  },
+  "su15_history": {
+    "sha256": "2f5056b72680962ede8a017ae43a1f60272ec3ee67a58fa8f622d9fa7d5337b9",
+    "before": "e-25b6c2870d0694a0-c000000104",
+    "through": "e-25b6c2870d0694a0-c000000104",
+    "reason": "test_history_response",
+    "action": {
+      "id": 6,
+      "x": 15,
+      "y": 48
+    },
+    "matching": 7,
+    "pair": [
+      [
+        "e-25b6c2870d0694a0-c000000038",
+        "e-25b6c2870d0694a0-c000000039"
+      ],
+      [
+        "e-25b6c2870d0694a0-c000000072",
+        "e-25b6c2870d0694a0-c000000073"
+      ]
+    ],
+    "columns": [
+      26,
+      14,
+      13,
+      28,
+      24,
+      22,
+      15
+    ],
+    "source_count": 1,
+    "reproduction_count": 1
+  },
+  "cn04_offline_validation": {
+    "test_scope": "offline_quotient_only",
+    "observed_commands": 95,
+    "matched_fields": [
+      "candidate_count",
+      "confirmed",
+      "conflict"
+    ],
+    "inputs_available_through": "e-82442f3e53ef988d-c000000097",
+    "probes": [
+      {
+        "command": [
+          1,
+          -1,
+          -1
+        ],
+        "candidates": 3074706,
+        "confirmed": 34434,
+        "conflict": false,
+        "enabled": true,
+        "product_bytes": 1472931
+      },
+      {
+        "command": [
+          2,
+          -1,
+          -1
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 64
+      },
+      {
+        "command": [
+          3,
+          -1,
+          -1
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 64
+      },
+      {
+        "command": [
+          4,
+          -1,
+          -1
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 64
+      },
+      {
+        "command": [
+          5,
+          -1,
+          -1
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 64
+      },
+      {
+        "command": [
+          6,
+          0,
+          0
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 40
+      },
+      {
+        "command": [
+          6,
+          32,
+          32
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 40
+      },
+      {
+        "command": [
+          6,
+          63,
+          63
+        ],
+        "candidates": 0,
+        "confirmed": 0,
+        "conflict": false,
+        "enabled": false,
+        "product_bytes": 40
+      }
+    ],
+    "peak_kib": 2350848,
+    "sha256": {
+      "cnpublic-valid.jl": "a457b998927087eeb3df19d2933d4fe3e352076557537bcf42146812beb5da38",
+      "cn-dir4.log": "8e78c777cc4075ea4d8d777868af13d3fb7a5a1072962e4268801c32c724ea41",
+      "cn-dir4.time": "b0e21749230d126ee5bcfa006fcf8a657cadec3025dfc2b6ea14f5bab7870901",
+      "cn-dir3.log": "409f597bccccdfc5456c8330bf4b2c36ed33e6921c592b3d7c150cd00dc54543"
+    }
+  },
+  "s5i5_retest_failure": {
+    "confirmed": 212,
+    "progress": {
+      "F": 1,
+      "L": 211,
+      "N": 212,
+      "O": 0,
+      "R": 0,
+      "T": 0
+    },
+    "last": {
+      "event": "e-ea92666cd7396200-c000000218",
+      "verdict": "F",
+      "proof": "5fdea1b2199ed04c73e9103ab4684b752f3c976d0c308dc48a131292342fc8ea",
+      "dispatch": "be7d8e509fc179dc441c265931bc50b207a1e32a2394f5963abf747e9aa4bcfd"
+    },
+    "action": {
+      "id": 6,
+      "x": 23,
+      "y": 38
+    },
+    "same": [
+      {
+        "step": 12,
+        "event": "e-ea92666cd7396200-c000000014",
+        "before": "e-ea92666cd7396200-c000000013",
+        "reason": "test_generated_route",
+        "response": "47d58cfd1ec444555bc47db404c8d5015e2dc89e002e7cd4720d7c202d2c5694",
+        "previous_blob": "b4a8234e4c20d4a7ac154d1f19907e9ac67ede0a512de59d7093d194f6947d4d",
+        "decision_sha256": "9b7e7cc2cbb652f6a48dbcce7b8761ec71d7e47654bef06348511a28eb9328b9"
+      },
+      {
+        "step": 212,
+        "event": "e-ea92666cd7396200-c000000218",
+        "before": "e-ea92666cd7396200-c000000217",
+        "reason": "test_generated_route",
+        "response": "47d58cfd1ec444555bc47db404c8d5015e2dc89e002e7cd4720d7c202d2c5694",
+        "previous_blob": "b4a8234e4c20d4a7ac154d1f19907e9ac67ede0a512de59d7093d194f6947d4d",
+        "decision_sha256": "1e5d64a0f85751d37a29d68a85b6a94fcf9b1d72f6feba7c254dbfe72ee593a4"
+      }
+    ],
+    "manifest": "27e311327659aaed4eafde63260aa46d9e5e2ff7f3ddc8d6ede510e01ba25a07",
+    "code": 1,
+    "commit": "5fe3a39eea8ecfbc6d52884a1a80e797e8a30e41",
+    "supervision_sha256": "94dd78e5c623bf07e61d56d138db8823c723e6d1438353c73f7108b8809d9766",
+    "solver_log": "bacd833b7865281425cb4f2a937b5c6b406132969f0a5fb5b081591d53fd6b5f",
+    "clock_reason": "failed",
+    "capture_exit": 1,
+    "replay_exit": 0,
+    "result": "6d4c626233036707f848ea86a29c3097a49b46aed26a3965f738b832ccbd34b8",
+    "replay": {
+      "applied": 217,
+      "total": 217,
+      "through_event": "e-ea92666cd7396200-c000000218"
+    },
+    "audit": {
+      "status": "inconclusive",
+      "structural": {
+        "due": 485,
+        "verified": 484,
+        "violated": 0,
+        "inconclusive": 1,
+        "decidable": 0.9979381443298969,
+        "status": "inconclusive"
+      },
+      "rechecked": {
+        "due": 485,
+        "verified": 484,
+        "violated": 0,
+        "inconclusive": 1,
+        "decidable": 0.9979381443298969,
+        "status": "inconclusive"
+      },
+      "windows": 43,
+      "audit_sha256": "94d817d9f7e45dc7665ae676921d158b10f70cabd28a237123a46ee5007eb85f"
+    },
+    "resets": 5,
+    "peak_levels": 0
+  },
+  "original_five_hour_prefix": {
+    "sha256": "5ca1b568bfb74482024eebc8984a2b57b28ea188854ef47dd0d11924d27f19b9",
+    "paid": 3359,
+    "audited": 3353,
+    "waiting": 6,
+    "pending": 0,
+    "totals": {
+      "all": {
+        "added": 306,
+        "base": 778,
+        "combined": 777,
+        "hold": 481,
+        "lost": 10,
+        "n": 3316,
+        "source_added": 0,
+        "source_lost": 1
+      },
+      "first": {
+        "added": 300,
+        "base": 595,
+        "combined": 594,
+        "hold": 304,
+        "lost": 10,
+        "n": 3008,
+        "source_added": 0,
+        "source_lost": 1
+      },
+      "generation": {
+        "both_wrong": 4,
+        "comparisons": 1678,
+        "credited": 1201,
+        "lost": 7,
+        "same": 1185,
+        "won": 5
+      },
+      "source": {
+        "blocked": 21,
+        "defined": 1221,
+        "first_used": 2,
+        "recorded": 1224,
+        "refuted": 522,
+        "right": 0,
+        "tested": 529,
+        "used": 2,
+        "validated": 5
+      }
+    },
+    "peak_levels": {
+      "ft09-0d8bbf25": 1,
+      "lp85-305b61c3": 1
+    }
+  },
+  "launches": [
+    {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "checker_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+      "command_budget": "unlimited",
+      "commit": "530820f6fdd18f255fd8e3c328a5992d0008f368",
+      "cpu_assignment": {
+        "cd82-fb555c5d": "10,11,12,13,14"
+      },
+      "execution_mode": "native_host",
+      "game_ids": [
+        "cd82-fb555c5d"
+      ],
+      "manifest_sha256": "85a4b21de504623d3dfdf801418b2f625fd82863318f9b91f1d313fd6ed8d0bc",
+      "method_authority": false,
+      "ordinary_action_budget": "unlimited",
+      "prior_failure": {
+        "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+        "failures": {
+          "cd82-fb555c5d": {
+            "confirmed": 210,
+            "result_sha256": "802bee82e3875023a626ad629539f65059d2df1e4c823a4bd39ce62b47cd9e74",
+            "supervision_sha256": "736ec03fb003a9d52ccca4ab0f5264689f455825dfbca6a490c93042954b1f1b"
+          }
+        },
+        "origin_manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108"
+      },
+      "profile_sha256": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+      "scope": "cold_failed_retest",
+      "sessions": {
+        "cd82-fb555c5d": {
+          "agent_sha256": "aed8a4a111ea967fb0e909f7caa1d3384a58212a57b82687c59e48f907d660ab",
+          "deadline_ns": 7180157734107679,
+          "decision": "d213f3ddd8807c72276311e6a6ae5bdc74b8c482e64e9fd33f071fd9de3f4977",
+          "event": "e-64409651d0d5896c-c000000003",
+          "first": "2027-01-02T13:58:19.294174+08:00",
+          "first_action": {
+            "id": 1
+          },
+          "first_issue": "12bb6842a5ca7f3ae51532fafaea5b6f11adb511b25ee2e6d8fda9a837921446",
+          "first_receipt": "b9ea236babfbdfe2b3a79a0c01b09b05d73d7840cb6b27ce68d7be8c36dd4a7a",
+          "first_response": "0d494d465a282eea032ef3d4f1c02f3839fbdc6c9136647c98ae54b4639a7daf",
+          "issue_ns": 7093757730788524,
+          "nominal_end": "2027-01-03T13:58:19.294174+08:00",
+          "prefix": {
+            "audited": 0,
+            "paid": 1,
+            "transcript": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "waiting": 1
+          },
+          "receipt_ns": 7093758659576132,
+          "reset": "e-64409651d0d5896c-c000000002",
+          "start_ns": 7093757734107679
+        }
+      },
+      "shared_evidence": false,
+      "submission": "2027-01-02T13:35:11.836861+08:00",
+      "time_origin": "per_game_first_ordinary_issue",
+      "transport_retry": false,
+      "wall_clock_budget_seconds": 86400,
+      "workers": 1
+    },
+    {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "checker_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+      "command_budget": "unlimited",
+      "commit": "ab42ece7b36ae4a5c23269d10c6dafcee76bc394",
+      "cpu_assignment": {
+        "tn36-ab4f63cc": "166,167,168,169,170"
+      },
+      "execution_mode": "native_host",
+      "game_ids": [
+        "tn36-ab4f63cc"
+      ],
+      "manifest_sha256": "ab1961ed94199ed46d7d4d744736d639aa7d9aada4b2e0999fed0d31a608441b",
+      "method_authority": false,
+      "ordinary_action_budget": "unlimited",
+      "prior_failure": {
+        "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+        "failures": {
+          "tn36-ab4f63cc": {
+            "confirmed": 55,
+            "result_sha256": "7e623262ac24f35877bfd74dc6d1cec83719d7a2262f54819220366293686eb7",
+            "supervision_sha256": "e5b5a850013b9cb4c632941eaa5813cd3bdfa38d83c6d2c8ffa7b3f505e5d32a"
+          }
+        },
+        "origin_manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108"
+      },
+      "profile_sha256": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+      "scope": "cold_failed_retest",
+      "sessions": {
+        "tn36-ab4f63cc": {
+          "agent_sha256": "cbbb3730d16d6076fbe496713bfa1505f4b9eb1225cf5c73053da7b4112737f3",
+          "deadline_ns": 7180465789467052,
+          "decision": "8051c280ced747fbf11e2759196a71e86452b466927c86a063a5dd6606071154",
+          "event": "e-ca7f539f18a27551-c000000003",
+          "first": "2027-01-02T14:03:27.349534+08:00",
+          "first_action": {
+            "id": 6,
+            "x": 31,
+            "y": 16
+          },
+          "first_issue": "bfac67dc1d241c713a9bf8b6ceedcdf0488bfb1c39045fd9fe578634472497b1",
+          "first_receipt": "f7f4994af018c5fd3aa55ceae77fcbe360f03171336caead42cfc89fb7bf3eac",
+          "first_response": "7187ac773e533440c0574fa19e92ac9bfacc63bdf243225c10eac8b3197a2711",
+          "issue_ns": 7094065785985551,
+          "nominal_end": "2027-01-03T14:03:27.349534+08:00",
+          "prefix": {
+            "audited": 0,
+            "paid": 1,
+            "transcript": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "waiting": 1
+          },
+          "receipt_ns": 7094066840190979,
+          "reset": "e-ca7f539f18a27551-c000000002",
+          "start_ns": 7094065789467052
+        }
+      },
+      "shared_evidence": false,
+      "submission": "2027-01-02T13:40:51.069979+08:00",
+      "time_origin": "per_game_first_ordinary_issue",
+      "transport_retry": false,
+      "wall_clock_budget_seconds": 86400,
+      "workers": 1
+    },
+    {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "checker_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+      "command_budget": "unlimited",
+      "commit": "5fe3a39eea8ecfbc6d52884a1a80e797e8a30e41",
+      "cpu_assignment": {
+        "su15-4c352900": "161,162,163,164,165"
+      },
+      "execution_mode": "native_host",
+      "game_ids": [
+        "su15-4c352900"
+      ],
+      "manifest_sha256": "a08543fb7a82bd932763294edd8dda75f6ce7f5d1bb22aefb3cc779db5bd46d2",
+      "method_authority": false,
+      "ordinary_action_budget": "unlimited",
+      "prior_failure": {
+        "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+        "failures": {
+          "su15-4c352900": {
+            "confirmed": 100,
+            "result_sha256": "d04bbfdc0e3681794dfdf3cb00e2d94f651b6b91e4f0d2beb899c2682eb61133",
+            "supervision_sha256": "7a9bf6ca89f6fbcb94001cff1ebd156f21c8ebdb372cb4390fb52d3cf0200137"
+          }
+        },
+        "origin_manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108"
+      },
+      "profile_sha256": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+      "scope": "cold_failed_retest",
+      "sessions": {
+        "su15-4c352900": {
+          "agent_sha256": "ae30009573794b53dbe1a079719c358af81f2352b003d5490bd3daa2466140bb",
+          "deadline_ns": 7181075183865996,
+          "decision": "d5fc940891382430069d4e8aec941eb2c03b9ad3ad05838453d6820703c5a6cf",
+          "event": "e-b466c48ee0a774a5-c000000003",
+          "first": "2027-01-02T14:13:36.743933+08:00",
+          "first_action": {
+            "id": 6,
+            "x": 6,
+            "y": 57
+          },
+          "first_issue": "753ef3725fe80387c685e3eb07e49d2cea9baec72e705c1940888b417ce6c283",
+          "first_receipt": "5a6996ffafc415e81244d1a83de993ed2248ce4d6d2e2ff41d6cf6bc227a649a",
+          "first_response": "c36ba731bb51cb4ee4e414ee82839faf65fcdbd8a485dfb6d7ba64788c6b9592",
+          "issue_ns": 7094675180515860,
+          "nominal_end": "2027-01-03T14:13:36.743933+08:00",
+          "prefix": {
+            "audited": 0,
+            "paid": 1,
+            "transcript": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "waiting": 1
+          },
+          "receipt_ns": 7094676350268877,
+          "reset": "e-b466c48ee0a774a5-c000000002",
+          "start_ns": 7094675183865996
+        }
+      },
+      "shared_evidence": false,
+      "submission": "2027-01-02T13:49:17.572799+08:00",
+      "time_origin": "per_game_first_ordinary_issue",
+      "transport_retry": false,
+      "wall_clock_budget_seconds": 86400,
+      "workers": 1
+    },
+    {
+      "catalog_sha256": "3a0a5377d9bdf53ee0004b6ba12e7e2f4379189d591e3cb199d7603ac31649b6",
+      "checker_sha256": "e3f797bd841821ff57cfc6a852c806e2b2758e93f2b671e79c4065f9d2d2ea2b",
+      "command_budget": "unlimited",
+      "commit": "d06d8ab905695a16ff17ab36192cdb675bfdc761",
+      "cpu_assignment": {
+        "cn04-65d47d14": "15,16,17,18,19"
+      },
+      "execution_mode": "native_host",
+      "game_ids": [
+        "cn04-65d47d14"
+      ],
+      "manifest_sha256": "2bb1cbc95186bbfa6c3f1c32859d66e3a0324fbfc3dccf205b026560abdac576",
+      "method_authority": false,
+      "ordinary_action_budget": "unlimited",
+      "prior_failure": {
+        "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+        "failures": {
+          "cn04-65d47d14": {
+            "confirmed": 95,
+            "result_sha256": "501d78f26ccfe0174f5271b045c58f0cab482bf003492062aa86fdbf74f97c9f",
+            "supervision_sha256": "9cb773b549519dd67cb182b87291d0beca53a2320af219c38ae33bf29b5ec65b"
+          }
+        },
+        "origin_manifest": "0b0b1d137f731c83606cce2a74bdb7d2cb2a7ad10f40bfeb879fa8eef0cb4108"
+      },
+      "profile_sha256": "c6c3dd44cdf3908f19ecce7492f01f48e5845efc169ba2c343338394af319216",
+      "scope": "cold_failed_retest",
+      "sessions": {
+        "cn04-65d47d14": {
+          "agent_sha256": "b03597eba2a22c2f4dda5a880fd2d66db83fa79e39ace0c6678c7f8c995b6875",
+          "deadline_ns": 7182993231587642,
+          "decision": "e5759761beb468763b6efbbc5dd6490c8d20f0ffecc67793330698b36feed9b5",
+          "event": "e-ce83d351c2eb1e87-c000000003",
+          "first": "2027-01-02T14:45:34.791655+08:00",
+          "first_action": {
+            "id": 1
+          },
+          "first_issue": "011e5690502e7565e022de6c45f30eb48f7abe33f9865a28c1f72c55a7ee4a1b",
+          "first_receipt": "6792761a7bc86690cf98801785cd05e0f6293e0f9a9f11a22d79c43897ceb5eb",
+          "first_response": "4c0d8cbc2fec52278b7c8ef23028b092028c042482753c2eeedf83bf063b802b",
+          "issue_ns": 7096593228522255,
+          "nominal_end": "2027-01-03T14:45:34.791655+08:00",
+          "prefix": {
+            "audited": 1,
+            "paid": 1,
+            "transcript": "6792761a7bc86690cf98801785cd05e0f6293e0f9a9f11a22d79c43897ceb5eb",
+            "waiting": 0
+          },
+          "receipt_ns": 7096594225608918,
+          "reset": "e-ce83d351c2eb1e87-c000000002",
+          "start_ns": 7096593231587642
+        }
+      },
+      "shared_evidence": false,
+      "submission": "2027-01-02T14:23:15.757725+08:00",
+      "time_origin": "per_game_first_ordinary_issue",
+      "transport_retry": false,
+      "wall_clock_budget_seconds": 86400,
+      "workers": 1
+    }
+  ],
+  "snapshot": {
+    "at": "2027-01-02T14:47:01+08:00",
+    "host": "f369b7d8d04a",
+    "root": "/home/zdx/github/VSAHDC/.runtime/TddESCat/v22-20270102-contribution",
+    "games": {
+      "ar25-e3c63847": {
+        "batch": "day-0efba89e",
+        "game": "ar25-e3c63847",
+        "state": "RUNNING",
+        "paid": 218,
+        "issued": 218,
+        "start": "2027-01-02T08:28:59+08:00",
+        "end": "2027-01-03T08:28:59+08:00",
+        "stage": "ranking",
+        "command": "c000000223",
+        "stage_age_sec": 31,
+        "supervisor_present": true
+      },
+      "bp35-0a0ad940": {
+        "batch": "day-0efba89e",
+        "game": "bp35-0a0ad940",
+        "state": "RUNNING",
+        "paid": 81,
+        "issued": 81,
+        "start": "2027-01-02T08:28:59+08:00",
+        "end": "2027-01-03T08:28:59+08:00",
+        "stage": "settle_queries",
+        "command": "c000000086",
+        "stage_age_sec": 233,
+        "supervisor_present": true
+      },
+      "cd82-fb555c5d": {
+        "batch": "day-530820f6",
+        "game": "cd82-fb555c5d",
+        "state": "RUNNING",
+        "paid": 18,
+        "issued": 18,
+        "start": "2027-01-02T13:58:19+08:00",
+        "end": "2027-01-03T13:58:19+08:00",
+        "stage": "persist_check",
+        "command": "c000000020",
+        "stage_age_sec": 0,
+        "supervisor_present": true
+      },
+      "cn04-65d47d14": {
+        "batch": "day-d06d8ab9",
+        "game": "cn04-65d47d14",
+        "state": "RUNNING",
+        "paid": 1,
+        "issued": 1,
+        "start": "2027-01-02T14:45:34+08:00",
+        "end": "2027-01-03T14:45:34+08:00",
+        "stage": "ingest",
+        "command": "c000000003",
+        "stage_age_sec": 85,
+        "supervisor_present": true
+      },
+      "dc22-4c9bff3e": {
+        "batch": "day-0efba89e",
+        "game": "dc22-4c9bff3e",
+        "state": "RUNNING",
+        "paid": 226,
+        "issued": 226,
+        "start": "2027-01-02T08:29:06+08:00",
+        "end": "2027-01-03T08:29:06+08:00",
+        "stage": "settle_queries",
+        "command": "c000000229",
+        "stage_age_sec": 789,
+        "supervisor_present": true
+      },
+      "ft09-0d8bbf25": {
+        "batch": "day-0efba89e",
+        "game": "ft09-0d8bbf25",
+        "state": "RUNNING",
+        "paid": 75,
+        "issued": 75,
+        "start": "2027-01-02T08:29:04+08:00",
+        "end": "2027-01-03T08:29:04+08:00",
+        "stage": "ranking",
+        "command": "c000000079",
+        "stage_age_sec": 386,
+        "supervisor_present": true
+      },
+      "g50t-5849a774": {
+        "batch": "day-0efba89e",
+        "game": "g50t-5849a774",
+        "state": "RUNNING",
+        "paid": 114,
+        "issued": 114,
+        "start": "2027-01-02T08:27:59+08:00",
+        "end": "2027-01-03T08:27:59+08:00",
+        "stage": "settle_queries",
+        "command": "c000000116",
+        "stage_age_sec": 43,
+        "supervisor_present": true
+      },
+      "ka59-9f096b4a": {
+        "batch": "day-0efba89e",
+        "game": "ka59-9f096b4a",
+        "state": "RUNNING",
+        "paid": 206,
+        "issued": 206,
+        "start": "2027-01-02T08:28:50+08:00",
+        "end": "2027-01-03T08:28:50+08:00",
+        "stage": "arbitration",
+        "command": "c000000211",
+        "stage_age_sec": 720,
+        "supervisor_present": true
+      },
+      "lf52-271a04aa": {
+        "batch": "day-0efba89e",
+        "game": "lf52-271a04aa",
+        "state": "RUNNING",
+        "paid": 177,
+        "issued": 177,
+        "start": "2027-01-02T08:29:11+08:00",
+        "end": "2027-01-03T08:29:11+08:00",
+        "stage": "settle_queries",
+        "command": "c000000181",
+        "stage_age_sec": 14,
+        "supervisor_present": true
+      },
+      "lp85-305b61c3": {
+        "batch": "day-0efba89e",
+        "game": "lp85-305b61c3",
+        "state": "RUNNING",
+        "paid": 200,
+        "issued": 200,
+        "start": "2027-01-02T08:29:26+08:00",
+        "end": "2027-01-03T08:29:26+08:00",
+        "stage": "spatial",
+        "command": "c000000205",
+        "stage_age_sec": 118,
+        "supervisor_present": true
+      },
+      "ls20-9607627b": {
+        "batch": "day-2e125242",
+        "game": "ls20-9607627b",
+        "state": "RUNNING",
+        "paid": 39,
+        "issued": 39,
+        "start": "2027-01-02T12:47:23+08:00",
+        "end": "2027-01-03T12:47:23+08:00",
+        "stage": "pre_dispatch_checkpoint",
+        "command": "c000000042",
+        "stage_age_sec": 13,
+        "supervisor_present": true
+      },
+      "m0r0-dadda488": {
+        "batch": "day-0efba89e",
+        "game": "m0r0-dadda488",
+        "state": "FAILED",
+        "paid": 139,
+        "issued": 139,
+        "start": "2027-01-02T08:28:29+08:00",
+        "end": "2027-01-03T08:28:29+08:00",
+        "verdict": null,
+        "replay": 0,
+        "stage": "failed",
+        "command": "c000000142",
+        "stage_age_sec": 782
+      },
+      "r11l-aa269680": {
+        "batch": "day-0efba89e",
+        "game": "r11l-aa269680",
+        "state": "RUNNING",
+        "paid": 120,
+        "issued": 120,
+        "start": "2027-01-02T08:28:53+08:00",
+        "end": "2027-01-03T08:28:53+08:00",
+        "stage": "learning",
+        "command": "c000000123",
+        "stage_age_sec": 346,
+        "supervisor_present": true
+      },
+      "re86-4e57566e": {
+        "batch": "day-0efba89e",
+        "game": "re86-4e57566e",
+        "state": "RUNNING",
+        "paid": 162,
+        "issued": 162,
+        "start": "2027-01-02T08:28:15+08:00",
+        "end": "2027-01-03T08:28:15+08:00",
+        "stage": "settle_queries",
+        "command": "c000000165",
+        "stage_age_sec": 168,
+        "supervisor_present": true
+      },
+      "s5i5-a48e4b1d": {
+        "batch": "day-5fe3a39e",
+        "game": "s5i5-a48e4b1d",
+        "state": "FAILED",
+        "paid": 212,
+        "issued": 212,
+        "start": "2027-01-02T11:42:47+08:00",
+        "end": "2027-01-03T11:42:47+08:00",
+        "verdict": null,
+        "replay": 0,
+        "stage": "failed",
+        "command": "c000000219",
+        "stage_age_sec": 2777
+      },
+      "sb26-7fbdac44": {
+        "batch": "day-0efba89e",
+        "game": "sb26-7fbdac44",
+        "state": "RUNNING",
+        "paid": 292,
+        "issued": 292,
+        "start": "2027-01-02T08:28:57+08:00",
+        "end": "2027-01-03T08:28:57+08:00",
+        "stage": "settle_queries",
+        "command": "c000000294",
+        "stage_age_sec": 62,
+        "supervisor_present": true
+      },
+      "sc25-f9b21a2f": {
+        "batch": "day-0efba89e",
+        "game": "sc25-f9b21a2f",
+        "state": "RUNNING",
+        "paid": 164,
+        "issued": 164,
+        "start": "2027-01-02T08:28:58+08:00",
+        "end": "2027-01-03T08:28:58+08:00",
+        "stage": "seal",
+        "command": "c000000169",
+        "stage_age_sec": 975,
+        "supervisor_present": true
+      },
+      "sk48-41055498": {
+        "batch": "day-0efba89e",
+        "game": "sk48-41055498",
+        "state": "RUNNING",
+        "paid": 132,
+        "issued": 132,
+        "start": "2027-01-02T08:28:33+08:00",
+        "end": "2027-01-03T08:28:33+08:00",
+        "stage": "settle_queries",
+        "command": "c000000134",
+        "stage_age_sec": 2536,
+        "supervisor_present": true
+      },
+      "sp80-0ee2d095": {
+        "batch": "day-5fe3a39e",
+        "game": "sp80-0ee2d095",
+        "state": "RUNNING",
+        "paid": 108,
+        "issued": 108,
+        "start": "2027-01-02T11:43:14+08:00",
+        "end": "2027-01-03T11:43:14+08:00",
+        "stage": "source_checkpoint",
+        "command": "c000000114",
+        "stage_age_sec": 5,
+        "supervisor_present": true
+      },
+      "su15-4c352900": {
+        "batch": "day-5fe3a39e-su15",
+        "game": "su15-4c352900",
+        "state": "RUNNING",
+        "paid": 6,
+        "issued": 6,
+        "start": "2027-01-02T14:13:36+08:00",
+        "end": "2027-01-03T14:13:36+08:00",
+        "stage": "seal",
+        "command": "c000000009",
+        "stage_age_sec": 32,
+        "supervisor_present": true
+      },
+      "tn36-ab4f63cc": {
+        "batch": "day-ab42ece7",
+        "game": "tn36-ab4f63cc",
+        "state": "RUNNING",
+        "paid": 19,
+        "issued": 19,
+        "start": "2027-01-02T14:03:27+08:00",
+        "end": "2027-01-03T14:03:27+08:00",
+        "stage": "arbitration",
+        "command": "c000000022",
+        "stage_age_sec": 6,
+        "supervisor_present": true
+      },
+      "tr87-cd924810": {
+        "batch": "day-0efba89e",
+        "game": "tr87-cd924810",
+        "state": "RUNNING",
+        "paid": 165,
+        "issued": 165,
+        "start": "2027-01-02T08:28:14+08:00",
+        "end": "2027-01-03T08:28:14+08:00",
+        "stage": "settle_queries",
+        "command": "c000000168",
+        "stage_age_sec": 114,
+        "supervisor_present": true
+      },
+      "tu93-2b534c15": {
+        "batch": "day-0efba89e",
+        "game": "tu93-2b534c15",
+        "state": "RUNNING",
+        "paid": 100,
+        "issued": 100,
+        "start": "2027-01-02T08:28:58+08:00",
+        "end": "2027-01-03T08:28:58+08:00",
+        "stage": "arbitration",
+        "command": "c000000105",
+        "stage_age_sec": 474,
+        "supervisor_present": true
+      },
+      "vc33-9851e02b": {
+        "batch": "day-0efba89e",
+        "game": "vc33-9851e02b",
+        "state": "RUNNING",
+        "paid": 151,
+        "issued": 151,
+        "start": "2027-01-02T08:28:33+08:00",
+        "end": "2027-01-03T08:28:33+08:00",
+        "stage": "arbitration",
+        "command": "c000000157",
+        "stage_age_sec": 11604,
+        "supervisor_present": true
+      },
+      "wa30-ee6fef47": {
+        "batch": "day-2e125242",
+        "game": "wa30-ee6fef47",
+        "state": "RUNNING",
+        "paid": 59,
+        "issued": 59,
+        "start": "2027-01-02T12:47:32+08:00",
+        "end": "2027-01-03T12:47:32+08:00",
+        "stage": "source_checkpoint",
+        "command": "c000000061",
+        "stage_age_sec": 12,
+        "supervisor_present": true
+      }
+    },
+    "batches": {
+      "day-0efba89e": {
+        "counts": {
+          "RUNNING": 16,
+          "paid": 3543,
+          "FAILED": 9
+        },
+        "commit": "0efba89eaacc01302824085ecb55004f90c0aeca",
+        "authorized": 25
+      },
+      "day-2e125242": {
+        "counts": {
+          "RUNNING": 2,
+          "paid": 98
+        },
+        "commit": "2e125242cbaddaa059b7cfd6276c41fdfeedecb9",
+        "authorized": 2
+      },
+      "day-530820f6": {
+        "counts": {
+          "RUNNING": 1,
+          "paid": 18
+        },
+        "commit": "530820f6fdd18f255fd8e3c328a5992d0008f368",
+        "authorized": 1
+      },
+      "day-5fe3a39e": {
+        "counts": {
+          "FAILED": 1,
+          "paid": 320,
+          "RUNNING": 1
+        },
+        "commit": "5fe3a39eea8ecfbc6d52884a1a80e797e8a30e41",
+        "authorized": 2
+      },
+      "day-5fe3a39e-su15": {
+        "counts": {
+          "RUNNING": 1,
+          "paid": 6
+        },
+        "commit": "5fe3a39eea8ecfbc6d52884a1a80e797e8a30e41",
+        "authorized": 1
+      },
+      "day-ab42ece7": {
+        "counts": {
+          "RUNNING": 1,
+          "paid": 19
+        },
+        "commit": "ab42ece7b36ae4a5c23269d10c6dafcee76bc394",
+        "authorized": 1
+      },
+      "day-d06d8ab9": {
+        "counts": {
+          "RUNNING": 1,
+          "paid": 1
+        },
+        "commit": "d06d8ab905695a16ff17ab36192cdb675bfdc761",
+        "authorized": 1
+      }
+    },
+    "states": {
+      "RUNNING": 23,
+      "FAILED": 2
+    },
+    "disk_free": 412474286080,
+    "paid_current": 2833,
+    "available_kib": 6520244,
+    "oom_kill": 28
+  },
+  "storage": {
+    "remote_days": {
+      "host": "f369b7d8d04a",
+      "at": "2027-01-02T14:46:56+08:00",
+      "totals_by_directory": {
+        "day-0efba89e": 74232201216,
+        "day-2e125242": 2055659520,
+        "day-530820f6": 60948480,
+        "day-5fe3a39e": 2580070400,
+        "day-5fe3a39e-su15": 16580608,
+        "day-ab42ece7": 207417344,
+        "day-d06d8ab9": 1593344
+      },
+      "total": 79154470912,
+      "top_level_logs_bytes": 614162432,
+      "log_entries": 210,
+      "free_bytes": 412495429632,
+      "elapsed": 43.18,
+      "transient": 0
+    },
+    "local_diagnostics": {
+      "host": "zdx-2070",
+      "at": "2027-01-02T14:48:07+08:00",
+      "totals_by_directory": {
+        "v22-20270102-contribution": 9609007104
+      },
+      "total": 9609007104,
+      "top_level_logs_bytes": 7335936,
+      "log_entries": 239,
+      "free_bytes": 143985319936,
+      "elapsed": 0.34,
+      "transient": 0
+    }
+  }
+}
