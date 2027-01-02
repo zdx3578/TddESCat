@@ -267,7 +267,9 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("gap", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--direct", action="store_true")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--direct", action="store_true")
+    policy.add_argument("--witness", action="store_true", help="reuse aliases and counterexamples without subscriptions")
     parser.add_argument("--compiled", action="store_true")
     parser.add_argument("--choice", default="off", choices=("off", "compare", "schedule"))
     parser.add_argument("--freeze", type=Path, help="write the fixed initial half before opening the rest")
@@ -280,7 +282,8 @@ def main():
     journal = args.output.with_suffix(".ledger")
     with native(args.gap) as gate, journal.open("xb") as stream:
         for n, record in enumerate(records(catalog, args.root, games(catalog)), 1):
-            audit.archive(*record, gate, stream, not args.direct, args.compiled, args.choice)
+            audit.archive(*record, gate, stream, "witness" if args.witness else not args.direct,
+                          args.compiled, args.choice)
             if audit.bank is not None and n == len(TRAIN)*25:
                 checkpoint = perf_counter_ns()
                 with args.freeze.open("xb") as destination:
@@ -294,7 +297,8 @@ def main():
             if args.limit and n >= args.limit:
                 break
         result = audit.report()
-        result.update(native=gate.report(), direct=args.direct, compiled=args.compiled, choice=args.choice,
+        result.update(native=gate.report(), direct=args.direct, witness=args.witness,
+                      compiled=args.compiled, choice=args.choice,
                       index=sha256(args.index.read_bytes()).hexdigest())
     result["elapsed_ns"] = perf_counter_ns() - start
     args.output.write_text(json.dumps(result, sort_keys=True, ensure_ascii=False) + "\n")

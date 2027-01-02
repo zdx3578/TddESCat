@@ -5,16 +5,45 @@ from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
 from scripts.v22_meta_sources import Positions
 from tests.bench.v21_unseen_protocol import RESET
 from tests.bench.v22_method_delivery import compare_journals, outcomes
-from tests.bench.v22_method_transfer import Bank, Frozen, TRAIN, propose, token
-from tests.python.test_v22_meta_history import runner, step
+from tests.bench.v22_method_restore import replay, verify
+from tests.bench.v22_method_transfer import Bank, Frozen, TRAIN, contrast, propose, token
+from tests.python.test_v22_meta_history import PATH, runner, step
+from tests.python.test_v22_meta_kernel import factor
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_local_authority_cannot_be_attributed_to_a_template(self):
+        overlap = contrast(b"x", b"x", b"a", b"x")
+        self.assertEqual((overlap["gained"], overlap["gained_vs_local"]), (1, 0))
+        lost = contrast(b"b", b"x", b"b", b"x")
+        self.assertEqual((lost["lost"], lost["lost_vs_local"]), (0, 1))
+        self.assertEqual(contrast(b"b", b"b", b"b", b"x")["gained_vs_local"], 1)
+
+    def test_restart_after_withdrawal_checks_the_next_seal_and_every_later_one(self):
+        gate = SimpleNamespace(factor=factor)
+        tape = [dict(kind="reset", aligned=False, event=0, frames=[[[0, 0]]])]
+        for i, (action, target) in enumerate(PATH, 1):
+            tape.extend([dict(kind="issue", step=i, prior=i-1, command=(action, -1, -1)),
+                         dict(kind="receipt", step=i, aligned=True, event=i, frames=[[target]], transcript=str(i))])
+
+        def source():
+            return BytesIO(b"".join(json.dumps(r).encode() + b"\n" for r in tape))
+
+        report = verify(source, gate, 5, remove=1)
+        self.assertEqual(report["first"]["command"], (2, -1, -1))
+        self.assertEqual(report["summary"]["counts"]["commands"], len(PATH))
+        with self.assertRaises(ValueError):
+            replay(source(), gate, True, 5, expected=report["prefix"])
+        tape[2]["frames"] = [[[0, 1]]]
+        with self.assertRaises(ValueError):
+            replay(source(), gate, True, 5, expected=report["prefix"], remove=1)
+
     def test_all_votes_are_rebalanced_against_the_issued_base(self):
         answers = {"active": b"a", "corrected": b"b", "hold": b"c"}
         rows = dict(outcomes(answers, b"c", b"b", {"hold": True}))

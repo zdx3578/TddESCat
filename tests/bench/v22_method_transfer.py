@@ -148,9 +148,22 @@ def propose(answers, probes, permitted, active):
     return (next(iter(votes)) if len(votes) == 1 else None, advanced, len(votes) > 1)
 
 
+def contrast(value, actual, active, local):
+    """A foreign template can filter an already executable local answer.
+
+    Removing the teacher reopens all local options. Equal answers cannot be
+    credited as knowledge obtained from the parent.
+    """
+    right = value == actual
+    return Counter(used=1, correct=int(right), gained=int(right and actual != active),
+                   lost=int(not right and actual == active), different=int(value != active),
+                   local_difference=int(value != local), gained_vs_local=int(right and local != actual),
+                   lost_vs_local=int(not right and local == actual))
+
+
 def test(bank, catalog, root, gate):
     observed = set(bank.exposure)
-    results, work, sample = defaultdict(Counter), Counter(), {}
+    results, work, sample, by_game = defaultdict(Counter), Counter(), {}, defaultdict(Counter)
     chain = sha256()
     inverted = defaultdict(set)
     for i, (_, _, keys) in enumerate(bank.parents):
@@ -179,6 +192,9 @@ def test(bank, catalog, root, gate):
                         foreign = eligible.intersection(other_games)
                         responses = {"disjoint": propose(claims, proposals, eligible, ticket),
                                      "cross_game": propose(claims, proposals, foreign, ticket)}
+                        # This local comparator was issued by a cold History
+                        # that has never admitted a frozen parent.
+                        local_answer = plan.answers["split"]
                         seal = {q: [sha256(x).hexdigest() if x is not None else None for x in options[:2]]
                                 for q, options in responses.items()}
                         chain.update(canonical([batch, game, issue.step, key, seal]))
@@ -194,6 +210,7 @@ def test(bank, catalog, root, gate):
                     work["fresh"] += 1
                     active = ticket.answer == receipt.image
                     work["active_correct"] += int(active)
+                    work["local_correct"] += int(local_answer == receipt.image)
                     for scope, (prediction, recall, conflict) in responses.items():
                         work[scope + "/conflict"] += int(conflict)
                         for family, value in (("rule", prediction), ("trace", recall)):
@@ -201,11 +218,12 @@ def test(bank, catalog, root, gate):
                             if value is None:
                                 results[k]["abstained"] += 1
                                 continue
-                            right = value == receipt.image
-                            results[k].update(used=1, correct=int(right), gained=int(right and not active),
-                                              lost=int(not right and active), different=int(value != ticket.answer))
+                            payment = contrast(value, receipt.image, ticket.answer, local_answer)
+                            results[k].update(payment)
+                            by_game[k + "/" + game].update(payment)
                             if value != ticket.answer and k not in sample:
-                                sample[k] = dict(file=name, batch=batch, step=issue.step, command=cmd, hit=right)
+                                sample[k] = dict(file=name, batch=batch, step=issue.step, command=cmd,
+                                                 hit=bool(payment["correct"]))
             if not receipt.aligned:
                 grid = receipt.height, receipt.width
                 kernel = Kernel(grid, receipt.image, gate.factor, paired=True)
@@ -217,7 +235,8 @@ def test(bank, catalog, root, gate):
     require(n == (len(ORDER)-len(TRAIN))*25, "missing holdout")
     for v in results.values():
         require(v["used"] + v["abstained"] == work["fresh"], "missing transfer opportunity")
-    return dict(archives=n, counts=bank.counts, work=work, groups=results, first=sample, digest=chain.hexdigest())
+    return dict(archives=n, counts=bank.counts, work=work, groups=results, first=sample,
+                by_game=by_game, digest=chain.hexdigest())
 
 
 def main():

@@ -37,6 +37,28 @@ def step(model, spec):
 
 
 class GuardTests(unittest.TestCase):
+    def test_counterexample_and_same_image_cache_do_not_need_subscriptions(self):
+        with self.assertRaises(ValueError):
+            GuardIndex(b"xx", factor, incremental="unsupported")
+        book = GuardIndex(b"xx", factor, incremental="witness")
+        guard = book.add(((0, 120, 0), (1, 120, 1)))
+        for _ in range(4):
+            self.assertTrue(book.test(guard, commit=True, cache={}))
+            book.advance(b"xx", ())
+        self.assertEqual(book.meter["unchanged_hits"], 3)
+        book.advance(b"xy", ((1, 120, 121),))
+        self.assertFalse(book.test(guard, commit=True, cache={}))
+        book.advance(b"zy", ((0, 120, 122),))
+        self.assertFalse(book.test(guard, commit=True, cache={}))
+        self.assertEqual(book.meter["counterexample_hits"], 1)
+        book.advance(b"xx", ((0, 122, 120), (1, 121, 120)))
+        cache = {}
+        self.assertTrue(book.test(guard, commit=False, cache=cache))
+        self.assertNotEqual(guard.valid_at, book.version)
+        self.assertTrue(book.test(guard, commit=True, cache={}))
+        self.assertFalse(book.subscribers)
+        book.verify()
+
     def test_only_total_writes(self):
         grid = Binding((1, 2))
         first = ((2, 9, 0), grid.keys[0])
@@ -127,11 +149,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(m.report()["authority"], False)
 
     def test_complete_transcript_and_future_state_are_equal(self):
-        a, b = runner(incremental=True), runner(incremental=False)
+        a, b, c = runner(incremental=True), runner(incremental=False), runner(incremental="witness")
         for spec in PATH:
-            for m in (a, b):
+            for m in (a, b, c):
                 step(m, spec)
                 m.history.index.verify()
+            self.assertEqual(c.digest.digest(), b.digest.digest())
             self.assertEqual(a.digest.digest(), b.digest.digest())
             self.assertEqual([(k, p.credit.seal(), p.claim.samples) for k, p in a.history.proofs.items()],
                              [(k, p.credit.seal(), p.claim.samples) for k, p in b.history.proofs.items()])

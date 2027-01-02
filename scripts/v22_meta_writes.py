@@ -122,12 +122,15 @@ class Table:
     updates: int = 0
     hits: int = 0
     witness: tuple | None = None
+    valid_at: int = -1
 
 
 class GuardIndex:
     """Incidence index for the predicate before[address] == required_old."""
     def __init__(self, initial, verify, *, incremental=True):
+        require(type(incremental) is bool or incremental == "witness", "unknown guard policy")
         self.before = initial
+        self.version = 0
         self.native = Descent(verify)
         self.incremental = incremental
         self.tables = {}
@@ -193,7 +196,11 @@ class GuardIndex:
             if commit:
                 self.meter["coalesced"] += 1
             return cache[table]
-        if table.miss is not None:
+        if self.incremental == "witness" and table.valid_at == self.version:
+            ok = True
+            if commit:
+                self.meter["unchanged_hits"] += 1
+        elif table.miss is not None:
             ok = table.miss == 0
             if commit:
                 table.hits += 1
@@ -224,7 +231,9 @@ class GuardIndex:
                 self.meter["comparisons"] += visited
                 table.scanned += visited
                 # A one-cell guard is already cheaper than an indexed lookup.
-                if (self.incremental and len(table.rows) > 1
+                if self.incremental == "witness" and ok:
+                    table.valid_at = self.version
+                if (self.incremental is True and len(table.rows) > 1
                         and table.scanned > 2 * len(table.rows) + table.updates):
                     self._materialize(table)
         if self.incremental:
@@ -236,6 +245,8 @@ class GuardIndex:
         require(materialize(self.before, changes) == after and
                 all(changes[k-1][0] < changes[k][0] for k in range(1, len(changes))),
                 "incomplete guard delta")
+        if changes:
+            self.version += 1
         dirty = set()
         for site, old, new in changes:
             require(self.before[site] == old != new == after[site], "unbound guard delta")
@@ -259,6 +270,9 @@ class GuardIndex:
     def verify(self):
         """Independent, exhaustive oracle used by replay and withdrawal tests."""
         for table in self.tables.values():
+            if table.valid_at == self.version:
+                require(all(self.before[i] == old for i, old, _ in table.rows),
+                        "cached verification crossed an edit")
             if table.miss is not None:
                 require(table.miss == sum(self.before[i] != old for i, old, _ in table.rows),
                         "guard counter differs from direct check")
