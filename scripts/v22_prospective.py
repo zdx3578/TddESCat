@@ -157,12 +157,16 @@ def serve(public, initial, gate, incoming, outgoing):
         print("ready", file=outgoing, flush=True)
         for message in incoming:
             parts = message.rstrip("\n").split(" ")
+            if parts == ["abort"]:
+                # Preserve the signed prefix, including any unpaid command.
+                # Only a normal end may publish a replayable final report.
+                return False
             if parts == ["end"]:
                 result = session.report()
                 with (folder/"report.json").open("xb") as output:
                     append(output, dict(**result, native=gate.report()), durable=True)
                 print("closed", file=outgoing, flush=True)
-                return
+                return True
             require(len(parts) == 2, "bad observer frame")
             kind, value = parts
             if kind == "issue":
@@ -229,4 +233,6 @@ def audit(public, gate):
 
 if __name__ == "__main__":
     with configured(runtime_config(ROOT).with_name("action-category.toml")) as gate:
-        serve(Path(sys.argv[1]), sys.argv[2], gate, sys.stdin, sys.stdout)
+        closed = serve(Path(sys.argv[1]), sys.argv[2], gate, sys.stdin, sys.stdout)
+    if not closed:
+        sys.exit(1)

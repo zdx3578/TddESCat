@@ -41,7 +41,7 @@ def clean():
 
 
 def validate_clock(clock, result, seconds, first, observed):
-    require(clock["version"] == 1 and clock["state"] == "closed" and
+    require(clock["version"] == 1 and clock["state"] == "closed" and "failure" not in clock and
             clock["seconds"] == seconds and clock["clock"] == "monotonic", "unclosed play")
     count = result["confirmed_actions"]
     require(type(count) is int and count > 0 and count == result["actions"] ==
@@ -133,7 +133,8 @@ def review(case, result, seconds=DAY):
 def launch(case, row, identity):
     public = case/"public"
     state = original_run_status(public)
-    require(state.get("launch_identity") == "verified" and state["state"] == "FINISHED" and
+    require(state.get("state") == "FINISHED", f"campaign worker did not finish ({state.get('state')})")
+    require(state.get("launch_identity") == "verified" and
             state["implementation_commit"] == identity["commit"] and
             state["learning_build"] == identity["learning_build"] and
             state["launch_mode"] == "fresh" and state["execution_mode"] == "native_host" and
@@ -169,6 +170,16 @@ def finish(case, result, identity):
         row["timed"] = dict(review(case, row), config_sha256=config_hash)
     except Exception as error:
         row["timed"] = dict(audited=False, complete=False, error=f"{type(error).__name__}: {error}")
+        # Preserve the original cause and the last counts for diagnosis only.
+        # An incomplete or malformed clock cannot enter summary() as evidence.
+        if (case/"public/play-clock.json").is_file():
+            try:
+                clock = read(case/"public", "play-clock.json")
+                if clock.get("state") == "failed":
+                    row["timed"]["diagnostic"] = {key: clock.get(key) for key in
+                                                   ("failure", "admissions", "issued", "paid", "stop_ns")}
+            except Exception as exc:
+                row["timed"]["diagnostic_error"] = f"{type(exc).__name__}: {exc}"
     try:
         row["introspection"] = reflection(case, row, identity)
     except Exception as error:

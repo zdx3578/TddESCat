@@ -36,6 +36,7 @@ class Day(unittest.TestCase):
         self.assertFalse(self.valid(reason="solver_stopped", **short))
         for change in (dict(seconds=3600), dict(last_admitted_ns=self.end), dict(deadline_ns=self.end+1),
                        dict(paid=5), dict(admissions=6), dict(state="settled"), dict(elapsed_ns=10),
+                       dict(state="failed"), dict(failure="an error"),
                        dict(reason="quarantined"), dict(stop_ns=self.start+99, elapsed_ns=99),
                        dict(reason="win"), dict(start_ns=None), dict(start_unix=float("nan"))):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -165,6 +166,25 @@ class Day(unittest.TestCase):
                         day.launch(case, dict(game_id="a"), dict(expected, **change))
                 with self.assertRaises(ValueError):
                     day.launch(case, dict(game_id="b"), expected)
+
+    def test_failed_worker_records_primary_diagnostic_and_never_receives_credit(self):
+        with TemporaryDirectory() as tmp, patch.object(day, "original_run_status", return_value={"state": "FAILED"}):
+            case = Path(tmp)
+            (case/"grade").mkdir()
+            (case/"public").mkdir()
+            path = case/"public/play-clock.json"
+            path.write_text(json.dumps(dict(self.clock, state="failed", failure="failed dispatch", paid=5)))
+            row = day.finish(case, dict(verified=False, game_id="a"), {})
+            timed = row["timed"]
+            self.assertIn("FAILED", timed["error"])
+            self.assertEqual(timed["diagnostic"]["failure"], "failed dispatch")
+            self.assertEqual(timed["diagnostic"]["paid"], 5)
+            self.assertFalse(timed["audited"] or timed["complete"])
+            self.assertEqual(day.summary([row])["unverified"], 1)
+            path.write_text("{")
+            bad = day.finish(case, dict(verified=False, game_id="a"), {})["timed"]
+            self.assertIn("FAILED", bad["error"])
+            self.assertIn("diagnostic_error", bad)
 
     def test_missing_audit_keeps_real_verdict_but_denies_day_credit(self):
         with TemporaryDirectory() as tmp:

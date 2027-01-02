@@ -51,4 +51,78 @@ end
         end
     end
 end
+
+@testset "原生双管道区分正常结束、派发失败与观察进程失败" begin
+    function trial(f,mode="ready")
+        mktempdir() do dir
+            script=raw"""
+            import pathlib, sys
+            path = pathlib.Path(sys.argv[1])/"messages"
+            with path.open("w") as capture:
+                if sys.argv[2] == "unavailable":
+                    sys.exit(2)
+                print("ready")
+                for message in sys.stdin:
+                    capture.write(message)
+                    if message == "abort\n":
+                        sys.exit(1)
+                    if message == "end\n":
+                        print("closed")
+                        sys.exit(0 if sys.argv[2] == "ready" else 3)
+                    print("recorded")
+                sys.exit(4)
+            """
+            python=T.configured_host_python("python")
+            pipe=open(Cmd([python,"-I","-B","-u","-c",script,dir,mode]),"r+")
+            observer=T.PlayObserver(T.RunStore(dir),T.PlayWindow(5),pipe,0,0)
+            outcome=try
+                T.run_timed_play(f,observer)
+            catch err
+                err
+            end
+            @test process_exited(pipe) && !isopen(pipe.in) && !isopen(pipe.out)
+            @test isnothing(T.ACTIVE_PLAY[])
+            clock=T.read_json(joinpath(dir,"play-clock.json"))
+            outcome,clock,readlines(joinpath(dir,"messages")),pipe.exitcode
+        end
+    end
+    function issue()
+        @test T.play_admission!()
+        T.play_issue!(Dict("kind"=>"action","command_id"=>"test"))
+    end
+    function pay()
+        T.play_confirm!(Dict("kind"=>"action","completion"=>"confirmed","event_id"=>"test"))
+    end
+    function settle()
+        issue()
+        pay()
+        T.play_ended!((observation=(state="NOT_FINISHED",),frozen=false))
+        :settled
+    end
+    result,clock,lines,exit=trial(settle)
+    @test result==:settled && clock["state"]=="closed" && !haskey(clock,"failure")
+    @test lines==["issue test","confirm test","end"] && exit==0
+    for paid in (false,true)
+        failure=ErrorException("dispatch blocked")
+        err,clock,lines,exit=trial() do
+            issue()
+            if paid
+                pay()
+                @test T.play_admission!()
+            end
+            throw(failure)
+        end
+        @test err===failure && exit==1
+        @test last(lines)=="abort" && !("end" in lines)
+        @test clock["state"]==clock["reason"]=="failed" && clock["failure"]=="dispatch blocked"
+        @test clock["issued"]==1 && clock["paid"]==Int(paid) && clock["admissions"]==1+paid
+        @test clock["elapsed_ns"]==clock["stop_ns"]-clock["start_ns"]>=0
+    end
+    err,clock,lines,exit=trial(settle,"unavailable")
+    @test err isa ErrorException && occursin("initialize",clock["failure"]) && exit==2
+    @test isempty(lines) && isnothing(clock["start_ns"]) && !isnothing(clock["stop_ns"])
+    err,clock,lines,exit=trial(settle,"report_error")
+    @test err isa ErrorException && clock["failure"]=="Unsettled public observer" && exit==3
+    @test clock["state"]=="failed" && clock["reason"]=="solver_stopped" && last(lines)=="end"
+end
 end

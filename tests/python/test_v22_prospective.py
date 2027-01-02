@@ -140,6 +140,22 @@ class ProspectTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "method report"):
             audit(self.public, Gate())
 
+    def test_explicit_abort_preserves_issue_without_manufacturing_a_report(self):
+        outgoing = StringIO()
+        code = self.prepare(3, dict(id=2))
+        self.assertFalse(serve(self.public, self.initial, Gate(), ["issue "+code, "abort"], outgoing))
+        self.assertEqual(outgoing.getvalue().splitlines(), ["ready", "recorded"])
+        self.assertFalse((self.folder/"report.json").exists())
+        rows = (self.folder/"bindings.jsonl").read_bytes().splitlines()
+        self.assertEqual([json.loads(line)["kind"] for line in rows], ["reset", "issue"])
+        with self.assertRaises(FileNotFoundError):
+            audit(self.public, Gate())
+
+    def test_missing_end_is_still_a_truncated_stream(self):
+        with self.assertRaisesRegex(ValueError, "truncated observer stream"):
+            serve(self.public, self.initial, Gate(), [], StringIO())
+        self.assertFalse((self.folder/"report.json").exists())
+
     def test_isolation_and_unpaid_end(self):
         event = dict(action=dict(id=2))
         self.assertTrue(continuous(self.data, event, self.data, True))

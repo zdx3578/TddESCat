@@ -58,15 +58,17 @@ function play_available()
     isnothing(current) || admits_play(current.window)
 end
 
-function play_status!(current,state)
+function play_status!(current,state;failure=nothing)
     clock=current.window
     endpoint=isnothing(clock.stop_ns) ? time_ns() : clock.stop_ns
     elapsed=isnothing(clock.start_ns) ? nothing : endpoint-clock.start_ns
     deadline=isnothing(clock.start_ns) ? nothing : clock.start_ns+UInt64(clock.seconds)*1_000_000_000
-    atomic_json(store_path(current.store,"play-clock.json"),(;
+    row=(;
         version=1,state,seconds=clock.seconds,clock="monotonic",clock.start_ns,clock.start_unix,
         deadline_ns=deadline,clock.admissions,clock.last_admitted_ns,elapsed_ns=elapsed,
-        clock.stop_ns,clock.reason,current.issued,current.paid))
+        clock.stop_ns,clock.reason,current.issued,current.paid)
+    isnothing(failure) || (row=merge(row,(;failure)))
+    atomic_json(store_path(current.store,"play-clock.json"),row)
 end
 
 function play_ended!(rec)
@@ -116,7 +118,33 @@ function with_timed_play(f,rec,config,root)
     program=joinpath(root,"scripts","v22_prospective.py")
     process=open(Cmd([python,"-I","-B","-u",program,store_path(rec.store),rec.before_ref]),"r+")
     observer=PlayObserver(rec.store,PlayWindow(duration),process,0,0)
-    completed=false
+    run_timed_play(f,observer)
+end
+
+# A failed solver must not request a final report. A process opened with "r+"
+# owns two pipes. Close the writer for EOF, without a socket shutdown.
+function abort_play_observer!(process)
+    if !process_exited(process) && isopen(process.in)
+        try
+            println(process,"abort")
+            flush(process)
+        catch error
+            # The observer may already have exited between the check and write.
+            error isa Base.IOError || rethrow()
+        finally
+            close(process.in)
+        end
+    end
+    if timedwait(()->process_exited(process),5.0;pollint=0.02)==:timed_out
+        kill(process)
+        timedwait(()->process_exited(process),2.0;pollint=0.02)==:timed_out && kill(process,Base.SIGKILL)
+    end
+    wait(process)
+    close(process)
+end
+
+function run_timed_play(f,observer)
+    process=observer.process
     try
         readline(process)=="ready" || error("Public observer failed to initialize")
         play_status!(observer,"ready")
@@ -125,14 +153,27 @@ function with_timed_play(f,rec,config,root)
         play_exchange!(process,"end","closed")
         wait(process)
         success(process) && observer.issued==observer.paid || error("Unsettled public observer")
-        completed=true
-        return result
-    finally
-        if !process_exited(process)
-            closewrite(process)
-            wait(process)
-        end
         close(process)
-        play_status!(observer,completed ? "closed" : "failed")
+        play_status!(observer,"closed")
+        return result
+    catch failure
+        # Keep the original cutoff if online play had already ended. Never
+        # count the time spent draining the reviewer as gameplay.
+        clock=observer.window
+        if isnothing(clock.stop_ns)
+            clock.stop_ns=time_ns()
+            clock.reason="failed"
+        end
+        try
+            play_status!(observer,"failed";failure=first(sprint(showerror,failure),512))
+        catch err
+            @warn "Failed to persist play failure" exception=(err,catch_backtrace())
+        end
+        try
+            abort_play_observer!(process)
+        catch err
+            @warn "Failed to close public observer" exception=(err,catch_backtrace())
+        end
+        rethrow()
     end
 end
