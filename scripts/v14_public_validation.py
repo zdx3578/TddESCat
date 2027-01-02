@@ -13733,7 +13733,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
             or application_version >= 2 and closure_session.get("motion_priority_version") != 1
             or application_version and (experiment_version != 2 or closure_session["frozen"])):
         raise ValueError("Unknown applied motion protocol")
-    inventory = DispatchLedger() if inventory_version else None
+    inventory = DispatchLedger(repeated_input_version=closure_session.get("repeated_input_version", 0),
+                               public=public) if inventory_version else None
     from scripts.v21_open_programs import RoleProgramAudit
     applications = None
     if (program_links is not None and window_snapshot is None and closure_session.get("open_program_version")
@@ -15054,7 +15055,8 @@ def audit_game(public, game, *, window_snapshot=None, measure_costs=False, repla
                 applications.observe(event, decision, prediction, check, verified_effects, control_groups,
                                      measure=measure_program)
             if inventory is not None:
-                inventory.observe(decision, event, prior, check, control_groups, verified_questions, isolated=registered_probe)
+                inventory.observe(decision, event, prior, check, control_groups, verified_questions,
+                                  isolated=registered_probe, response=response)
             from scripts.v19_discovery import checked_discovery_step
             categorizing = discovery_version >= 5 and action_object_version and not closure_session["frozen"]
             if bool(categorizing) != ("action_category" in check):

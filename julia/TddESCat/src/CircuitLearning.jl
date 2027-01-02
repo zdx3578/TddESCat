@@ -5090,7 +5090,7 @@ function history_edge_selection(ordinary,spectral,controlled)
         for (k,source) in zip(labels,chosen) if source!=0)
 end
 
-function history_experiment(memory,agenda,context,level;before_ref=nothing)
+function history_experiment(memory,agenda,context,level;before_ref=nothing,repeats=nothing,passive=nothing)
     level==memory.level || return nothing
     fit=memory.history
     prefix=recorded_history_prefix(agenda,context)
@@ -5109,6 +5109,16 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
         id=response_field(ticket,:id)
         continuation=!isnothing(continuing_history_protocol(fit,ticket,before_ref))
         isempty(events) || continuation || continue
+        # The forecast is still frozen and settled if the command occurs.
+        # Do not open another exclusive obligation for an already observed
+        # sequence. Never interrupt an experiment that has already started.
+        if !continuation && !isnothing(repeats) && !isnothing(passive)
+            observed=witnessed_history(repeats,ticket)
+            if !isnothing(observed)
+                push!(passive,observed)
+                continue
+            end
+        end
         requirement=response_field(ticket,:controlled_requirement)
         probe=response_field(ticket,:probe)
         candidate=(ticket=id,scope=response_field(ticket,:model_ref),before_ref,

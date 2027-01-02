@@ -34,6 +34,43 @@ def slots(games, workers, cores, profile, template):
             for i in range(workers)]
 
 
+def failed_slots(origin, selected, games, slots_by_game, official, profile, output, commit):
+    """Select failed original workers only. Read no policy or cross-game learning."""
+    origin = origin.resolve()
+    require(selected and len(selected) == len(set(selected)) and set(selected) <= set(games),
+            "specify distinct failed game versions")
+    require(not output.resolve().is_relative_to(origin), "do not write inside the original campaign")
+    original = read(origin, "manifest.json")
+    require(original["scope"] in ("cold_public25_day", "cold_failed_retest") and
+            original["execution_mode"] == "native_host" and original["transport_retry"] is False and
+            original["shared_evidence"] is False and original["method_authority"] is False and
+            original["official_sources"] == official and original["profile_sha256"] == digest(profile) and
+            original["wall_clock_budget_seconds"] == DAY and original["commit"] != commit and
+            original["ordinary_action_budget"] == original["command_budget"] == "unlimited",
+            "expected a prior frozen one-day run with the same profile and sources")
+    report = read(origin, "public25.json" if original["scope"] == "cold_public25_day" else "retest.json")
+    previous = {r["game_id"]: r for r in report["games"]}
+    failed = {}
+    for game in selected:
+        require(game in original["game_ids"] and slots_by_game[game] == original["cpu_assignment"][game],
+                "changed game or CPU assignment")
+        row = previous[game]
+        require(row["verdict"] == "UNVERIFIED" and row.get("worker_exit") not in (0, None),
+                "selected game has not failed")
+        folder = origin/game
+        closed = read(folder/"grade", "campaign-result.json")
+        status = read(folder/"public", "supervision.json")
+        require(status.get("state") == "FAILED" and status["implementation_commit"] == original["commit"] and
+                closed["verified"] is False and closed["started"] is True and
+                closed["worker_exit"] != 0 and closed["game_id"] == game and
+                row == dict(closed, verdict="UNVERIFIED") and closed["timed"]["complete"] is False,
+                "only a closed, failed worker may start a new independent session")
+        failed[game] = dict(confirmed=closed["confirmed_actions"],
+                            result_sha256=digest(folder/"grade/campaign-result.json"),
+                            supervision_sha256=digest(folder/"public/supervision.json"))
+    return dict(origin_manifest=digest(origin/"manifest.json"), commit=original["commit"], failures=failed)
+
+
 def clean():
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
     require(not dirty, "timed campaign needs a frozen worktree")

@@ -254,6 +254,18 @@ class RoleTests(TestCase):
         self.assertEqual((counts["role_vector_observed"], counts["role_vector_reused"]), (1, 0))
         self.assertFalse(detail["vector"]["control"])
 
+    def test_same_session_restart_retains_terminal_input_only_as_comparison(self):
+        packet = self.guard()
+        after = self.restart("c", packet["prior"])
+        self.assertEqual(self.roles.terminal_inputs["lost"], dict(before_ref="c", completion="confirmed", action=dict(id=2)))
+        self.assertNotIn("lost", self.roles.observations)
+        self.assertNotIn("lost", self.roles.witnesses)
+        self.assertFalse(self.roles.sources or self.roles.events or self.roles.reads)
+        self.assertEqual(self.roles.previous, 0)
+        self.assertEqual(self.roles.witnesses["restart"]["action"], {"id": 0})
+        with self.assertRaisesRegex(ValueError, "inconsistent role prefix"):
+            self.post("lost", "restart", dict(id=2), after, after)
+
     def test_explicit_restart_never_resumes_position_or_consumption(self):
         packet = self.guard()
         self.post(**packet)
@@ -271,7 +283,8 @@ class RoleTests(TestCase):
             packet = self.guard()
             data = self.restart("c", packet["prior"], **change)
             packet["decision"]["effect_declarations"][0]["before_ref"] = "restart"
-            self.assertFalse(self.roles.witnesses or self.roles.events or self.roles.observations)
+            self.assertFalse(self.roles.witnesses or self.roles.events or self.roles.observations or
+                             self.roles.terminal_inputs)
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, "future or withdrawn"):
                 self.post(**dict(packet, key="fresh", prior=data, before="restart"))
 

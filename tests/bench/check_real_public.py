@@ -1016,6 +1016,9 @@ def frozen_offer_ranking(offers, ready, index, *, priority=(), compatible=False,
     schedule = checked_experiment_deadlines(offers, ready, selection, index, arbitration,
                                            protected=bool(constraints), cover=bool(coverage)) if version else None
     start = schedule and schedule["selected"]
+    if not constraints and not coverage and not start and not (schedule and schedule["due"]):
+        from scripts.v21_projection import prefer_unseen
+        admissible, selection = prefer_unseen(admissible, selection, ready, arbitration or {})
     routing = (arbitration or {}).get("control_routing")
     mode = None
     if routing is not None and not constraints and not coverage and not (schedule and schedule["due"]):

@@ -455,6 +455,8 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
     operator_index=IdDict()
     slot_probe_cache=Dict{String,Any}()
     guide_cache=Dict{String,Any}()
+    repeat_index=!frozen && get(session_contract,"repeated_input_version",0)==1 ?
+        TddESCat.RepeatedInputs() : nothing
     while public_budget_available(rec) && !rec.frozen && TddESCat.play_available()
         open_member_command!(entry,rec.next_sequence)
         if !isempty(intervention_closure.unfinished)
@@ -979,13 +981,17 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
         position_bank = !frozen && services.allow.positions ?
             recover_positions!(position_cache,rec.store,entry,role_admission,adjacent_memory) : nothing
         position_trace=isnothing(position_bank) ? nothing : NamedTuple[]
+        isnothing(repeat_index) || TddESCat.sync_repeat_inputs!(repeat_index,rec.store,entry.event)
+        repeated_inputs=TddESCat.repeat_input_proof(repeat_index,rec.store,obs.levels_completed)
+        passive=NamedTuple[]
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,empty_followups,
                 allow_failure_revision=TddESCat.live_revision(rec,knowledge.dependencies,relations.restart),
                 position_bank,position_trace,position_method=:direct,uncertainty=relation_scores,
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,information_order,
-                history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
+                history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref,
+                    repeats=isnothing(repeated_inputs) ? nothing : repeat_index,passive),
                 frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
                 click_sites,joint_roles=role_version>=3,phase_responses=phase_version>=1,phase_reader,
                 role_interpretation_index=action_object_contract_version>=5 ? knowledge.dependencies : nothing,
@@ -1229,7 +1235,7 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
             joint_service=!frozen && revision_service_version>=3,
             control_collection,construction_offers,effect_offers,generated_offers,window_history,preservation,preservation_feedback_version,
             service_projection=isnothing(endpoint_projections) ? nothing : NativeActionCategory.projection,
-            control_routing,revisits,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
+            control_routing,revisits,repeated_inputs,endpoint_preview=action->bind_transition_trials(relations,nothing,obs,action,
                 decision.groups;context,before_ref=rec.before_ref,required_endpoint=true),
             share_observations=observe_omissions && get(session_contract,"unclaimed_version",0)>=3,
             source_routes=!frozen && get(session_contract,"source_route_version",0)==1,
@@ -2067,6 +2073,10 @@ function run_traced!(rec, entry, config, repo_root; session_contract,knowledge=O
                 isnothing(arbitration.native_agenda) && error("Missing native service ranking")
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
                     (;arbitration.native_agenda))
+            end
+            if !isnothing(repeat_index)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],
+                    (;repeated_inputs,passive_history=passive))
             end
             if !isnothing(endpoint_projections)
                 decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],

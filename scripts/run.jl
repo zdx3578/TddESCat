@@ -378,6 +378,7 @@ function capture_ready(config,public_dir,collect_only,native)
                 "sequence_phase_dependency_version"=>1,"visual_preparation_version"=>2,"spatial_start_version"=>4,"stationary_opportunity_version"=>1,"scope_rotation_version"=>1,"literal_routing_version"=>1,"goal_batch_version"=>1,
                 "open_query_rechecks_version"=>2,"frontier_preparation_version"=>2,"projected_distinction_version"=>8,
                 "action_comparison_version"=>3,"control_use_collection_version"=>2,"history_protocol_learning_version"=>2,
+                "repeated_input_version"=>(frozen ? 0 : 1),
                 "coverage_predecessor_version"=>1,"action_domain_coverage_version"=>1,"coverage_service_version"=>1,"survey_history_version"=>1,
                 "self_diagnosis_version"=>3,"window_history_routing_version"=>3,"construction_use_audit_version"=>1,
                 "scoped_use_version"=>TddESCat.SCOPED_USE_VERSION,

@@ -8,6 +8,7 @@ action_equalizer(memory)=memory.solve===AdjacentEffects.julia_cover && isnothing
 # predecessor chain, before any action/color/component training projection.
 const COMMON_ACTION_VERSION=57
 include("RevisitProjection.jl")
+include("RepeatedInputs.jl")
 include("TransferCatalog.jl")
 include("TransferEvaluation.jl")
 include("V22Transfer.jl")

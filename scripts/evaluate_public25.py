@@ -359,18 +359,31 @@ def evaluate_campaign(args, *, shared=None):
     template = template.resolve()
     settings = tomllib.loads(template.read_text())
     timed = "play_seconds" in settings["execution"]
+    origin = getattr(args, "failed_from", None)
+    selected = getattr(args, "failed_game", None)
+    retest = None
+    if origin or selected:
+        if not timed or not origin or not selected or len(selected) != args.workers:
+            raise ValueError("A cold retest needs the failed batch and one worker per selected game")
     if timed:
         from scripts import v22_day
         if shared or output.exists():
             raise ValueError("Timed play requires a new, independent directory")
-        cpus = v22_day.slots(games, args.workers, os.sched_getaffinity(0), settings, template)
+        cpus = v22_day.slots(games, len(games) if origin else args.workers,
+                             os.sched_getaffinity(0), settings, template)
         cpu_assignment = dict(zip(games, cpus, strict=True))
         frozen = v22_day.clean()
-        official = source_manifest(catalog, bundle/"environment_files", games)
+        suite_games = games
+        official = source_manifest(catalog, bundle/"environment_files", suite_games)
+        if origin:
+            retest = v22_day.failed_slots(origin, selected, games, cpu_assignment, official, template, output, frozen)
+            games = tuple(game for game in games if game in selected)
+            cpu_assignment = {game: cpu_assignment[game] for game in games}
+            cpus = list(cpu_assignment.values())
     if template.stem == "v14_public25" and (settings["execution"]["max_public_commands"] != "unlimited" or
                                             "max_ordinary_actions" in settings["execution"]):
         raise ValueError("Formal V14 P44 requires an unbounded action and command count")
-    report_file = output / "public25.json"
+    report_file = output / ("retest.json" if retest else "public25.json")
     previous = None
     if shared and (output / "manifest.json").is_file():
         previous = json.loads((output / "manifest.json").read_bytes())
@@ -427,6 +440,8 @@ def evaluate_campaign(args, *, shared=None):
         manifest.update(official_sources=official, time_origin="per_game_first_ordinary_issue",
                         transport_retry=False, shared_evidence=False, method_authority=False,
                         scope="cold_public25_day")
+        if retest:
+            manifest.update(scope="cold_failed_retest", prior_failure=retest)
     if shared and (build != shared["build"] or commit != shared["commit"]):
         raise ValueError("Controller changed while preparing the public campaign")
     if previous is None:
@@ -496,11 +511,17 @@ def evaluate_campaign(args, *, shared=None):
         try:
             report["stable_build"] &= (
                 commit == v22_day.clean() and worktree_digest(ROOT) == manifest["worktree_sha256"]
-                and source_manifest(catalog, bundle/"environment_files", games) == official
+                and source_manifest(catalog, bundle/"environment_files", suite_games) == official
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             report.update(stable_build=False, closing_error=str(error))
-        if not report["timed"]["complete"]:
+        complete = report["timed"]["complete"]
+        if retest:
+            complete = (all(row.get("timed", {}).get("complete") for row in report["games"])
+                        and report["timed"]["overlap_ns"] > 0)
+            report.update(scope="cold_failed_retest", retest_complete=complete)
+            report["timed"]["complete"] = False  # never a substitute for the full Public25 batch
+        if not complete:
             report.update(status="FAIL", reason="timed_observation_incomplete")
     if not report["stable_build"]:
         report["status"] = "FAIL"
@@ -515,6 +536,8 @@ def main():
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--agent", type=Path, help="source controller configuration for this full campaign")
     parser.add_argument("--workers", type=int, default=25)
+    parser.add_argument("--failed-from", type=Path, help="closed failures from a prior one-day campaign")
+    parser.add_argument("--failed-game", action="append", help="exact failed game version for an independent retest")
     parser.add_argument(
         "--precompile-online",
         action="store_true",

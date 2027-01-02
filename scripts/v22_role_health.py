@@ -200,25 +200,31 @@ class RoleHealth:
                 or receipt_boundary(event, prior, data) != "continuous" or not self.observations):
             return None
         require(event["completion"] == "confirmed" and before == self.last and key != self.root
-                and key not in self.witnesses and key not in self.events
+                and key not in self.witnesses and key not in self.events and key not in self.terminal_inputs
                 and self.observations[before] == compact(prior), "inconsistent terminal role prefix")
         previous = self.observations[before]["frame"][-1]
         if not same_shape(previous, data):
             return None
+        # The last command also has a measured input. It may be a comparison
+        # after a verified same-domain restart. Never restore its consumers,
+        # position sources, or a command history through GAME_OVER.
         self.witnesses.update(self.events)
-        return key, compact(data), self.root, self.witnesses, self.observations
+        self.terminal_inputs[key] = dict(before_ref=before, completion="confirmed", action=dict(event["action"]))
+        return key, compact(data), self.root, self.witnesses, self.observations, self.terminal_inputs
 
     def restart_history(self, history, event, prior, data):
-        end, terminal, root, witnesses, observations = history
+        end, terminal, root, witnesses, observations, terminal_inputs = history
         key = event["event_id"]
         require(event["completion"] == "confirmed" and event["action"]["id"] == 0 and event["before_ref"] == end
-                and key not in (end, root) and key not in witnesses and prior and compact(prior) == terminal,
+                and key not in (end, root) and key not in witnesses and key not in terminal_inputs
+                and prior and compact(prior) == terminal,
                 "inconsistent role restart")
         if (data.get("full_reset") is not False or data["state"] != "NOT_FINISHED" or not terminal["guid"]
                 or any(terminal[k] != data.get(k) for k in ("game_id", "guid", "levels_completed"))
                 or not same_shape(terminal["frame"][-1], data)):
             return False
         self.root, self.witnesses, self.observations = root, witnesses, observations
+        self.terminal_inputs = terminal_inputs
         # A RESET can only end previous(), never serve as a comparison row.
         self.witnesses[key] = dict(before_ref=end, completion="confirmed", action=dict(event["action"]))
         self.observations[key] = compact(data)
@@ -238,6 +244,7 @@ class RoleHealth:
             key, before = event["event_id"], event["before_ref"]
             require(event["completion"] == "confirmed" and event["action"]["id"] == 7
                     and key not in self.events and key not in self.witnesses and key != self.root
+                    and key not in self.terminal_inputs
                     and before == (self.last if self.last is not None else self.root),
                     "inconsistent isolated role prefix")
             frame = prior["frame"][-1]
@@ -251,6 +258,7 @@ class RoleHealth:
                 self.observations[key] = compact(data)
                 self.previous, self.last = 7, key
         if not keep:
+            self.terminal_inputs = {}
             self.witnesses = {}
             self.observations = {}
             self.previous = 0
@@ -275,7 +283,7 @@ class RoleHealth:
             if "role_recall" not in cert:
                 gates[ref] = gate
                 continue
-            history = ChainMap(self.events, self.witnesses)
+            history = ChainMap(self.events, self.witnesses, self.terminal_inputs)
             require(all(row["event_ref"] in history and history[row["event_ref"]]["action"]["id"] in range(1, 7)
                         for row in cert["comparison"]),
                     "role proposal used a future or withdrawn source")
@@ -317,6 +325,7 @@ class RoleHealth:
         self.stopped = None
         key, before = event["event_id"], event["before_ref"]
         require(key != before and key != self.root and key not in self.events and key not in self.witnesses
+                and key not in self.terminal_inputs and before not in self.terminal_inputs
                 and event["completion"] == "confirmed"
                 and (before not in self.witnesses or self.observations[before] == compact(prior))
                 and (self.last is None or self.last == before) and decision.get("action", event["action"]) == event["action"]

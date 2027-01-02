@@ -148,6 +148,82 @@ class Day(unittest.TestCase):
             self.assertEqual(worker.call_count, 25)
             retry.assert_not_called()
 
+    def test_failed_retest_requires_finished_failure_and_keeps_original_cpu_and_ledger(self):
+        with TemporaryDirectory() as tmp, ExitStack() as stack:
+            base = Path(tmp)
+            old = base/"failed"
+            old.mkdir()
+            (base/"offline_public_games_manifest.json").write_text("{}")
+            (base/"environment_files").mkdir()
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=day.ROOT, text=True).strip()
+            games = evaluate_public25.read_task(day.ROOT/"config/acceptance/arc_public25.toml")["game_ids"]
+            keys = [games[1], games[-2]]
+            groups = dict(zip(games, day.slots(games, 25, range(100), self.settings, self.path), strict=True))
+            original = dict(scope="cold_public25_day", execution_mode="native_host", transport_retry=False,
+                            shared_evidence=False, method_authority=False, official_sources={"pin": True},
+                            profile_sha256=day.digest(self.path), wall_clock_budget_seconds=day.DAY,
+                            commit="c"*40, command_budget="unlimited", ordinary_action_budget="unlimited",
+                            game_ids=games, cpu_assignment=groups)
+            (old/"manifest.json").write_text(json.dumps(original))
+            rows = {}
+            for name in keys:
+                (old/name/"grade").mkdir(parents=True)
+                (old/name/"public").mkdir()
+                closure = dict(game_id=name, verified=False, worker_exit=1, started=True,
+                               confirmed_actions=12, timed=dict(complete=False))
+                rows[name] = dict(closure, verdict="UNVERIFIED")
+                (old/name/"grade/campaign-result.json").write_text(json.dumps(closure))
+                (old/name/"public/supervision.json").write_text(json.dumps(
+                    dict(implementation_commit=original["commit"], state="FAILED")))
+            (old/"public25.json").write_text(json.dumps(campaign_report(games, rows)))
+
+            def prepare(directory, selected, *args):
+                self.assertEqual(list(selected), keys)
+                for game in selected:
+                    (directory/game/"grade").mkdir(parents=True)
+                return self.path, self.path
+
+            def dispatch(case, game, runtime, *, cpu):
+                self.assertEqual(cpu, groups[game])
+                return dict(game_id=game, state="NOT_FINISHED", verified=True, worker_exit=0)
+
+            for func, value in (("official_bundle", base), ("source_manifest", {"pin": True}),
+                                ("verify_compute_profile", {}), ("compute_paths", {}),
+                                ("learning_build_identity", {}), ("build_identity", {}),
+                                ("worktree_digest", head), ("backend_receipts", {})):
+                stack.enter_context(patch.object(evaluate_public25, func, return_value=value))
+            stack.enter_context(patch("os.sched_getaffinity", return_value=set(range(100))))
+            stack.enter_context(patch.object(day, "clean", return_value=head))
+            stack.enter_context(patch.object(day, "launch", return_value="a"*64))
+            stack.enter_context(patch.object(day, "reflection", return_value=dict(status="verified")))
+            stack.enter_context(patch.object(day, "review", return_value=dict(
+                complete=True, audited=True, counts=dict(commands=6), clock=self.clock)))
+            stack.enter_context(patch.object(evaluate_public25, "prepare_cases", side_effect=prepare))
+            worker = stack.enter_context(patch.object(evaluate_public25, "evaluate_native_case", side_effect=dispatch))
+            args = Namespace(agent=self.path, output=base/"new", workers=2, bundle=base, failed_from=old)
+            for invalid in ([keys[0]]*2, [keys[0], games[3]], [], [keys[0]]):
+                args.failed_game = invalid
+                with self.assertRaises(ValueError):
+                    evaluate_public25.evaluate_campaign(args)
+            worker.assert_not_called()
+            args.failed_game = keys
+            before = {f: day.digest(f) for f in old.rglob("*") if f.is_file()}
+            with patch("sys.stdout"):
+                self.assertEqual(evaluate_public25.evaluate_campaign(args), 1)
+            self.assertEqual(worker.call_count, 2)
+            self.assertEqual(before, {f: day.digest(f) for f in old.rglob("*") if f.is_file()})
+            self.assertFalse((args.output/"public25.json").exists())
+            report = json.loads((args.output/"retest.json").read_bytes())
+            launched = json.loads((args.output/"manifest.json").read_bytes())
+            self.assertTrue(report["retest_complete"])
+            self.assertFalse(report["timed"]["complete"])
+            self.assertEqual(launched["game_ids"], keys)
+            self.assertEqual(launched["prior_failure"]["commit"], original["commit"])
+            self.assertEqual(launched["scope"], "cold_failed_retest")
+            self.assertEqual(launched["workers"], 2)
+            with self.assertRaises(ValueError):
+                evaluate_public25.evaluate_campaign(args)
+
     def test_launch_must_match_the_pinned_profile_and_actual_case(self):
         with TemporaryDirectory() as tmp:
             case = Path(tmp)/"a"

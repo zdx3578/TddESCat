@@ -164,7 +164,13 @@ def checked_inventory(decision, event, prior, *, isolated):
 
 
 class DispatchLedger:
-    def __init__(self):
+    def __init__(self, *, repeated_input_version=0, public=None):
+        from scripts.v21_projection import RepeatedInputs
+
+        if type(repeated_input_version) is not int or repeated_input_version not in (0, 1):
+            raise ValueError("Unknown public input comparison contract")
+        self.repeated = RepeatedInputs() if repeated_input_version else None
+        self.public = public
         self.rows = []
         self.resets = []
         self.events = set()
@@ -188,8 +194,15 @@ class DispatchLedger:
         if event["action"] != {"id": 0} or "dispatch" in event:
             raise ValueError("RESET cannot serve an ordinary question")
         self.resets.append(dict(event=event["event_id"], command=event["command_ref"], root=self._next(event)))
+        if self.repeated is not None:
+            self.repeated.append(event)
 
-    def observe(self, decision, event, prior, check, groups, verified, *, isolated):
+    def observe(self, decision, event, prior, check, groups, verified, *, isolated, response=None):
+        arb = decision["task_arbitration"]
+        if self.repeated is not None and not isolated:
+            self.repeated.check(arb, event["before_ref"], prior["levels_completed"], self.public)
+        elif "repeated_inputs" in arb or "passive_history" in arb:
+            raise ValueError("Unregistered input comparison")
         offer = checked_inventory(decision, event, prior, isolated=isolated)
         audience = {r["question"]: r for r in decision["question_contracts"]}
         ref = event["event_id"]
@@ -214,6 +227,9 @@ class DispatchLedger:
                               command=event["command_ref"], action=event["action"], group=source_group(groups, ref),
                               inventory=offer["root"], decisions=Counter(offer["decisions"]), mode=offer["mode"],
                               exclusions=Counter(r["reason"] for r in offer["early"]), primary=primary, services=services))
+
+        if self.repeated is not None:
+            self.repeated.append(event, response)
 
     def report(self, verdicts):
         if [r["event"] for r in self.rows] != [r["event"] for r in verdicts]:

@@ -346,8 +346,12 @@ function select_action_group(offers,ready_questions,service_ready,service_index,
     start=isnothing(deadline) ? nothing : deadline.selected
     selected_start(p)=p.question==start.question && action_key(p.action)==start.action
     worker=NativeActionCategory.CHANNEL[]
-    front=if !isnothing(opportunities) || !isnothing(start) || cover ||
-            (!isnothing(deadline) && !isempty(deadline.due))
+    protected=!isnothing(opportunities) || !isnothing(start) || cover ||
+        (!isnothing(deadline) && !isempty(deadline.due))
+    if !protected
+        admissible,priority=prefer_unseen(admissible,priority,service_ready,comparison_inputs)
+    end
+    front=if protected
         (;admissible,priority,recheck=nothing,operational_experiment=false,common_experiment=false,
             permutation_experiment=false,slot_experiment=false,pulse_experiment=false,shared_guides=nothing,
             operator_experiment=false)
@@ -765,7 +769,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           projected_predecessor=nothing,compatible_service_votes=false,receipt_frontier_routes=false,
                           action_comparison=false,action_tradeoffs=false,control_collection=false,compact_distinction=false,finite_route=false,
                           protect_opportunities=false,joint_service=false,remaining_actions=typemax(Int),experiment_deadline_version=0,
-                          control_routing=false,endpoint_preview=_->nothing,revisits=nothing,service_projection=nothing,
+                          control_routing=false,endpoint_preview=_->nothing,revisits=nothing,repeated_inputs=nothing,service_projection=nothing,
                           construction_offers=(),effect_offers=(),generated_offers=(),window_history=nothing,permutation_routes=false,source_routes=false,phase_routes=false,share_observations=false,scope_rotation_version=0,coverage_service=false,spatial_start_version=0,preservation=(),preservation_feedback_version=1)
     # 可选来源及证明结构经同一个入口计票，避免每次形状变化都重新编译整个仲裁函数。
     return AgendaBallot.select((;
@@ -777,7 +781,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         control_index, spatial_services, literal_worker, literal_available, receipt_goal, projected_predecessor,
         compatible_service_votes, receipt_frontier_routes, action_comparison, action_tradeoffs,
         control_collection, compact_distinction, finite_route, protect_opportunities, joint_service,
-        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits,
+        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits, repeated_inputs,
         service_projection, construction_offers, effect_offers, generated_offers, window_history,
         permutation_routes, source_routes, phase_routes, share_observations, scope_rotation_version,
         coverage_service, spatial_start_version, preservation, preservation_feedback_version))
@@ -806,7 +810,7 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
         control_index, spatial_services, literal_worker, literal_available, receipt_goal, projected_predecessor,
         compatible_service_votes, receipt_frontier_routes, action_comparison, action_tradeoffs,
         control_collection, compact_distinction, finite_route, protect_opportunities, joint_service,
-        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits,
+        remaining_actions, experiment_deadline_version, control_routing, endpoint_preview, revisits, repeated_inputs,
         service_projection, construction_offers, effect_offers, generated_offers, window_history,
         permutation_routes, source_routes, phase_routes, share_observations, scope_rotation_version,
         coverage_service, spatial_start_version, preservation, preservation_feedback_version)=ballot_inputs
@@ -1550,7 +1554,7 @@ Base.@nospecializeinfer function select(@nospecialize(ballot_inputs))
     primary=domain(available)
     (;fresh,round_ready,history_starts,history_continuations,visual_continuations,branch_continuations)=primary
     service_index=length(service.receipts)
-    settings=(;revisits,service_projection,preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
+    settings=(;revisits,repeated_inputs,service_projection,preservation,preservation_feedback_version,scope_rotation_version,planning_proofs,enabled=action_comparison,tradeoffs=action_tradeoffs,compatible=compatible_service_votes,
         before_ref=get(something(science_scope,(;)),:before_ref,nothing),records=scientific_questions,scientific_domains,
         compact=compact_distinction,finite_route,protect=protect_opportunities,
         remaining=remaining_actions,experiment_deadline_version,joint_service,control_routing)

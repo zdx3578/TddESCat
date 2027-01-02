@@ -11,6 +11,103 @@ def command(p):
     return a["id"], a.get("x", -1), a.get("y", -1)
 
 
+class RepeatedInputs:
+    """Read only confirmed links. RESET starts an independent episode."""
+
+    def __init__(self):
+        self.last = None
+        self.blob = None
+        self.segment = 0
+        self.history = defaultdict(lambda: defaultdict(list))
+        self.events = {}
+
+    def append(self, event, outcome=None):
+        ref, blob = event["event_id"], event["response_blob"]
+        require(event["before_ref"] == self.last and event["completion"] == "confirmed" and ref not in self.events,
+                "noncausal replay source")
+        key = command(event)
+        if key[0]:
+            require(self.last is not None and outcome is not None, "missing input or receipt")
+            self.history[self.blob][key].append(ref)
+            result = (outcome["state"], outcome["levels_completed"])
+        else:
+            self.segment += 1
+            result = None
+        self.events[ref] = (self.last, self.blob, key, blob, self.segment, result)
+        self.last, self.blob = ref, blob
+
+    def project(self, before, level):
+        require(before == self.last, "stale replay projection")
+        rows = []
+        for key, events in sorted(self.history.get(self.blob, {}).items()):
+            outputs = {self.events[ref][3] for ref in events}
+            if len(outputs) == 1:
+                rows.append(dict(command=list(key), sources=events.copy(), response=outputs.pop(),
+                                 loss=self.events[events[0]][5] == ("GAME_OVER", level)))
+        return dict(version=1, before=before, input=self.blob, rows=rows) if rows else None
+
+    def check(self, arb, before, level, public):
+        from scripts.v14_public_prefix import public_blob
+        from tests.bench.v14_computation_process import digest
+
+        expected = self.project(before, level)
+        require(digest(arb["repeated_inputs"]) == digest(expected), "wrong prior input, command or receipt")
+        tickets = set()
+        models = {}
+        for row in arb["passive_history"]:
+            ref, column = row["model"], row["column"]
+            ticket = digest(dict(model_ref=ref, column=column, before_ref=before))
+            require(ticket == row["ticket"] and ticket not in tickets and type(column) is int and column >= 0,
+                    "stale or duplicate passive test")
+            tickets.add(ticket)
+            if ref not in models:
+                models[ref] = json.loads(public_blob(public, ref))["spectral"]["tests"]
+            test = models[ref][column]
+            left, right = row["source"], row["reproduction"]
+            require(test["source"]["counterexample"] == left[-1] and len(left) > 1 and
+                    self.events[left[-1]][4] != self.events[right[-1]][4], "missing independent source")
+            for path in (left, right):
+                require(self.events[path[0]][1] == self.blob, "changed input for passive test")
+                for i, (event, step) in enumerate(zip(path, test["steps"], strict=True)):
+                    prior, source, key, result, _, _ = self.events[event]
+                    require((not i or prior == path[i-1]) and key[0] and ":".join(map(str, key)) == step[0] and
+                            {self.events[r][3] for r in self.history[source][key]} == {result},
+                            "broken, changed or ambiguous passive history")
+        if tickets:
+            for p in arb["candidates"]:
+                if p["source"] == "relation" and p["reason"] == "test_history_response":
+                    h = (p["subject"][4] or {}).get("history") or {}
+                    require(h.get("ticket") not in tickets, "passive test entered arbitration")
+
+
+def optional_observation(p):
+    if (p["source"] not in ("intervention", "base") or p["control"] or p["unvisited"] or p["unit"] != "observation"
+            or any(key in p for key in ("operational_probe", "endpoint_repetition", "generated_probe",
+                                        "control_use", "control_recheck", "policy_conflict_probe",
+                                        "goal_continuation", "visual_continuation", "permutation_probe",
+                                        "slot_probes", "pulse_probe", "operator_probe"))):
+        return False
+    common = p.get("common_probe")
+    return common is None or (common.get("supplied") is False and common.get("question_supported") is False)
+
+
+def prefer_unseen(offers, priority, ready, arb):
+    """Keep observations and votes. Only defer leadership to a fresh command."""
+    proof = arb.get("repeated_inputs")
+    if not proof or arb.get("branch_continuations"):
+        return offers, priority
+    known = {tuple(row["command"]) for row in proof["rows"]}
+    allowed = [p for p in offers if p["question"] in ready]
+    if not any(command(p) not in known for p in allowed):
+        return offers, priority
+    protected = {command(p) for p in allowed if not optional_observation(p)}
+    postpone = {tuple(row["command"]) for row in proof["rows"] if row["loss"]} - protected
+    if not any(p["question"] in priority and command(p) in postpone for p in allowed):
+        return offers, priority
+    kept = [p for p in offers if command(p) not in postpone]
+    return kept, priority if any(p["question"] in priority for p in kept) else ready
+
+
 def project_exploration(offers, priority, ready, arbitration):
     proof = arbitration.get("revisits")
     if (not proof or not proof["resolved"] or arbitration.get("branch_continuations")
