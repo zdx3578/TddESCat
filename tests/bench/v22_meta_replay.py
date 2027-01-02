@@ -18,6 +18,7 @@ SETTINGS = dict(learned={}, coupled={"coupled": True, "require_use": False},
                 without_rebinding={"rebind": False}, without_lifting={"lift": False},
                 explore_second={"seed": 220527}, explore_third={"seed": 220528},
                 paired_without_lifting={"paired": True, "lift": False},
+                paired_measured={"paired": True, "measured": True},
                 attribution={"paired": True}, audit_only={"paired": True, "feedback": False})
 DEFAULT_ARMS = tuple(name for name, opts in SETTINGS.items() if not opts.get("paired"))
 
@@ -108,6 +109,12 @@ def run(catalog, root, gate, arms=DEFAULT_ARMS):
                                                       prediction=sealed[arm], actual=outcomes[arm]["outcome"],
                                                       prior=[sha256(frame).hexdigest() for frame in recent])
                         continue
+                    if arm == "paired_measured" and "attribution" in tickets:
+                        standard = tickets["attribution"].answer
+                        totals["measured_vs_attribution"].update(
+                            different=int(standard != ticket.answer),
+                            gained=int(standard != reply.image == ticket.answer),
+                            lost=int(standard == reply.image != ticket.answer))
                     reference = tickets["learned"]
                     score = totals["paired/" + arm]
                     score["different"] += int(reference.answer != ticket.answer)

@@ -23,6 +23,22 @@ def prefix(values=PREFIX, **options):
 
 
 class ContributionTests(unittest.TestCase):
+    def test_measured_credit_charges_only_the_retained_job(self):
+        model = prefix(measured=True)
+        ticket = model.ask(COMMAND)
+        owner = next(p for p in ticket.pairs if p.owner)
+        kind = owner.trial.primary.kind
+        total = model.meter["charged_work"]
+        prior = model.router.evidence["advance", kind].work
+        model.pay(ticket, position(9))
+        work = 1 + owner.trial.primary.rows
+        self.assertEqual(model.meter["charged_work"]-total, work)
+        self.assertEqual(model.router.evidence["advance", kind].work-prior, work)
+        self.assertEqual(model.meter["charged_verification_rows"] + model.meter["credited_pairs"],
+                         model.meter["charged_work"])
+        with self.assertRaises(ValueError):
+            prefix(feedback=False, measured=True)
+
     def test_withdrawal_reopens_displaced_search_and_preserves_siblings(self):
         model = prefix()
         ticket = model.ask(COMMAND)

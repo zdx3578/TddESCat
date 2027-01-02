@@ -79,7 +79,8 @@ def estimate(work, kind):
 
 class Contributions:
     """Compare exactly one local decision at a time, holding other scopes fixed."""
-    def __init__(self, profile=None, feedback=True):
+    def __init__(self, profile=None, feedback=True, measured=False):
+        self.measured = measured
         self.pending = {}
         self.costs = defaultdict(Counter)
         self.profile = profile
@@ -214,8 +215,14 @@ class Contributions:
                 meter["displaced/" + trial.alternative.kind] += 1
                 if self.feedback:
                     self.costs[kind]["net"] += net
-                    solver.agenda.pay(kind, net, 1)
-                    solver.router.pay("generator", trial.scope[0], net, 1)
+                    # A zero-row deferral still consumes one scheduling decision.
+                    # The comparison's displaced work is not the owner's cost.
+                    work = 1 + trial.primary.rows if self.measured else 1
+                    if self.measured:
+                        meter["charged_work"] += work
+                        meter["charged_verification_rows"] += trial.primary.rows
+                    solver.agenda.pay(kind, net, work)
+                    solver.router.pay("generator", trial.scope[0], net, work)
             rows.append(dict(source=trial.source, state=state, charged=charged,
                              correct=correct, alternate_correct=peer, net=net,
                              hold=selected is None, alternate_hold=pair.replacement is None,

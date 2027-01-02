@@ -188,10 +188,11 @@ class Kernel:
     """One live episode. Counterfactual forecasts never dispatch an action."""
     def __init__(self, shape, initial, verify, *, seed=None, learn=True, recursive=True,
                  fixed=False, rebind=True, lift=True, coupled=False, require_use=True,
-                 paired=False, feedback=True, profile=None):
+                 paired=False, feedback=True, profile=None, measured=False):
         require(not (paired and coupled), "proof and prediction objectives must be separate")
         require(not paired or require_use, "paired teaching requires a later receipt")
-        self.contributions = Contributions(profile, feedback) if paired else None
+        require(not measured or (paired and feedback), "unpriced generator comparison")
+        self.contributions = Contributions(profile, feedback, measured) if paired else None
         self.grid = Binding(shape)
         require(type(initial) is bytes and len(initial) == len(self.grid.keys), "bad initial image")
         self.before = initial
