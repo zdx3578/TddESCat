@@ -33,10 +33,11 @@ def unpack(raw):
 
 class Session:
     def __init__(self, gate, stream, *, live, paired=True, profile=None, sources=True, refine=True,
-                 recall=True, incremental=True, frozen=None):
+                 recall=True, incremental=True, frozen=None, compile_reads=False):
         self.sources, self.reader = sources, None
         self.refine = refine
         self.recall, self.incremental, self.frozen = recall, incremental, frozen
+        self.compile_reads = compile_reads
         self.history = None
         self.paired, self.profile = paired, profile
         self.gate, self.stream, self.live = gate, stream, live
@@ -62,7 +63,8 @@ class Session:
         self.segments += 1
         self.kernel = Kernel(shape, image, self.gate.factor, paired=self.paired, profile=self.profile)
         if self.sources:
-            self.reader = SourceLearning(self.kernel.grid, self.gate.factor, refine=self.refine)
+            self.reader = SourceLearning(self.kernel.grid, self.gate.factor, refine=self.refine,
+                                         compile_reads=self.compile_reads)
         if self.recall:
             self.history = History(self.kernel, self.gate.factor, incremental=self.incremental,
                                    frozen=self.frozen)

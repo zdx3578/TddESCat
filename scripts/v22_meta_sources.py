@@ -12,6 +12,7 @@ import json
 
 from scripts.v22_failure_algebra import indices, require
 from scripts.v22_meta_preconditions import Revisions
+from scripts.v22_meta_projection import ProjectionLearner, projections
 from scripts.v22_relational_learner import Descent
 from scripts.v22_view_construction import equality_shape, project, subsets
 
@@ -243,7 +244,7 @@ def select(grid, columns, after, native, meter):
     if not rows:
         return ()
     programs = []
-    for fields in subsets(len(grid.shape)+1):
+    for fields in projections(grid):
         if any(set(p.fields).issubset(fields) for p in programs):
             continue
         groups, keys = {}, []
@@ -348,7 +349,7 @@ def reduce_proof(grid, columns, after, rules, native, meter):
     return Repair(tuple(retained), rules)
 
 
-def discover(ticket, after, positions, native, meter, *, problem=None):
+def discover(ticket, after, positions, native, meter, *, problem=None, planner=None):
     """Targets are only training constraints. Only the resulting operator travels."""
     require(positions.event == ticket.event and positions.prefix == ticket.before,
             "foreign preimage")
@@ -409,11 +410,21 @@ def discover(ticket, after, positions, native, meter, *, problem=None):
         info["ambiguous"] = sorted(unresolved)
         meter["need_distinction"] += 1
         return None, info
+    compiled = problem is not None and planner is not None and planner.section is not None
+    if compiled:
+        retained = planner.apply(ticket.event, columns, after)
+        if retained is None:
+            meter["no_selector"] += 1
+            return None, info
+        meter["deletion_checks"] += len(columns)-1
+        meter["pruned_inputs"] += len(columns)-len(retained)
+        columns = retained
     rules = select(positions.grid, tuple(columns.values()), after, native, meter)
     if not rules:
+        require(not compiled, "section existence proof disagrees with selector synthesis")
         meter["no_selector"] += 1
         return None, info
-    repair = (Repair(tuple(columns), rules) if problem is None else
+    repair = (Repair(tuple(columns), rules) if problem is None or compiled else
               reduce_proof(positions.grid, columns, after, rules, native, meter))
     require(repair.emit(ticket, positions) == after, "training reconstruction")
     meter["generated"] += 1
@@ -454,7 +465,7 @@ class SourceLearning:
     support is necessary to choose it. An observed contradiction defeats
     that rule in this command scope, even on repeated input.
     """
-    def __init__(self, grid, verify, *, refine=False):
+    def __init__(self, grid, verify, *, refine=False, compile_reads=False):
         self.positions = Positions(grid)
         self.native = Descent(verify)
         self.meter = Counter()
@@ -462,6 +473,7 @@ class SourceLearning:
         self.rejected = set()
         self.pending = None
         self.revisions = Revisions() if refine else None
+        self.planner = ProjectionLearner(grid, verify) if compile_reads else None
 
     def preview(self, ticket):
         """Open a disposable read view. Even memoized partitions stay local."""
@@ -497,6 +509,8 @@ class SourceLearning:
         require(self.pending is None, "withdrawal during dispatch")
         if self.revisions:
             self.revisions.withdraw(event, self.native)
+        if self.planner:
+            self.planner.withdraw(event)
         for command, supported in tuple(self.active.items()):
             for root, sources in tuple(supported.proofs.items()):
                 if event in sources:
@@ -522,6 +536,9 @@ class SourceLearning:
         command, baseline = ticket.command, ticket.answer
         known = self.active.get(command)
         self.native.new.clear()
+        if self.planner:
+            self.planner.last = None
+            self.planner.native.new.clear()
         correct, other = prediction.answer == after, baseline == after
         net = int(correct)-int(other)
         status = dict(correct=correct, without=other, net=net, use=prediction.use)
@@ -539,8 +556,9 @@ class SourceLearning:
                 status["validated"] = known.key
                 self.meter["validated"] += 1
         if not other:
+            prior_work = self.meter["checked_rows"]
             candidate, evidence = discover(ticket, after, self.positions, self.native, self.meter,
-                                           problem=problem)
+                                           problem=problem, planner=self.planner)
             status["demand"] = evidence
             if candidate:
                 key = digest(candidate.data())
@@ -551,6 +569,9 @@ class SourceLearning:
                         inputs.update(offer.program.origins)
                 if any(slot[0] in ("read", "ordered") and 0 in slot[1] for slot in candidate.slots):
                     inputs.update(self.positions.witness.values())
+                if self.planner and novel and problem is not None:
+                    self.planner.observe(ticket.event, inputs, candidate,
+                                         self.meter["checked_rows"]-prior_work)
                 known = self.active.get(command)
                 if (command, key) in self.rejected:
                     status["blocked"] = key
@@ -566,4 +587,6 @@ class SourceLearning:
                 prediction, after, novel, status, self.active.get(command), self.native, windows)
         if self.native.new:
             status["proofs"] = tuple(self.native.new)
+        if self.planner and (self.planner.last or self.planner.native.new):
+            status["projection"] = dict(plan=self.planner.last, proofs=tuple(self.planner.native.new))
         return status
