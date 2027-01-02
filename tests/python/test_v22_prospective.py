@@ -85,6 +85,9 @@ class ProspectTests(unittest.TestCase):
                     self.assertEqual(line["record"]["command"], [6, 31, 60])
             self.data["frame"][-1][0][0] = seq % 2
             yield "confirm "+self.confirm(seq, action)
+            anchor = json.loads((self.folder/"bindings.jsonl").read_bytes().splitlines()[-1])
+            self.assertEqual(sha256((self.folder/"ledger.jsonl").read_bytes()).hexdigest(),
+                             anchor["transcript"])
         yield "end"
 
     def test_play_and_different_audit_have_same_seals_and_tail(self):

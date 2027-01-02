@@ -107,6 +107,10 @@ class Observer:
         self.sequence = None
 
     def bind(self, kind, code, start, **extra):
+        # A reader at the newest paid anchor must see the receipt and any
+        # five-step review even if the next decision never reaches issue.
+        if kind == "receipt":
+            self.session.stream.flush()
         append(self.anchors, dict(kind=kind, command=code, step=self.session.steps,
                                   transcript=self.session.digest.hexdigest(), time_ns=monotonic_ns(),
                                   elapsed_ns=monotonic_ns()-start,

@@ -40,7 +40,7 @@ result=unittest.TextTestRunner(verbosity=2).run(program)
 skipped=dict((case.id(),reason) for case,reason in result.skipped)
 required=("test_v22_day.", "test_v22_prospective.", "test_v22_meta_sources.", "test_v22_meta_preconditions.",
           "test_v22_meta_history.", "test_v22_method_preview.", "test_v22_meta_projection.",
-          "test_v22_method_delivery.", "test_v22_meta_choice.",
+          "test_v22_method_delivery.", "test_v22_meta_choice.", "test_v22_prefix_costs.",
           "test_v22_meta_contribution.", "test_v22_meta_kernel.", "test_v22_view_construction.", "test_v22_failure_algebra.",
           "test_v22_health.", "test_v22_foundation.", "test_v22_live_health.", "test_v22_prefix_review.",
           "test_v22_settled_effects.", "test_v22_evidence_effects.", "test_v22_case_review.", "test_v22_goal_effects.",
